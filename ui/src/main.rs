@@ -152,37 +152,42 @@ impl App {
         let state = model::overview(&peers, live);
         let in_farm = self.snapshot.as_ref().is_some_and(|s| s.in_farm);
         egui::Frame::group(ui.style())
-            .inner_margin(24.0)
+            .inner_margin(28.0)
             .show(ui, |ui| {
-                ui.heading(if !in_farm {
-                    "Create or join your farm"
-                } else if !live {
-                    "Your node is not connected"
-                } else if state.ready {
-                    "Your farm is ready"
-                } else {
-                    "Waiting for remote capacity"
-                });
-                ui.add_space(8.0);
-                ui.label(if live {
-                    format!("{} remote machines connected", state.connected)
-                } else {
-                    "Start the node or check Diagnostics.".into()
-                });
-                ui.add_space(24.0);
-                ui.label("REMOTE CAPACITY");
-                ui.label(
-                    RichText::new(if live {
-                        format!("{} slots available", state.slots)
+                ui.set_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.add_space(12.0);
+                    ui.heading(if !in_farm {
+                        "Create or join your farm"
+                    } else if !live {
+                        "Your node is not connected"
+                    } else if state.ready {
+                        "Your farm is ready"
                     } else {
-                        "No live capacity available".into()
-                    })
-                    .size(28.0),
-                );
-                ui.add_space(18.0);
-                if ui.button("View machines →").clicked() {
-                    self.tab = Tab::Machines;
-                }
+                        "Waiting for remote capacity"
+                    });
+                    ui.add_space(8.0);
+                    ui.label(if live {
+                        format!("{} remote machines connected", state.connected)
+                    } else {
+                        "Start the node or check Diagnostics.".into()
+                    });
+                    ui.add_space(24.0);
+                    ui.label("REMOTE CAPACITY");
+                    ui.label(
+                        RichText::new(if live {
+                            format!("{} slots available", state.slots)
+                        } else {
+                            "No live capacity available".into()
+                        })
+                        .size(28.0),
+                    );
+                    ui.add_space(18.0);
+                    if ui.button("View machines →").clicked() {
+                        self.tab = Tab::Machines;
+                    }
+                    ui.add_space(12.0);
+                });
             });
         if state.attention {
             ui.add_space(16.0);
@@ -213,49 +218,52 @@ impl App {
         }
         for (info, status) in &s.peers {
             ui.add_space(12.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.heading(&info.node_name);
-                if let Some(status) = status {
-                    let peer = s.peer(info, Some(status));
-                    ui.label(&status.host_triple);
-                    ui.label(format!(
-                        "{} / {} serving slots busy",
-                        status.slots_busy, status.slots_total
-                    ));
-                    ui.label(if peer.failing {
-                        "Job connections failing"
-                    } else if !peer.compatible {
-                        "Compatibility limited in the Windows-first release"
-                    } else if !peer.accepting {
-                        "Not accepting work"
-                    } else {
-                        "Connected"
-                    });
-                    let reach = crabfarm::node::Reach::from_code(
-                        s.counter(&format!("reach.{}", info.node_id.to_hex())),
-                    );
-                    ui.label(format!("Job connection: {reach:?}"));
-                    ui.collapsing("Toolchains and targets", |ui| {
-                        for (index, toolchain) in status.toolchains.iter().enumerate() {
-                            ui.monospace(format!(
-                                "{} · {}",
-                                toolchain.release,
-                                toolchain.commit_hash.chars().take(12).collect::<String>()
-                            ));
-                            if let Some(targets) = status.targets.get(index) {
-                                for target in targets {
-                                    ui.label(target);
+            egui::Frame::group(ui.style())
+                .inner_margin(20.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.heading(&info.node_name);
+                    if let Some(status) = status {
+                        let peer = s.peer(info, Some(status));
+                        ui.label(&status.host_triple);
+                        ui.label(format!(
+                            "{} / {} serving slots busy",
+                            status.slots_busy, status.slots_total
+                        ));
+                        ui.label(if peer.failing {
+                            "Job connections failing"
+                        } else if !peer.compatible {
+                            "Compatibility limited in the Windows-first release"
+                        } else if !peer.accepting {
+                            "Not accepting work"
+                        } else {
+                            "Connected"
+                        });
+                        let reach = crabfarm::node::Reach::from_code(
+                            s.counter(&format!("reach.{}", info.node_id.to_hex())),
+                        );
+                        ui.label(format!("Job connection: {reach:?}"));
+                        ui.collapsing("Toolchains and targets", |ui| {
+                            for (index, toolchain) in status.toolchains.iter().enumerate() {
+                                ui.monospace(format!(
+                                    "{} · {}",
+                                    toolchain.release,
+                                    toolchain.commit_hash.chars().take(12).collect::<String>()
+                                ));
+                                if let Some(targets) = status.targets.get(index) {
+                                    for target in targets {
+                                        ui.label(target);
+                                    }
                                 }
                             }
-                        }
-                    });
-                } else {
-                    ui.label(format!(
-                        "Offline · last seen at Unix second {}",
-                        info.last_seen
-                    ));
-                }
-            });
+                        });
+                    } else {
+                        ui.label(format!(
+                            "Offline · last seen at Unix second {}",
+                            info.last_seen
+                        ));
+                    }
+                });
         }
         ui.add_space(16.0);
         ui.label("Only connect machines you own and trust. Members execute each other's build-time code.");
@@ -459,6 +467,7 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(250));
         egui::SidePanel::left("navigation")
             .exact_width(205.0)
+            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(20.0))
             .show(ctx, |ui| {
                 ui.add_space(25.0);
                 ui.label(RichText::new("crabfarm").size(28.0).color(ORANGE));
@@ -488,46 +497,70 @@ impl eframe::App for App {
                     }
                 });
             });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            if self.busy {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Working…");
-                });
-            } else {
-                ui.label(&self.message);
-            }
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(22.0);
-            ui.horizontal(|ui| {
-                ui.heading(RichText::new(self.tab.title()).size(30.0));
-                if matches!(self.tab, Tab::Overview | Tab::Machines) {
-                    let enabled = !self.busy
-                        && self
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| s.can_invite && s.running);
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Invite machine…"))
-                        .clicked()
-                    {
-                        self.dialog = Some(Dialog::Invite);
-                    }
+        egui::TopBottomPanel::bottom("status")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(12.0))
+            .show(ctx, |ui| {
+                if self.busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Working…");
+                    });
+                } else {
+                    ui.label(&self.message);
                 }
             });
-            ui.add_space(25.0);
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.add_enabled_ui(!self.busy, |ui| match self.tab {
-                    Tab::Overview => self.overview(ui),
-                    Tab::Machines => self.machines(ui),
-                    Tab::Activity => self.activity(ui),
-                    Tab::Cache => self.cache(ui),
-                    Tab::Diagnostics => self.diagnostics(ui),
-                    Tab::Settings => self.settings(ui),
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(24.0))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(12.0, 10.0);
+                ui.spacing_mut().button_padding = egui::vec2(14.0, 9.0);
+                ui.vertical_centered(|ui| {
+                    let width = ui.available_width().min(880.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, ui.available_height()),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.heading(RichText::new(self.tab.title()).size(30.0));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if matches!(self.tab, Tab::Overview | Tab::Machines) {
+                                            let enabled = !self.busy
+                                                && self
+                                                    .snapshot
+                                                    .as_ref()
+                                                    .is_some_and(|s| s.can_invite && s.running);
+                                            if ui
+                                                .add_enabled(
+                                                    enabled,
+                                                    egui::Button::new("Invite machine…"),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.dialog = Some(Dialog::Invite);
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(25.0);
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.add_enabled_ui(!self.busy, |ui| match self.tab {
+                                    Tab::Overview => self.overview(ui),
+                                    Tab::Machines => self.machines(ui),
+                                    Tab::Activity => self.activity(ui),
+                                    Tab::Cache => self.cache(ui),
+                                    Tab::Diagnostics => self.diagnostics(ui),
+                                    Tab::Settings => self.settings(ui),
+                                });
+                            });
+                        },
+                    );
                 });
             });
-        });
         self.dialogs(ctx);
     }
 }
