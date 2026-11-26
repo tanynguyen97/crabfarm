@@ -22,8 +22,9 @@ work to a second, faster notebook over Tailscale.
 
 The farm is deliberately one-directional: the Legion builds, the Acer submits.
 The Acer accepts no inbound connections at all, so no firewall rule exists on it
-and a Tailscale relay is fine. `slots = 14` on a 16-core part leaves two physical
-cores for the owner; `local_slots = 4` still fits inside it.
+and no inbound port is needed at all: the worker dials back (CF-34). A relayed
+link is correct but slow, see `FIELD-NOTES-NETWORK.md`. `slots = 14` on a 16-core
+part leaves two physical cores for the owner; `local_slots = 4` still fits inside it.
 
 `peers` uses the MagicDNS name, not an IP, so a tailnet address change does not
 strand the farm:

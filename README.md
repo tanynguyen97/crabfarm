@@ -68,6 +68,7 @@ Farm members run each other's proc macros and compile each other's code. Only jo
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it works
 - [docs/FIELD-NOTES-CCM.md](docs/FIELD-NOTES-CCM.md): one real deployment, measured, including what stays local
+- [docs/FIELD-NOTES-NETWORK.md](docs/FIELD-NOTES-NETWORK.md): the path between two machines, and why a relayed link is slow
 - [CHANGELOG.md](CHANGELOG.md): what changed
 - [SECURITY.md](SECURITY.md): reporting a vulnerability, trust model
 - [docs/RELEASING.md](docs/RELEASING.md): how releases are made
