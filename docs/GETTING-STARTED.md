@@ -77,6 +77,8 @@ peers = ["desktop.my-tailnet.ts.net:47070"]
 
 Use the other machine's VPN name or IP. When you create the join code, give that address: `crabfarm farm invite --addr desktop.my-tailnet.ts.net:47070`.
 
+The path between the machines decides how fast the farm is. `tailscale ping <peer>` says `via <ip>:41641` for a direct path and `via DERP(...)` when Tailscale relays every byte; a relayed link is still correct, but it caps how fast a peer can return compiled crates. If one machine is behind carrier-grade NAT (`netcheck` shows a `100.64.0.0/10` address, or `MappingVariesByDestIP: true`) and neither has IPv6, there is no direct path: enabling IPv6 on both routers fixes it without any change to crabfarm. `docs/FIELD-NOTES-NETWORK.md` has a one-minute checklist and one measured before/after.
+
 Settings are read when the node starts. To restart it:
 
 ```powershell

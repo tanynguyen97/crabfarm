@@ -1,6 +1,6 @@
 # crabfarm agent rules
 
-Read `E:/Development/AGENTS.md` and `E:/Development/general-agent-rules.md` first; they hold the hard stops and shared rules. This file adds the project's own rules.
+This file is the project policy on its own; no rule files outside this repository are required.
 
 ## Project
 
@@ -10,7 +10,7 @@ Read `E:/Development/AGENTS.md` and `E:/Development/general-agent-rules.md` firs
 
 ## Build and test
 
-- Machine-local `.cargo/config.toml` (from `.cargo/config.example.toml`): shared sccache, rust-lld, output in `E:/Development/_cache/cargo-target/crabfarm`, `jobs = 8`. Never commit `.cargo/config.toml`.
+- Machine-local `.cargo/config.toml` (from `.cargo/config.example.toml`): optional shared compiler cache (sccache or kache), rust-lld, build output outside the repository, `jobs = 8`, with paths that exist on that machine. Never commit `.cargo/config.toml`.
 - Toolchain pinned in `rust-toolchain.toml`.
 - Checks: `cargo build`, `cargo clippy --all-targets` (no warnings), `cargo test` (unit tests plus the light two-node loopback integration test; no load tests, no benchmarks that burn CPU).
 - Tests must be able to fail: show a new test failing on broken code before keeping it.
