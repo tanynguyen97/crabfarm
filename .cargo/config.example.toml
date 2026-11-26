@@ -1,26 +1,30 @@
 # Machine-local Cargo settings. Copy to .cargo/config.toml (gitignored) and adjust.
-# Below: the owner's Windows PC. Contributors need none of this; plain `cargo build` works.
+# Nothing here is required: plain `cargo build` works without this file. It only
+# speeds up a machine that shares a compiler cache or build directory between
+# projects. Use paths that exist on this machine; never commit the copy.
 # No PATH or environment changes: everything is set here, per process.
 
 [build]
-# Shared local sccache: dependencies compile once per machine and are reused
-# across projects and worktrees. Workspace crates stay incremental, which
-# sccache passes through uncached; that is the fast path for them.
-rustc-wrapper = "E:/Development/_tools/sccache/0.19.0/sccache-v0.19.0-x86_64-pc-windows-msvc/sccache.exe"
+# Optional shared compiler cache (sccache, kache, ...): dependencies compile once
+# per machine and are reused across projects and worktrees. Workspace crates stay
+# incremental, which sccache passes through uncached; that is the fast path for
+# them. Delete the line when this machine has no such wrapper.
+# rustc-wrapper = "C:/path/to/sccache.exe"
 # Build output stays outside the repository.
-target-dir = "E:/Development/_cache/cargo-target/crabfarm"
-# Owner PC load rule: leave headroom for the games' builds.
+# target-dir = "C:/path/outside/the/repository/cargo-target/crabfarm"
+# Leave headroom for other builds on a shared machine.
 jobs = 8
 
-[env]
-SCCACHE_DIR = { value = "E:/sccache", force = true }
+# A shared cache may also need its directory, per machine:
+# [env]
+# SCCACHE_DIR = { value = "C:/path/to/sccache-cache", force = true }
 
-# rust-lld is not the default on Windows and links several times faster than link.exe.
-[target.x86_64-pc-windows-msvc]
-linker = "rust-lld.exe"
-
-[target.aarch64-pc-windows-msvc]
-linker = "rust-lld.exe"
+# rust-lld is not the default on Windows and links several times faster than
+# link.exe. It ships inside the rustup toolchain rather than on PATH; spell out
+# the host toolchain's copy. A cross target needs that target installed and its
+# own `lib/rustlib/<target>/bin/rust-lld.exe` path.
+# [target.x86_64-pc-windows-msvc]
+# linker = "C:/Users/<user>/.rustup/toolchains/<toolchain>/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
 
 [net]
 retry = 2
