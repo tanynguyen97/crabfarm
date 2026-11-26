@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Native desktop companion (development):** Add an optional Rust-only egui/eframe app with a minimal farm overview, separate Machines/Activity/Cache/Diagnostics/Settings tabs, authenticated local status, explicit setup and node controls, CA-holder invitations, confirmed local cache clearing, light/dark themes and Windows tray support. No JavaScript or WebView is required. Exiting leaves the node running. Capacity configuration remains read-only; release installers do not yet ship the companion. See `ui/README.md`.
+
 ## 1.0.0-rc.9
 
 - **Live status view (`crabfarm status --watch`, CF-46):** Add `--watch` (`-w`) and `--interval <SECS>` (`-n`, default `1`, range `0.1..=3600`) to `crabfarm status`. Reuses one authenticated IPC connection (automatically reconnecting across node restarts), shows ASCII slot utilization bars for this node and every peer, tracks session counter deltas `(+N)` since watch started, computes live upload/download rates, renders flicker-free alternate-screen ANSI frames on TTYs (enabling Windows VT processing and respecting `NO_COLOR`), and prints the final snapshot cleanly on Ctrl+C.

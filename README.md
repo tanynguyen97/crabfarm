@@ -66,6 +66,8 @@ Farm members run each other's proc macros and compile each other's code. Only jo
 
 ## More
 
+- **Native desktop companion (development):** an optional Rust-only egui/eframe UI with a minimal farm overview, machine status, activity, cache and diagnostics; Windows tray support. No JavaScript or WebView is required. See [ui/README.md](ui/README.md) for build instructions and current scope. It is not yet included in release installers.
+
 - [docs/DESIGN.md](docs/DESIGN.md): how it works
 - [CHANGELOG.md](CHANGELOG.md): what changed
 - [SECURITY.md](SECURITY.md): reporting a vulnerability, trust model
