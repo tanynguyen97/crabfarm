@@ -341,6 +341,19 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Appearance");
+        ui.label("Theme");
+        let mut theme = ui.ctx().options(|options| options.theme_preference);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut theme, egui::ThemePreference::System, "System");
+            ui.selectable_value(&mut theme, egui::ThemePreference::Light, "Light");
+            ui.selectable_value(&mut theme, egui::ThemePreference::Dark, "Dark");
+        });
+        ui.ctx().set_theme(theme);
+        ui.small("System follows your operating system's appearance. Applies to this app session.");
+        ui.add_space(20.0);
+        ui.separator();
+        ui.heading("Node configuration");
         if let Some(s) = &self.snapshot {
             ui.label(format!("Machine: {}", s.settings.node_name));
             ui.label(format!(
@@ -373,7 +386,6 @@ impl App {
         ui.label("Project integration stays in the CLI:");
         ui.monospace("crabfarm enable");
         ui.label("Quitting the companion leaves the independent node running.");
-        egui::widgets::global_theme_preference_buttons(ui);
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
