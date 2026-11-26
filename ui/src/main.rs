@@ -43,9 +43,7 @@ struct App {
     #[cfg(windows)]
     tray: Option<tray_icon::TrayIcon>,
     #[cfg(windows)]
-    tray_open: tray_icon::menu::MenuId,
-    #[cfg(windows)]
-    tray_quit: tray_icon::menu::MenuId,
+    tray_quitting: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl App {
@@ -66,7 +64,7 @@ impl App {
             }
         });
         #[cfg(windows)]
-        let (tray, tray_open, tray_quit) = create_tray();
+        let (tray, tray_quitting) = create_tray(cc.egui_ctx.clone());
         let mut app = Self {
             tab: Tab::Overview,
             snapshot: None,
@@ -87,9 +85,7 @@ impl App {
             #[cfg(windows)]
             tray,
             #[cfg(windows)]
-            tray_open,
-            #[cfg(windows)]
-            tray_quit,
+            tray_quitting,
         };
         app.send(Request::Snapshot);
         app
@@ -455,17 +451,14 @@ impl eframe::App for App {
         }
         #[cfg(windows)]
         {
-            while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-                if event.id == self.tray_open {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
-                if event.id == self.tray_quit {
-                    self.tray = None;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+            let quitting = self
+                .tray_quitting
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if quitting {
+                self.tray = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if self.tray.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            if !quitting && self.tray.is_some() && ctx.input(|i| i.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
@@ -578,14 +571,35 @@ impl eframe::App for App {
 }
 
 #[cfg(windows)]
-fn create_tray() -> (
+fn create_tray(
+    ctx: egui::Context,
+) -> (
     Option<tray_icon::TrayIcon>,
-    tray_icon::menu::MenuId,
-    tray_icon::menu::MenuId,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     use tray_icon::menu::{Menu, MenuItem};
     let open = MenuItem::new("Open crabfarm", true, None);
     let quit = MenuItem::new("Quit app (keep node running)", true, None);
+    let quitting = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let quit_requested = quitting.clone();
+    let open_id = open.id().clone();
+    let quit_id = quit.id().clone();
+    // Hidden windows do not reliably render frames. Dispatch viewport commands
+    // from the event callback itself, which also wakes eframe's event loop.
+    tray_icon::menu::MenuEvent::set_event_handler(Some(
+        move |event: tray_icon::menu::MenuEvent| {
+            if event.id == open_id {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            } else if event.id == quit_id {
+                quit_requested.store(true, std::sync::atomic::Ordering::Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ctx.request_repaint();
+        },
+    ));
     let menu = Menu::new();
     let tray = (|| {
         menu.append(&open).ok()?;
@@ -600,7 +614,7 @@ fn create_tray() -> (
             .build()
             .ok()
     })();
-    (tray, open.id().clone(), quit.id().clone())
+    (tray, quitting)
 }
 
 fn main() -> eframe::Result {
