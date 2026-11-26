@@ -51,6 +51,14 @@ the app does not clear or overwrite the user's clipboard afterwards.
 
 ## Checks
 
+The tray/window icon has a small-size crab source at `ui/icons/tray.svg`.
+Its checked-in 32×32 RGBA bitmap is embedded directly by the Rust app. Regenerate
+it with ImageMagick after editing the source:
+
+```sh
+magick -background none ui/icons/tray.svg -resize 32x32 -depth 8 rgba:ui/icons/tray.rgba
+```
+
 ```sh
 cargo test --manifest-path ui/Cargo.toml
 cargo clippy --manifest-path ui/Cargo.toml --all-targets -- -D warnings
