@@ -22,6 +22,24 @@ controls. Both manifests inherit the same machine-local target directory when
 configured, so development binaries are normally already side by side. Release
 installers do not yet include the companion.
 
+### Development build location on the owner Windows PC
+
+The machine-local `.cargo/config.toml` selects
+`O:\CodingCache\cargo-target\crabfarm-selfhost` for this checkout and its
+worktrees. Use that configured directory consistently; do not override it with
+`--target-dir` just to work around a running UI's executable lock. Exit the UI
+before rebuilding it instead.
+
+The executable to open or use for shortcuts is:
+
+```text
+O:\CodingCache\cargo-target\crabfarm-selfhost\debug\crabfarm-ui.exe
+```
+
+The separate `cargo-target\crabfarm` directory contains farm runtime and compiler
+wrapper binaries; it is not the companion's development build location. Other
+machines should use their own machine-local Cargo configuration.
+
 ## Scope
 
 - Overview: readiness, available remote capacity, one attention indicator.
@@ -33,10 +51,10 @@ installers do not yet include the companion.
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
 - Node controls: explicit start/stop and authenticated shutdown.
-- Windows: closing hides the app to a tray icon; its menu reopens or quits it.
-  If the tray cannot be created, closing exits normally. On macOS/Linux closing
-  exits normally; tray support there is not implemented. Exiting never stops
-  the independent node.
+- Windows: closing or minimizing hides the app to a tray icon; its menu reopens
+  or quits it. If the tray cannot be created, both buttons behave normally.
+  On macOS/Linux closing exits normally; tray support there is not implemented.
+  Exiting never stops the independent node.
 
 Identity setup does not start a node or install startup entries automatically.
 Project enablement, advanced configuration, Doctor repairs and diagnostic export
@@ -57,7 +75,11 @@ it with ImageMagick after editing the source:
 
 ```sh
 magick -background none ui/icons/tray.svg -resize 32x32 -depth 8 rgba:ui/icons/tray.rgba
+magick -background none -density 768 ui/icons/tray.svg -define icon:auto-resize=256,128,64,48,32,16 ui/icons/tray.ico
 ```
+
+Windows builds embed `tray.ico` as the executable's Explorer/shortcut icon through
+`build.rs`. Regenerate both icon files when changing the artwork.
 
 ```sh
 cargo test --manifest-path ui/Cargo.toml

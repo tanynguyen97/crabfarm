@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod backend;
+#[cfg(windows)]
+mod minimize_to_tray;
 mod model;
 
 use backend::{Reply, Request, Snapshot};
@@ -65,6 +67,10 @@ impl App {
         });
         #[cfg(windows)]
         let (tray, tray_quitting) = create_tray(cc.egui_ctx.clone());
+        #[cfg(windows)]
+        if tray.is_some() {
+            minimize_to_tray::install(cc);
+        }
         let mut app = Self {
             tab: Tab::Overview,
             snapshot: None,
@@ -179,7 +185,7 @@ impl App {
                         .size(28.0),
                     );
                     ui.add_space(18.0);
-                    if ui.button("View machines →").clicked() {
+                    if ui.button("View machines").clicked() {
                         self.tab = Tab::Machines;
                     }
                     ui.add_space(12.0);
@@ -395,7 +401,7 @@ impl App {
             Dialog::Invite => "Invite a trusted machine",
             Dialog::Confirm(_) => "Confirm local change",
         };
-        egui::Window::new(title).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+        egui::Window::new(title).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.add_enabled_ui(!self.busy, |ui| match dialog {
                 Dialog::Setup => {

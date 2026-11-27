@@ -36,9 +36,12 @@ and drop. Explicit code copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
 UI; project integration, Doctor fixes and diagnostic export stay in the CLI.
-On Windows, closing the window hides it to the tray if tray creation succeeded;
-otherwise it exits normally. On macOS/Linux closing exits normally (tray support
-is not implemented there yet). Exiting does not stop the independent node.
+On Windows, closing or minimizing the window hides it to the tray if available;
+without a tray, close exits and minimize behaves normally. On macOS/Linux,
+closing exits normally (tray support is not implemented there yet). Exiting
+does not stop the independent node.
+The Windows executable embeds the same crab artwork as the tray/window icon.
+Setup, invitation and confirmation dialogs are anchored at the window center.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 
