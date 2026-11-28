@@ -1,6 +1,9 @@
 # crabfarm native desktop companion
 
-An optional **Rust-only UI** using egui/eframe. There is no HTML, CSS, JavaScript,
+An optional **Rust-only UI** using exact-pinned GPUI Kit 0.11.0, which selects
+matching GPUI snapshot, component and asset dependencies. The standard GPUI
+backend is used; GPUI Fast and JavaScript extensions are not enabled.
+There is no HTML, CSS, JavaScript,
 Tauri, browser engine, WebView2, npm dependency, or frontend build step. The CLI
 and daemon do not depend on the GUI toolkit.
 
@@ -13,9 +16,12 @@ cargo build
 cargo run --manifest-path ui/Cargo.toml
 ```
 
-The app draws a native desktop window through eframe's OpenGL renderer. Linux
-builds need the usual native windowing/OpenGL development dependencies for
-eframe (X11/Wayland), not WebKitGTK. Windows does not require WebView2.
+The app draws a native GPU-rendered desktop window. Windows uses GPUI's DirectX
+backend and does not require WebView2. Linux builds need GPUI's native
+X11/Wayland, graphics and font dependencies, not WebKitGTK. Windows release
+builds additionally need the Windows SDK HLSL compiler (`fxc.exe`); GPUI accepts
+a process-local `GPUI_FXC_PATH` when SDK discovery cannot find it. No installer,
+service or persistent environment setting is changed by building the UI.
 
 Put `crabfarm-ui` beside `crabfarmd` to use the node-start and sign-in startup
 controls. Both manifests inherit the same machine-local target directory when
@@ -61,13 +67,37 @@ Project enablement, advanced configuration, Doctor repairs and diagnostic export
 remain in the CLI. The UI has no remote administration API.
 
 Blocking operations run in one background worker, not on the render thread.
-Status refreshes every three seconds while focused. Credentials stay in Rust;
+Status refreshes every three seconds while focused. A foreground timer drains
+worker and tray events independently of rendering, including while hidden.
+Credentials stay in Rust;
 join codes are concealed, never logged and cleared on submission or dialog
 closure. Generated codes expire from the UI after ten minutes. Code buffers use
-zeroize on clearing/drop. Explicit copying places the code on the OS clipboard;
+zeroize on clearing/drop. The masked join-code editor is cleared and destroyed
+on submit/close, but GPUI Component's internal text/undo buffers are not
+zeroizing. Generated invitation codes are never placed in editable input history.
+Explicit copying places the code on the OS clipboard;
 the app does not clear or overwrite the user's clipboard afterwards.
 
 ## Checks
+
+Kit headless checks use the production dashboard and window root with a fake
+backend request queue, no polling worker, and no native tray. They never read
+the real farm or execute setup, cache deletion, node, or startup operations.
+Run them with:
+
+```sh
+cargo test --locked --manifest-path ui/Cargo.toml headless_tests
+```
+
+These checks observe layout and accessibility state and dispatch real Kit
+pointer/keyboard events. They are not pixel screenshots: Kit's Windows backend
+does not provide the offscreen renderer used by its macOS/Linux rendering suite.
+Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
+Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
+and confirmation overlays, background-action blocking, setup focus/editing and
+masked submission, and theme switching after resize and display-scale changes.
+The minimum-size setup test caught a 540 px dialog overflowing a 520 px window;
+the dialog is now height-bounded and scrollable.
 
 The tray/window icon has a small-size crab source at `ui/icons/tray.svg`.
 Its checked-in 32×32 RGBA bitmap is embedded directly by the Rust app. Regenerate
@@ -87,5 +117,6 @@ cargo clippy --manifest-path ui/Cargo.toml --all-targets -- -D warnings
 ```
 
 The UI policy tests check stale/offline/refusing/incompatible/failing capacity,
-empty farms and overcommitted slot reports. No node is started or farm joined
+empty farms, overcommitted slot reports, explicit/system theme selection and
+tray-versus-Quit policy. No node is started or farm joined
 by launching these tests or merely opening the UI.

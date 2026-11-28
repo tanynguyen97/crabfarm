@@ -14,7 +14,7 @@ pub fn install(window: &impl HasWindowHandle) {
         return;
     };
     if let RawWindowHandle::Win32(handle) = window.as_raw() {
-        // SAFETY: eframe calls this on the window's owning thread with a live HWND.
+        // SAFETY: the UI calls this on the window's owning thread with a live HWND.
         // The subclass holds no borrowed state. If installation fails, minimize stays native.
         unsafe { SetWindowSubclass(handle.hwnd.get() as HWND, Some(window_proc), SUBCLASS_ID, 0) };
     }

@@ -6,10 +6,13 @@ Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first 
 
 ## Desktop companion (development)
 
-The optional `ui/` crate builds `crabfarm-ui`, a Rust-only egui/eframe desktop
+The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
 companion. Layout, interactions, presentation policy and background operations
 are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
 GUI dependencies to the CLI or node. Release installers do not yet ship it.
+GPUI Kit is exact-pinned and owns matching framework/component versions and
+bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScript
+extensions; window initialization uses Kit's automatically mounted root.
 
 Overview contains readiness, available remote capacity and one attention
 indicator. Machines, Activity, Cache, Diagnostics and Settings carry detail.
@@ -32,7 +35,11 @@ per-user node startup, and clear the local compile cache after confirmation.
 Only the farm CA holder can issue invitations; the user supplies a reachable
 host:port. Codes are concealed, never logged and cleared from the view when
 closed or after their ten-minute validity; code buffers are zeroized on clear
-and drop. Explicit code copying places it on the OS clipboard, which the app
+and drop. User-entered join codes use a masked GPUI Component input that is
+cleared and destroyed on submission or dismissal; the framework's internal text
+and undo buffers do not guarantee zeroization. Generated invitation codes remain
+in zeroizing application state, outside editable input history. Explicit code
+copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
 UI; project integration, Doctor fixes and diagnostic export stay in the CLI.
@@ -42,6 +49,9 @@ closing exits normally (tray support is not implemented there yet). Exiting
 does not stop the independent node.
 The Windows executable embeds the same crab artwork as the tray/window icon.
 Setup, invitation and confirmation dialogs are anchored at the window center.
+Dialog height is bounded by the padded window; oversized contents scroll rather
+than extending outside the minimum-size window.
+Dialogs use a blocking overlay so background controls cannot execute behind them.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 

@@ -66,9 +66,48 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+/// A tray is optional; explicit Quit must never be intercepted as hide-to-tray.
+pub fn hide_to_tray(tray_available: bool, quitting: bool) -> bool {
+    tray_available && !quitting
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_selection_follows_system_only_when_requested() {
+        assert!(ThemeChoice::System.is_dark(true));
+        assert!(!ThemeChoice::System.is_dark(false));
+        assert!(!ThemeChoice::Light.is_dark(true));
+        assert!(ThemeChoice::Dark.is_dark(false));
+    }
+
+    #[test]
+    fn close_and_minimize_hide_only_with_a_tray_and_never_on_quit() {
+        assert!(hide_to_tray(true, false));
+        assert!(!hide_to_tray(false, false));
+        assert!(!hide_to_tray(true, true));
+        assert!(!hide_to_tray(false, true));
+    }
 
     #[test]
     fn stale_and_unusable_capacity_is_not_presented_as_ready() {
