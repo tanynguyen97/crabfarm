@@ -54,6 +54,10 @@ than extending outside the minimum-size window.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
+Startup controls are disabled when startup status is unavailable. A failed
+status refresh clears the displayed snapshot without offering farm setup until
+a successful refresh confirms no identity. Other operation failures preserve
+the last snapshot and display an error.
 
 ## 1. Goals and non-goals
 

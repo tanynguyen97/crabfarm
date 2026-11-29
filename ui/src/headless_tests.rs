@@ -1,9 +1,9 @@
 //! Real Kit layout/event tests with an isolated backend request queue.
 use crate::{
     Dashboard,
-    backend::Request,
+    backend::{Reply, Request, Snapshot},
     model::{Tab, ThemeChoice},
-    state::{Confirmation, Dialog, State},
+    state::{Confirmation, Dialog, Failure, State, WorkerReply},
 };
 use gpui_kit::component::{ActiveTheme, ThemeMode, input::InputState};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -11,16 +11,16 @@ use gpui_kit::{
     AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
 };
 
-fn fixture(
-    cx: &mut TestAppContext,
-    width: f32,
-    height: f32,
-) -> (
+type Fixture = (
     gpui_kit::AnyWindowHandle,
     Entity<Dashboard>,
     std::sync::mpsc::Receiver<Request>,
-) {
-    let (state, requests) = State::for_test();
+    std::sync::mpsc::Sender<WorkerReply>,
+);
+
+fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
+    let (mut state, requests, replies) = State::for_test();
+    state.snapshot = Some(snapshot(false));
     let (handle, view) = cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::open_window(
@@ -47,7 +47,70 @@ fn fixture(
         )
         .unwrap()
     });
-    (handle, view, requests)
+    (handle, view, requests, replies)
+}
+
+#[gpui_kit::test]
+fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppContext) {
+    use crabfarm::proto::{NodeId, PeerInfo, Status};
+
+    let (handle, view, requests, replies) = fixture(cx, 640., 520.);
+    let mut farm = snapshot(true);
+    let local = Status {
+        node_id: NodeId([1; 16]),
+        node_name: "Local workstation".into(),
+        host_triple: "x86_64-pc-windows-msvc".into(),
+        slots_total: 8,
+        slots_busy: 2,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    };
+    let peer = Status {
+        node_id: NodeId([2; 16]),
+        node_name: "Remote workstation".into(),
+        ..local.clone()
+    };
+    farm.running = true;
+    farm.local = Some(local);
+    farm.peers.push((
+        PeerInfo {
+            node_id: peer.node_id,
+            node_name: peer.node_name.clone(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        Some(peer),
+    ));
+    replies.send(Ok(Reply::Snapshot(farm))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        let overview = view.read(cx).state.overview();
+        assert!(overview.ready);
+        assert_eq!((overview.connected, overview.slots), (1, 6));
+        assert!(window.find("stop").visible());
+        window.click("machines", cx);
+        assert!(view.read(cx).state.tab == Tab::Machines);
+        assert!(window.find("invite").visible());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+fn snapshot(in_farm: bool) -> Box<Snapshot> {
+    Box::new(Snapshot {
+        in_farm,
+        can_invite: in_farm,
+        running: false,
+        autostart: None,
+        local: None,
+        peers: vec![],
+        counters: vec![],
+        settings: Default::default(),
+    })
 }
 
 fn near(a: gpui_kit::Pixels, b: gpui_kit::Pixels) {
@@ -55,8 +118,47 @@ fn near(a: gpui_kit::Pixels, b: gpui_kit::Pixels) {
 }
 
 #[gpui_kit::test]
+fn configured_farm_without_startup_support_shows_start_but_disables_startup(
+    cx: &mut TestAppContext,
+) {
+    let (handle, view, requests, replies) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        replies.send(Ok(Reply::Snapshot(snapshot(true)))).unwrap();
+        view.update(cx, |dashboard, cx| {
+            dashboard.tick(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("setup").is_none());
+        assert_ne!(window.find("start").disabled(), Some(true));
+        window.click("tab-5", cx);
+        assert_eq!(window.find("startup-enable").disabled(), Some(true));
+        assert_eq!(window.find("startup-disable").disabled(), Some(true));
+        assert!(requests.try_recv().is_err());
+        window.click("tab-4", cx);
+        window.click("diagnose", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
+        assert_eq!(window.find("diagnose").disabled(), Some(true));
+        replies.send(Err(Failure::Operation)).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert!(!view.read(cx).state.busy);
+        assert!(window.try_find("setup").is_none());
+        assert!(window.find("start").visible());
+        window.click("refresh", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        replies.send(Err(Failure::Snapshot)).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert!(view.read(cx).state.snapshot.is_none());
+        assert!(window.try_find("start").is_none());
+        assert!(window.try_find("setup").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn all_tabs_have_centered_content_at_supported_sizes(cx: &mut TestAppContext) {
-    let (handle, view, requests) = fixture(cx, 1440., 900.);
+    let (handle, view, requests, _) = fixture(cx, 1440., 900.);
     for (width, height) in [(1440., 900.), (1080., 760.), (640., 520.)] {
         cx.simulate_window_resize(handle, size(px(width), px(height)));
         cx.update_window(handle, |_, window, cx| {
@@ -87,7 +189,7 @@ fn all_tabs_have_centered_content_at_supported_sizes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn confirmation_is_centered_and_blocks_background_actions(cx: &mut TestAppContext) {
-    let (handle, view, requests) = fixture(cx, 1080., 760.);
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("tab-3", cx);
@@ -117,7 +219,7 @@ fn confirmation_is_centered_and_blocks_background_actions(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn setup_inputs_focus_edit_and_submit_without_real_backend(cx: &mut TestAppContext) {
-    let (handle, view, requests) = fixture(cx, 640., 520.);
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("setup", cx);
@@ -164,7 +266,7 @@ fn setup_inputs_focus_edit_and_submit_without_real_backend(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn theme_buttons_apply_actual_theme_and_survive_resize(cx: &mut TestAppContext) {
-    let (handle, view, _) = fixture(cx, 1080., 760.);
+    let (handle, view, _, _) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("tab-5", cx);

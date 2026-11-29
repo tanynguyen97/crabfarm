@@ -5,6 +5,13 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
+pub(crate) enum Failure {
+    Snapshot,
+    Operation,
+}
+
+pub(crate) type WorkerReply = Result<Reply, Failure>;
+
 #[derive(Clone, Copy)]
 pub enum Dialog {
     Setup,
@@ -31,7 +38,7 @@ pub struct State {
     pub invite: Zeroizing<String>,
     pub reveal: bool,
     sender: SyncSender<Request>,
-    receiver: Receiver<Result<Reply, ()>>,
+    receiver: Receiver<WorkerReply>,
     last_poll: Instant,
     invite_expires: Option<Instant>,
 }
@@ -42,9 +49,14 @@ impl State {
         let (results, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             while let Ok(request) = requests.recv() {
+                let failure = if matches!(request, Request::Snapshot) {
+                    Failure::Snapshot
+                } else {
+                    Failure::Operation
+                };
                 // Arbitrary errors may contain paths or secrets: never log/render them.
                 if results
-                    .send(backend::execute(request).map_err(|_| ()))
+                    .send(backend::execute(request).map_err(|_| failure))
                     .is_err()
                 {
                     break;
@@ -56,7 +68,7 @@ impl State {
         state
     }
 
-    fn from_channels(sender: SyncSender<Request>, receiver: Receiver<Result<Reply, ()>>) -> Self {
+    fn from_channels(sender: SyncSender<Request>, receiver: Receiver<WorkerReply>) -> Self {
         Self {
             tab: Tab::Overview,
             theme: ThemeChoice::System,
@@ -77,10 +89,10 @@ impl State {
 
     /// No worker, filesystem, IPC, service, or node actions in headless fixtures.
     #[cfg(test)]
-    pub fn for_test() -> (Self, Receiver<Request>) {
+    pub fn for_test() -> (Self, Receiver<Request>, mpsc::Sender<WorkerReply>) {
         let (sender, requests) = mpsc::sync_channel(1);
-        let (_, receiver) = mpsc::channel();
-        (Self::from_channels(sender, receiver), requests)
+        let (replies, receiver) = mpsc::channel();
+        (Self::from_channels(sender, receiver), requests, replies)
     }
 
     pub fn send(&mut self, request: Request) {
@@ -112,8 +124,10 @@ impl State {
                     self.cache = None;
                     self.send(Request::Snapshot);
                 }
-                Err(()) => {
-                    self.snapshot = None;
+                Err(failure) => {
+                    if matches!(failure, Failure::Snapshot) {
+                        self.snapshot = None;
+                    }
                     self.message =
                         "Operation failed. Run crabfarm doctor for setup details.".into();
                 }

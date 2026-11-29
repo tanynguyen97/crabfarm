@@ -229,7 +229,9 @@ impl Dashboard {
                 let state = s.overview();
                 let live = s.snapshot.as_ref().is_some_and(|s| s.local.is_some());
                 let in_farm = s.snapshot.as_ref().is_some_and(|s| s.in_farm);
-                let heading = if !in_farm {
+                let heading = if s.snapshot.is_none() {
+                    "Farm status unavailable"
+                } else if !in_farm {
                     "Create or join your farm"
                 } else if !live {
                     "Your node is not connected"
@@ -245,6 +247,10 @@ impl Dashboard {
                         .child(div().text_2xl().child(heading))
                         .child(if live {
                             format!("{} remote machines connected", state.connected)
+                        } else if s.snapshot.is_none() {
+                            "Refresh status or check Diagnostics.".into()
+                        } else if !in_farm {
+                            "Set up a farm before starting the node.".into()
                         } else {
                             "Start the node or check Diagnostics.".into()
                         })
@@ -406,6 +412,7 @@ impl Dashboard {
                 page = page.child("For a secret-free report to share: crabfarm doctor --dump");
             }
             Tab::Settings => {
+                let startup_available = s.snapshot.as_ref().is_some_and(|s| s.autostart.is_some());
                 let mut themes = div().flex().gap_3();
                 for (id, label, theme) in [
                     ("system", "System", ThemeChoice::System),
@@ -452,14 +459,14 @@ impl Dashboard {
                         "startup-enable",
                         "Enable node startup at sign-in…",
                         Action::Confirm(Confirmation::Startup(true)),
-                        enabled,
+                        enabled && startup_available,
                         cx,
                     ))
                     .child(self.button(
                         "startup-disable",
                         "Disable node startup at sign-in…",
                         Action::Confirm(Confirmation::Startup(false)),
-                        enabled,
+                        enabled && startup_available,
                         cx,
                     ))
                     .child("Project integration stays in the CLI: crabfarm enable")
@@ -587,7 +594,7 @@ impl Render for Dashboard {
         ));
         let in_farm = s.snapshot.as_ref().is_some_and(|s| s.in_farm);
         let running = s.snapshot.as_ref().is_some_and(|s| s.running);
-        if !in_farm {
+        if s.snapshot.is_some() && !in_farm {
             sidebar = sidebar.child(self.button(
                 "setup",
                 "Create / join farm…",
