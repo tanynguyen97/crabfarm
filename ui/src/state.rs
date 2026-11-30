@@ -179,6 +179,15 @@ impl State {
 }
 
 impl Confirmation {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Stop => "Stop node?",
+            Self::ClearCache => "Clear local cache?",
+            Self::Startup(true) => "Enable startup?",
+            Self::Startup(false) => "Disable startup?",
+        }
+    }
+
     pub fn message(self) -> &'static str {
         match self {
             Self::Stop => "Stop this node? Active work may fall back locally.",

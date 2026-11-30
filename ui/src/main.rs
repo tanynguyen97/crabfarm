@@ -534,18 +534,12 @@ impl Dashboard {
             }
             Dialog::Confirm(confirmation) => {
                 body = body
-                    .child(div().text_xl().child("Confirm local change"))
+                    .child(div().text_xl().child(confirmation.title()))
                     .child(confirmation.message())
                     .child(self.button("confirm", "Confirm", Action::Submit, enabled, cx));
             }
         }
-        body = body.child(self.button(
-            "dialog-cancel",
-            "Cancel / close",
-            Action::CloseDialog,
-            true,
-            cx,
-        ));
+        body = body.child(self.button("dialog-cancel", "Cancel", Action::CloseDialog, true, cx));
         div()
             .id("dialog-overlay")
             .test_support()
