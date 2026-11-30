@@ -555,10 +555,8 @@ impl Dashboard {
             .child(body)
             .into_any_element()
     }
-}
 
-impl Render for Dashboard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let s = &self.state;
         let mut navigation = div()
             .id("navigation")
@@ -583,37 +581,19 @@ impl Render for Dashboard {
             .flex_col()
             .flex_shrink_0()
             .gap_3()
-            .child(self.button(
-                "refresh",
-                "Refresh status",
-                Action::RequestSnapshot,
-                !s.busy,
-                cx,
-            ));
+            .child(self.button("refresh", "Refresh status", Action::RequestSnapshot, !s.busy, cx));
         let in_farm = s.snapshot.as_ref().is_some_and(|s| s.in_farm);
         let running = s.snapshot.as_ref().is_some_and(|s| s.running);
         if s.snapshot.is_some() && !in_farm {
-            actions = actions.child(self.button(
-                "setup",
-                "Create / join farm…",
-                Action::Setup,
-                !s.busy,
-                cx,
-            ));
+            actions = actions.child(self.button("setup", "Create / join farm…", Action::Setup, !s.busy, cx));
         }
         if in_farm && !running {
             actions = actions.child(self.button("start", "Start node", Action::Start, !s.busy, cx));
         }
         if running {
-            actions = actions.child(self.button(
-                "stop",
-                "Stop node…",
-                Action::Confirm(Confirmation::Stop),
-                !s.busy,
-                cx,
-            ));
+            actions = actions.child(self.button("stop", "Stop node…", Action::Confirm(Confirmation::Stop), !s.busy, cx));
         }
-        let sidebar = div()
+        div()
             .id("sidebar")
             .test_support()
             .w(px(205.))
@@ -626,17 +606,16 @@ impl Render for Dashboard {
             .p_5()
             .border_r_1()
             .border_color(cx.theme().border)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .gap_2()
-                    .child(div().text_3xl().text_color(rgb(0xc45122)).child("crabfarm"))
-                    .child(div().text_xs().child("YOUR BUILD FARM")),
-            )
+            .child(div().flex().flex_col().flex_shrink_0().gap_2()
+                .child(div().text_3xl().text_color(rgb(0xc45122)).child("crabfarm"))
+                .child(div().text_xs().child("YOUR BUILD FARM")))
             .child(navigation)
-            .child(actions);
+            .child(actions)
+            .into_any_element()
+    }
+
+    fn header(&self, cx: &Context<Self>) -> Div {
+        let s = &self.state;
         let mut header = div()
             .flex()
             .items_center()
@@ -644,13 +623,18 @@ impl Render for Dashboard {
             .mb_6()
             .child(div().text_3xl().child(s.tab.title()));
         if matches!(s.tab, Tab::Overview | Tab::Machines) {
-            let enabled = !s.busy
-                && s.snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.can_invite && s.running);
-            header =
-                header.child(self.button("invite", "Invite machine…", Action::Invite, enabled, cx));
+            let enabled = !s.busy && s.snapshot.as_ref().is_some_and(|s| s.can_invite && s.running);
+            header = header.child(self.button("invite", "Invite machine…", Action::Invite, enabled, cx));
         }
+        header
+    }
+}
+
+impl Render for Dashboard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = &self.state;
+        let sidebar = self.sidebar(cx);
+        let header = self.header(cx);
         div()
             .relative()
             .size_full()
