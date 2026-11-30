@@ -80,32 +80,142 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
 fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
     let settings = config::Config::load(dir)?;
     let (local, peers, counters) = match cargo_cmd::query_status(dir) {
-        Some(proto::Message::FarmStatus { local, peers, counters }) => (Some(local), peers, counters),
+        Some(proto::Message::FarmStatus {
+            local,
+            peers,
+            counters,
+        }) => (Some(local), peers, counters),
         _ => (None, vec![], vec![]),
     };
-    let autostart = service::current_target().ok().and_then(|target| {
-        service::status(&service::RealHost::new(dir.to_path_buf()), &target).ok().map(|s| s.autostart)
-    });
-    Ok(Reply::Snapshot(Box::new(Snapshot { in_farm: farm::has_identity(dir), can_invite: farm::holds_ca_key(dir), running: daemon::node_running(dir), autostart, local, peers, counters, settings })))
+    let autostart = with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {
+        let target = service::current_target()?;
+        Ok(service::status(&service::RealHost::new(dir.to_path_buf()), &target)?.autostart)
+    })
+    .ok();
+    Ok(Reply::Snapshot(Box::new(Snapshot {
+        in_farm: farm::has_identity(dir),
+        can_invite: farm::holds_ca_key(dir),
+        running: daemon::node_running(dir),
+        autostart,
+        local,
+        peers,
+        counters,
+        settings,
+    })))
 }
 
-fn diagnostics(dir: &std::path::Path) -> anyhow::Result<Reply> { Ok(Reply::Diagnostics(doctor::diagnose(&doctor::gather(dir)?))) }
-fn clear_cache(dir: &std::path::Path) -> anyhow::Result<Reply> { ccache::clear(dir)?; Ok(Reply::Done("Local compile cache cleared.")) }
-fn start(dir: &std::path::Path) -> anyhow::Result<Reply> { anyhow::ensure!(farm::has_identity(dir), "no farm"); if !daemon::node_running(dir) { let target = service::current_target()?; service::Host::start_detached(&mut service::RealHost::new(dir.to_path_buf()), &target.daemon)?; } Ok(Reply::Done("Node start requested.")) }
-fn stop(dir: &std::path::Path) -> anyhow::Result<Reply> { daemon::stop_node(dir, daemon::STOP_TIMEOUT)?; Ok(Reply::Done("Node stopped.")) }
-fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> { let target = service::current_target()?; let mut host = service::RealHost::new(dir.to_path_buf()); if enabled { service::install(&mut host, &target)?; } else { service::uninstall(&mut host, &target)?; } Ok(Reply::Done("Startup configuration updated.")) }
+fn diagnostics(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    Ok(Reply::Diagnostics(doctor::diagnose(&doctor::gather(dir)?)))
+}
+fn clear_cache(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    ccache::clear(dir)?;
+    Ok(Reply::Done("Local compile cache cleared."))
+}
+fn start(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    anyhow::ensure!(farm::has_identity(dir), "no farm");
+    if !daemon::node_running(dir) {
+        let target = service::current_target()?;
+        service::Host::start_detached(
+            &mut service::RealHost::new(dir.to_path_buf()),
+            &target.daemon,
+        )?;
+    }
+    Ok(Reply::Done("Node start requested."))
+}
+fn stop(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    daemon::stop_node(dir, daemon::STOP_TIMEOUT)?;
+    Ok(Reply::Done("Node stopped."))
+}
+fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> {
+    with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {
+        let target = service::current_target()?;
+        let mut host = service::RealHost::new(dir.to_path_buf());
+        if enabled {
+            service::install(&mut host, &target)?;
+        } else {
+            service::uninstall(&mut host, &target)?;
+        }
+        Ok(Reply::Done("Startup configuration updated."))
+    })
+}
+
+/// Custom homes represent independent nodes, not the default startup entry.
+/// Inject the operation so the guard can be checked without touching the OS.
+fn with_startup_home<T>(
+    home: Option<&std::ffi::OsStr>,
+    operation: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    anyhow::ensure!(service::autostart_covers_data_dir(home), "custom home");
+    operation()
+}
 
 fn setup(dir: &std::path::Path, name: String, code: Zeroizing<String>) -> anyhow::Result<Reply> {
-    anyhow::ensure!(!farm::has_identity(dir), "already in a farm"); let _lock = node::NodeLock::acquire(dir)?;
-    if code.trim().is_empty() { farm::create(dir, &name)?; } else { let code = farm::JoinCode::parse(&code)?; let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?; let (identity, peers) = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(30), farm::join(dir, &name, &code)).await? })?; let mut book = discovery::PeerBook::load(dir)?; book.merge(&discovery::sanitize_gossip(&peers, discovery::is_loopback_peer(&code.addr)), identity.node_id); book.save(dir)?; }
+    anyhow::ensure!(!farm::has_identity(dir), "already in a farm");
+    let _lock = node::NodeLock::acquire(dir)?;
+    if code.trim().is_empty() {
+        farm::create(dir, &name)?;
+    } else {
+        let code = farm::JoinCode::parse(&code)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (identity, peers) = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(30), farm::join(dir, &name, &code)).await?
+        })?;
+        let mut book = discovery::PeerBook::load(dir)?;
+        book.merge(
+            &discovery::sanitize_gossip(&peers, discovery::is_loopback_peer(&code.addr)),
+            identity.node_id,
+        );
+        book.save(dir)?;
+    }
     Ok(Reply::Done("Farm configured. Start the node when ready."))
 }
-fn invite(dir: &std::path::Path, address: String) -> anyhow::Result<Reply> { let identity = farm::load(dir)?.ok_or_else(|| anyhow::anyhow!("no farm"))?; anyhow::ensure!(identity.ca_key_der.is_some() && daemon::node_running(dir), "creator node required"); let mut code = farm::JoinCode { token: [0; 16], cert_fp: farm::cert_fingerprint(&identity.node_cert_der), addr: address }; farm::JoinCode::parse(&code.encode())?; code.token = farm::Invites::load(dir)?.issue(dir)?; Ok(Reply::Invite(Zeroizing::new(code.encode()))) }
+fn invite(dir: &std::path::Path, address: String) -> anyhow::Result<Reply> {
+    let identity = farm::load(dir)?.ok_or_else(|| anyhow::anyhow!("no farm"))?;
+    anyhow::ensure!(
+        identity.ca_key_der.is_some() && daemon::node_running(dir),
+        "creator node required"
+    );
+    let mut code = farm::JoinCode {
+        token: [0; 16],
+        cert_fp: farm::cert_fingerprint(&identity.node_cert_der),
+        addr: address,
+    };
+    farm::JoinCode::parse(&code.encode())?;
+    code.token = farm::Invites::load(dir)?.issue(dir)?;
+    Ok(Reply::Invite(Zeroizing::new(code.encode())))
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crabfarm::proto::{NodeId, Status};
+
+    #[test]
+    fn custom_home_never_reads_or_changes_default_startup() {
+        let mut called = false;
+        let result = with_startup_home(Some(std::ffi::OsStr::new("fixture-home")), || {
+            called = true;
+            Ok(true)
+        });
+        assert!(
+            !called,
+            "custom home accessed default startup configuration"
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn default_home_allows_startup_and_propagates_results() {
+        for home in [None, Some(std::ffi::OsStr::new(""))] {
+            assert!(with_startup_home(home, || Ok(true)).unwrap());
+            assert!(
+                with_startup_home(home, || Err::<(), _>(anyhow::anyhow!("fixture failure")))
+                    .is_err()
+            );
+        }
+    }
 
     fn snapshot() -> Snapshot {
         Snapshot {
@@ -148,7 +258,9 @@ mod tests {
             addrs: vec![],
             last_seen: 0,
         };
-        snapshot.counters.push((format!("reach.{}", peer_id.to_hex()), 3));
+        snapshot
+            .counters
+            .push((format!("reach.{}", peer_id.to_hex()), 3));
         let status = Status {
             node_id: peer_id,
             node_name: "peer".into(),

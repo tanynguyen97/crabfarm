@@ -78,6 +78,22 @@ zeroizing. Generated invitation codes are never placed in editable input history
 Explicit copying places the code on the OS clipboard;
 the app does not clear or overwrite the user's clipboard afterwards.
 
+## Code organization
+
+- `main.rs` only boots Kit and opens the application window.
+- `dashboard/mod.rs` owns input entities, action dispatch, the update timer and
+  native tray integration. `dashboard/view.rs` owns dashboard composition and
+  focused tab rendering methods.
+- `dashboard/dialogs.rs` owns modal layout and dialog open/submit/close handling,
+  including focus and destruction of the masked join-code editor.
+- `state.rs` owns worker replies, polling, busy state, and invitation expiry.
+- `worker.rs` owns the bounded request queue and worker thread. Its handler is
+  injected at the dashboard composition boundary; state does not call backend
+  operations. Tests use isolated queues or fake handlers, never the real farm.
+- `backend.rs` owns blocking farm operations. Startup reads and changes share a
+  guard that refuses custom data homes before accessing the OS startup entry.
+- `model.rs` contains framework-independent capacity, theme, and close policies.
+
 ## Checks
 
 Kit headless checks use the production dashboard and window root with a fake
@@ -96,6 +112,14 @@ Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
 Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
 and confirmation overlays, background-action blocking, setup focus/editing and
 masked submission, and theme switching after resize and display-scale changes.
+Additional regressions check cache-action blocking while busy, setup cancellation
+and password-editor recreation, stop/startup confirmation routing, and invitation
+cleanup on cancellation (including replies received after the dialog closes).
+Coverage also includes dialog reopening before a cancelled invitation reply,
+rejected submissions retaining input state, worker disconnection, rate-limited
+focus-only polling, and invitation expiry while inactive. Time-policy tests use
+explicit timestamps instead of sleeping. State and transport regressions run
+as part of the full UI test command, alongside the headless window tests.
 The sidebar pins refresh and setup/node controls above the status bar, with
 independently scrolling navigation. Regression coverage keeps setup reachable
 without scrolling or overlapping a populated status bar at the minimum size.

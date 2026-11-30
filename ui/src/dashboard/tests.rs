@@ -1,6 +1,6 @@
 //! Real Kit layout/event tests with an isolated backend request queue.
+use super::{Action, Dashboard};
 use crate::{
-    Dashboard,
     backend::{Reply, Request, Snapshot},
     model::{Tab, ThemeChoice},
     state::{Confirmation, Dialog, Failure, State, WorkerReply},
@@ -253,6 +253,191 @@ fn all_tabs_have_centered_content_at_supported_sizes(cx: &mut TestAppContext) {
         requests.try_recv().is_err(),
         "navigation must not trigger backend work"
     );
+}
+
+#[gpui_kit::test]
+fn disconnected_worker_keeps_setup_open_for_retry(cx: &mut TestAppContext) {
+    let (handle, view, requests, _replies) = fixture(cx, 1080., 760.);
+    drop(requests);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("setup", cx);
+        window.click("setup-submit", cx);
+        assert!(matches!(view.read(cx).state.dialog, Some(Dialog::Setup)));
+        assert!(view.read(cx).join_code.is_some());
+        assert!(!view.read(cx).state.busy);
+        assert!(!view.read(cx).state.message.is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn invitation_reply_from_cancelled_dialog_is_not_shown_in_reopened_dialog(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.open_dialog(Dialog::Invite, window, cx)
+        });
+        window.render_frame(cx);
+        window.click("invite-generate", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Invite(_))));
+        window.click("dialog-cancel", cx);
+        // Programmatic reopen before the old request completes must not reuse its reply.
+        view.update(cx, |dashboard, cx| {
+            dashboard.open_dialog(Dialog::Invite, window, cx);
+        });
+        replies
+            .send(Ok(Reply::Invite(
+                "cancelled-fixture-code".to_string().into(),
+            )))
+            .unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert!(view.read(cx).state.invite.is_empty());
+        assert!(window.try_find("invite-copy").is_none());
+        window.click("invite-generate", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Invite(_))));
+        replies
+            .send(Ok(Reply::Invite("current-fixture-code".to_string().into())))
+            .unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert_eq!(&*view.read(cx).state.invite, "current-fixture-code");
+        assert!(window.find("invite-copy").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn cancelling_setup_destroys_password_editor_before_reopening(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("setup", cx);
+        window.click("join-code", cx);
+        window.input("discarded-fixture-code", cx);
+        window.click("dialog-cancel", cx);
+        assert!(view.read(cx).join_code.is_none());
+        assert!(view.read(cx).state.dialog.is_none());
+        window.click("setup", cx);
+        assert_eq!(window.find("machine-name").focused(), Some(true));
+        let input = view.read(cx).join_code.as_ref().unwrap();
+        assert!(input.read(cx).value().is_empty());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn confirmations_route_only_after_submit_and_never_while_busy(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        for confirmation in [
+            Confirmation::Stop,
+            Confirmation::Startup(true),
+            Confirmation::Startup(false),
+        ] {
+            view.update(cx, |dashboard, cx| {
+                dashboard.act(Action::Confirm(confirmation), window, cx);
+            });
+            window.render_frame(cx);
+            assert!(requests.try_recv().is_err());
+            window.click("dialog-cancel", cx);
+            assert!(requests.try_recv().is_err());
+            view.update(cx, |dashboard, cx| {
+                dashboard.act(Action::Confirm(confirmation), window, cx);
+                dashboard.state.busy = true;
+                dashboard.act(Action::Submit, window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find("confirm").disabled(), Some(true));
+            assert!(view.read(cx).state.dialog.is_some());
+            assert!(requests.try_recv().is_err());
+            replies.send(Err(Failure::Operation)).unwrap();
+            view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+            window.render_frame(cx);
+            window.click("confirm", cx);
+            match (confirmation, requests.try_recv().unwrap()) {
+                (Confirmation::Stop, Request::Stop)
+                | (Confirmation::Startup(true), Request::Startup(true))
+                | (Confirmation::Startup(false), Request::Startup(false)) => {}
+                _ => panic!("confirmation routed to wrong backend request"),
+            }
+            assert!(view.read(cx).state.dialog.is_none());
+            replies.send(Err(Failure::Operation)).unwrap();
+            view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn cache_refresh_disables_cache_actions_until_reply(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-3", cx);
+        window.click("cache-refresh", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Cache)));
+        assert_eq!(window.find("cache-refresh").disabled(), Some(true));
+        assert_eq!(window.find("cache-clear").disabled(), Some(true));
+        window.click("cache-clear", cx);
+        assert!(view.read(cx).state.dialog.is_none());
+
+        replies.send(Err(Failure::Operation)).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert_ne!(window.find("cache-refresh").disabled(), Some(true));
+        window.click("cache-clear", cx);
+        assert!(matches!(
+            view.read(cx).state.dialog,
+            Some(Dialog::Confirm(Confirmation::ClearCache))
+        ));
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn invite_dialog_discards_codes_after_cancel(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
+    let mut farm = snapshot(true);
+    farm.running = true;
+    replies.send(Ok(Reply::Snapshot(farm))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        window.click("tab-3", cx);
+        assert!(window.try_find("invite").is_none());
+        window.click("tab-1", cx);
+        window.click("invite", cx);
+        assert_eq!(window.find("invite-address").focused(), Some(true));
+        window.input("desktop.example:47070", cx);
+        window.click("invite-generate", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Invite(address)) if address == "desktop.example:47070"));
+
+        replies.send(Ok(Reply::Invite("fixture-code".to_string().into()))).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert!(!view.read(cx).state.reveal);
+        window.click("invite-reveal", cx);
+        assert!(view.read(cx).state.reveal);
+        window.click("dialog-cancel", cx);
+        assert!(view.read(cx).state.invite.is_empty());
+
+        window.click("invite", cx);
+        assert!(window.try_find("invite-reveal").is_none());
+        assert!(window.try_find("invite-copy").is_none());
+        window.click("invite-generate", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Invite(_))));
+        window.click("dialog-cancel", cx);
+        replies.send(Ok(Reply::Invite("late-fixture-code".to_string().into()))).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert!(view.read(cx).state.invite.is_empty());
+        assert!(!view.read(cx).state.reveal);
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

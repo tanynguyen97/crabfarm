@@ -1,16 +1,13 @@
 //! Framework-independent companion state. Blocking operations never run in rendering.
-use crate::backend::{self, Reply, Request, Snapshot};
+use crate::backend::{Reply, Request, Snapshot};
 use crate::model::{Tab, ThemeChoice};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+pub(crate) use crate::worker::Failure;
+use crate::worker::Worker;
+#[cfg(test)]
+pub(crate) use crate::worker::WorkerReply;
+use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
-
-pub(crate) enum Failure {
-    Snapshot,
-    Operation,
-}
-
-pub(crate) type WorkerReply = Result<Reply, Failure>;
 
 #[derive(Clone, Copy)]
 pub enum Dialog {
@@ -37,38 +34,21 @@ pub struct State {
     pub dialog: Option<Dialog>,
     pub invite: Zeroizing<String>,
     pub reveal: bool,
-    sender: SyncSender<Request>,
-    receiver: Receiver<WorkerReply>,
+    worker: Worker,
+    worker_available: bool,
+    accept_invite: bool,
     last_poll: Instant,
     invite_expires: Option<Instant>,
 }
 
 impl State {
-    pub fn new() -> Self {
-        let (sender, requests) = mpsc::sync_channel(1);
-        let (results, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            while let Ok(request) = requests.recv() {
-                let failure = if matches!(request, Request::Snapshot) {
-                    Failure::Snapshot
-                } else {
-                    Failure::Operation
-                };
-                // Arbitrary errors may contain paths or secrets: never log/render them.
-                if results
-                    .send(backend::execute(request).map_err(|_| failure))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        let mut state = Self::from_channels(sender, receiver);
+    pub fn new(worker: Worker) -> Self {
+        let mut state = Self::with_worker(worker);
         state.send(Request::Snapshot);
         state
     }
 
-    fn from_channels(sender: SyncSender<Request>, receiver: Receiver<WorkerReply>) -> Self {
+    fn with_worker(worker: Worker) -> Self {
         Self {
             tab: Tab::Overview,
             theme: ThemeChoice::System,
@@ -80,8 +60,9 @@ impl State {
             dialog: None,
             invite: Zeroizing::new(String::new()),
             reveal: false,
-            sender,
-            receiver,
+            worker,
+            worker_available: true,
+            accept_invite: false,
             last_poll: Instant::now(),
             invite_expires: None,
         }
@@ -89,33 +70,81 @@ impl State {
 
     /// No worker, filesystem, IPC, service, or node actions in headless fixtures.
     #[cfg(test)]
-    pub fn for_test() -> (Self, Receiver<Request>, mpsc::Sender<WorkerReply>) {
-        let (sender, requests) = mpsc::sync_channel(1);
-        let (replies, receiver) = mpsc::channel();
-        (Self::from_channels(sender, receiver), requests, replies)
+    pub fn for_test() -> (
+        Self,
+        std::sync::mpsc::Receiver<Request>,
+        std::sync::mpsc::Sender<WorkerReply>,
+    ) {
+        let (worker, requests, replies) = Worker::for_test();
+        (Self::with_worker(worker), requests, replies)
     }
 
     pub fn send(&mut self, request: Request) {
-        if !self.busy && self.sender.try_send(request).is_ok() {
-            self.busy = true;
+        self.try_send(request);
+    }
+
+    /// A dialog must retain its inputs until the worker accepts its request.
+    pub fn try_send(&mut self, request: Request) -> bool {
+        if self.busy {
+            return false;
         }
+        let invite = matches!(request, Request::Invite(_));
+        match self.worker.try_send(request) {
+            Ok(()) => {
+                self.busy = true;
+                self.accept_invite = invite;
+                true
+            }
+            Err(TrySendError::Full(_)) => {
+                self.message = "Another operation is queued. Try again.".into();
+                false
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.worker_disconnected();
+                false
+            }
+        }
+    }
+
+    fn worker_disconnected(&mut self) {
+        self.worker_available = false;
+        self.busy = false;
+        self.accept_invite = false;
+        self.snapshot = None;
+        self.message = "Background worker stopped. Restart the companion to try again.".into();
     }
 
     /// Returns whether visible state changed; also polls when the window is active.
     pub fn tick(&mut self, active: bool) -> bool {
+        self.tick_at(active, Instant::now())
+    }
+
+    fn tick_at(&mut self, active: bool, now: Instant) -> bool {
         let mut changed = false;
-        while let Ok(reply) = self.receiver.try_recv() {
+        loop {
+            let reply = match self.worker.try_recv() {
+                Ok(reply) => reply,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    if self.busy {
+                        self.worker_disconnected();
+                        changed = true;
+                    }
+                    break;
+                }
+            };
             changed = true;
             self.busy = false;
-            self.last_poll = Instant::now();
+            self.last_poll = now;
+            let accept_invite = std::mem::take(&mut self.accept_invite);
             match reply {
                 Ok(Reply::Snapshot(s)) => self.snapshot = Some(s),
                 Ok(Reply::Cache(usage)) => self.cache = Some(usage),
                 Ok(Reply::Diagnostics(findings)) => self.findings = findings,
                 Ok(Reply::Invite(code)) => {
-                    if matches!(self.dialog, Some(Dialog::Invite)) {
+                    if accept_invite && matches!(self.dialog, Some(Dialog::Invite)) {
                         self.invite = code;
-                        self.invite_expires = Some(Instant::now() + Duration::from_secs(600));
+                        self.invite_expires = Some(now + Duration::from_secs(600));
                         self.reveal = false;
                     }
                 }
@@ -133,14 +162,15 @@ impl State {
                 }
             }
         }
-        if self
-            .invite_expires
-            .is_some_and(|deadline| Instant::now() >= deadline)
-        {
+        if self.invite_expires.is_some_and(|deadline| now >= deadline) {
             self.clear_invite();
             changed = true;
         }
-        if !self.busy && active && self.last_poll.elapsed() >= Duration::from_secs(3) {
+        if self.worker_available
+            && !self.busy
+            && active
+            && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
+        {
             self.send(Request::Snapshot);
             changed = true;
         }
@@ -168,6 +198,7 @@ impl State {
 
     pub fn close_dialog(&mut self) {
         self.dialog = None;
+        self.accept_invite = false;
         self.clear_invite();
     }
 
@@ -207,5 +238,87 @@ impl Confirmation {
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polling_is_focus_gated_rate_limited_and_serialized() {
+        let (mut state, requests, replies) = State::for_test();
+        let now = state.last_poll;
+        assert!(!state.tick_at(true, now + Duration::from_secs(2)));
+        assert!(!state.tick_at(false, now + Duration::from_secs(3)));
+        assert!(requests.try_recv().is_err());
+        assert!(state.tick_at(true, now + Duration::from_secs(3)));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(!state.try_send(Request::Cache));
+        assert!(!state.tick_at(true, now + Duration::from_secs(4)));
+        assert!(requests.try_recv().is_err());
+        replies.send(Err(Failure::Snapshot)).unwrap();
+        assert!(state.tick_at(true, now + Duration::from_secs(5)));
+        assert!(!state.busy);
+        assert!(requests.try_recv().is_err());
+        assert!(state.tick_at(true, now + Duration::from_secs(8)));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    }
+
+    #[test]
+    fn invite_expiry_clears_secret_and_reveal_even_while_inactive() {
+        let (mut state, requests, replies) = State::for_test();
+        let now = state.last_poll;
+        state.dialog = Some(Dialog::Invite);
+        assert!(state.try_send(Request::Invite("fixture:47070".into())));
+        assert!(matches!(requests.try_recv(), Ok(Request::Invite(_))));
+        replies
+            .send(Ok(Reply::Invite("fixture-code".to_string().into())))
+            .unwrap();
+        assert!(state.tick_at(false, now));
+        state.reveal = true;
+        assert!(!state.tick_at(false, now + Duration::from_secs(599)));
+        assert!(!state.invite.is_empty());
+        assert!(state.tick_at(false, now + Duration::from_secs(600)));
+        assert!(state.invite.is_empty());
+        assert!(!state.reveal);
+        assert!(state.invite_expires.is_none());
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn completed_mutation_refreshes_snapshot_once() {
+        let (mut state, requests, replies) = State::for_test();
+        assert!(state.try_send(Request::ClearCache));
+        assert!(matches!(requests.try_recv(), Ok(Request::ClearCache)));
+        replies.send(Ok(Reply::Done("Fixture complete."))).unwrap();
+        assert!(state.tick(false));
+        assert_eq!(state.message, "Fixture complete.");
+        assert!(state.busy);
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn worker_exit_releases_busy_state_and_stops_polling() {
+        let (mut state, requests, replies) = State::for_test();
+        let now = state.last_poll;
+        state.send(Request::Diagnostics);
+        assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
+        drop(replies);
+        assert!(state.tick_at(true, now));
+        assert!(!state.busy);
+        assert!(!state.message.is_empty());
+        assert!(!state.tick_at(true, now + Duration::from_secs(10)));
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn full_queue_reports_rejection_without_marking_busy() {
+        let (mut state, _requests, _replies) = State::for_test();
+        assert!(state.worker.try_send(Request::Snapshot).is_ok());
+        assert!(!state.try_send(Request::Cache));
+        assert!(!state.busy);
+        assert!(!state.message.is_empty());
     }
 }

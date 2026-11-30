@@ -1,0 +1,145 @@
+//! Window controller: owns input entities, dispatches actions and drives updates.
+mod dialogs;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod headless_tests;
+mod view;
+
+#[cfg(windows)]
+use crate::tray;
+use crate::{
+    backend::{self, Request},
+    model::{Tab, ThemeChoice},
+    state::{Confirmation, Dialog, State},
+    worker::Worker,
+};
+use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, input::InputState};
+use gpui_kit::*;
+use std::time::Duration;
+
+#[derive(Clone, Copy)]
+enum Action {
+    Tab(Tab),
+    RequestSnapshot,
+    Setup,
+    Start,
+    Confirm(Confirmation),
+    Invite,
+    Cache,
+    Diagnostics,
+    Theme(ThemeChoice),
+    CloseDialog,
+    Submit,
+    GenerateInvite,
+    RevealInvite,
+    CopyInvite,
+}
+
+pub(crate) struct Dashboard {
+    state: State,
+    name: Entity<InputState>,
+    join_code: Option<Entity<InputState>>,
+    address: Entity<InputState>,
+    _task: Option<Task<()>>,
+    #[cfg(windows)]
+    tray: Option<tray::Tray>,
+}
+
+impl Dashboard {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Machine name"));
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("desktop.tailnet:47070"));
+        let handle = window.window_handle();
+        let executor = cx.background_executor().clone();
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                executor.timer(Duration::from_millis(100)).await;
+                if handle
+                    .update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| this.tick(window, cx))
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        #[cfg(windows)]
+        let tray = tray::Tray::new(window, cx);
+        Self {
+            state: State::new(Worker::spawn(backend::execute)),
+            name,
+            join_code: None,
+            address,
+            _task: Some(task),
+            #[cfg(windows)]
+            tray,
+        }
+    }
+
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
+            match action {
+                tray::TrayAction::Open => tray::restore(window),
+                tray::TrayAction::Quit => {
+                    self.tray = None;
+                    cx.quit();
+                    return;
+                }
+            }
+        }
+        if self.state.dialog.is_none()
+            && self.name.read(cx).value().is_empty()
+            && let Some(snapshot) = &self.state.snapshot
+        {
+            let name = snapshot.settings.node_name.clone();
+            self.name
+                .update(cx, |input, cx| input.set_value(name, window, cx));
+        }
+        let system_dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let mode = if self.state.theme.is_dark(system_dark) {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        if cx.theme().mode != mode {
+            Theme::change(mode, Some(window), cx);
+        }
+        if self.state.tick(window.is_window_active()) {
+            cx.notify();
+        }
+    }
+
+    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Tab(tab) => self.state.tab = tab,
+            Action::Theme(theme) => self.state.theme = theme,
+            Action::CloseDialog => self.close_dialog(window, cx),
+            Action::Setup => self.open_dialog(Dialog::Setup, window, cx),
+            Action::Invite => self.open_dialog(Dialog::Invite, window, cx),
+            Action::Confirm(confirmation) => {
+                self.open_dialog(Dialog::Confirm(confirmation), window, cx)
+            }
+            Action::RequestSnapshot => self.state.send(Request::Snapshot),
+            Action::Start => self.state.send(Request::Start),
+            Action::Cache => self.state.send(Request::Cache),
+            Action::Diagnostics => self.state.send(Request::Diagnostics),
+            Action::GenerateInvite => self
+                .state
+                .send(Request::Invite(self.address.read(cx).value().to_string())),
+            Action::RevealInvite => self.state.reveal = !self.state.reveal,
+            Action::CopyInvite => {
+                cx.write_to_clipboard(ClipboardItem::new_string(self.state.invite.to_string()))
+            }
+            Action::Submit => {
+                self.submit_dialog(window, cx);
+            }
+        }
+        self.tick(window, cx);
+        cx.notify();
+    }
+}

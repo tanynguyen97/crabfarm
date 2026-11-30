@@ -26,6 +26,11 @@ cache disk scans and Doctor checks run on demand, not in the polling loop.
 
 A single background worker executes typed Rust requests using existing APIs
 and authenticated loopback IPC, so blocking operations do not block rendering.
+Presentation state receives an injected nonblocking worker transport; it does not
+start the worker or execute farm operations itself. Rejected submissions leave
+the dialog and its inputs open with an error. If a worker exits during an
+operation, busy state and stale readiness are cleared and the companion asks to
+be restarted instead of remaining stuck or repeatedly polling a dead worker.
 IPC credentials and identity keys are not part of presentation state. Peer
 transport and wire messages are unchanged. No new HTTP management server or
 remote machine administration is introduced. Presentation-policy tests are Rust.
@@ -38,7 +43,9 @@ closed or after their ten-minute validity; code buffers are zeroized on clear
 and drop. User-entered join codes use a masked GPUI Component input that is
 cleared and destroyed on submission or dismissal; the framework's internal text
 and undo buffers do not guarantee zeroization. Generated invitation codes remain
-in zeroizing application state, outside editable input history. Explicit code
+in zeroizing application state, outside editable input history. Invitation
+responses from a dismissed invitation dialog are discarded even if another
+invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
