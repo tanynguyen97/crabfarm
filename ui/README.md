@@ -96,8 +96,17 @@ Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
 Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
 and confirmation overlays, background-action blocking, setup focus/editing and
 masked submission, and theme switching after resize and display-scale changes.
+The sidebar pins refresh and setup/node controls above the status bar, with
+independently scrolling navigation. Regression coverage keeps setup reachable
+without scrolling or overlapping a populated status bar at the minimum size.
+Settings scrolling is exercised in both directions at the minimum size while
+sidebar actions stay fixed. The check caught a stretched content wrapper that
+clipped lower settings without producing a scroll range.
 The minimum-size setup test caught a 540 px dialog overflowing a 520 px window;
 the dialog is now height-bounded and scrollable.
+A Windows adapter regression checks that direct minimization (used by GPUI's
+caption button) and the system Minimize command both request close-to-tray,
+while normal resize/maximize events do not.
 
 The tray/window icon has a small-size crab source at `ui/icons/tray.svg`.
 Its checked-in 32×32 RGBA bitmap is embedded directly by the Rust app. Regenerate

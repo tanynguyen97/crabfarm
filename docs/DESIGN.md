@@ -52,6 +52,10 @@ Setup, invitation and confirmation dialogs are anchored at the window center.
 Dialog height is bounded by the padded window; oversized contents scroll rather
 than extending outside the minimum-size window.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
+The sidebar keeps refresh and setup/node controls pinned above the status bar.
+Navigation scrolls independently when tabs exceed the available height.
+Detail pages retain their content height inside the centered scroll viewport so
+all settings and diagnostic findings remain reachable in short windows.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 Startup controls are disabled when startup status is unavailable. A failed

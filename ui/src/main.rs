@@ -566,36 +566,40 @@ impl Dashboard {
 impl Render for Dashboard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.state;
-        let mut sidebar = div()
-            .id("sidebar")
+        let mut navigation = div()
+            .id("navigation")
             .test_support()
-            .w(px(205.))
-            .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_5()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(div().text_3xl().text_color(rgb(0xc45122)).child("crabfarm"))
-            .child(div().text_xs().mb_6().child("YOUR BUILD FARM"));
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_2();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            sidebar = sidebar.child(
+            navigation = navigation.child(
                 self.button(format!("tab-{i}"), tab.title(), Action::Tab(tab), true, cx)
+                    .flex_shrink_0()
                     .when(s.tab == tab, |b| b.primary()),
             );
         }
-        sidebar = sidebar.child(div().mt_4()).child(self.button(
-            "refresh",
-            "Refresh status",
-            Action::RequestSnapshot,
-            !s.busy,
-            cx,
-        ));
+        let mut actions = div()
+            .id("sidebar-actions")
+            .test_support()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_3()
+            .child(self.button(
+                "refresh",
+                "Refresh status",
+                Action::RequestSnapshot,
+                !s.busy,
+                cx,
+            ));
         let in_farm = s.snapshot.as_ref().is_some_and(|s| s.in_farm);
         let running = s.snapshot.as_ref().is_some_and(|s| s.running);
         if s.snapshot.is_some() && !in_farm {
-            sidebar = sidebar.child(self.button(
+            actions = actions.child(self.button(
                 "setup",
                 "Create / join farm…",
                 Action::Setup,
@@ -604,10 +608,10 @@ impl Render for Dashboard {
             ));
         }
         if in_farm && !running {
-            sidebar = sidebar.child(self.button("start", "Start node", Action::Start, !s.busy, cx));
+            actions = actions.child(self.button("start", "Start node", Action::Start, !s.busy, cx));
         }
         if running {
-            sidebar = sidebar.child(self.button(
+            actions = actions.child(self.button(
                 "stop",
                 "Stop node…",
                 Action::Confirm(Confirmation::Stop),
@@ -615,6 +619,30 @@ impl Render for Dashboard {
                 cx,
             ));
         }
+        let sidebar = div()
+            .id("sidebar")
+            .test_support()
+            .w(px(205.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .overflow_hidden()
+            .gap_4()
+            .p_5()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(div().text_3xl().text_color(rgb(0xc45122)).child("crabfarm"))
+                    .child(div().text_xs().child("YOUR BUILD FARM")),
+            )
+            .child(navigation)
+            .child(actions);
         let mut header = div()
             .flex()
             .items_center()
@@ -647,6 +675,7 @@ impl Render for Dashboard {
                         .overflow_y_scroll()
                         .p_6()
                         .flex()
+                        .items_start()
                         .justify_center()
                         .child(
                             div()

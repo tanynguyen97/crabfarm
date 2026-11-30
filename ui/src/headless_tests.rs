@@ -118,6 +118,74 @@ fn near(a: gpui_kit::Pixels, b: gpui_kit::Pixels) {
 }
 
 #[gpui_kit::test]
+fn sidebar_actions_stay_above_status_at_minimum_size(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.message =
+                "Operation failed. Run crabfarm doctor for setup details.".into();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let sidebar = window.find("sidebar").bounds();
+        let setup = window.find("setup");
+        assert!(setup.visible());
+        assert!(
+            setup.bounds().bottom() <= sidebar.bottom(),
+            "setup action overlaps the status bar: {:?} outside {sidebar:?}",
+            setup.bounds()
+        );
+        window.click("setup", cx);
+        assert!(matches!(view.read(cx).state.dialog, Some(Dialog::Setup)));
+        window.scroll(
+            "dialog-body",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-600.))),
+            cx,
+        );
+        window.click("dialog-cancel", cx);
+        for i in 0..6 {
+            let button = window.find(format!("tab-{i}"));
+            assert!(button.visible());
+            assert!(button.bounds().bottom() <= sidebar.bottom());
+        }
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn settings_scroll_reaches_bottom_without_moving_sidebar_actions(cx: &mut TestAppContext) {
+    let (handle, _, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-5", cx);
+        let actions = window.find("sidebar-actions").bounds();
+        let viewport = window.find("page-scroll").bounds();
+        window.scroll(
+            "page-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1200.))),
+            cx,
+        );
+        let startup = window.find("startup-disable");
+        assert!(
+            startup.visible(),
+            "Settings bottom remains clipped after scrolling"
+        );
+        assert!(startup.bounds().top() >= viewport.top());
+        assert!(startup.bounds().bottom() <= viewport.bottom());
+        assert_eq!(window.find("sidebar-actions").bounds(), actions);
+        window.scroll(
+            "page-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(1200.))),
+            cx,
+        );
+        assert!(window.find("system").visible());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn configured_farm_without_startup_support_shows_start_but_disables_startup(
     cx: &mut TestAppContext,
 ) {
