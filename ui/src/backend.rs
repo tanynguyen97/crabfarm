@@ -65,108 +65,108 @@ pub enum Reply {
 pub fn execute(request: Request) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
-        Request::Snapshot => {
-            let settings = config::Config::load(&dir)?;
-            let running = daemon::node_running(&dir);
-            let (local, peers, counters) = match cargo_cmd::query_status(&dir) {
-                Some(proto::Message::FarmStatus {
-                    local,
-                    peers,
-                    counters,
-                }) => (Some(local), peers, counters),
-                _ => (None, vec![], vec![]),
-            };
-            let autostart =
-                if service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref())
-                {
-                    service::current_target().ok().and_then(|target| {
-                        service::status(&service::RealHost::new(dir.clone()), &target)
-                            .ok()
-                            .map(|s| s.autostart)
-                    })
-                } else {
-                    None
-                };
-            Ok(Reply::Snapshot(Box::new(Snapshot {
-                in_farm: farm::has_identity(&dir),
-                can_invite: farm::holds_ca_key(&dir),
-                running,
-                autostart,
-                local,
-                peers,
-                counters,
-                settings,
-            })))
-        }
+        Request::Snapshot => snapshot(&dir),
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),
-        Request::Diagnostics => Ok(Reply::Diagnostics(doctor::diagnose(&doctor::gather(&dir)?))),
-        Request::ClearCache => {
-            ccache::clear(&dir)?;
-            Ok(Reply::Done("Local compile cache cleared."))
+        Request::Diagnostics => diagnostics(&dir),
+        Request::ClearCache => clear_cache(&dir),
+        Request::Start => start(&dir),
+        Request::Stop => stop(&dir),
+        Request::Startup(enabled) => startup(&dir, enabled),
+        Request::Setup { name, code } => setup(&dir, name, code),
+        Request::Invite(address) => invite(&dir, address),
+    }
+}
+
+fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    let settings = config::Config::load(dir)?;
+    let (local, peers, counters) = match cargo_cmd::query_status(dir) {
+        Some(proto::Message::FarmStatus { local, peers, counters }) => (Some(local), peers, counters),
+        _ => (None, vec![], vec![]),
+    };
+    let autostart = service::current_target().ok().and_then(|target| {
+        service::status(&service::RealHost::new(dir.to_path_buf()), &target).ok().map(|s| s.autostart)
+    });
+    Ok(Reply::Snapshot(Box::new(Snapshot { in_farm: farm::has_identity(dir), can_invite: farm::holds_ca_key(dir), running: daemon::node_running(dir), autostart, local, peers, counters, settings })))
+}
+
+fn diagnostics(dir: &std::path::Path) -> anyhow::Result<Reply> { Ok(Reply::Diagnostics(doctor::diagnose(&doctor::gather(dir)?))) }
+fn clear_cache(dir: &std::path::Path) -> anyhow::Result<Reply> { ccache::clear(dir)?; Ok(Reply::Done("Local compile cache cleared.")) }
+fn start(dir: &std::path::Path) -> anyhow::Result<Reply> { anyhow::ensure!(farm::has_identity(dir), "no farm"); if !daemon::node_running(dir) { let target = service::current_target()?; service::Host::start_detached(&mut service::RealHost::new(dir.to_path_buf()), &target.daemon)?; } Ok(Reply::Done("Node start requested.")) }
+fn stop(dir: &std::path::Path) -> anyhow::Result<Reply> { daemon::stop_node(dir, daemon::STOP_TIMEOUT)?; Ok(Reply::Done("Node stopped.")) }
+fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> { let target = service::current_target()?; let mut host = service::RealHost::new(dir.to_path_buf()); if enabled { service::install(&mut host, &target)?; } else { service::uninstall(&mut host, &target)?; } Ok(Reply::Done("Startup configuration updated.")) }
+
+fn setup(dir: &std::path::Path, name: String, code: Zeroizing<String>) -> anyhow::Result<Reply> {
+    anyhow::ensure!(!farm::has_identity(dir), "already in a farm"); let _lock = node::NodeLock::acquire(dir)?;
+    if code.trim().is_empty() { farm::create(dir, &name)?; } else { let code = farm::JoinCode::parse(&code)?; let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?; let (identity, peers) = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(30), farm::join(dir, &name, &code)).await? })?; let mut book = discovery::PeerBook::load(dir)?; book.merge(&discovery::sanitize_gossip(&peers, discovery::is_loopback_peer(&code.addr)), identity.node_id); book.save(dir)?; }
+    Ok(Reply::Done("Farm configured. Start the node when ready."))
+}
+fn invite(dir: &std::path::Path, address: String) -> anyhow::Result<Reply> { let identity = farm::load(dir)?.ok_or_else(|| anyhow::anyhow!("no farm"))?; anyhow::ensure!(identity.ca_key_der.is_some() && daemon::node_running(dir), "creator node required"); let mut code = farm::JoinCode { token: [0; 16], cert_fp: farm::cert_fingerprint(&identity.node_cert_der), addr: address }; farm::JoinCode::parse(&code.encode())?; code.token = farm::Invites::load(dir)?.issue(dir)?; Ok(Reply::Invite(Zeroizing::new(code.encode()))) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crabfarm::proto::{NodeId, Status};
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            in_farm: true,
+            can_invite: true,
+            running: true,
+            autostart: None,
+            local: Some(Status {
+                node_id: NodeId([1; 16]),
+                node_name: "local".into(),
+                host_triple: "x86_64-pc-windows-msvc".into(),
+                slots_total: 4,
+                slots_busy: 1,
+                queue_len: 0,
+                speed: 100,
+                toolchains: vec![],
+                targets: vec![],
+                accepting: true,
+            }),
+            peers: vec![],
+            counters: vec![("jobs.completed".into(), 7)],
+            settings: Default::default(),
         }
-        Request::Start => {
-            anyhow::ensure!(farm::has_identity(&dir), "no farm");
-            if !daemon::node_running(&dir) {
-                let target = service::current_target()?;
-                service::Host::start_detached(&mut service::RealHost::new(dir), &target.daemon)?;
-            }
-            Ok(Reply::Done("Node start requested."))
-        }
-        Request::Stop => {
-            daemon::stop_node(&dir, daemon::STOP_TIMEOUT)?;
-            Ok(Reply::Done("Node stopped."))
-        }
-        Request::Startup(enabled) => {
-            anyhow::ensure!(
-                service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref()),
-                "custom home"
-            );
-            let target = service::current_target()?;
-            let mut host = service::RealHost::new(dir);
-            if enabled {
-                service::install(&mut host, &target)?;
-            } else {
-                service::uninstall(&mut host, &target)?;
-            }
-            Ok(Reply::Done("Startup configuration updated."))
-        }
-        Request::Setup { name, code } => {
-            anyhow::ensure!(!farm::has_identity(&dir), "already in a farm");
-            let _lock = node::NodeLock::acquire(&dir)?;
-            if code.trim().is_empty() {
-                farm::create(&dir, &name)?;
-            } else {
-                let code = farm::JoinCode::parse(&code)?;
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                let (identity, peers) = runtime.block_on(async {
-                    tokio::time::timeout(Duration::from_secs(30), farm::join(&dir, &name, &code))
-                        .await?
-                })?;
-                let mut book = discovery::PeerBook::load(&dir)?;
-                book.merge(
-                    &discovery::sanitize_gossip(&peers, discovery::is_loopback_peer(&code.addr)),
-                    identity.node_id,
-                );
-                book.save(&dir)?;
-            }
-            Ok(Reply::Done("Farm configured. Start the node when ready."))
-        }
-        Request::Invite(address) => {
-            let identity = farm::load(&dir)?.ok_or_else(|| anyhow::anyhow!("no farm"))?;
-            anyhow::ensure!(
-                identity.ca_key_der.is_some() && daemon::node_running(&dir),
-                "creator node required"
-            );
-            let mut code = farm::JoinCode {
-                token: [0; 16],
-                cert_fp: farm::cert_fingerprint(&identity.node_cert_der),
-                addr: address,
-            };
-            farm::JoinCode::parse(&code.encode())?;
-            code.token = farm::Invites::load(&dir)?.issue(&dir)?;
-            Ok(Reply::Invite(Zeroizing::new(code.encode())))
-        }
+    }
+
+    #[test]
+    fn counter_returns_value_and_zero_for_unknown_name() {
+        let snapshot = snapshot();
+        assert_eq!(snapshot.counter("jobs.completed"), 7);
+        assert_eq!(snapshot.counter("jobs.failed"), 0);
+    }
+
+    #[test]
+    fn peer_maps_status_and_reachability_counter() {
+        let mut snapshot = snapshot();
+        let peer_id = NodeId([2; 16]);
+        let info = proto::PeerInfo {
+            node_id: peer_id,
+            node_name: "peer".into(),
+            addrs: vec![],
+            last_seen: 0,
+        };
+        snapshot.counters.push((format!("reach.{}", peer_id.to_hex()), 3));
+        let status = Status {
+            node_id: peer_id,
+            node_name: "peer".into(),
+            host_triple: "x86_64-pc-windows-msvc".into(),
+            slots_total: 8,
+            slots_busy: 2,
+            queue_len: 1,
+            speed: 90,
+            toolchains: vec![],
+            targets: vec![],
+            accepting: false,
+        };
+
+        let peer = snapshot.peer(&info, Some(&status));
+        assert!(peer.online);
+        assert!(!peer.accepting);
+        assert!(peer.compatible);
+        assert!(peer.failing);
+        assert_eq!((peer.total, peer.busy), (8, 2));
     }
 }
