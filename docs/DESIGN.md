@@ -15,7 +15,14 @@ bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScrip
 extensions; window initialization uses Kit's automatically mounted root.
 
 Overview contains readiness, available remote capacity and one attention
-indicator. Machines, Activity, Cache, Diagnostics and Settings carry detail.
+indicator, plus a rolling three-minute stacked running-jobs chart. The chart
+samples local compiles, delegated jobs and this node's serving slots from each
+status reply, using the existing three-second focused polling interval. It keeps
+at most 60 samples in memory, coalesces rapid refreshes, and leaves unsampled
+intervals blank rather than inventing zero counts. Missing status clears the
+chart; inactive windows do not collect samples. Counts are instantaneous, so
+jobs shorter than the polling interval can be missed. This is this node's work,
+not farm-wide utilization. Machines, Activity, Cache, Diagnostics and Settings carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
