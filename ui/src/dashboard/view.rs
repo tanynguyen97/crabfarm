@@ -658,10 +658,23 @@ impl Render for Dashboard {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .flex_shrink_0()
                     .p_3()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(s.message.clone()),
+                    .child(
+                        div()
+                            .id(concat!("build-version-v", env!("CARGO_PKG_VERSION")))
+                            .test_support()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(div().flex_1().min_w_0().child(s.message.clone())),
             )
             .when_some(s.dialog, |root, dialog| root.child(self.dialog(dialog, cx)))
     }

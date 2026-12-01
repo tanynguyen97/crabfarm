@@ -88,6 +88,8 @@ Dialog height is bounded by the padded window; oversized contents scroll rather
 than extending outside the minimum-size window.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
 The sidebar keeps refresh and setup/node controls pinned above the status bar.
+The bottom-left of the status bar displays the companion's build version from
+its Cargo package metadata, independently of the selected page or node status.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
