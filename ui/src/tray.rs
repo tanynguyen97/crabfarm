@@ -67,7 +67,11 @@ impl Tray {
         let icon = tray_icon::TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("crabfarm")
+            .with_tooltip(
+                std::env::var("CRABFARM_UI_INSTANCE")
+                    .map(|label| format!("crabfarm — {label}"))
+                    .unwrap_or_else(|_| "crabfarm".into()),
+            )
             .with_icon(icon)
             .build()
             .ok()?;

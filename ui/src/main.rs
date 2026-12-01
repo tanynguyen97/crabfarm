@@ -32,7 +32,12 @@ fn main() {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(640.), px(520.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("crabfarm".into()),
+                        title: Some(
+                            std::env::var("CRABFARM_UI_INSTANCE")
+                                .map(|label| format!("crabfarm — {label}"))
+                                .unwrap_or_else(|_| "crabfarm".into())
+                                .into(),
+                        ),
                         ..Default::default()
                     }),
                     ..Default::default()
