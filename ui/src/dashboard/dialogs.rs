@@ -16,6 +16,7 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) {
         match dialog {
+            Dialog::RouteEnable(_) => window.blur(cx),
             Dialog::Setup => {
                 self.join_code = Some(cx.new(|cx| {
                     InputState::new(window, cx)
@@ -47,6 +48,10 @@ impl Dashboard {
             return false;
         }
         let request = match self.state.dialog {
+            Some(Dialog::RouteEnable(enabled)) => Request::RouteEnable {
+                path: self.project.read(cx).value().trim().into(),
+                enabled,
+            },
             Some(Dialog::Setup) => Request::Setup {
                 name: self.name.read(cx).value().trim().to_string(),
                 code: Zeroizing::new(
@@ -78,6 +83,11 @@ impl Dashboard {
             .overflow_y_scroll()
             .shadow_lg();
         let body = match dialog {
+            Dialog::RouteEnable(route_enabled) => body
+                .child(div().text_xl().child(if route_enabled { "Enable repository routing?" } else { "Disable repository routing?" }))
+                .child(self.project.read(cx).value().to_string())
+                .child("Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; test execution and linking stay local. Only enable repositories you trust.")
+                .child(self.button("route-confirm", "Confirm", Action::Submit, enabled, cx)),
             Dialog::Setup => self.setup_content(body, enabled, cx),
             Dialog::Invite => self.invite_content(body, enabled, cx),
             Dialog::Confirm(confirmation) => body

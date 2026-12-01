@@ -18,6 +18,67 @@ type Fixture = (
     std::sync::mpsc::Sender<WorkerReply>,
 );
 
+#[gpui_kit::test]
+fn routing_setup_is_explicit_and_check_is_worker_backed(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 900., 1000.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.project.update(cx, |input, cx| {
+                input.set_value("C:/fixture/repo", window, cx)
+            });
+            dashboard.act(Action::Tab(Tab::Projects), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "opening routing page cannot change PATH or registration"
+        );
+        window.click("route-install", cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "installation needs confirmation"
+        );
+        window.render_frame(cx);
+        window.click("confirm", cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::RouteInstall(true))
+        ));
+    })
+    .unwrap();
+    replies
+        .send(Ok(Reply::RouteMessage("Fixture install complete".into())))
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        window.click("route-check", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::RouteCheck(path)) if path == std::path::Path::new("C:/fixture/repo")));
+    }).unwrap();
+    replies
+        .send(Ok(Reply::Route(crabfarm::route::Status {
+            installed: true,
+            registered: true,
+            on_path: false,
+            ..Default::default()
+        })))
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        assert!(view.read(cx).state.message.contains("not first"));
+        window.render_frame(cx);
+        window.click("route-enable", cx);
+        assert!(requests.try_recv().is_err());
+        window.render_frame(cx);
+        window.click("route-confirm", cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::RouteEnable { enabled: true, .. })
+        ));
+    })
+    .unwrap();
+}
+
 fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
     let (mut state, requests, replies) = State::for_test();
     state.snapshot = Some(snapshot(false));
@@ -34,6 +95,8 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
             cx,
             |window, cx| {
                 cx.new(|cx| Dashboard {
+                    project: cx
+                        .new(|cx| InputState::new(window, cx).placeholder("Repository directory")),
                     activity_page: 0,
                     state,
                     name: cx.new(|cx| InputState::new(window, cx).placeholder("Machine name")),
@@ -242,11 +305,12 @@ fn all_tabs_have_centered_content_at_supported_sizes(cx: &mut TestAppContext) {
                 assert!(content.left() >= scroll.left() + px(23.));
                 assert!(content.right() <= scroll.right() - px(23.));
                 assert!(content.size.width <= px(881.));
-                for i in 0..6 {
-                    let button = window.find(format!("tab-{i}"));
-                    assert!(button.visible(), "tab {i} clipped at {width}x{height}");
-                    assert!(button.bounds().bottom() <= px(height));
-                }
+                let button = window.find(format!("tab-{index}"));
+                assert!(
+                    button.visible(),
+                    "tab {index} not reachable at {width}x{height}"
+                );
+                assert!(button.bounds().bottom() <= px(height));
             }
         })
         .unwrap();

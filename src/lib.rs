@@ -1,7 +1,7 @@
 //! crabfarm: distributed rustc over a peer-to-peer farm. See docs/DESIGN.md.
 
-pub mod config;
 pub mod activity;
+pub mod config;
 pub mod proto;
 
 // Package A: wrapper-side pure logic.
@@ -33,6 +33,7 @@ pub mod executor;
 pub mod ipc;
 pub mod link;
 pub mod node;
+pub mod route;
 pub mod scheduler;
 pub mod status;
 pub mod submitter;

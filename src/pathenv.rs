@@ -85,6 +85,41 @@ fn has_entry(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
         .any(|e| norm(e) == norm(dir) || norm(&backend.expand(e)) == want)
 }
 
+/// Opt-in dispatcher integration must precede Rustup rather than append to PATH.
+pub fn prepend(backend: &mut dyn EnvBackend, dir: &str) -> anyhow::Result<Change> {
+    let current = backend.read()?.unwrap_or(PathValue {
+        value: String::new(),
+        expand: true,
+    });
+    refuse_nul(&current.value)?;
+    refuse_nul(dir)?;
+    if current
+        .value
+        .split(';')
+        .next()
+        .is_some_and(|e| norm(&backend.expand(e)) == norm(dir))
+    {
+        return Ok(Change::Unchanged);
+    }
+    let kept = current
+        .value
+        .split(';')
+        .filter(|e| norm(&backend.expand(e)) != norm(dir))
+        .collect::<Vec<_>>()
+        .join(";");
+    let value = if kept.is_empty() {
+        dir.into()
+    } else {
+        format!("{dir};{kept}")
+    };
+    backend.write(&PathValue {
+        value,
+        expand: current.expand,
+    })?;
+    backend.broadcast();
+    Ok(Change::Changed)
+}
+
 /// Whether the stored PATH has `dir` as an entry (the comparison of [`add`]).
 pub fn contains(backend: &dyn EnvBackend, dir: &str) -> anyhow::Result<bool> {
     Ok(backend
@@ -197,6 +232,23 @@ pub mod tests {
     }
 
     const DIR: &str = r"C:\Users\a\AppData\Local\Programs\crabfarm";
+
+    #[test]
+    fn dispatcher_prepend_moves_only_its_entry_and_keeps_type() {
+        let mut e = FakeEnv::with(&format!("%USERPROFILE%\\.cargo\\bin;{DIR};C:\\other"), true);
+        assert_eq!(prepend(&mut e, DIR).unwrap(), Change::Changed);
+        assert_eq!(
+            e.value.as_ref().unwrap().value,
+            format!("{DIR};%USERPROFILE%\\.cargo\\bin;C:\\other")
+        );
+        assert!(e.value.as_ref().unwrap().expand);
+        assert_eq!(prepend(&mut e, DIR).unwrap(), Change::Unchanged);
+        remove(&mut e, DIR).unwrap();
+        assert_eq!(
+            e.value.unwrap().value,
+            "%USERPROFILE%\\.cargo\\bin;C:\\other"
+        );
+    }
 
     #[test]
     fn add_appends_once_and_is_idempotent() {

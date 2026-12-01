@@ -43,6 +43,11 @@ crabfarm status --watch  # live view with slot bars, session deltas, and rates
 # Or switch a project over once, so plain `cargo build` uses the farm:
 crabfarm enable          # writes .cargo/config.toml; `crabfarm disable` undoes it
 crabfarm enable --global # every project on this machine
+
+# Or opt a Git repository and all its worktrees into automatic command routing:
+crabfarm route install   # Windows: prepend user PATH; Unix: print shell setup line
+crabfarm route enable   # run in the repo or any worktree; no project files changed
+crabfarm route status   # check after opening a new terminal
 ```
 
 - `crabfarm cargo <args>` runs your `cargo` with crabfarm as `RUSTC_WRAPPER` (this replaces a `rustc-wrapper` such as sccache from your cargo config for that run) and, unless you pass `-j`, a job count that covers your slots plus the free slots of the farm. If the node is not running it says so and builds locally.
@@ -61,6 +66,15 @@ crabfarm enable --global # every project on this machine
 The first time `crabfarm node` listens on the network, Windows asks whether to allow it; answering needs administrator rights. Allow `crabfarm` on **private networks** for TCP port 47070 (or the port in your `listen` setting) on the machine that does the work (your desktop). Without it other machines cannot reach this node, and it can only work as a submitter. A notebook that only sends work needs no rule: it connects outward. Set `accept_remote_jobs = false` in its `config.toml` and list the desktop under `peers`; to avoid the prompt entirely also set `listen = "127.0.0.1:47070"` there. The local connection between cargo and the node uses `127.0.0.1` only and needs no rule.
 
 ## Trust model
+Automatic routing covers `cargo build`, `check`, `test`, `clippy` and their built-in
+short forms in enabled repositories only. Current/future Git worktrees share the
+setting; another clone does not. Other commands pass through unchanged. Use
+`CRABFARM_ROUTE=off` to bypass routing for a process, `crabfarm route disable`
+to opt a repository out, and `crabfarm route uninstall` before removing Crabfarm.
+Shell aliases/functions and IDEs using an absolute Cargo path can bypass the
+dispatcher. The companion's **Cargo routing** page offers setup and on-demand checks.
+After updating Crabfarm, rerun `crabfarm route install` to refresh its dispatcher copy.
+
 
 Farm members run each other's proc macros and compile each other's code. Only join machines you own. Details and what is out of scope: [SECURITY.md](SECURITY.md).
 

@@ -23,7 +23,7 @@ builds additionally need the Windows SDK HLSL compiler (`fxc.exe`); GPUI accepts
 a process-local `GPUI_FXC_PATH` when SDK discovery cannot find it. No installer,
 service or persistent environment setting is changed by building the UI.
 
-Put `crabfarm-ui` beside `crabfarmd` to use the node-start and sign-in startup
+Put `crabfarm-ui` beside `crabfarm` and `crabfarmd` to use Cargo routing, node-start and sign-in startup
 controls. Both manifests inherit the same machine-local target directory when
 configured, so development binaries are normally already side by side. Release
 installers do not yet include the companion.
@@ -58,6 +58,13 @@ machines should use their own machine-local Cargo configuration.
   Jobs bypassing the node are not recorded.
 - Cache: on-demand local usage, live hits, confirmed local cache clearing.
 - Diagnostics: existing Doctor checks, explicitly triggered.
+- Cargo routing: three steps (install dispatcher, enable a repository, check
+  routing). Enter a repository/worktree directory explicitly. Install/remove and
+  repository enable/disable require confirmation and run on the background worker.
+  Windows install prepends user PATH; Unix prints a setup line without editing
+  profiles. Checks use this app's PATH and never imply shell aliases or absolute
+  IDE Cargo paths were verified. Restart this app after PATH setup, then check in
+  the agent's terminal with `crabfarm route status` too.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
@@ -68,8 +75,8 @@ machines should use their own machine-local Cargo configuration.
   Exiting never stops the independent node.
 
 Identity setup does not start a node or install startup entries automatically.
-Project enablement, advanced configuration, Doctor repairs and diagnostic export
-remain in the CLI. The UI has no remote administration API.
+Cargo-config enablement (`crabfarm enable`), advanced configuration, Doctor repairs
+and diagnostic export remain in the CLI. The UI has no remote administration API.
 
 Blocking operations run in one background worker, not on the render thread.
 Status refreshes every three seconds while focused. A foreground timer drains

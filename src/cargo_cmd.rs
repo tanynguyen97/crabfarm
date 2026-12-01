@@ -358,21 +358,35 @@ fn wrapper_exe() -> std::io::Result<PathBuf> {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_os(&args.iter().map(OsString::from).collect::<Vec<_>>())
+}
+
+/// Preserve platform-native arguments, including non-UTF-8 Unix paths.
+pub fn run_os(raw_args: &[OsString]) -> i32 {
     let Ok(data_dir) = config::data_dir() else {
         eprintln!("crabfarm: cannot find the data directory");
         return 1;
     };
     let cfg = Config::load(&data_dir).unwrap_or_default();
-    let mut cargo_args = args.to_vec();
+    let text_args = raw_args
+        .iter()
+        .map(|a| a.to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>();
+    let args = text_args.as_deref().unwrap_or(&[]);
+    let mut cargo_args = raw_args.to_vec();
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().join(".cargo")));
     let cwd = std::env::current_dir().unwrap_or_default();
-    let user_jobs = user_set_jobs(args, &cwd, cargo_home.as_deref(), &|n| std::env::var_os(n));
+    let user_jobs = text_args.is_none()
+        || user_set_jobs(args, &cwd, cargo_home.as_deref(), &|n| std::env::var_os(n));
     match query_status(&data_dir) {
         Some(Message::FarmStatus { peers, .. }) => {
             if !user_jobs {
-                cargo_args = insert_jobs(args, farm_jobs(cfg.local_slots, &peers));
+                cargo_args = insert_jobs(args, farm_jobs(cfg.local_slots, &peers))
+                    .iter()
+                    .map(OsString::from)
+                    .collect();
             }
         }
         _ => {
@@ -388,7 +402,27 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let mut cargo = Command::new("cargo");
+    let real = std::env::var_os("CRABFARM_REAL_CARGO")
+        .map(PathBuf::from)
+        .map(Ok)
+        .unwrap_or_else(|| crate::route::real_cargo(&data_dir));
+    let real = match real {
+        Ok(path) => path,
+        Err(_) => {
+            eprintln!("crabfarm: cannot resolve underlying Cargo; check crabfarm route status");
+            return 1;
+        }
+    };
+    if !real.is_file()
+        || real
+            .parent()
+            .is_some_and(|p| p.join("install.json").is_file())
+    {
+        eprintln!("crabfarm: invalid underlying Cargo; reinstall routing");
+        return 1;
+    }
+    let mut cargo = Command::new(real);
+    cargo.env_remove("CRABFARM_REAL_CARGO");
     cargo.args(&cargo_args).env("RUSTC_WRAPPER", &exe);
     // A wrapper that was in place before (sccache, ...) keeps working for the
     // runs that happen on this machine (CF-19).
@@ -401,8 +435,8 @@ pub fn run(args: &[String]) -> i32 {
     ) {
         cargo.env(INNER_WRAPPER_ENV, inner);
     }
-    match cargo.status() {
-        Ok(s) => s.code().unwrap_or(1),
+    match crate::route::wait(&mut cargo) {
+        Ok(code) => code,
         Err(e) => {
             eprintln!("crabfarm: could not run cargo: {e}");
             1

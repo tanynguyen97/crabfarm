@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add opt-in `crabfarm route install|uninstall|enable|disable|status`: a native Cargo
+  dispatcher routes build/check/test/clippy for registered Git repositories and all
+  their worktrees, without changing project files or replacing Rustup. Windows
+  setup explicitly prepends user PATH; Unix prints a shell setup line.
+- Resolve underlying Cargo explicitly to prevent dispatcher recursion; preserve
+  native arguments, toolchain selection, wrapper chaining and user job counts.
+  Bound CLI children and cancel only owned trees on Ctrl+C.
+- Add the companion's Cargo routing setup/check page, confirmed machine/repository
+  opt-ins and background-worker checks. Doctor explains routing without changing it.
+
 ## 1.0.1
 
 Changes since 1.0.0-rc.9:

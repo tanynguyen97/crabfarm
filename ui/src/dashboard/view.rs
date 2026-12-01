@@ -5,10 +5,34 @@ use crate::{
     model::{Tab, ThemeChoice},
     state::Confirmation,
 };
+use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme, Disableable, button::*};
 use gpui_kit::{prelude::*, *};
 
 impl Dashboard {
+    fn routing_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
+        let mut page = div().flex().flex_col().gap_4().w_full()
+            .child(div().text_xl().child("1 · Install the Cargo dispatcher"))
+            .child("Opt-in machine setup. Keeps Rustup's Cargo intact. Restart terminals and this app after changing PATH.")
+            .child(self.button("route-install", "Install dispatcher…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx))
+            .child(div().text_xl().child("2 · Enable a repository and its worktrees"))
+            .child(Input::new(&self.project).id("route-project").aria_label("Repository or worktree directory").disabled(!enabled))
+            .child(self.button("route-enable", "Enable repository…", Action::RouteEnable(true), enabled, cx))
+            .child(div().text_xl().child("3 · Check routing"))
+            .child(self.button("route-check", "Check selected repository", Action::RouteCheck, enabled, cx));
+        if let Some(status) = &self.state.routing {
+            page = page.child(self.card(cx).child(status.summary()).child(format!(
+                "Checked Git common directory: {}", status.common_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No Git repository found at the checked path".into())
+            )).child(format!(
+                "Dispatcher installed: {} · First on this app's PATH: {} · Repository enabled: {}",
+                status.installed, status.on_path, status.registered
+            )));
+        }
+        page.child("Checks are on demand and use this app's PATH. Shell aliases/functions and IDEs using an absolute Cargo path can bypass the dispatcher. Run crabfarm route status in the terminal an agent uses to verify it there.")
+            .child("Plain cargo build/check/test/clippy use the farm only in enabled repositories. CRABFARM_ROUTE=off bypasses routing for one process.")
+            .child(self.button("route-disable", "Disable repository…", Action::RouteEnable(false), enabled, cx))
+            .child(self.button("route-uninstall", "Remove dispatcher…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx))
+    }
     pub(super) fn button(
         &self,
         id: impl Into<SharedString>,
@@ -128,7 +152,11 @@ impl Dashboard {
                         .gap_1()
                         .p_3()
                         .border_b_1()
-                        .child(div().font_weight(FontWeight::BOLD).child(job.crate_name.clone()))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(job.crate_name.clone()),
+                        )
                         .child(format!(
                             "{destination} · {:?} · {time} · {:.2}s",
                             job.state,
@@ -270,7 +298,13 @@ impl Dashboard {
                 enabled && startup_available,
                 cx,
             ))
-            .child("Project integration stays in the CLI: crabfarm enable")
+            .child(self.button(
+                "routing-settings",
+                "Set up Cargo routing",
+                Action::Tab(Tab::Projects),
+                true,
+                cx,
+            ))
             .child("Quitting the companion leaves the independent node running.")
     }
 
@@ -330,7 +364,13 @@ impl Dashboard {
                 cx,
             ));
         }
-        page
+        page.child(self.button(
+            "routing-overview",
+            "Next: set up and check Cargo routing",
+            Action::Tab(Tab::Projects),
+            true,
+            cx,
+        ))
     }
 
     fn machines_page(&self, cx: &Context<Self>) -> Div {
@@ -426,6 +466,7 @@ impl Dashboard {
             Tab::Activity => self.activity_page(cx),
             Tab::Cache => self.cache_page(enabled, cx),
             Tab::Diagnostics => self.diagnostics_page(enabled, cx),
+            Tab::Projects => self.routing_page(enabled, cx),
             Tab::Settings => self.settings_page(enabled, cx),
         }
         .into_any_element()
@@ -441,10 +482,11 @@ impl Dashboard {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .gap_2();
+            .gap_1();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             navigation = navigation.child(
                 self.button(format!("tab-{i}"), tab.title(), Action::Tab(tab), true, cx)
+                    .h(px(32.))
                     .flex_shrink_0()
                     .when(s.tab == tab, |b| b.primary()),
             );
