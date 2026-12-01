@@ -4,6 +4,93 @@ crabfarm spreads `rustc` work from one machine over a peer-to-peer **farm** of m
 
 Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first working version: Windows to Windows), **P2** (cross-OS jobs without proc macros, result cache, live status), **P3** (cross-OS proc macros). Everything marked P1 is the acceptance target of the first build round.
 
+## Desktop companion (development)
+
+The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
+companion. Layout, interactions, presentation policy and background operations
+are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
+GUI dependencies to the CLI or node. Release installers do not yet ship it.
+GPUI Kit is exact-pinned and owns matching framework/component versions and
+bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScript
+extensions; window initialization uses Kit's automatically mounted root.
+
+Overview contains readiness, available remote capacity and one attention
+indicator. Machines, Activity, Cache, Diagnostics and Settings carry detail.
+Capacity excludes offline/non-accepting peers, known failing job connections,
+and host combinations not supported by the current Windows-first release.
+Compatibility is conservative and capacity is not a guarantee that a particular
+crate's toolchain and target can run on a peer. Activity is node-wide since
+restart for summary counters, not a per-build timeline. Its primary view lists submitted
+jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
+UTC submission time, elapsed time and local fallback reason. Metadata is persisted
+in owner-only `activity.json` in the node data directory, retaining the last seven
+days capped at 10,000 jobs. A dedicated writer coalesces updates and atomically
+replaces the file off the job-handling thread. Unfinished jobs are marked
+disconnected on restart. Retention is applied on load, updates and reads;
+the UI pages through history 100 rows at a time. Write failures emit a
+metadata-free warning and are retried; an unreadable/corrupt history prevents
+startup rather than silently overwriting it. Pending writes are flushed when
+the history is dropped; an abrupt termination may lose the latest updates.
+Arguments, paths, environment and
+job contents are never retained in history. Jobs bypassing the node are not shown.
+`QueryActivity`/`RecentActivity` are appended authenticated-local-IPC-only messages;
+existing wire encodings and peer protocol version remain unchanged. Older nodes
+show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
+and capacity. Status is refreshed serially every three seconds while focused;
+cache disk scans and Doctor checks run on demand, not in the polling loop.
+Automatic refreshes are silent: they do not replace the status message or disable
+controls. Refresh requests coalesce while a poll is pending; a user operation may
+queue behind that poll and remains busy until its own reply arrives. The status
+bar retains its message rather than flashing a generic working indicator.
+
+A single background worker executes typed Rust requests using existing APIs
+and authenticated loopback IPC, so blocking operations do not block rendering.
+Presentation state receives an injected nonblocking worker transport; it does not
+start the worker or execute farm operations itself. Rejected submissions leave
+the dialog and its inputs open with an error. If a worker exits during an
+operation, busy state and stale readiness are cleared and the companion asks to
+be restarted instead of remaining stuck or repeatedly polling a dead worker.
+IPC credentials and identity keys are not part of presentation state. Peer
+transport and wire messages are unchanged. No new HTTP management server or
+remote machine administration is introduced. Presentation-policy tests are Rust.
+
+Explicit controls create/join a farm, start/stop the local node, enable/disable
+per-user node startup, and clear the local compile cache after confirmation.
+Only the farm CA holder can issue invitations; the user supplies a reachable
+host:port. Codes are concealed, never logged and cleared from the view when
+closed or after their ten-minute validity; code buffers are zeroized on clear
+and drop. User-entered join codes use a masked GPUI Component input that is
+cleared and destroyed on submission or dismissal; the framework's internal text
+and undo buffers do not guarantee zeroization. Generated invitation codes remain
+in zeroizing application state, outside editable input history. Invitation
+responses from a dismissed invitation dialog are discarded even if another
+invitation dialog has been opened in the meantime. Explicit code
+copying places it on the OS clipboard, which the app
+does not overwrite later. Setup does not automatically start
+the node or install a service. Advanced capacity settings are read-only in the
+UI; project integration, Doctor fixes and diagnostic export stay in the CLI.
+On Windows, closing or minimizing the window hides it to the tray if available;
+without a tray, close exits and minimize behaves normally. On macOS/Linux,
+closing exits normally (tray support is not implemented there yet). Exiting
+does not stop the independent node.
+The Windows executable embeds the same crab artwork as the tray/window icon
+and uses the Windows GUI subsystem in both debug and release builds, so opening
+it does not create a console window.
+Setup, invitation and confirmation dialogs are anchored at the window center.
+Dialog height is bounded by the padded window; oversized contents scroll rather
+than extending outside the minimum-size window.
+Dialogs use a blocking overlay so background controls cannot execute behind them.
+The sidebar keeps refresh and setup/node controls pinned above the status bar.
+Navigation scrolls independently when tabs exceed the available height.
+Detail pages retain their content height inside the centered scroll viewport so
+all settings and diagnostic findings remain reachable in short windows.
+Light/dark/system theme selection is available. Startup and node controls expect the companion beside
+`crabfarmd`, as does the CLI's existing service implementation.
+Startup controls are disabled when startup status is unavailable. A failed
+status refresh clears the displayed snapshot without offering farm setup until
+a successful refresh confirms no identity. Other operation failures preserve
+the last snapshot and display an error.
+
 ## 1. Goals and non-goals
 
 Goals

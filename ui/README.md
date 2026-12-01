@@ -1,0 +1,155 @@
+# crabfarm native desktop companion
+
+An optional **Rust-only UI** using exact-pinned GPUI Kit 0.11.0, which selects
+matching GPUI snapshot, component and asset dependencies. The standard GPUI
+backend is used; GPUI Fast and JavaScript extensions are not enabled.
+There is no HTML, CSS, JavaScript,
+Tauri, browser engine, WebView2, npm dependency, or frontend build step. The CLI
+and daemon do not depend on the GUI toolkit.
+
+## Run
+
+From the repository root, with the pinned Rust toolchain:
+
+```sh
+cargo build
+cargo run --manifest-path ui/Cargo.toml
+```
+
+The app draws a native GPU-rendered desktop window. Windows uses GPUI's DirectX
+backend and does not require WebView2. Linux builds need GPUI's native
+X11/Wayland, graphics and font dependencies, not WebKitGTK. Windows release
+builds additionally need the Windows SDK HLSL compiler (`fxc.exe`); GPUI accepts
+a process-local `GPUI_FXC_PATH` when SDK discovery cannot find it. No installer,
+service or persistent environment setting is changed by building the UI.
+
+Put `crabfarm-ui` beside `crabfarmd` to use the node-start and sign-in startup
+controls. Both manifests inherit the same machine-local target directory when
+configured, so development binaries are normally already side by side. Release
+installers do not yet include the companion.
+
+### Development build location on the owner Windows PC
+
+The machine-local `.cargo/config.toml` selects
+`O:\CodingCache\cargo-target\crabfarm-selfhost` for this checkout and its
+worktrees. Use that configured directory consistently; do not override it with
+`--target-dir` just to work around a running UI's executable lock. Exit the UI
+before rebuilding it instead.
+
+The executable to open or use for shortcuts is:
+
+```text
+O:\CodingCache\cargo-target\crabfarm-selfhost\debug\crabfarm-ui.exe
+```
+
+The separate `cargo-target\crabfarm` directory contains farm runtime and compiler
+wrapper binaries; it is not the companion's development build location. Other
+machines should use their own machine-local Cargo configuration.
+
+## Scope
+
+- Overview: readiness, available remote capacity, one attention indicator.
+- Machines: peer status, host compatibility, serving slots, toolchains/targets.
+- Activity: aggregate node counters and reasons for local work, not build history.
+- Cache: on-demand local usage, live hits, confirmed local cache clearing.
+- Diagnostics: existing Doctor checks, explicitly triggered.
+- Settings: read-only capacity/configuration, explicit startup enable/disable,
+  light/dark/system theme controls.
+- Setup: create/join, CA-holder invitations with a user-entered reachable address.
+- Node controls: explicit start/stop and authenticated shutdown.
+- Windows: closing or minimizing hides the app to a tray icon; its menu reopens
+  or quits it. If the tray cannot be created, both buttons behave normally.
+  On macOS/Linux closing exits normally; tray support there is not implemented.
+  Exiting never stops the independent node.
+
+Identity setup does not start a node or install startup entries automatically.
+Project enablement, advanced configuration, Doctor repairs and diagnostic export
+remain in the CLI. The UI has no remote administration API.
+
+Blocking operations run in one background worker, not on the render thread.
+Status refreshes every three seconds while focused. A foreground timer drains
+worker and tray events independently of rendering, including while hidden.
+Credentials stay in Rust;
+join codes are concealed, never logged and cleared on submission or dialog
+closure. Generated codes expire from the UI after ten minutes. Code buffers use
+zeroize on clearing/drop. The masked join-code editor is cleared and destroyed
+on submit/close, but GPUI Component's internal text/undo buffers are not
+zeroizing. Generated invitation codes are never placed in editable input history.
+Explicit copying places the code on the OS clipboard;
+the app does not clear or overwrite the user's clipboard afterwards.
+
+## Code organization
+
+- `main.rs` only boots Kit and opens the application window.
+- `dashboard/mod.rs` owns input entities, action dispatch, the update timer and
+  native tray integration. `dashboard/view.rs` owns dashboard composition and
+  focused tab rendering methods.
+- `dashboard/dialogs.rs` owns modal layout and dialog open/submit/close handling,
+  including focus and destruction of the masked join-code editor.
+- `state.rs` owns worker replies, polling, busy state, and invitation expiry.
+- `worker.rs` owns the bounded request queue and worker thread. Its handler is
+  injected at the dashboard composition boundary; state does not call backend
+  operations. Tests use isolated queues or fake handlers, never the real farm.
+- `backend.rs` owns blocking farm operations. Startup reads and changes share a
+  guard that refuses custom data homes before accessing the OS startup entry.
+- `model.rs` contains framework-independent capacity, theme, and close policies.
+
+## Checks
+
+Kit headless checks use the production dashboard and window root with a fake
+backend request queue, no polling worker, and no native tray. They never read
+the real farm or execute setup, cache deletion, node, or startup operations.
+Run them with:
+
+```sh
+cargo test --locked --manifest-path ui/Cargo.toml headless_tests
+```
+
+These checks observe layout and accessibility state and dispatch real Kit
+pointer/keyboard events. They are not pixel screenshots: Kit's Windows backend
+does not provide the offscreen renderer used by its macOS/Linux rendering suite.
+Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
+Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
+and confirmation overlays, background-action blocking, setup focus/editing and
+masked submission, and theme switching after resize and display-scale changes.
+Additional regressions check cache-action blocking while busy, setup cancellation
+and password-editor recreation, stop/startup confirmation routing, and invitation
+cleanup on cancellation (including replies received after the dialog closes).
+Coverage also includes dialog reopening before a cancelled invitation reply,
+rejected submissions retaining input state, worker disconnection, rate-limited
+focus-only polling, and invitation expiry while inactive. Time-policy tests use
+explicit timestamps instead of sleeping. State and transport regressions run
+as part of the full UI test command, alongside the headless window tests.
+The sidebar pins refresh and setup/node controls above the status bar, with
+independently scrolling navigation. Regression coverage keeps setup reachable
+without scrolling or overlapping a populated status bar at the minimum size.
+Settings scrolling is exercised in both directions at the minimum size while
+sidebar actions stay fixed. The check caught a stretched content wrapper that
+clipped lower settings without producing a scroll range.
+The minimum-size setup test caught a 540 px dialog overflowing a 520 px window;
+the dialog is now height-bounded and scrollable.
+A Windows adapter regression checks that direct minimization (used by GPUI's
+caption button) and the system Minimize command both request close-to-tray,
+while normal resize/maximize events do not.
+
+The tray/window icon has a small-size crab source at `ui/icons/tray.svg`.
+Its checked-in 32×32 RGBA bitmap is embedded directly by the Rust app. Regenerate
+it with ImageMagick after editing the source:
+
+```sh
+magick -background none ui/icons/tray.svg -resize 32x32 -depth 8 rgba:ui/icons/tray.rgba
+magick -background none -density 768 ui/icons/tray.svg -define icon:auto-resize=256,128,64,48,32,16 ui/icons/tray.ico
+```
+
+Windows builds embed `tray.ico` as the executable's Explorer/shortcut icon through
+`build.rs`. Regenerate both icon files when changing the artwork.
+
+```sh
+cargo test --manifest-path ui/Cargo.toml
+cargo clippy --manifest-path ui/Cargo.toml --all-targets -- -D warnings
+```
+
+The UI policy tests check stale/offline/refusing/incompatible/failing capacity,
+empty farms, overcommitted slot reports, explicit/system theme selection and
+tray-versus-Quit policy. No node is started or farm joined
+by launching these tests or merely opening the UI.

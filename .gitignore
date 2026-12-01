@@ -4,3 +4,5 @@
 /.cargo/config.toml
 # Agent worktrees
 /.claude/
+/ui/target/
+/ui/gen/

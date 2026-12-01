@@ -1,0 +1,161 @@
+//! Dialog content and shared modal layout. Dashboard owns actions and input state.
+use super::{Action, Dashboard};
+use crate::{backend::Request, state::Dialog};
+use gpui_kit::{
+    component::input::{Input, InputState},
+    prelude::*,
+    *,
+};
+use zeroize::Zeroizing;
+
+impl Dashboard {
+    pub(super) fn open_dialog(
+        &mut self,
+        dialog: Dialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match dialog {
+            Dialog::Setup => {
+                self.join_code = Some(cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("Leave empty to create a farm")
+                        .masked(true)
+                }));
+                self.name.update(cx, |input, cx| input.focus(window, cx));
+            }
+            Dialog::Invite => {
+                self.address.update(cx, |input, cx| input.focus(window, cx));
+            }
+            Dialog::Confirm(_) => window.blur(cx),
+        }
+        self.state.dialog = Some(dialog);
+    }
+
+    pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.blur(cx);
+        // Destroy the password input: no editor/undo history across dialogs.
+        if let Some(input) = self.join_code.take() {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.state.close_dialog();
+    }
+
+    /// False means submission was ignored; no focus or dialog state was changed.
+    pub(super) fn submit_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.state.busy {
+            return false;
+        }
+        let request = match self.state.dialog {
+            Some(Dialog::Setup) => Request::Setup {
+                name: self.name.read(cx).value().trim().to_string(),
+                code: Zeroizing::new(
+                    self.join_code
+                        .as_ref()
+                        .map(|input| input.read(cx).value().to_string())
+                        .unwrap_or_default(),
+                ),
+            },
+            Some(Dialog::Confirm(confirmation)) => confirmation.request(),
+            _ => return false,
+        };
+        if !self.state.try_send(request) {
+            return false;
+        }
+        self.close_dialog(window, cx);
+        true
+    }
+
+    pub(super) fn dialog(&self, dialog: Dialog, cx: &Context<Self>) -> AnyElement {
+        let enabled = !self.state.busy;
+        let body = self
+            .card(cx)
+            .id("dialog-body")
+            .test_support()
+            .w(px(460.))
+            .max_w_full()
+            .max_h_full()
+            .overflow_y_scroll()
+            .shadow_lg();
+        let body = match dialog {
+            Dialog::Setup => self.setup_content(body, enabled, cx),
+            Dialog::Invite => self.invite_content(body, enabled, cx),
+            Dialog::Confirm(confirmation) => body
+                .child(div().text_xl().child(confirmation.title()))
+                .child(confirmation.message())
+                .child(self.button("confirm", "Confirm", Action::Submit, enabled, cx)),
+        };
+        div()
+            .id("dialog-overlay")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .bg(rgba(0x00000066))
+            .occlude()
+            .child(body.child(self.button(
+                "dialog-cancel",
+                "Cancel",
+                Action::CloseDialog,
+                true,
+                cx,
+            )))
+            .into_any_element()
+    }
+
+    fn setup_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
+        let mut body = body.child(div().text_xl().child("Set up farm"))
+            .child("Only join machines you own and trust. Members can execute build-time code on each other.")
+            .child("Machine name")
+            .child(Input::new(&self.name).id("machine-name").aria_label("Machine name").disabled(!enabled))
+            .child("Join code (leave empty to create a farm)");
+        if let Some(input) = &self.join_code {
+            body = body.child(
+                Input::new(input)
+                    .id("join-code")
+                    .aria_label("Join code")
+                    .disabled(!enabled),
+            );
+        }
+        body.child("Setup does not start the node or enable startup. Windows may ask for a private-network firewall exception when you start it.")
+            .child(self.button("setup-submit", "Create / join", Action::Submit, enabled, cx))
+    }
+
+    fn invite_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
+        let body = body
+            .child(div().text_xl().child("Invite a trusted machine"))
+            .child("Reachable host:port")
+            .child(
+                Input::new(&self.address)
+                    .id("invite-address")
+                    .aria_label("Reachable host:port")
+                    .disabled(!enabled),
+            )
+            .child(self.button(
+                "invite-generate",
+                "Create single-use code",
+                Action::GenerateInvite,
+                enabled,
+                cx,
+            ));
+        if self.state.invite.is_empty() {
+            return body;
+        }
+        // Generated codes never enter the text editor or its undo/clipboard history.
+        let (code, label) = if self.state.reveal {
+            (self.state.invite.to_string(), "Hide code")
+        } else {
+            ("••••••••••••••••••••••••".into(), "Reveal code")
+        };
+        body.child(code)
+            .child(self.button("invite-reveal", label, Action::RevealInvite, true, cx))
+            .child(self.button("invite-copy", "Copy code", Action::CopyInvite, true, cx))
+            .child(
+                "Single use, expires after 10 minutes. Copying places it on your system clipboard.",
+            )
+    }
+}

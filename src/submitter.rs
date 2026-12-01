@@ -225,6 +225,7 @@ const JOB_SLACK: Duration = Duration::from_secs(120);
 /// The keepalive to the wrapper is sent only while this says the job is alive,
 /// so a wrapper never mistakes "the node is up" for "my job is progressing".
 pub(crate) struct Liveness {
+    job: std::sync::Mutex<Option<crate::proto::JobId>>,
     base: Instant,
     last_ms: AtomicU64,
     /// A remote attempt is in flight (waiting on a peer).
@@ -236,6 +237,7 @@ pub(crate) struct Liveness {
 impl Liveness {
     pub(crate) fn new() -> Arc<Liveness> {
         Arc::new(Liveness {
+            job: std::sync::Mutex::new(None),
             base: Instant::now(),
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
@@ -811,6 +813,12 @@ impl Node {
     pub async fn handle_ipc(self: Arc<Self>, mut link: Link) {
         while let Some(m) = link.recv().await {
             match m {
+                Message::QueryActivity => {
+                    let jobs = lock(&self.activity).snapshot();
+                    if link.send(Message::RecentActivity { jobs }).await.is_err() {
+                        break;
+                    }
+                }
                 Message::QueryStatus => {
                     let reply = Message::FarmStatus {
                         local: self.own_status(),
@@ -854,6 +862,19 @@ impl Node {
                     // 30 s), so a dead peer reaches the wrapper's own fallback
                     // instead of being papered over (CF-25).
                     let live = Liveness::new();
+                    *lock(&live.job) = Some(spec.job_id);
+                    lock(&self.activity).push(crate::proto::JobActivity {
+                        job_id: spec.job_id,
+                        crate_name: crate::proto::log_safe(&spec.crate_name),
+                        started_unix_ms: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64,
+                        elapsed_ms: 0,
+                        destination: None,
+                        state: crate::proto::JobState::Queued,
+                        local_reason: None,
+                    });
                     let gate = live.clone();
                     let _ticker = link
                         .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || {
@@ -861,6 +882,14 @@ impl Node {
                         });
                     self.handle_submit(&mut link, spec, info, force_local, &live)
                         .await;
+                    self.note_activity(&live, |job| {
+                        if matches!(
+                            job.state,
+                            crate::proto::JobState::Queued | crate::proto::JobState::Running
+                        ) {
+                            job.state = crate::proto::JobState::Disconnected;
+                        }
+                    });
                     break;
                 }
                 _ => break,
@@ -870,6 +899,15 @@ impl Node {
     }
 
     // --------------------------------------------------------------- submit
+
+    fn note_activity(&self, live: &Liveness, update: impl FnOnce(&mut crate::proto::JobActivity)) {
+        if let Some(id) = *lock(&live.job) {
+            lock(&self.activity).update(id, |job| {
+                job.elapsed_ms = live.base.elapsed().as_millis() as u64;
+                update(job);
+            });
+        }
+    }
 
     async fn handle_submit(
         self: &Arc<Self>,
@@ -1282,11 +1320,17 @@ impl Node {
         ctx: Option<&CacheCtx>,
     ) {
         self.count_local(reason);
+        self.note_activity(live, |job| {
+            job.destination = Some(crate::proto::JobDestination::Local);
+            job.local_reason = Some(reason);
+            job.state = crate::proto::JobState::Queued;
+        });
         lock(&self.depgraph).begin(&info.produces, &info.externs);
         let Ok(permit) = self.local_sem.clone().acquire_owned().await else {
             return;
         };
         let _running = RunningGuard::new(self, false);
+        self.note_activity(live, |job| job.state = crate::proto::JobState::Running);
         // Stop keepalives BEFORE sending `RunLocal` so no keepalive frame can
         // race onto the socket behind `RunLocal` and cause a Windows TCP reset
         // when the wrapper closes after `LocalDone` (CF-44).
@@ -1304,6 +1348,13 @@ impl Node {
                     code, capture: c, ..
                 }) => {
                     capture = c;
+                    self.note_activity(live, |job| {
+                        job.state = if code == 0 {
+                            crate::proto::JobState::Succeeded
+                        } else {
+                            crate::proto::JobState::Failed
+                        }
+                    });
                     break code == 0;
                 }
                 Some(_) => continue,
@@ -2077,6 +2128,10 @@ impl Node {
                 continue;
             };
             lock(&plan.pending).take();
+            self.note_activity(live, |job| {
+                job.destination = Some(crate::proto::JobDestination::Remote(*target));
+                job.state = crate::proto::JobState::Running;
+            });
             let started = Instant::now();
             let end = self
                 .drive_remote(
@@ -2338,6 +2393,16 @@ impl Node {
                         return Ok(RemoteEnd::WrapperGone);
                     }
                     let ok = code == 0;
+                    self.note_activity(live, |job| {
+                        if matches!(source, Source::Cache(_)) {
+                            job.destination = Some(crate::proto::JobDestination::Cache);
+                        }
+                        job.state = if ok {
+                            crate::proto::JobState::Succeeded
+                        } else {
+                            crate::proto::JobState::Failed
+                        };
+                    });
                     if !ok {
                         // Info: only the crate name and the first error message
                         // (peer text, escaped and cut), never more of the output.
@@ -2961,6 +3026,7 @@ mod tests {
         assert!(live.keepalive_due(), "peer heard from just now");
         // Age the last frame by hand: 31 s ago.
         let aged = Liveness {
+            job: std::sync::Mutex::new(None),
             base: Instant::now() - Duration::from_secs(40),
             last_ms: AtomicU64::new(9_000),
             remote: AtomicBool::new(true),
