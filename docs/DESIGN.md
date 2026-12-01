@@ -1,6 +1,6 @@
 # crabfarm design
 
-crabfarm spreads `rustc` work from one machine over a peer-to-peer **farm** of machines (Windows, macOS, Linux, mixed). It is a single binary. Every machine runs the same **node**; any node both submits jobs and runs jobs for others.
+crabfarm spreads `rustc` work from one machine over a peer-to-peer **farm** of machines (Windows, macOS, Linux, mixed). The root application provides the `crabfarm`, `crabfarmd` and `cargo-crabfarm` binaries, with an optional desktop companion. Every machine runs the same **node**; any node both submits jobs and runs jobs for others.
 
 Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first working version: Windows to Windows), **P2** (cross-OS jobs without proc macros, result cache, live status), **P3** (cross-OS proc macros). Everything marked P1 is the acceptance target of the first build round.
 
@@ -9,7 +9,7 @@ Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first 
 The project is a nine-crate workspace: the existing `crabfarm` application and
 `crabfarm-ui` companion, plus `crabfarm-protocol`, `crabfarm-platform`,
 `crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node` and
-`crabfarm-management`. Libraries are extracted incrementally, without changing
+`crabfarm-management`. The extraction is complete, without changing
 wire encodings, persistent formats, executable names or compilation policy.
 
 `crabfarm-protocol` owns canonical wire definitions in
@@ -18,7 +18,7 @@ sandbox mapping in `paths.rs`. These stay together because `ClientPath` and its
 inherent methods must belong to the same crate. The root library re-exports its
 existing `proto` and `paths` modules, preserving type identity and existing users.
 Protocol version remains 7. Default workspace members include the root
-application and extracted backend libraries. `crabfarm-platform` now owns
+application and all seven backend libraries. `crabfarm-platform` owns
 configuration, secure files, process trees, registry and explicit PATH operations.
 The automatic-toolchain default is owned by configuration, avoiding a dependency
 from configuration into toolchain execution. Root module imports remain available.
@@ -45,7 +45,27 @@ the daemon executable, without depending on the node job engine. Presentation,
 confirmation dialogs and polling/worker transport remain in the UI. Its non-default
 membership keeps GUI dependencies out of ordinary CLI/node builds.
 Preserving registry installation requires publishing
-the extracted dependencies before the root package, initially at matching versions.
+the extracted dependencies before the root package, at synchronized versions.
+
+| Package / location | Owns | Internal dependencies |
+| --- | --- | --- |
+| `crabfarm-protocol` / `crates/crabfarm-protocol` | Wire types, paths, reachability, concurrency limits | None |
+| `crabfarm-platform` / `crates/crabfarm-platform` | Configuration, secure files, process trees, registry/PATH, data-directory lock | Protocol |
+| `crabfarm-compiler` / `crates/crabfarm-compiler` | rustc classification, guards, inputs, rewriting, toolchains, environment tracking, artifact helpers | Protocol, platform |
+| `crabfarm-storage` / `crates/crabfarm-storage` | Encrypted blobs, compile cache, dependency graph | Protocol |
+| `crabfarm-net` / `crates/crabfarm-net` | Farm identity, discovery, mutual TLS, framing, authenticated IPC | Protocol, platform |
+| `crabfarm-node` / `crates/crabfarm-node` | Scheduling, submission, execution, sandboxing, activity persistence, daemon runtime | Protocol, platform, compiler, storage, net |
+| `crabfarm-management` / `crates/crabfarm-management` | Status/activity clients, diagnostics, config editing, routing, updates, startup controls | Protocol, platform, compiler, storage, net |
+| `crabfarm` / repository root | CLI and binary orchestration, compiler wrapper, compatibility facade | All seven libraries |
+| `crabfarm-ui` / `ui` | Presentation, dialogs, polling, worker transport, tray | Management (aliased as `crabfarm`) |
+
+Root `src/` compatibility modules re-export their owning libraries; they are not
+parallel implementations. Architecture/version tests live in
+`tests/workspace_architecture.rs`, with wire golden tests in
+`tests/protocol_compat.rs`. All nine package versions and exact internal dependency
+requirements move together; the UI is never published. The release helper updates
+all manifests and the root lockfile, and publication supports explicit recovery
+after a partial upload (see `docs/RELEASING.md`).
 
 ## Desktop companion (development)
 

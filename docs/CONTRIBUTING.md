@@ -1,5 +1,28 @@
 # Local commit and merge checks
 
+## Working in the nine-package workspace
+
+Use the ownership map in [DESIGN.md](DESIGN.md#crate-architecture) and the
+dependency rules in [../AGENTS.md](../AGENTS.md). Implementation belongs in the
+owning library under `crates/`; most root `src/` modules are compatibility
+re-exports. CLI/wrapper orchestration stays in the root, while UI presentation
+stays in `ui/` and uses shared management rather than the node engine.
+
+All packages use the root lockfile. Backend-wide checks are:
+
+```sh
+cargo fmt --all --check
+cargo build --workspace --exclude crabfarm-ui --locked
+cargo clippy --workspace --exclude crabfarm-ui --all-targets --locked -- -D warnings
+cargo test --workspace --exclude crabfarm-ui --locked
+```
+
+Run UI checks separately with the Windows lifecycle helper or the verification
+gate below. Do not create a separate UI lockfile. Releases synchronize all nine
+versions and internal requirements; see [RELEASING.md](RELEASING.md).
+
+## Hook setup
+
 Install the tracked hooks once per clone (Python 3 and Git's POSIX shell are
 required):
 
@@ -32,7 +55,8 @@ paths. It does not run a full suite for every commit:
   `--tests`, which already includes library/binary unit tests; no separate unit
   pass is added.
 - Root manifest, lockfile, build script, toolchain and Cargo configuration changes
-  select the full root test gate instead of also running narrow tests.
+  select all workspace packages instead of also running narrow tests (the UI
+  retains its unit-only commit exception).
 - UI code/build inputs select only its binary unit-test harness at commit time
   (`cargo test --manifest-path ui/Cargo.toml --locked --bin crabfarm-ui`). This
   does not rebuild the normal `crabfarm-ui.exe`, which Windows locks while the
@@ -77,9 +101,9 @@ the merge-base of `HEAD` and `main`. Override the base with
 as the base; comparing `main` with itself would otherwise select nothing.
 
 Verification adds build and warning-free Clippy checks for affected packages.
-Root library/binary changes select the full root tests once, and library changes
-compile-check the UI consumer without rerunning its tests. UI changes run its
-package gate. Each test target appears only once per plan; verification is a
+Each selected package runs its full tests once; library changes also compile-check
+direct workspace consumers not already selected. UI changes run its full package
+gate. Each test target appears only once per plan; verification is a
 fresh check of the combined result, not a cache of previous commit successes.
 Close the development UI before explicit UI verification: its build/full test
 gate still links the normal executable. The hook does not stop the UI or override
@@ -97,8 +121,7 @@ fail the gate. Revisit those exceptions whenever the UI stack is updated.
 
 ## Workspace package selection
 
-No crate split or manifest changes are needed for the hooks. When Cargo metadata
-reports multiple workspace members, the planner automatically switches to
+The planner uses the current workspace's Cargo metadata for
 package-aware selection using `cargo metadata --no-deps --locked` (no builds or
 external dependency-graph downloads). Package ownership follows the longest
 manifest-directory match, not a hard-coded `crates/` layout; custom integration
@@ -112,8 +135,8 @@ member, including non-default members. Broad gates replace narrow ones.
 
 Verification runs the selected packages' full test gates and compile-checks their
 direct workspace consumers from Cargo's local dependency paths. Already-selected
-consumers are not checked a second time. The UI uses package ownership if it joins
-the workspace; its unit-only commit exception also applies to global changes.
+consumers are not checked a second time. The UI uses package ownership;
+its unit-only commit exception also applies to global changes.
 The UI is now a non-default workspace member and uses the root lockfile.
 
 Planner regressions can be run without Cargo:

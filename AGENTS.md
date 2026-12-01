@@ -7,12 +7,22 @@ This file is the project policy on its own; no rule files outside this repositor
 - crabfarm spreads rustc work over a peer-to-peer farm of Windows, macOS and Linux machines. `docs/DESIGN.md` is the specification; change it in the same commit as any behaviour it describes.
 - `crates/crabfarm-protocol/src/proto.rs` is the single source of truth for wire messages; `src/proto.rs` only re-exports it for compatibility. Any incompatible change bumps `PROTO_VERSION`.
 
+## Workspace architecture
+
+- Nine packages: root `crabfarm` (CLI, wrapper and daemon binaries), `ui/` (`crabfarm-ui`), and seven libraries under `crates/`: protocol, platform, compiler, storage, net, node and management, all prefixed `crabfarm-`.
+- Put implementation changes in the owning library, not the compatibility re-export modules in root `src/`. Root orchestration and `src/wrapper.rs` remain in the application. Preserve public re-exports and type identity.
+- Dependency direction: protocol is the base; platform and storage use protocol; compiler uses protocol/platform; net uses protocol/platform; node and management use those lower layers. No supporting library depends on the root application. Node and management must not depend on each other.
+- Node owns scheduling, submission, execution and activity persistence. Management owns CLI/UI administration and communicates with the node through authenticated IPC and the daemon executable. The UI's only internal dependency is management, aliased as `crabfarm`; keep node runtime and CLI dependencies out of its presentation layer.
+- The root `Cargo.lock` covers all nine packages. UI is a non-default, unpublished member; ordinary backend builds must not pull GUI dependencies. Use explicit `-p` selection for package checks, and include UI explicitly for whole-workspace audits.
+- Keep all nine package versions and exact internal dependency requirements synchronized. Publish the eight non-UI packages dependency-first; use `scripts/release.ps1` and `docs/RELEASING.md` rather than editing only the root version.
+- `tests/workspace_architecture.rs` checks boundaries/version synchronization; `tests/protocol_compat.rs` checks stable wire encodings. See `docs/DESIGN.md` for responsibilities and `docs/CONTRIBUTING.md` for package-aware checks.
+
 ## Build and test
 
 - Machine-local `.cargo/config.toml` (from `.cargo/config.example.toml`): optional shared compiler cache (sccache or kache), rust-lld, build output outside the repository, `jobs = 8`, with paths that exist on that machine. Never commit `.cargo/config.toml`.
 - Toolchain pinned in `rust-toolchain.toml`.
 - Self-host builds and test compilation through crabfarm using the machine-local Cargo `build.rustc-wrapper` pointing to an existing crabfarm executable outside the output being rebuilt. Preserve the configured inner cache wrapper and normal equivalence/fallback rules; never unset/replace crabfarm with a direct cache wrapper merely to run checks. Cargo compiles test harnesses through crabfarm; test execution remains local. Worktree helpers and hooks must inherit this configuration while isolating UI output. Bootstrap without crabfarm only when no working wrapper exists, and report that exception explicitly; do not change persistent configuration automatically.
-- Checks: `cargo build`, `cargo clippy --all-targets` (no warnings), `cargo test` (unit tests plus the light two-node loopback integration test; no load tests, no benchmarks that burn CPU).
+- Backend checks: `cargo build --workspace --exclude crabfarm-ui --locked`, `cargo clippy --workspace --exclude crabfarm-ui --all-targets --locked -- -D warnings`, `cargo test --workspace --exclude crabfarm-ui --locked` (unit tests plus the light two-node loopback integration test; no load tests, no benchmarks that burn CPU). Check UI separately with the worktree helper/verification gate; audit dependencies with `cargo deny --workspace --all-features --locked check licenses advisories sources`.
 - Tests must be able to fail: show a new test failing on broken code before keeping it.
 - Opt in to tracked Git hooks with `sh scripts/install-git-hooks.sh` (Git Bash on Windows). Pre-commit tests affected packages/targets once; merge commits skip duplicate commit checks. Before merging or handoff, preview `sh scripts/verify.sh --dry-run`, then run `sh scripts/verify.sh` against the appropriate base (`CRABFARM_VERIFY_BASE_REF`, default `main`). See `docs/CONTRIBUTING.md`. CI remains the exhaustive gate.
 

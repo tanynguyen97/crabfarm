@@ -60,7 +60,19 @@ fn a_second_node_on_the_same_directory_exits_and_touches_nothing() {
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(60);
-    while !home.join("ipc.port").exists() {
+    loop {
+        // Publishing ipc.port precedes completion of node initialization.
+        // Wait for an authenticated reply, not just the discovery file.
+        if home.join("ipc.port").exists()
+            && crabfarm(&home)
+                .arg("status")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        {
+            break;
+        }
         assert!(Instant::now() < deadline, "the first node did not start");
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -114,6 +126,10 @@ fn a_second_node_on_the_same_directory_exits_and_touches_nothing() {
         .arg("status")
         .output()
         .unwrap();
-    assert!(alive.status.success(), "the first node stopped answering");
+    assert!(
+        alive.status.success(),
+        "the first node stopped answering: {}",
+        String::from_utf8_lossy(&alive.stderr)
+    );
     drop(first);
 }

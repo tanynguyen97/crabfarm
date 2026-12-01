@@ -138,10 +138,14 @@ crate lands on. Because this repo inherits its machine-local settings from the
 parent checkout, the wrapper already configured there (Kache) is kept as
 `CRABFARM_INNER_WRAPPER`, so local runs stay cached.
 
-`crabfarm` is a single crate with three binaries, so everything except the three
+At the time of these measurements, `crabfarm` was a single crate with three binaries, so everything except the three
 link steps is remote-eligible, and the lib itself (about 1.3 MB of source) is
 compiled on the worker and returned as `.rmeta`. Measured with this setup on the
 direct IPv6 path:
+
+The project now has nine workspace packages (see `DESIGN.md`, Crate architecture).
+These measurements describe the pre-split build, not a benchmark of the current
+workspace; the three backend binaries and compilation-equivalence rules remain.
 
 | Cold build, fresh target directory | Wall | Remote ok | Remote failed | Ran on a free local slot |
 |---|---|---|---|---|

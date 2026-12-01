@@ -78,6 +78,19 @@ After updating Crabfarm, rerun `crabfarm route install` to refresh its dispatche
 
 Farm members run each other's proc macros and compile each other's code. Only join machines you own. Details and what is out of scope: [SECURITY.md](SECURITY.md).
 
+## Repository architecture
+
+The project is a nine-package Cargo workspace. The root `crabfarm` package keeps
+the `crabfarm`, `crabfarmd` and `cargo-crabfarm` binaries; seven libraries under
+`crates/` separate protocol, platform, compiler, storage, networking, node runtime
+and shared management. The optional `ui/` package depends on management, not the
+node engine. It is non-default and unpublished, so normal backend builds do not
+compile GUI dependencies. All packages share the root `Cargo.lock`.
+
+See [docs/DESIGN.md](docs/DESIGN.md#crate-architecture) for the ownership and
+dependency map, [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for checks, and
+[AGENTS.md](AGENTS.md) for repository agent rules.
+
 ## More
 
 - **Native desktop companion (development):** an optional Rust-only GPUI Kit interface with a minimal farm overview, machine status, activity, cache and diagnostics; Windows tray support. No JavaScript or WebView is required. See [ui/README.md](ui/README.md) for build instructions and current scope. It is not yet included in release installers.
