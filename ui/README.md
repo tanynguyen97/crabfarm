@@ -48,7 +48,10 @@ machines should use their own machine-local Cargo configuration.
 
 ## Scope
 
-- Overview: readiness, available remote capacity, one attention indicator.
+- Overview: readiness, available remote capacity, one attention indicator, and a
+  live three-minute stacked chart of local, delegated and serving-peer jobs on
+  this node. Uses three-second focused status polling, stores at most 60 samples
+  in memory, and leaves missing samples blank. Short jobs between polls can be missed.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
 - Activity: recent submitted jobs with local/remote destination, cache reuse,
   status, UTC submission date/time, elapsed time and local fallback reason.
@@ -68,6 +71,10 @@ machines should use their own machine-local Cargo configuration.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
+  Invitations are available in Machines and emphasized in Overview while no remote
+  machines are connected. The dialog explains setup/creator requirements rather
+  than disabling its entry button. Codes can be generated before starting the
+  creator node; it must be running when the other machine joins.
 - Node controls: explicit start/stop and authenticated shutdown.
 - Windows: closing or minimizing hides the app to a tray icon; its menu reopens
   or quits it. If the tray cannot be created, both buttons behave normally.

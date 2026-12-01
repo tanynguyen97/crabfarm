@@ -355,6 +355,7 @@ impl Dashboard {
                     cx,
                 )),
         );
+        page = page.child(self.running_jobs_chart(cx));
         if state.attention {
             page = page.child(self.button(
                 "attention",
@@ -371,6 +372,88 @@ impl Dashboard {
             true,
             cx,
         ))
+    }
+
+    fn running_jobs_chart(&self, cx: &Context<Self>) -> Div {
+        let bins = self.state.job_history.bins(self.state.sampled_at);
+        let current = bins.last().copied().flatten();
+        let peak = bins
+            .iter()
+            .flatten()
+            .map(|c| c.total())
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        let colors = [rgb(0x3b82f6), rgb(0x14b8a6), rgb(0xf59e0b)];
+        let mut chart = div()
+            .id("running-jobs-chart")
+            .test_support()
+            .flex()
+            .items_end()
+            .gap_px()
+            .w_full()
+            .h(px(120.))
+            .border_b_1()
+            .border_color(cx.theme().border);
+        for counts in bins {
+            let mut bar = div()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .flex_1()
+                .min_w_0()
+                .h_full();
+            if let Some(counts) = counts {
+                for (count, color) in [counts.serving, counts.remote, counts.local]
+                    .into_iter()
+                    .zip(colors.into_iter().rev())
+                {
+                    if count > 0 {
+                        bar = bar.child(
+                            div()
+                                .w_full()
+                                .h(px(116. * count as f32 / peak as f32))
+                                .bg(color),
+                        );
+                    }
+                }
+                if counts.total() == 0 {
+                    bar = bar.child(div().w_full().h(px(2.)).bg(cx.theme().border));
+                }
+            }
+            chart = chart.child(bar);
+        }
+        let mut legend = div().flex().flex_wrap().gap_3().text_sm();
+        for (label, count, color) in [
+            ("Local", current.map(|c| c.local), colors[0]),
+            ("Delegated", current.map(|c| c.remote), colors[1]),
+            ("Serving peers", current.map(|c| c.serving), colors[2]),
+        ] {
+            legend = legend.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().size(px(8.)).rounded_full().bg(color))
+                    .child(format!(
+                        "{label}: {}",
+                        count.map_or_else(|| "—".into(), |c| c.to_string())
+                    )),
+            );
+        }
+        self.card(cx)
+            .child(div().flex().flex_wrap().justify_between().gap_2()
+                .child(div().text_xl().child("Running jobs"))
+                .child(div().text_2xl().child(current.map_or_else(|| "Unavailable".into(), |c| format!("{} now", c.total())))))
+            .child(legend)
+            .child(div().text_sm().child(format!("Concurrent jobs · chart maximum {peak}")))
+            .child(chart)
+            .child(div().flex().justify_between().text_sm().child("3 minutes ago").child("Now"))
+            .child(div().text_sm().child(if current.is_some() {
+                "Updates every 3 seconds while focused. Gaps mean no sample; short jobs may fall between samples."
+            } else {
+                "Waiting for live node status. No job counts are available."
+            }))
     }
 
     fn machines_page(&self, cx: &Context<Self>) -> Div {
@@ -563,13 +646,12 @@ impl Dashboard {
             .justify_between()
             .mb_6()
             .child(div().text_3xl().child(s.tab.title()));
-        if matches!(s.tab, Tab::Overview | Tab::Machines) {
-            let enabled = !s.busy
-                && s.snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.can_invite && s.running);
-            header =
-                header.child(self.button("invite", "Invite machine…", Action::Invite, enabled, cx));
+        let empty_farm = s.overview().connected == 0;
+        if s.tab == Tab::Machines || (s.tab == Tab::Overview && empty_farm) {
+            header = header.child(
+                self.button("invite", "Invite machines…", Action::Invite, true, cx)
+                    .when(s.tab == Tab::Overview, |button| button.primary()),
+            );
         }
         header
     }
@@ -613,10 +695,23 @@ impl Render for Dashboard {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .flex_shrink_0()
                     .p_3()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(s.message.clone()),
+                    .child(
+                        div()
+                            .id(concat!("build-version-v", env!("CARGO_PKG_VERSION")))
+                            .test_support()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    )
+                    .child(div().flex_1().min_w_0().child(s.message.clone())),
             )
             .when_some(s.dialog, |root, dialog| root.child(self.dialog(dialog, cx)))
     }

@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod activity;
 mod backend;
 mod dashboard;
 #[cfg(windows)]

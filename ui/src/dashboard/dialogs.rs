@@ -136,8 +136,24 @@ impl Dashboard {
     }
 
     fn invite_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
+        let body = body.child(div().text_xl().child("Invite a trusted machine"));
+        let Some(snapshot) = &self.state.snapshot else {
+            return body.child("Refresh status before creating an invitation.");
+        };
+        if !snapshot.in_farm {
+            return body
+                .child("Create or join a farm first using Create / join farm in the sidebar.");
+        }
+        if !snapshot.can_invite {
+            return body.child("Only the machine that created this farm can issue invitations. Open crabfarm on that machine to invite another member.");
+        }
+        let body = if !snapshot.running {
+            body.child("Start this node before the other machine uses the code to join. Creating a code does not start it automatically.")
+        } else {
+            body
+        };
         let body = body
-            .child(div().text_xl().child("Invite a trusted machine"))
+            .child("Only invite machines you own and trust. Members execute each other's build-time code.")
             .child("Reachable host:port")
             .child(
                 Input::new(&self.address)

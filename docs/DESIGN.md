@@ -15,7 +15,14 @@ bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScrip
 extensions; window initialization uses Kit's automatically mounted root.
 
 Overview contains readiness, available remote capacity and one attention
-indicator. Machines, Activity, Cache, Diagnostics and Settings carry detail.
+indicator, plus a rolling three-minute stacked running-jobs chart. The chart
+samples local compiles, delegated jobs and this node's serving slots from each
+status reply, using the existing three-second focused polling interval. It keeps
+at most 60 samples in memory, coalesces rapid refreshes, and leaves unsampled
+intervals blank rather than inventing zero counts. Missing status clears the
+chart; inactive windows do not collect samples. Counts are instantaneous, so
+jobs shorter than the polling interval can be missed. This is this node's work,
+not farm-wide utilization. Machines, Activity, Cache, Diagnostics and Settings carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
@@ -56,8 +63,13 @@ remote machine administration is introduced. Presentation-policy tests are Rust.
 
 Explicit controls create/join a farm, start/stop the local node, enable/disable
 per-user node startup, and clear the local compile cache after confirmation.
-Only the farm CA holder can issue invitations; the user supplies a reachable
-host:port. Codes are concealed, never logged and cleared from the view when
+The invitation button is available in Machines; Overview additionally emphasizes
+it when no remote machines are connected (offline known peers do not count).
+Opening it explains missing farm setup or CA-holder authority instead of leaving
+an unexplained disabled control. Only the farm CA holder can issue invitations;
+the user supplies a reachable host:port. Codes may be generated while the node is
+stopped, as in the CLI; the dialog reminds the user to start it before joining.
+Codes are concealed, never logged and cleared from the view when
 closed or after their ten-minute validity; code buffers are zeroized on clear
 and drop. User-entered join codes use a masked GPUI Component input that is
 cleared and destroyed on submission or dismissal; the framework's internal text
@@ -88,6 +100,8 @@ Dialog height is bounded by the padded window; oversized contents scroll rather
 than extending outside the minimum-size window.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
 The sidebar keeps refresh and setup/node controls pinned above the status bar.
+The bottom-left of the status bar displays the companion's build version from
+its Cargo package metadata, independently of the selected page or node status.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
