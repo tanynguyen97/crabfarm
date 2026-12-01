@@ -10,7 +10,7 @@
          empty "Unreleased" changelog section, an origin that is not
          https://github.com/rennerdo30/crabfarm, and an author or committer
          identity that is not a GitHub noreply address;
-      2. sets the version in Cargo.toml and Cargo.lock;
+       2. synchronizes all workspace versions and dependencies, then regenerates Cargo.lock;
       3. moves the "Unreleased" notes of CHANGELOG.md into a "## X.Y.Z" section;
       4. runs cargo fmt --check, clippy and the tests (unless -SkipTests);
       5. commits "Release X.Y.Z", tags vX.Y.Z (annotated);
@@ -45,6 +45,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repo
 $tag = "v$Version"
 $utf8 = [System.Text.UTF8Encoding]::new($false)
+. "$PSScriptRoot/release-versions.ps1"
 
 # Problems found in dry-run mode are reported and collected; otherwise they stop the script.
 $problems = [System.Collections.Generic.List[string]]::new()
@@ -122,17 +123,19 @@ if (-not $unreleased.Success) { throw 'CHANGELOG.md has no "## Unreleased" secti
 if ([string]::IsNullOrWhiteSpace($unreleased.Groups[1].Value)) { Stop-Release 'The Unreleased section of CHANGELOG.md is empty.' }
 if ($log -match "(?m)^## $([regex]::Escape($Version))[ \t]*$") { Stop-Release "CHANGELOG.md already has a section for $Version." }
 
-$newToml = [regex]::Replace($toml, '(?ms)(^\[package\]\s*\r?\n.*?^version = ")[^"]+(")', "`${1}$Version`${2}", 1)
-$newLock = [regex]::Replace($lock, '(?m)(^name = "crabfarm"\r?\nversion = ")[^"]+(")', "`${1}$Version`${2}", 1)
-if ($newLock -eq $lock -and $current -ne $Version) { throw 'Could not find the crabfarm entry in Cargo.lock.' }
+$manifestPlan = Get-ReleaseManifestPlan $repo $Version
+$originals = [ordered]@{}
+foreach ($path in $manifestPlan.Keys) { $originals[$path] = [IO.File]::ReadAllText($path) }
+$originals[$lockPath] = $lock
+$originals[$logPath] = $log
 $body = $unreleased.Groups[1].Value
 $newLog = $log.Remove($unreleased.Index, $unreleased.Length).Insert($unreleased.Index, "## Unreleased`n`n## $Version`n$body")
 
 # --- Plan / dry run ----------------------------------------------------------
 Write-Host "crabfarm release $current -> $Version (tag $tag)"
 Write-Host "  base: $($head.Substring(0,7)) on $branch; identity: $($ident -replace ' \d+ [+-]\d{4}$', '')"
-Write-Host '  Cargo.toml : version line'
-Write-Host '  Cargo.lock : crabfarm entry'
+Write-Host '  manifests  : all nine package versions and internal dependency requirements'
+Write-Host '  Cargo.lock : regenerate offline, preserving registry dependency versions'
 Write-Host "  CHANGELOG  : Unreleased notes -> '## $Version'"
 Write-Host '  checks     : cargo fmt --check; cargo clippy --all-targets --locked -D warnings;' $(if ($SkipTests) { '(tests skipped)' } else { 'cargo test --locked' })
 Write-Host "  git        : commit 'Release $Version'; tag -a $tag"
@@ -144,11 +147,14 @@ if ($DryRun) {
 }
 
 # --- Real run ----------------------------------------------------------------
-[IO.File]::WriteAllText($tomlPath, $newToml, $utf8)
-[IO.File]::WriteAllText($lockPath, $newLock, $utf8)
-[IO.File]::WriteAllText($logPath, $newLog, $utf8)
-
 try {
+    foreach ($path in $manifestPlan.Keys) { [IO.File]::WriteAllText($path, $manifestPlan[$path], $utf8) }
+    [IO.File]::WriteAllText($logPath, $newLog, $utf8)
+    # Metadata updates only local package entries, without `cargo update` upgrading dependencies.
+    & cargo metadata --offline --format-version 1 | Out-Null
+    if ($LASTEXITCODE) { throw 'Cargo lockfile regeneration failed' }
+    & cargo metadata --offline --locked --format-version 1 | Out-Null
+    if ($LASTEXITCODE) { throw 'Cargo lockfile validation failed' }
     & cargo fmt --all --check
     if ($LASTEXITCODE) { throw 'cargo fmt --check failed' }
     & cargo clippy --all-targets --locked -- -D warnings
@@ -159,11 +165,12 @@ try {
     }
 } catch {
     Write-Host 'Checks failed; restoring the edited files.' -ForegroundColor Red
-    Invoke-GitCommand checkout -- Cargo.toml Cargo.lock CHANGELOG.md | Out-Null
+    foreach ($path in $originals.Keys) { [IO.File]::WriteAllText($path, $originals[$path], $utf8) }
     throw
 }
 
-Invoke-GitCommand add Cargo.toml Cargo.lock CHANGELOG.md | Out-Null
+$releasePaths = @($manifestPlan.Keys) + @($lockPath, $logPath)
+Invoke-GitCommand add -- @releasePaths | Out-Null
 Invoke-GitCommand commit -m "Release $Version" | Out-Null
 Invoke-GitCommand tag -a $tag -m "crabfarm $Version" | Out-Null
 

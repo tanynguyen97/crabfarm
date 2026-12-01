@@ -25,7 +25,7 @@ Following claude-code-mux's pattern, pre-commit selects checks from the staged
 paths. It does not run a full suite for every commit:
 
 - Library changes run formatting and the package's library unit tests once.
-  Crabfarm is one library crate, so module-name test filters would miss consumers.
+  Module-name test filters would miss consumers; package ownership comes from metadata.
 - Binary-only changes select binary unit tests. Changed top-level integration
   tests are combined into one Cargo invocation with unique `--test` targets.
 - Shared test helpers, fixtures and removed targets conservatively select
@@ -89,7 +89,13 @@ other worktrees' running UIs and the self-hosted root wrapper are not overwritte
 CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
 selected by these scripts.
 
-## Future multi-crate workspaces
+CI audits licenses, advisories and sources for the whole workspace, including UI.
+`deny.toml` allows the UI's permissive license expressions and two unmodified,
+file-level MPL dependencies explicitly. Known GPUI maintenance-only advisories
+have individually documented exceptions; new advisories and vulnerabilities still
+fail the gate. Revisit those exceptions whenever the UI stack is updated.
+
+## Workspace package selection
 
 No crate split or manifest changes are needed for the hooks. When Cargo metadata
 reports multiple workspace members, the planner automatically switches to
@@ -108,8 +114,7 @@ Verification runs the selected packages' full test gates and compile-checks thei
 direct workspace consumers from Cargo's local dependency paths. Already-selected
 consumers are not checked a second time. The UI uses package ownership if it joins
 the workspace; its unit-only commit exception also applies to global changes.
-While excluded, it retains its independent gate. This preparation
-does not restructure the current repository.
+The UI is now a non-default workspace member and uses the root lockfile.
 
 Planner regressions can be run without Cargo:
 

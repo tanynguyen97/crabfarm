@@ -1,0 +1,142 @@
+param(
+    [ValidateSet('Start', 'Stop', 'Status', 'Build', 'Test')]
+    [string]$Action = 'Status'
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Get-WorktreeKey([string]$Root) {
+    $canonical = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    if ($IsWindows) { $canonical = $canonical.ToLowerInvariant() }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($canonical)
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant().Substring(0, 16)
+}
+
+function Get-RecordedUi([object]$Record) {
+    if ($null -eq $Record) { return $null }
+    $process = Get-Process -Id $Record.pid -ErrorAction SilentlyContinue
+    if ($null -eq $process) { return $null }
+    $null = $process.Handle
+    # PID reuse must never allow a stop to target another process.
+    if ($process.StartTime.ToUniversalTime().Ticks.ToString() -ne $Record.started -or
+        $process.Path -ne $Record.executable) { return $null }
+    return $process
+}
+
+function Stop-RecordedUi([object]$Record) {
+    $process = Get-RecordedUi $Record
+    if ($process) {
+        try {
+            if (-not $process.HasExited) { $process.Kill() }
+            if (-not $process.WaitForExit(10000)) { throw 'UI did not exit within 10 seconds.' }
+        }
+        finally { $process.Dispose() }
+    }
+}
+
+function Invoke-BoundedCargo([string[]]$CargoArguments) {
+    $cargo = (Get-Command cargo -CommandType Application).Source
+    $arguments = ($CargoArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $child = Start-Process -FilePath $cargo -ArgumentList $arguments -NoNewWindow -PassThru
+    try {
+        if (-not $child.WaitForExit(1800000)) {
+            $child.Kill($true)
+            $null = $child.WaitForExit(10000)
+            throw 'Cargo exceeded the 30-minute timeout.'
+        }
+        if ($child.ExitCode -ne 0) { throw "Cargo failed with exit code $($child.ExitCode)." }
+    }
+    finally { $child.Dispose() }
+}
+
+function Invoke-BoundedCapture([string]$Executable, [string[]]$Arguments) {
+    $temporary = Join-Path $env:LOCALAPPDATA 'Temp/opencode'
+    $null = New-Item -ItemType Directory -Force -Path $temporary
+    $output = Join-Path $temporary "$([Guid]::NewGuid()).stdout"
+    $errorOutput = "$output.stderr"
+    $child = $null
+    try {
+        $quoted = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+        $child = Start-Process -FilePath $Executable -ArgumentList $quoted -NoNewWindow -PassThru `
+            -RedirectStandardOutput $output -RedirectStandardError $errorOutput
+        if (-not $child.WaitForExit(60000)) {
+            $child.Kill($true)
+            $null = $child.WaitForExit(10000)
+            throw 'Metadata command exceeded its 60-second timeout.'
+        }
+        if ($child.ExitCode -ne 0) { throw 'Metadata command failed.' }
+        return Get-Content -LiteralPath $output -Raw
+    }
+    finally {
+        if ($child) { $child.Dispose() }
+        foreach ($path in @($output, $errorOutput)) {
+            if (Test-Path $path) { Remove-Item -LiteralPath $path }
+        }
+    }
+}
+
+function Invoke-UiWorktree([string]$RequestedAction) {
+    if (-not $IsWindows) { throw 'This lifecycle helper currently requires PowerShell 7 on Windows.' }
+    $root = (Invoke-BoundedCapture (Get-Command git -CommandType Application).Source @('-C', $PSScriptRoot, 'rev-parse', '--show-toplevel')).Trim()
+    $root = [IO.Path]::GetFullPath($root)
+    $key = Get-WorktreeKey $root
+    $mutex = [Threading.Mutex]::new($false, "Local\crabfarm-ui-worktree-$key")
+    $held = $false
+    try {
+        try { $held = $mutex.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw 'Another UI lifecycle command is active for this worktree.' }
+        # Metadata honors machine-local Cargo configuration without changing it.
+        Push-Location $root
+        try {
+            $json = Invoke-BoundedCapture (Get-Command cargo -CommandType Application).Source @('metadata', '--format-version', '1', '--no-deps', '--locked')
+            $metadata = $json | ConvertFrom-Json
+            $target = Join-Path (Split-Path $metadata.target_directory -Parent) "crabfarm-ui-worktrees/$key"
+            $recordPath = Join-Path $target 'ui-process.json'
+            $exe = Join-Path $target 'debug/crabfarm-ui.exe'
+            $record = if (Test-Path $recordPath) { Get-Content $recordPath -Raw | ConvertFrom-Json } else { $null }
+            $process = Get-RecordedUi $record
+            if ($RequestedAction -eq 'Status') {
+                if ($process) { "Running: PID $($process.Id), worktree $key" }
+                else { "Stopped: worktree $key" }
+                return
+            }
+            if ($RequestedAction -eq 'Stop') {
+                Stop-RecordedUi $record
+                if (Test-Path $recordPath) { Remove-Item -LiteralPath $recordPath }
+                "Stopped: worktree $key (node left running)"
+                return
+            }
+            if ($process) {
+                if ($RequestedAction -eq 'Start') { "Already running: PID $($process.Id), worktree $key"; return }
+                throw 'Stop this worktree UI before rebuilding or running its full test gate.'
+            }
+            $cargoAction = if ($RequestedAction -eq 'Test') { 'test' } else { 'build' }
+            # Build daemon beside the UI without touching the self-hosted wrapper.
+            if ($RequestedAction -eq 'Start') {
+                Invoke-BoundedCargo @('build', '--locked', '--bin', 'crabfarmd', '--target-dir', $target)
+            }
+            Invoke-BoundedCargo @($cargoAction, '--manifest-path', 'ui/Cargo.toml', '--locked', '--target-dir', $target)
+            if ($RequestedAction -ne 'Start') { return }
+            $process = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru `
+                -Environment @{ CRABFARM_UI_INSTANCE = "$(Split-Path $root -Leaf) [$key]" }
+            try {
+                $null = $process.Handle
+                $record = @{ pid = $process.Id; started = $process.StartTime.ToUniversalTime().Ticks.ToString(); executable = $process.Path }
+                $record | ConvertTo-Json | Set-Content -LiteralPath $recordPath -Encoding utf8
+                "Started: PID $($process.Id), worktree $key"
+            }
+            catch {
+                if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(10000) }
+                throw
+            }
+        }
+        finally { Pop-Location }
+    }
+    finally {
+        if ($held) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+if ($MyInvocation.InvocationName -ne '.') { Invoke-UiWorktree $Action }

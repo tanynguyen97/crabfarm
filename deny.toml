@@ -1,7 +1,7 @@
 # cargo-deny configuration. CI runs `cargo deny check licenses advisories
-# sources` (job "cargo-deny"). `bans` is not checked.
+# sources` across the workspace (job "cargo-deny"). `bans` is not checked.
 #
-# licenses: crabfarm ships only permissively licensed dependencies. For
+# licenses: permissive dependencies plus narrowly scoped, unmodified MPL files. For
 # "A OR B" expressions one allowed side is enough.
 
 [licenses]
@@ -11,6 +11,10 @@ allow = [
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "0BSD",
+    "CC0-1.0",
+    "NCSA",
+    "Apache-2.0 WITH LLVM-exception",
     "Zlib",
     "ISC",
     "Unicode-3.0",
@@ -23,6 +27,9 @@ allow = [
 # licence, allowed for that crate only.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
+    # Unmodified, file-level copyleft dependencies of the UI font/build stack.
+    { allow = ["MPL-2.0"], crate = "cbindgen" },
+    { allow = ["MPL-2.0"], crate = "dwrote" },
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
@@ -32,6 +39,21 @@ exceptions = [
 [advisories]
 version = 2
 yanked = "warn"
+unmaintained = "all"
+# GPUI's pinned stack has maintenance-only notices, not known vulnerabilities.
+# Explicit exceptions remain visible as warnings; revisit on each UI update.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "GPUI uses chrono; maintenance-only, pending upstream migration" },
+    { id = "RUSTSEC-2024-0384", reason = "GPUI uses instant; maintenance-only, pending upstream web-time migration" },
+    { id = "RUSTSEC-2024-0436", reason = "GPUI/image uses paste; maintenance-only, pending upstream replacement" },
+    { id = "RUSTSEC-2024-0370", reason = "UI GTK macros use proc-macro-error; maintenance-only" },
+    { id = "RUSTSEC-2025-0134", reason = "GPUI asset downloader uses rustls-pemfile; maintenance-only" },
+    { id = "RUSTSEC-2026-0206", reason = "UI SVG rendering uses rustybuzz; maintenance-only" },
+    { id = "RUSTSEC-2026-0192", reason = "UI font rendering uses ttf-parser; maintenance-only" },
+    { id = "RUSTSEC-2026-0371", reason = "UI Linux accessibility uses zbus_names; maintenance-only, pending zbus 6" },
+    { id = "RUSTSEC-2026-0370", reason = "UI Linux accessibility uses zvariant; maintenance-only, pending zbus 6" },
+    { id = "RUSTSEC-2026-0372", reason = "UI Linux accessibility uses zvariant_derive; maintenance-only, pending zbus 6" },
+]
 
 # Dependencies come from crates.io only: no other registry, no git sources.
 [sources]

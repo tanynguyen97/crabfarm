@@ -2,6 +2,7 @@
 name = "crabfarm-ui"
 version = "1.0.1"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [dependencies]

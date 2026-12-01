@@ -1,0 +1,5 @@
+#!/bin/sh
+# Bounded affected-package checks; merge commits are handled by verify.sh.
+set -eu
+ROOT=$(git rev-parse --show-toplevel)
+exec sh "$ROOT/scripts/test-affected.sh" --staged

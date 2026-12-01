@@ -18,6 +18,20 @@ on:
         description: 'Version tag to publish (vX.Y.Z)'
         required: true
         type: string
+      start_at:
+        description: 'Resume at this package (earlier versions must already be published)'
+        required: true
+        default: crabfarm-protocol
+        type: choice
+        options:
+          - crabfarm-protocol
+          - crabfarm-platform
+          - crabfarm-compiler
+          - crabfarm-storage
+          - crabfarm-net
+          - crabfarm-node
+          - crabfarm-management
+          - crabfarm
 
 permissions:
   contents: read
@@ -73,6 +87,11 @@ jobs:
       # Builds the packaged crate to verify it. No secret in this step's env.
       - name: Package and verify (no token, no upload)
         run: cargo package --workspace --exclude crabfarm-ui --locked
+      - name: Validate publication recovery (no token)
+        env:
+          START_AT: ${{ inputs.start_at }}
+          TAG: ${{ inputs.tag }}
+        run: python3 scripts/publish_plan.py --version "${TAG#v}" --start-at "$START_AT" > "$RUNNER_TEMP/crabfarm-publish-plan"
       # Verified above; --no-verify keeps the token away from compiled code.
       - name: Publish to crates.io
         env:
@@ -80,6 +99,6 @@ jobs:
         run: |
           set -euo pipefail
           # Dependency order; all compilation was verified without the token above.
-          for package in crabfarm-protocol crabfarm-platform crabfarm-compiler crabfarm-storage crabfarm-net crabfarm-node crabfarm-management crabfarm; do
+          while IFS= read -r package; do
             cargo publish -p "$package" --locked --no-verify
-          done
+          done < "$RUNNER_TEMP/crabfarm-publish-plan"

@@ -4,7 +4,7 @@ Every release needs the owner's yes. The script prepares and tags the commit, CI
 
 ## Versions
 
-One version, `version` under `[package]` in `Cargo.toml`, following SemVer. The first release is **1.0.0** (owner, 2026-11-19).
+One synchronized version across all nine workspace packages and their internal dependency requirements, following SemVer. The root `[package].version` is the release version. The first release is **1.0.0** (owner, 2026-11-19).
 - Prereleases look like `1.1.0-beta.1`. Their tags have a `-` and become GitHub prereleases.
 - A stable `1.1.0` ranks above every `1.1.0-...`.
 - The tag name must match `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`; `release.yml` refuses anything else, including a `workflow_dispatch` input.
@@ -22,7 +22,7 @@ Set the public commit identity in the environment first (`GIT_AUTHOR_*` and `GIT
 
 The script:
 1. refuses a dirty tree, a branch other than `main`, a `main` that differs from `origin/main`, an existing tag, a version that does not go up, an empty `## Unreleased` section in `CHANGELOG.md`, an `origin` that is not `https://github.com/rennerdo30/crabfarm`, and an author or committer identity (`git var GIT_AUTHOR_IDENT`, `GIT_COMMITTER_IDENT`) that is not a GitHub noreply address;
-2. sets the version in `Cargo.toml` and `Cargo.lock`;
+2. sets all nine manifest versions and exact internal dependency requirements, then regenerates the root `Cargo.lock` offline using Cargo metadata (without upgrading registry dependencies);
 3. moves the Unreleased notes into a `## X.Y.Z` section;
 4. runs `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` (`-SkipTests` skips the last; CI runs it again), and restores the edited files if a check fails;
 5. commits `Release X.Y.Z` and creates the annotated tag `vX.Y.Z`;
@@ -69,6 +69,11 @@ Runner labels were checked on 2026-11-19 against GitHub's "GitHub-hosted runners
 
 The owner reviews the draft and publishes it.
 
+Release preparation uses offline dependency resolution to preserve locked registry
+versions. Run `cargo fetch --locked` before cutting a release if this checkout has
+not cached all lockfile dependencies yet. Failure restores the exact pre-release
+contents of every edited manifest, the lockfile and changelog.
+
 ## Local test package
 
 `./scripts/package.ps1 -Version 1.0.0-rc.1` compiles and runs `makensis` only (it needs `-MakeNsis <makensis.exe>` or the environment variable `CRABFARM_MAKENSIS`; without either it fetches the pinned NSIS into the git-ignored `artifacts/tools` cache); it installs nothing and changes no PATH, registry or autostart. `-Version` names the packages and the version the installer shows; `Cargo.toml` is untouched and the binaries keep reporting its version. Output: `artifacts/installer/` (git-ignored): the setup, the zip and `SHA256SUMS.txt`. Installing it is the tester's decision on the tester's machine.
@@ -78,15 +83,15 @@ The owner reviews the draft and publishes it.
 [`publish-crate.yml`](../.github/workflows/publish-crate.yml) is manual (Actions, publish-crate, Run workflow, with the tag). Run it after the GitHub release is published.
 
 One-time setup by the owner (the agents never create secrets):
-1. Create a crates.io API token scoped to publishing the `crabfarm` crate (crates.io, Account Settings, API Tokens).
+1. Create a crates.io API token authorized for all eight publishable packages listed below (crates.io, Account Settings, API Tokens), not just `crabfarm`. First publication also requires permission to create the seven new library crates; a token limited to updating existing crates is insufficient. Have the owner check name availability and initial-publication permissions before running the workflow. Use the narrowest permissions crates.io supports and rotate the initial creation token to a package-scoped update token afterward.
 2. In the repository: Settings, Environments, New environment `crates-io`; add **Required reviewers** (the owner) so each upload needs an approval.
 3. Add the token as an **environment secret** named `CARGO_REGISTRY_TOKEN` in `crates-io` (not a repository secret; a repository secret would be readable by every workflow).
 
 The workflow checks out `refs/tags/<tag>`, runs `cargo package --workspace --exclude crabfarm-ui --locked` (which builds the packaged crates to verify them) in a step **without** the token, and only then publishes with `--locked --no-verify` and the token in that one step's environment. No compiled code (build scripts, proc macros) ever runs next to the token.
 
-All published workspace packages initially use the same version. Publish in dependency order: `crabfarm-protocol`, `crabfarm-platform`, `crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node`, `crabfarm-management`, then `crabfarm`. The UI is unpublished and non-default. This preserves `cargo install crabfarm`; versioned path dependencies become registry dependencies in the archives. Cargo's multi-package packaging stages the selected dependencies locally for verification before they exist on crates.io. If a partially completed publication must be resumed, skip versions already published; they cannot be overwritten.
+All published workspace packages use the same version. Publish in dependency order: `crabfarm-protocol`, `crabfarm-platform`, `crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node`, `crabfarm-management`, then `crabfarm`. The UI is unpublished and non-default. This preserves `cargo install crabfarm`; versioned path dependencies become registry dependencies in the archives. Cargo's multi-package packaging stages the selected dependencies locally for verification before they exist on crates.io. To resume a partially completed publication, rerun the workflow with the same tag and set `start_at` to the first package not yet published. Before exposing the token, the workflow checks that every skipped package has that exact version on crates.io. Missing versions or registry errors stop the run. Already published versions cannot be overwritten.
 
-**Switching to Trusted Publishing after the first release.** crates.io can issue a short-lived token over OIDC so no long-lived secret is stored, but the crate must already exist: the first release is published with the token above, then (crates.io, the crate's Settings, Trusted Publishing) add the GitHub repository `rennerdo30/crabfarm`, workflow `publish-crate.yml`, environment `crates-io`. Then change the workflow: give the job `permissions: id-token: write`, add a step `rust-lang/crates-io-auth-action` (pinned to a commit SHA) with `id: auth`, pass `${{ steps.auth.outputs.token }}` as `CARGO_REGISTRY_TOKEN` to the publish step, and delete the stored secret and the API token. The package-and-verify step stays token-free. Source: the Rust blog post "crates.io: development update" of 2025-07-11 and https://crates.io/docs/trusted-publishing.
+**Switching to Trusted Publishing after the first release.** crates.io can issue a short-lived token over OIDC so no long-lived secret is stored, but each crate must already exist. Publish the first release with the token above, then configure the GitHub repository `rennerdo30/crabfarm`, workflow `publish-crate.yml`, environment `crates-io` in **each of the eight crates'** Settings, Trusted Publishing. Follow the current crates.io authentication action's multi-crate instructions before replacing the stored token: the old single-crate setup is not sufficient. Give only the authentication/publish job `permissions: id-token: write`, pin the authentication action, and keep compilation and recovery validation token-free. Delete the stored secret and API token only after verifying authorization for every crate. Source: https://crates.io/docs/trusted-publishing.
 
 A crates.io version can never be overwritten, only yanked. `cargo package --list` shows what ships (`include` in `Cargo.toml`: `src`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `CHANGELOG.md`, `docs/DESIGN.md`).
 
