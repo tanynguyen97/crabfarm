@@ -251,7 +251,7 @@ fn two_nodes(root: &Path, extra1: &str, extra2: &str) -> (Node, Node) {
     )
 }
 
-fn cargo_build(home: &Path, work: &Path, target: &Path) -> Output {
+fn cargo_build_command(home: &Path, work: &Path, target: &Path) -> Command {
     let mut c = crabfarm(home);
     c.args([
         "cargo",
@@ -264,11 +264,30 @@ fn cargo_build(home: &Path, work: &Path, target: &Path) -> Output {
     .arg(work.join("Cargo.toml"))
     .env("CARGO_TARGET_DIR", target)
     .env("CARGO_NET_OFFLINE", "true")
-    // An empty wrapper switches a machine-local `rustc-wrapper` (sccache) off:
-    // it would answer local compiles of a crate whose proc macro read a file
-    // outside the package from ITS cache, which is not what is tested.
-    .env("RUSTC_WRAPPER", "");
-    run(c, 150)
+    // These fixture builds test crabfarm's cache, not a machine-local cache.
+    // crabfarm cargo installs itself as the outer wrapper. Explicitly disable
+    // both sources of an inner wrapper, including Cargo's [env] configuration:
+    // an inner cache can otherwise replay a proc macro's untracked file read.
+    .env("RUSTC_WRAPPER", "")
+    .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+    c
+}
+
+fn cargo_build(home: &Path, work: &Path, target: &Path) -> Output {
+    run(cargo_build_command(home, work, target), 150)
+}
+
+#[test]
+fn fixture_build_explicitly_disables_both_inner_wrapper_sources() {
+    let command = cargo_build_command(Path::new("home"), Path::new("work"), Path::new("target"));
+    for name in ["RUSTC_WRAPPER", crabfarm::cargo_cmd::INNER_WRAPPER_ENV] {
+        assert!(
+            command.get_envs().any(|(key, value)| {
+                key == name && value.is_some_and(std::ffi::OsStr::is_empty)
+            }),
+            "fixture build must explicitly disable {name}, not inherit it or allow Cargo [env] to restore it"
+        );
+    }
 }
 
 fn build_ok(n: &Node, work: &Path, target: &Path) -> Output {
