@@ -5,7 +5,7 @@ This file is the project policy on its own; no rule files outside this repositor
 ## Project
 
 - crabfarm spreads rustc work over a peer-to-peer farm of Windows, macOS and Linux machines. `docs/DESIGN.md` is the specification; change it in the same commit as any behaviour it describes.
-- `src/proto.rs` is the single source of truth for wire messages. Any incompatible change bumps `PROTO_VERSION`.
+- `crates/crabfarm-protocol/src/proto.rs` is the single source of truth for wire messages; `src/proto.rs` only re-exports it for compatibility. Any incompatible change bumps `PROTO_VERSION`.
 
 ## Build and test
 

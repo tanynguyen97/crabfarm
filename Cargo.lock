@@ -320,6 +320,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "clap",
+ "crabfarm-protocol",
  "data-encoding",
  "directories",
  "if-addrs",
@@ -350,6 +351,15 @@ dependencies = [
  "windows-sys 0.61.2",
  "x509-parser",
  "zstd",
+]
+
+[[package]]
+name = "crabfarm-protocol"
+version = "1.0.1"
+dependencies = [
+ "blake3",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

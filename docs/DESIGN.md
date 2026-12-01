@@ -4,6 +4,32 @@ crabfarm spreads `rustc` work from one machine over a peer-to-peer **farm** of m
 
 Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first working version: Windows to Windows), **P2** (cross-OS jobs without proc macros, result cache, live status), **P3** (cross-OS proc macros). Everything marked P1 is the acceptance target of the first build round.
 
+## Crate architecture (migration in progress)
+
+The target is a nine-crate workspace: the existing `crabfarm` application and
+`crabfarm-ui` companion, plus `crabfarm-protocol`, `crabfarm-platform`,
+`crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node` and
+`crabfarm-management`. Libraries are extracted incrementally, without changing
+wire encodings, persistent formats, executable names or compilation policy.
+
+The first extraction is `crabfarm-protocol`: canonical wire definitions live in
+`crates/crabfarm-protocol/src/proto.rs`, alongside portable path validation and
+sandbox mapping in `paths.rs`. These stay together because `ClientPath` and its
+inherent methods must belong to the same crate. The root library re-exports its
+existing `proto` and `paths` modules, preserving type identity and existing users.
+Protocol version remains 7. Default workspace members currently include the root
+application and protocol library; other libraries have not yet been extracted.
+
+Supporting libraries must not depend on the root application. The node runtime
+will own scheduling, submission and execution. Management will provide local
+administration shared by CLI and UI through existing authenticated IPC and the
+daemon executable, without depending on the node job engine. Presentation,
+confirmation dialogs and polling/worker transport remain in the UI. The UI stays
+outside the workspace during this first stage, with its independent lockfile;
+when migrated it will be a non-default member, keeping GUI dependencies out of
+ordinary CLI/node builds. Preserving registry installation requires publishing
+the extracted dependencies before the root package, initially at matching versions.
+
 ## Desktop companion (development)
 
 The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
@@ -369,7 +395,7 @@ Environment forwarded from the wrapper (CF-18): an **allow-list**, not a prefix.
 - Every connection starts with `Hello { proto: u16, node_id, node_name, host_triple, crabfarm_version }` from both sides; a different `proto` closes the connection with `Error`.
 - Job connection (P1: one TLS connection per job, rustls session resumption on): `JobRequest` → (`NeedBlobs` ↔ `BlobChunk`*) → `Started` → (`Stderr` | `Output` + `BlobChunk`*)* → `Exit`. Either side may send `Cancel`/`Error`.
 - IPC (wrapper to node): `IpcAuth`, then `Submit` (spec, products, externs, plus the primary input, `-L` dirs and `-l` libraries the node needs to collect inputs). The node answers `RunLocal` (the wrapper runs rustc, then sends `LocalDone`; the connection stays open meanwhile and holds the local slot) or relays `Stderr`/`Stdout`/`Exit`. While a `Submit` is in flight (input collection, waiting for a peer or for a local slot) the node sends `Keepalive` every 5 s (protocol 3, appended at the end of `Message`), but while a peer runs the job only as long as a frame from that peer arrived in the last 30 s (CF-25), and no longer once it sent `RunLocal` or the final `Exit` (a `RetryLocal` resumes them); a wrapper that receives no frame for 30 s concludes that the node is hung or gone and runs rustc itself, like for a lost connection (CF-19). `Submit.force_local` (protocol 3) tells the node to skip the peers: it answers `RunLocal` once a local slot is free. After an `Exit` the wrapper may send `RetryLocal { reason }` (section 10). `Shutdown` (CF-22, appended) makes the node shut down cleanly (`crabfarm node --stop`). `LocalDone` carries `capture` (protocol 6): the lines rustc printed, only when the wrapper judged the run cacheable (section 16). Between peers, `CacheQuery`/`CacheHave`/`CacheMiss`/`CacheFetch` (protocol 6) are the first frames of a connection that asks for a cache entry (section 16). `DialBack`/`Dialed` (protocol 7, CF-34) let a peer open a job or cache connection the other way round (section 1). `QueryStatus` is answered with `FarmStatus`, whose counters are `(name, value)` pairs (`remote_ok`, `remote_failed`, `remote_exit_nonzero`, `local.<Reason>`, `bytes_up`, `bytes_down`, `served`, `running_local`, `running_remote`, `local_slots`).
-- Message types are defined in `src/proto.rs`; it is the single source of truth.
+- Message types are defined in `crates/crabfarm-protocol/src/proto.rs`; it is the single source of truth. `src/proto.rs` preserves the root library's compatibility imports.
 
 ## 12. Configuration (`config.toml`)
 

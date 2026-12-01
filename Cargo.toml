@@ -1,3 +1,15 @@
+[workspace]
+resolver = "3"
+members = [".", "crates/crabfarm-protocol"]
+default-members = [".", "crates/crabfarm-protocol"]
+# The UI keeps its independent lockfile until the shared management API exists.
+exclude = ["ui", "tests/fixture"]
+
+[workspace.dependencies]
+blake3 = "1.8.7"
+serde = { version = "1.0.229", features = ["derive"] }
+postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
+
 [package]
 name = "crabfarm"
 version = "1.0.1"
@@ -41,18 +53,19 @@ path = "src/bin/cargo-crabfarm.rs"
 
 [dependencies]
 anyhow = "1.0.104"
-blake3 = "1.8.7"
+blake3.workspace = true
+crabfarm-protocol = { version = "=1.0.1", path = "crates/crabfarm-protocol" }
 chacha20poly1305 = "0.11.0"
 clap = { version = "4.6.8", features = ["derive"] }
 data-encoding = "2.11.1"
 directories = "6.0.0"
 jobserver = "0.1.35"
 mdns-sd = "0.22.0"
-postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
+postcard.workspace = true
 rand = "0.10.4"
 rcgen = { version = "0.14.10", features = ["x509-parser"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "logging"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde.workspace = true
 serde_json = "1.0.154"
 sha2 = "0.11.1"
 socket2 = "0.6.5"
