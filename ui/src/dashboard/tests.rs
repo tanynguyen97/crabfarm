@@ -18,6 +18,27 @@ type Fixture = (
     std::sync::mpsc::Sender<WorkerReply>,
 );
 
+#[cfg(windows)]
+#[gpui_kit::test]
+fn tray_shortcuts_preserve_dialogs_and_refresh_through_worker(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.dialog = Some(Dialog::Setup);
+            for tab in Tab::ALL {
+                dashboard.tray_action(crate::tray::TrayAction::Page(tab), window, cx);
+                assert!(dashboard.state.tab == tab);
+                assert!(matches!(dashboard.state.dialog, Some(Dialog::Setup)));
+                assert!(requests.try_recv().is_err());
+            }
+            dashboard.tray_action(crate::tray::TrayAction::Refresh, window, cx);
+            assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+            assert!(matches!(dashboard.state.dialog, Some(Dialog::Setup)));
+        });
+    })
+    .unwrap();
+}
+
 fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
     let (mut state, requests, replies) = State::for_test();
     state.snapshot = Some(snapshot(false));

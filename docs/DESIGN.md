@@ -81,8 +81,12 @@ copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
 UI; project integration, Doctor fixes and diagnostic export stay in the CLI.
-On Windows, closing or minimizing the window hides it to the tray if available;
-without a tray, close exits and minimize behaves normally. On macOS/Linux,
+On Windows, closing or minimizing the window hides it to the tray if available.
+Left-clicking the tray icon restores and activates the UI. Only right-click
+opens its menu, which offers Open, shortcuts to all six pages, Refresh status,
+and Quit app (keep node running). Page shortcuts restore the window without
+dismissing an open dialog; Refresh status uses the existing worker queue.
+Without a tray, close exits and minimize behaves normally. On macOS/Linux,
 closing exits normally (tray support is not implemented there yet). Exiting
 does not stop the independent node.
 The Windows executable embeds the same crab artwork as the tray/window icon

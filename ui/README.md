@@ -69,8 +69,11 @@ machines should use their own machine-local Cargo configuration.
   than disabling its entry button. Codes can be generated before starting the
   creator node; it must be running when the other machine joins.
 - Node controls: explicit start/stop and authenticated shutdown.
-- Windows: closing or minimizing hides the app to a tray icon; its menu reopens
-  or quits it. If the tray cannot be created, both buttons behave normally.
+- Windows: closing or minimizing hides the app to a tray icon. Left-click opens
+  the UI; only right-click shows the menu. The menu includes Open, shortcuts to
+  Overview, Machines, Activity, Cache, Diagnostics and Settings, Refresh status,
+  and Quit app (keep node running). Page shortcuts preserve any open dialog.
+  If the tray cannot be created, both buttons behave normally.
   On macOS/Linux closing exits normally; tray support there is not implemented.
   Exiting never stops the independent node.
 
