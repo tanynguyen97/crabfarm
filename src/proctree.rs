@@ -174,6 +174,18 @@ mod imp {
 pub struct ProcessTree(imp::Tree);
 
 impl ProcessTree {
+    /// Track a synchronous CLI child with the same ownership guarantees.
+    pub fn adopt_std(child: &std::process::Child) -> anyhow::Result<ProcessTree> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            Ok(ProcessTree(imp::Tree::adopt(child.as_raw_handle())?))
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(ProcessTree(imp::Tree::adopt(child.id())?))
+        }
+    }
     /// Track the tree of a freshly spawned `child` (spawned from a command that
     /// went through [`configure`]). On Windows a helper that rustc started in
     /// the instant before this call is not part of the job; rustc needs far

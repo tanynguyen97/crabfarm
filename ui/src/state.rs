@@ -11,6 +11,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy)]
 pub enum Dialog {
+    RouteEnable(bool),
     Setup,
     Invite,
     Confirm(Confirmation),
@@ -18,12 +19,14 @@ pub enum Dialog {
 
 #[derive(Clone, Copy)]
 pub enum Confirmation {
+    RouteInstall(bool),
     Stop,
     ClearCache,
     Startup(bool),
 }
 
 pub struct State {
+    pub routing: Option<crabfarm::route::Status>,
     pub tab: Tab,
     pub theme: ThemeChoice,
     pub snapshot: Option<Box<Snapshot>>,
@@ -53,6 +56,7 @@ impl State {
 
     fn with_worker(worker: Worker) -> Self {
         Self {
+            routing: None,
             tab: Tab::Overview,
             theme: ThemeChoice::System,
             snapshot: None,
@@ -152,6 +156,14 @@ impl State {
             self.last_poll = now;
             let accept_invite = !background && std::mem::take(&mut self.accept_invite);
             match reply {
+                Ok(Reply::Route(status)) => {
+                    self.message = status.summary().into();
+                    self.routing = Some(status);
+                }
+                Ok(Reply::RouteMessage(message)) => {
+                    self.message = message;
+                    self.routing = None;
+                }
                 Ok(Reply::Snapshot(s)) => {
                     if let Some(local) = &s.local {
                         self.job_history.record(
@@ -247,6 +259,8 @@ impl State {
 impl Confirmation {
     pub fn title(self) -> &'static str {
         match self {
+            Self::RouteInstall(true) => "Install Cargo dispatcher?",
+            Self::RouteInstall(false) => "Remove Cargo dispatcher?",
             Self::Stop => "Stop node?",
             Self::ClearCache => "Clear local cache?",
             Self::Startup(true) => "Enable startup?",
@@ -256,6 +270,12 @@ impl Confirmation {
 
     pub fn message(self) -> &'static str {
         match self {
+            Self::RouteInstall(true) => {
+                "Install a Cargo dispatcher without replacing Rustup? On Windows this prepends its directory to your user PATH. On macOS/Linux it prints a PATH setup line; no shell profile is edited. Repositories remain disabled until you opt them in. Restart terminals and this app, then check routing."
+            }
+            Self::RouteInstall(false) => {
+                "Remove the dispatcher and its Windows user PATH entry? Repository registrations are retained. On macOS/Linux remove the PATH line you added."
+            }
             Self::Stop => "Stop this node? Active work may fall back locally.",
             Self::ClearCache => {
                 "Delete cached compile results on this machine? Other machines are unaffected."
@@ -269,6 +289,7 @@ impl Confirmation {
 
     pub fn request(self) -> Request {
         match self {
+            Self::RouteInstall(enabled) => Request::RouteInstall(enabled),
             Self::Stop => Request::Stop,
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),

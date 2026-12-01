@@ -22,6 +22,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Route plain Cargo for opted-in Git repositories and all their worktrees.
+    Route {
+        #[command(subcommand)]
+        cmd: RouteCmd,
+    },
     /// Run the node daemon (serves peers and local builds).
     Node {
         /// Ask the running node to shut down cleanly, then exit.
@@ -67,7 +72,7 @@ enum Cmd {
     },
     /// Run cargo with crabfarm as rustc wrapper and a farm-sized -j.
     #[command(trailing_var_arg = true, allow_hyphen_values = true)]
-    Cargo { args: Vec<String> },
+    Cargo { args: Vec<std::ffi::OsString> },
     /// Show peers, slots, running jobs and counters.
     Status {
         /// Refresh the status view continuously until Ctrl+C.
@@ -118,6 +123,20 @@ enum Cmd {
         #[command(subcommand)]
         cmd: CacheCmd,
     },
+}
+
+#[derive(Subcommand)]
+enum RouteCmd {
+    /// Install the dispatcher (Windows: prepend user PATH; Unix: print setup line).
+    Install,
+    /// Remove the dispatcher, retaining repository registrations.
+    Uninstall,
+    /// Opt this repository and all its current/future worktrees into routing.
+    Enable,
+    /// Disable routing for this repository and all its worktrees.
+    Disable,
+    /// Check dispatcher resolution and repository registration without changes.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -187,8 +206,26 @@ fn is_wrapper_invocation(arg1: &str) -> bool {
 }
 
 fn main() {
-    let argv: Vec<String> = std::env::args().collect();
-    if argv.len() >= 2 && is_wrapper_invocation(&argv[1]) {
+    if let Ok(exe) = std::env::current_exe()
+        && exe.file_stem().is_some_and(|s| s == "cargo")
+    {
+        let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+        let code = crabfarm::route::dispatch(&exe, &args).unwrap_or_else(|_| {
+            eprintln!("crabfarm: Cargo dispatcher unavailable; run crabfarm route install or use Rustup's Cargo directly");
+            1
+        });
+        std::process::exit(code);
+    }
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if raw
+        .get(1)
+        .and_then(|a| a.to_str())
+        .is_some_and(is_wrapper_invocation)
+    {
+        let argv = raw
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
         std::process::exit(wrapper::run(&argv[1], &argv[2..]));
     }
     let code = match real_main() {
@@ -447,7 +484,36 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 fn real_main() -> anyhow::Result<i32> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Cargo { args } => Ok(cargo_cmd::run(&args)),
+        Cmd::Route { cmd } => {
+            let home = config::data_dir()?;
+            let cwd = std::env::current_dir()?;
+            match cmd {
+                RouteCmd::Install => println!(
+                    "{}",
+                    crabfarm::route::install(&home, &std::env::current_exe()?)?
+                ),
+                RouteCmd::Uninstall => println!("{}", crabfarm::route::uninstall(&home)?),
+                RouteCmd::Enable | RouteCmd::Disable => {
+                    crabfarm::route::set_enabled(&home, &cwd, matches!(cmd, RouteCmd::Enable))?;
+                    println!(
+                        "Repository routing updated; all worktrees share this setting. No project files changed."
+                    );
+                    println!("{}", crabfarm::route::status(&home, &cwd).summary());
+                }
+                RouteCmd::Status => {
+                    let status = crabfarm::route::status(&home, &cwd);
+                    println!("{}", status.summary());
+                    if let Some(common) = status.common_dir {
+                        println!("Git common directory: {}", common.display());
+                    }
+                    println!(
+                        "Shell aliases/functions and absolute IDE Cargo paths cannot be verified by this process."
+                    );
+                }
+            }
+            Ok(0)
+        }
+        Cmd::Cargo { args } => Ok(cargo_cmd::run_os(&args)),
         Cmd::Status { watch: false, .. } => Ok(status::run()),
         Cmd::Status {
             watch: true,

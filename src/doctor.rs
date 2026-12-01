@@ -105,6 +105,7 @@ pub struct Facts {
     /// Path to `<data>/logs/node.log`, shown as a note when problems or
     /// warnings exist (CF-45).
     pub log_path: Option<PathBuf>,
+    pub routing: Option<crate::route::Status>,
 }
 
 fn counter(c: &[(String, u64)], name: &str) -> u64 {
@@ -131,6 +132,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 pub fn diagnose(x: &Facts) -> Vec<Finding> {
     let mut out = Vec::new();
+    if let Some(status) = &x.routing {
+        out.push(f(
+            if status.installed && status.on_path && status.registered && !status.bypassed { Level::Ok } else { Level::Note },
+            status.summary(),
+        ).hint("Explicit setup: `crabfarm route install`, then `crabfarm route enable` in a repository. Check in the agent's terminal with `crabfarm route status`; aliases and absolute IDE Cargo paths can bypass PATH routing. Doctor never changes routing."));
+    }
     let port = x.listen_port.unwrap_or(47070);
 
     // Farm membership.
@@ -242,7 +249,11 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
     }
 
     // A wrapper in the environment wins over every config file.
-    for (var, value) in &x.env_wrappers {
+    let routed = x
+        .routing
+        .as_ref()
+        .is_some_and(|s| s.installed && s.on_path && s.registered && !s.bypassed);
+    for (var, value) in x.env_wrappers.iter().filter(|_| !routed) {
         out.push(
             f(
                 Level::Problem,
@@ -267,6 +278,7 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
     // This project.
     if let Some(p) = &x.project {
         match &p.config_wrapper {
+            _ if routed => out.push(f(Level::Ok, "Plain Cargo compile commands here route through crabfarm; existing wrappers stay available for local compiles.")),
             None => out.push(f(
                 Level::Note,
                 format!(
@@ -623,6 +635,7 @@ pub fn gather(data_dir: &Path) -> anyhow::Result<Facts> {
         unresponsive: ipc::unresponsive_until(data_dir).is_some(),
         autostart,
         on_path: first_on_path("crabfarm"),
+        routing: Some(crate::route::status(data_dir, &cwd)),
         env_wrappers,
         project,
         listen_port: cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()),

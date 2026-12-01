@@ -19,6 +19,8 @@ use std::time::Duration;
 
 #[derive(Clone, Copy)]
 enum Action {
+    RouteCheck,
+    RouteEnable(bool),
     Tab(Tab),
     RequestSnapshot,
     ActivityPage(usize),
@@ -37,6 +39,7 @@ enum Action {
 }
 
 pub(crate) struct Dashboard {
+    project: Entity<InputState>,
     state: State,
     activity_page: usize,
     name: Entity<InputState>,
@@ -51,6 +54,9 @@ impl Dashboard {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Machine name"));
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("desktop.tailnet:47070"));
+        let project = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Absolute path to a repository or worktree")
+        });
         let handle = window.window_handle();
         let executor = cx.background_executor().clone();
         let task = cx.spawn(async move |this, cx| {
@@ -69,6 +75,7 @@ impl Dashboard {
         #[cfg(windows)]
         let tray = tray::Tray::new(window, cx);
         Self {
+            project,
             state: State::new(Worker::spawn(backend::execute)),
             activity_page: 0,
             name,
@@ -119,6 +126,15 @@ impl Dashboard {
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Action::RouteCheck => {
+                self.state.routing = None;
+                self.state.send(Request::RouteCheck(
+                    self.project.read(cx).value().trim().into(),
+                ));
+            }
+            Action::RouteEnable(enabled) => {
+                self.open_dialog(Dialog::RouteEnable(enabled), window, cx)
+            }
             Action::ActivityPage(page) => self.activity_page = page,
             Action::Tab(tab) => self.state.tab = tab,
             Action::Theme(theme) => self.state.theme = theme,

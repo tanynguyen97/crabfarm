@@ -41,6 +41,12 @@ impl Snapshot {
 }
 
 pub enum Request {
+    RouteCheck(std::path::PathBuf),
+    RouteEnable {
+        path: std::path::PathBuf,
+        enabled: bool,
+    },
+    RouteInstall(bool),
     Snapshot,
     Cache,
     Diagnostics,
@@ -56,6 +62,8 @@ pub enum Request {
 }
 
 pub enum Reply {
+    Route(crabfarm::route::Status),
+    RouteMessage(String),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
     Diagnostics(Vec<doctor::Finding>),
@@ -66,6 +74,25 @@ pub enum Reply {
 pub fn execute(request: Request) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
+        Request::RouteCheck(path) => Ok(Reply::Route(crabfarm::route::status(&dir, &path))),
+        Request::RouteEnable { path, enabled } => {
+            crabfarm::route::set_enabled(&dir, &path, enabled)?;
+            Ok(Reply::Route(crabfarm::route::status(&dir, &path)))
+        }
+        Request::RouteInstall(enabled) => {
+            let message = if enabled {
+                let exe = std::env::current_exe()?;
+                let cli = exe.with_file_name(if cfg!(windows) {
+                    "crabfarm.exe"
+                } else {
+                    "crabfarm"
+                });
+                crabfarm::route::install(&dir, &cli)?
+            } else {
+                crabfarm::route::uninstall(&dir)?
+            };
+            Ok(Reply::RouteMessage(message))
+        }
         Request::Snapshot => snapshot(&dir),
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),
         Request::Diagnostics => diagnostics(&dir),

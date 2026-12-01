@@ -141,6 +141,36 @@ Restart the node after changing the file (`crabfarm node --stop`, then `crabfarm
 
 ## 8. Check that it works
 
+### Optional: route ordinary Cargo in this repository and all its worktrees
+
+For agents and IDEs that habitually run `cargo build` or `cargo test`, opt in once:
+
+```powershell
+crabfarm route install   # once per machine; Windows prepends user PATH
+crabfarm route enable    # from the repository or any worktree
+# Open a new terminal after PATH setup:
+crabfarm route status
+cargo build --release
+cargo test
+```
+
+On macOS/Linux, install prints a shell PATH line; add it yourself before Cargo.
+No shell profiles are edited. The native companion's **Cargo routing** page has
+the same install, enable and check steps with confirmation before changes.
+Restart the companion after PATH setup. Checks use the caller's inherited PATH:
+aliases/functions and absolute IDE Cargo paths can bypass routing, so also check
+in the terminal an agent uses.
+
+Build/check/test/clippy (and built-in short forms) route only in enabled Git
+repositories. All current/future linked worktrees share the setting, including
+worktrees outside the checkout; another clone does not. No project files change.
+Test execution, linking and safety-ineligible compilation stay local.
+
+Use `crabfarm route disable` in any worktree to disable its repository, or set
+`CRABFARM_ROUTE=off` for a process to bypass command routing. Existing Cargo
+configuration still applies. Run `crabfarm route uninstall` before uninstalling
+Crabfarm; rerun `crabfarm route install` after updates to refresh the dispatcher.
+
 Build something, then:
 
 ```powershell

@@ -80,7 +80,14 @@ invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
-UI; project integration, Doctor fixes and diagnostic export stay in the CLI.
+UI; Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
+The Cargo routing page adds an explicit three-step flow: install the dispatcher,
+enter a repository/worktree directory and enable it, then check routing on demand.
+Installation/removal and repository opt-ins require confirmation and run on the
+background worker. Overview and Settings link to this flow. Checks use the app's
+inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
+the app after PATH setup and check the agent's terminal too. Opening a page or
+polling farm status never installs a dispatcher or enables a repository.
 On Windows, closing or minimizing the window hides it to the tray if available;
 without a tray, close exits and minimize behaves normally. On macOS/Linux,
 closing exits normally (tray support is not implemented there yet). Exiting
@@ -156,6 +163,57 @@ cargo ──spawn──> crabfarm (wrapper) ──IPC──> local node ──mT
 
 - The wrapper is short-lived and stateless. It classifies the invocation (section 5). If it is not remote-eligible, or the local node is not running, it executes rustc directly with inherited stdio and exits with its code.
 - Otherwise it sends a `Submit` to the local node over IPC. The node either answers `RunLocal { permit }` (the wrapper runs rustc itself, holding a local slot until it disconnects) or runs the job on a peer and streams the result back.
+
+### Repository-scoped Cargo routing
+
+`crabfarm route install|uninstall|enable|disable|status` complements (and does not
+replace) `crabfarm enable`. `install` copies the CLI into the data directory's
+`cargo-route/cargo[.exe]`; the Cargo filename selects dispatcher mode before CLI
+parsing. `cargo-route/install.json` is owner-only and records absolute paths to
+the underlying Cargo (normally Rustup's proxy), the Crabfarm CLI and data home.
+Rustup binaries are never replaced. Installation is an explicit opt-in: Windows
+publishes the complete dispatcher copy by rename (an in-use executable may require
+retrying after builds finish), then
+prepends the dedicated directory to HKCU user PATH while preserving its type and
+other entries; Unix prints a PATH line without editing profiles. Windows system
+PATH can still take precedence. Rerun install after updating Crabfarm to refresh
+the dispatcher copy. Uninstall removes only its files and exact Windows PATH
+entry; registrations remain. Run route uninstall before uninstalling Crabfarm.
+
+`enable`/`disable` use a bounded, read-only `git rev-parse --path-format=absolute
+--git-common-dir` (ignoring Git environment redirects). The canonical common
+directory identifies all current/future linked worktrees, even outside the main
+checkout; another clone is independent. Owner-only registrations in
+`cargo-route-repos/<hash>.json` are written atomically with unique temporary
+names. No project config, Git hook or tracked file changes. A moved repository
+needs re-registration. Missing/unreadable registrations mean no opt-in.
+
+The dispatcher routes built-in build/b, check/c, test/t and clippy through the
+existing Crabfarm Cargo launcher only for an enabled target repository and when
+`CRABFARM_ROUTE` is not `off`. Global options and +toolchain selectors remain
+intact. `--manifest-path` selects the target repository; ambiguous/repeated
+manifest options, missing/non-file manifests, unsupported `-C` directory changes or non-UTF-8 arguments pass
+through conservatively. Other Cargo commands and user-defined aliases pass
+through. Non-UTF-8 arguments are preserved unchanged, never lossy-converted by
+the dispatcher. Test execution and linking remain local under existing rules.
+
+The launcher accepts the underlying Cargo explicitly through a child-only
+`CRABFARM_REAL_CARGO`, removes it before starting Cargo, and otherwise resolves
+real Cargo while excluding dispatchers. This avoids PATH recursion for both
+entry points and keeps Rustup toolchain selection. Existing inner wrappers and
+user job-count precedence remain; dynamic farm-sized jobs are used only when no
+count was selected. Stdio and exit status propagate. CLI children are owned
+process trees with a 24-hour deadline; Ctrl+C ends only that tree (exit 130).
+Infrastructure fallback diagnostics never dump arguments or environment values.
+If Crabfarm is missing, ordinary Cargo is used with a visible routing-fallback
+message; existing Cargo config still applies. Missing/invalid underlying Cargo
+fails with a repair hint rather than recursing.
+
+`route status`, Doctor and the UI check installation, executable PATH resolution,
+repo registration and bypass state without changes. They cannot verify shell
+aliases/functions or absolute IDE/agent Cargo paths. Readiness is not a promise
+that jobs will run remotely; node availability and per-job safety still decide.
+No peer messages, transport rules or protocol version change.
 
 ## 3. Farm identity and security
 
