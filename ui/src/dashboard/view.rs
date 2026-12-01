@@ -666,12 +666,22 @@ impl Render for Dashboard {
                     .border_color(cx.theme().border)
                     .child(
                         div()
-                            .id(concat!("build-version-v", env!("CARGO_PKG_VERSION")))
+                            .id(concat!(
+                                "build-version-v",
+                                env!("CARGO_PKG_VERSION"),
+                                "-",
+                                env!("CRABFARM_BUILD_CHANNEL")
+                            ))
                             .test_support()
                             .flex_shrink_0()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                            .child(concat!(
+                                "v",
+                                env!("CARGO_PKG_VERSION"),
+                                " · ",
+                                env!("CRABFARM_BUILD_CHANNEL")
+                            )),
                     )
                     .child(div().flex_1().min_w_0().child(s.message.clone())),
             )

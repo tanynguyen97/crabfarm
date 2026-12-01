@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod activity;
 mod backend;
+#[cfg(test)]
+mod build_channel;
 mod dashboard;
 #[cfg(windows)]
 mod minimize_to_tray;

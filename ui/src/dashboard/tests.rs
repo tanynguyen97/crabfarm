@@ -210,7 +210,12 @@ fn build_version_stays_in_bottom_left_on_every_tab(cx: &mut TestAppContext) {
     let (handle, _, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let version_id = concat!("build-version-v", env!("CARGO_PKG_VERSION"));
+        let version_id = concat!(
+            "build-version-v",
+            env!("CARGO_PKG_VERSION"),
+            "-",
+            env!("CRABFARM_BUILD_CHANNEL")
+        );
         let initial = window.find(version_id).bounds();
         for i in 0..6 {
             window.click(format!("tab-{i}"), cx);

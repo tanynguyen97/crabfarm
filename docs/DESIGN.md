@@ -95,6 +95,11 @@ Dialogs use a blocking overlay so background controls cannot execute behind them
 The sidebar keeps refresh and setup/node controls pinned above the status bar.
 The bottom-left of the status bar displays the companion's build version from
 its Cargo package metadata, independently of the selected page or node status.
+It also shows `stable` only for a clean Git checkout whose HEAD has a tag exactly
+matching `v<package version>` and whose version has no prerelease suffix. All
+other builds show `dev`, including optimized builds, dirty or untagged checkouts,
+prereleases and builds without usable Git metadata. This is build-time metadata;
+source or Git metadata changes invalidate it on the next build.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
