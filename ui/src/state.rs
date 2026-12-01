@@ -36,6 +36,7 @@ pub struct State {
     pub reveal: bool,
     worker: Worker,
     worker_available: bool,
+    background_poll: bool,
     accept_invite: bool,
     last_poll: Instant,
     invite_expires: Option<Instant>,
@@ -62,6 +63,7 @@ impl State {
             reveal: false,
             worker,
             worker_available: true,
+            background_poll: false,
             accept_invite: false,
             last_poll: Instant::now(),
             invite_expires: None,
@@ -88,6 +90,9 @@ impl State {
         if self.busy {
             return false;
         }
+        if self.background_poll && matches!(request, Request::Snapshot) {
+            return true;
+        }
         let invite = matches!(request, Request::Invite(_));
         match self.worker.try_send(request) {
             Ok(()) => {
@@ -109,6 +114,7 @@ impl State {
     fn worker_disconnected(&mut self) {
         self.worker_available = false;
         self.busy = false;
+        self.background_poll = false;
         self.accept_invite = false;
         self.snapshot = None;
         self.message = "Background worker stopped. Restart the companion to try again.".into();
@@ -126,7 +132,7 @@ impl State {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy {
+                    if self.busy || self.background_poll {
                         self.worker_disconnected();
                         changed = true;
                     }
@@ -134,9 +140,12 @@ impl State {
                 }
             };
             changed = true;
-            self.busy = false;
+            let background = std::mem::take(&mut self.background_poll);
+            if !background {
+                self.busy = false;
+            }
             self.last_poll = now;
-            let accept_invite = std::mem::take(&mut self.accept_invite);
+            let accept_invite = !background && std::mem::take(&mut self.accept_invite);
             match reply {
                 Ok(Reply::Snapshot(s)) => self.snapshot = Some(s),
                 Ok(Reply::Cache(usage)) => self.cache = Some(usage),
@@ -168,11 +177,16 @@ impl State {
         }
         if self.worker_available
             && !self.busy
+            && !self.background_poll
             && active
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
-            self.send(Request::Snapshot);
-            changed = true;
+            if self.try_send(Request::Snapshot) {
+                self.busy = false;
+                self.background_poll = true;
+            } else {
+                changed = true;
+            }
         }
         changed
     }
@@ -246,22 +260,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn background_poll_keeps_controls_available_and_preserves_queued_action() {
+        let (mut state, requests, replies) = State::for_test();
+        let now = state.last_poll;
+        state.message = "Ready".into();
+        state.tick_at(true, now + Duration::from_secs(3));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(!state.busy, "automatic refresh must not disable controls");
+        assert_eq!(state.message, "Ready");
+        assert!(state.try_send(Request::Snapshot));
+        assert!(requests.try_recv().is_err(), "refresh should coalesce");
+        assert!(state.try_send(Request::Stop));
+        assert!(matches!(requests.try_recv(), Ok(Request::Stop)));
+        replies.send(Err(Failure::Snapshot)).unwrap();
+        state.tick_at(false, now + Duration::from_secs(4));
+        assert!(state.busy, "poll reply must not complete the queued action");
+        replies.send(Err(Failure::Operation)).unwrap();
+        state.tick_at(false, now + Duration::from_secs(5));
+        assert!(!state.busy);
+    }
+
+    #[test]
     fn polling_is_focus_gated_rate_limited_and_serialized() {
         let (mut state, requests, replies) = State::for_test();
         let now = state.last_poll;
         assert!(!state.tick_at(true, now + Duration::from_secs(2)));
         assert!(!state.tick_at(false, now + Duration::from_secs(3)));
         assert!(requests.try_recv().is_err());
-        assert!(state.tick_at(true, now + Duration::from_secs(3)));
+        assert!(!state.tick_at(true, now + Duration::from_secs(3)));
         assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
-        assert!(!state.try_send(Request::Cache));
+        assert!(!state.busy);
         assert!(!state.tick_at(true, now + Duration::from_secs(4)));
         assert!(requests.try_recv().is_err());
         replies.send(Err(Failure::Snapshot)).unwrap();
         assert!(state.tick_at(true, now + Duration::from_secs(5)));
         assert!(!state.busy);
         assert!(requests.try_recv().is_err());
-        assert!(state.tick_at(true, now + Duration::from_secs(8)));
+        assert!(!state.tick_at(true, now + Duration::from_secs(8)));
         assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     }
 
@@ -308,6 +343,22 @@ mod tests {
         drop(replies);
         assert!(state.tick_at(true, now));
         assert!(!state.busy);
+        assert!(!state.message.is_empty());
+        assert!(!state.tick_at(true, now + Duration::from_secs(10)));
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn worker_exit_during_silent_poll_clears_readiness_and_stops_polling() {
+        let (mut state, requests, replies) = State::for_test();
+        let now = state.last_poll;
+        assert!(!state.tick_at(true, now + Duration::from_secs(3)));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(!state.busy);
+        drop(replies);
+        assert!(state.tick_at(true, now + Duration::from_secs(4)));
+        assert!(!state.background_poll);
+        assert!(!state.worker_available);
         assert!(!state.message.is_empty());
         assert!(!state.tick_at(true, now + Duration::from_secs(10)));
         assert!(requests.try_recv().is_err());

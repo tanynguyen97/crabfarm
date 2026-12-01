@@ -23,6 +23,10 @@ crate's toolchain and target can run on a peer. Activity is node-wide since
 restart, not a per-build timeline. Missing IPC status removes stale readiness
 and capacity. Status is refreshed serially every three seconds while focused;
 cache disk scans and Doctor checks run on demand, not in the polling loop.
+Automatic refreshes are silent: they do not replace the status message or disable
+controls. Refresh requests coalesce while a poll is pending; a user operation may
+queue behind that poll and remains busy until its own reply arrives. The status
+bar retains its message rather than flashing a generic working indicator.
 
 A single background worker executes typed Rust requests using existing APIs
 and authenticated loopback IPC, so blocking operations do not block rendering.

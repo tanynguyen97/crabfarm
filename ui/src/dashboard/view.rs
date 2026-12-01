@@ -478,11 +478,7 @@ impl Render for Dashboard {
                     .p_3()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(if s.busy {
-                        "Working…".into()
-                    } else {
-                        s.message.clone()
-                    }),
+                    .child(s.message.clone()),
             )
             .when_some(s.dialog, |root, dialog| root.child(self.dialog(dialog, cx)))
     }
