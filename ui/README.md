@@ -48,6 +48,11 @@ machines should use their own machine-local Cargo configuration.
 
 ## Scope
 
+The bottom-left status bar shows the package version and build channel. `stable`
+requires a clean Git checkout at a matching `v<version>` tag with no prerelease
+suffix. All other builds show `dev`, even with `--release`; missing Git metadata
+also defaults to `dev`. The channel is captured at build time.
+
 - Overview: readiness, available remote capacity, one attention indicator, and a
   live three-minute stacked chart of local, delegated and serving-peer jobs on
   this node. Uses three-second focused status polling, stores at most 60 samples
