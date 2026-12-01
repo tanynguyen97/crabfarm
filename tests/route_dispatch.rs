@@ -29,11 +29,20 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     let dir = home.join("cargo-route");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    assert!(
-        output(Command::new("git").arg("init").arg(&root))
-            .status
-            .success()
-    );
+    let mut init = Command::new("git");
+    init.arg("init").arg(&root);
+    // A pre-commit hook exports repository-local Git variables. The fixture
+    // must initialize its own repository, not reinitialize the caller's one.
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        init.env_remove(name);
+    }
+    assert!(output(&mut init).status.success());
     std::fs::write(
         root.join("Cargo.toml"),
         "[package]\nname='fixture'\nversion='0.1.0'\nedition='2024'\n",

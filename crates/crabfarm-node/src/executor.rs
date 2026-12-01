@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
 /// The executor sends `Message::Keepalive` this often while a job is on its
 /// slot; the submitter gives up on 30 s without any frame (CF-25).
@@ -82,6 +81,7 @@ impl Node {
 
         let timeout = Duration::from_secs(self.cfg.job_timeout_min.max(1) * 60);
         let ctx = ExecContext {
+            cleanup: &self.cleanup,
             jobs_dir: self.data_dir.join("jobs"),
             store: &self.store,
             jobserver: &self.jobserver,
@@ -108,13 +108,14 @@ impl Node {
         };
 
         let started = Instant::now();
-        let cancel = CancellationToken::new();
+        let cancel = self.shutdown.child_token();
         let (etx, mut erx) = mpsc::channel::<ExecEvent>(64);
         let node = self.clone();
         let spec2 = spec.clone();
         let cancel2 = cancel.clone();
-        let run = tokio::spawn(async move {
+        let run = self.tasks.cooperative(async move {
             let ctx = ExecContext {
+                cleanup: &node.cleanup,
                 jobs_dir: node.data_dir.join("jobs"),
                 store: &node.store,
                 jobserver: &node.jobserver,
@@ -182,7 +183,10 @@ impl Node {
                 _ = self.shutdown.cancelled() => cancel.cancel(),
             }
         }
-        let outcome = run.await.context("job task panicked")?;
+        let outcome = run
+            .await
+            .context("job task panicked")?
+            .unwrap_or_else(|| Err(anyhow::Error::from(ExecAborted::Cancelled)));
         self.count("served", 1);
         if let Some(r) = rec
             && outcome.is_ok()
@@ -335,14 +339,16 @@ impl Recorder {
         let size = data.len() as u64;
         let is_dep = path.path.ends_with(".d");
         let n = node.clone();
-        let kept = tokio::task::spawn_blocking(move || {
-            let put = n
-                .ccache
-                .as_ref()
-                .is_some_and(|c| c.put_blob(&hash, &data).is_ok());
-            (put, is_dep.then(|| String::from_utf8(data).ok()).flatten())
-        })
-        .await;
+        let kept = node
+            .tasks
+            .blocking(move || {
+                let put = n
+                    .ccache
+                    .as_ref()
+                    .is_some_and(|c| c.put_blob(&hash, &data).is_ok());
+                (put, is_dep.then(|| String::from_utf8(data).ok()).flatten())
+            })
+            .await;
         match kept {
             Ok((true, dep)) => {
                 if dep.is_some() {
@@ -360,14 +366,16 @@ impl Recorder {
         }
         let n = node.clone();
         let spec = spec.clone();
-        let stored = tokio::task::spawn_blocking(move || {
-            let cc = n.ccache.as_ref()?;
-            let e = ccache::entry_from(&spec, &self.key, self.capture, ccache::Ccache::now())?;
-            cc.store(&self.key, &e).ok()
-        })
-        .await
-        .ok()
-        .flatten();
+        let stored = node
+            .tasks
+            .blocking(move || {
+                let cc = n.ccache.as_ref()?;
+                let e = ccache::entry_from(&spec, &self.key, self.capture, ccache::Ccache::now())?;
+                cc.store(&self.key, &e).ok()
+            })
+            .await
+            .ok()
+            .flatten();
         if stored.is_some() {
             node.count("cache_stored", 1);
         }
@@ -390,12 +398,12 @@ impl Node {
         let ck = CacheKey(key);
         let node = self.clone();
         let entry = match (&_permit, self.cache_enabled()) {
-            (Some(_), true) => {
-                tokio::task::spawn_blocking(move || node.ccache.as_ref()?.lookup(&ck))
-                    .await
-                    .ok()
-                    .flatten()
-            }
+            (Some(_), true) => self
+                .tasks
+                .blocking(move || node.ccache.as_ref()?.lookup(&ck))
+                .await
+                .ok()
+                .flatten(),
             _ => None,
         };
         let Some(entry) = entry else {
@@ -409,21 +417,23 @@ impl Node {
         };
         let node = self.clone();
         let e2 = entry.clone();
-        let loaded = tokio::task::spawn_blocking(move || {
-            let cc = node.ccache.as_ref()?;
-            match cc.load(&e2) {
-                Ok(f) => Some(f),
-                Err(err) => {
-                    // Tampered or half-evicted: the entry goes, the asker runs normally.
-                    tracing::info!("cache entry unusable: {err:#}");
-                    cc.forget(&ck, &e2);
-                    None
+        let loaded = self
+            .tasks
+            .blocking(move || {
+                let cc = node.ccache.as_ref()?;
+                match cc.load(&e2) {
+                    Ok(f) => Some(f),
+                    Err(err) => {
+                        // Tampered or half-evicted: the entry goes, the asker runs normally.
+                        tracing::info!("cache entry unusable: {err:#}");
+                        cc.forget(&ck, &e2);
+                        None
+                    }
                 }
-            }
-        })
-        .await
-        .ok()
-        .flatten();
+            })
+            .await
+            .ok()
+            .flatten();
         let Some(files) = loaded else {
             let _ = link
                 .send(Message::Error {
@@ -495,6 +505,61 @@ async fn send_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shutdown_releases_a_slot_waiting_for_job_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::farm::create(dir.path(), "fixture").unwrap();
+        let node = crate::node::tests::make_test_node(dir.path(), identity, 1);
+        let (link, mut client) = pair();
+        let child = node.clone();
+        let job_id = JobId([1; 16]);
+        let job = node
+            .tasks
+            .spawn(async move { child.serve_job(NodeId([2; 16]), link, job_id).await });
+        assert!(matches!(
+            client.recv().await.unwrap(),
+            Some(Message::Reserved { .. })
+        ));
+        assert_eq!(node.serving.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tokio::time::timeout(Duration::from_secs(1), node.tasks.finish())
+            .await
+            .unwrap();
+        assert!(job.await.unwrap().is_none());
+        assert_eq!(node.serving.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_an_incomplete_blob_upload_and_releases_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::farm::create(dir.path(), "fixture").unwrap();
+        let node = crate::node::tests::make_test_node(dir.path(), identity, 1);
+        let (link, mut client) = pair();
+        let child = node.clone();
+        // Exercise the upload phase directly under the connection task scope.
+        let (spec, hash) = spec_with(b"pending input");
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = node.tasks.spawn(async move {
+            let _pin = child.store.pin(NodeId([2; 16]), [hash]);
+            let _ = started_tx.send(());
+            let mut link = link;
+            child
+                .receive_blobs(&mut link, NodeId([2; 16]), &[7; 32], &spec, &[hash])
+                .await
+        });
+        started_rx.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), node.tasks.finish())
+            .await
+            .unwrap();
+        assert!(task.await.unwrap().is_none());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), client.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+    }
     use crate::proto::{ClientPath, InputFile, PathStyle, ToolchainId};
     use crate::transport::FramedConn;
 

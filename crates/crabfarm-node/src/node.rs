@@ -170,17 +170,17 @@ pub struct PeerState {
     /// At most [`CACHE_ASKS_PER_PEER`] questions to this peer at once.
     pub cache_ask: Arc<Semaphore>,
     /// How job connections to this peer got through last (CF-34).
-    pub reach: Reach,
+    pub(crate) reach: Reach,
     /// Consecutive job-link connection failures since the last success (CF-40).
-    pub reach_failures: u32,
+    pub(crate) reach_failures: u32,
     /// Outgoing dial-back handshakes in flight to this peer at once (CF-40).
     pub dial_back_sem: Arc<Semaphore>,
     /// True while a housekeeping reachability probe is in flight for this peer.
-    pub probing: bool,
+    pub(crate) probing: bool,
     /// A direct connection failed: until then, ask for a dial-back at once.
-    pub direct_failed_until: Option<Instant>,
+    pub(crate) direct_failed_until: Option<Instant>,
     /// Neither way worked: until then the peer gets no jobs.
-    pub unreachable_until: Option<Instant>,
+    pub(crate) unreachable_until: Option<Instant>,
 }
 
 /// Cache questions in flight to one peer, at most.
@@ -260,6 +260,43 @@ fn answer_waiters(
 }
 
 impl PeerState {
+    pub(crate) fn set_reach(&mut self, reach: Reach, now: Instant) {
+        self.reach = reach;
+        match reach {
+            Reach::Direct => {
+                self.reach_failures = 0;
+                self.direct_failed_until = None;
+                self.unreachable_until = None;
+            }
+            Reach::DialBack | Reach::Untried => {
+                self.reach_failures = 0;
+                self.unreachable_until = None;
+            }
+            Reach::Failing => {
+                self.unreachable_until = Some(now + crate::submitter::UNREACHABLE_PAUSE)
+            }
+        }
+    }
+
+    pub(crate) fn connect_failed(&mut self, now: Instant) -> bool {
+        let fail = crate::submitter::record_connect_failure(self.reach, &mut self.reach_failures);
+        if fail {
+            self.set_reach(Reach::Failing, now);
+        }
+        fail
+    }
+
+    fn begin_probe(&mut self, now: Instant) -> bool {
+        if self.conns == 0
+            || self.probing
+            || self.reach != Reach::Failing
+            || self.unreachable_until.is_some_and(|until| until > now)
+        {
+            return false;
+        }
+        self.probing = true;
+        true
+    }
     #[cfg(test)]
     pub(crate) fn new_for_test(id: NodeId, name: &str) -> PeerState {
         PeerState::new(PeerInfo {
@@ -295,6 +332,8 @@ impl PeerState {
 }
 
 pub struct Node {
+    pub(crate) tasks: crate::tasks::Tasks,
+    pub(crate) cleanup: crate::cleanup::Cleanup,
     pub data_dir: PathBuf,
     pub cfg: Config,
     pub id: Identity,
@@ -607,7 +646,8 @@ impl Node {
             return;
         }
         let node = self.clone();
-        tokio::spawn(async move { node.dial_peer_loop(id).await });
+        self.tasks
+            .spawn(async move { node.dial_peer_loop(id).await });
     }
 
     fn ensure_addr_dialer(self: &Arc<Self>, addr: String) {
@@ -615,7 +655,8 @@ impl Node {
             return;
         }
         let node = self.clone();
-        tokio::spawn(async move { node.dial_addr_loop(addr).await });
+        self.tasks
+            .spawn(async move { node.dial_addr_loop(addr).await });
     }
 
     async fn sleep_or_shutdown(&self, d: Duration) -> bool {
@@ -823,18 +864,20 @@ impl Node {
             return;
         };
         let (node, reply) = (self.clone(), reply.clone());
-        tokio::spawn(async move {
+        self.tasks.spawn(async move {
             let _permit = permit;
             let n = node.clone();
-            let bytes = tokio::task::spawn_blocking(move || {
-                n.ccache
-                    .as_ref()?
-                    .lookup(&crate::ccache::CacheKey(key))
-                    .map(|e| e.total_bytes())
-            })
-            .await
-            .ok()
-            .flatten();
+            let bytes = node
+                .tasks
+                .blocking(move || {
+                    n.ccache
+                        .as_ref()?
+                        .lookup(&crate::ccache::CacheKey(key))
+                        .map(|e| e.total_bytes())
+                })
+                .await
+                .ok()
+                .flatten();
             let m = match bytes {
                 Some(bytes) => Message::CacheHave { key, bytes },
                 None => Message::CacheMiss { key },
@@ -943,7 +986,7 @@ impl Node {
                         continue;
                     };
                     let node = self.clone();
-                    tokio::spawn(async move {
+                    self.tasks.spawn(async move {
                         if let Err(e) = node.handle_inbound(tcp, permit).await {
                             tracing::debug!("inbound connection: {e:#}");
                         }
@@ -1063,7 +1106,7 @@ impl Node {
             return;
         };
         let node = self.clone();
-        tokio::spawn(async move {
+        self.tasks.spawn(async move {
             let deadline = tokio::time::Instant::now() + DIALBACK_WAIT;
             let Some(mut race) = node.connect_peer(peer, deadline).await else {
                 tracing::info!(
@@ -1138,7 +1181,7 @@ impl Node {
                     };
                     tcp.set_nodelay(true).ok();
                     let node = self.clone();
-                    tokio::spawn(async move {
+                    self.tasks.spawn(async move {
                         let mut conn = FramedConn::new(tcp);
                         let auth = ipc::authenticate(&mut conn, &token).await;
                         // The slot is for the wait, not for the life of the connection.
@@ -1233,36 +1276,33 @@ impl Node {
                 let mut peers = lock(&self.peers);
                 let mut ids = Vec::new();
                 for (id, p) in peers.iter_mut() {
-                    if p.conns > 0
-                        && !p.probing
-                        && p.reach == Reach::Failing
-                        && p.unreachable_until.is_none_or(|t| t <= now)
-                    {
-                        p.probing = true;
+                    if p.begin_probe(now) {
                         ids.push(*id);
                     }
                 }
                 ids
             };
             for id in to_probe {
-                tokio::spawn(self.clone().probe_peer(id));
+                self.tasks.spawn(self.clone().probe_peer(id));
             }
             let node = self.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                node.persist();
-                // Every 10 minutes.
-                if n.is_multiple_of(20) {
-                    if let Err(e) = node.store.evict() {
-                        tracing::warn!("blob store eviction failed: {e:#}");
+            let _ = self
+                .tasks
+                .blocking(move || {
+                    node.persist();
+                    // Every 10 minutes.
+                    if n.is_multiple_of(20) {
+                        if let Err(e) = node.store.evict() {
+                            tracing::warn!("blob store eviction failed: {e:#}");
+                        }
+                        if let Some(c) = &node.ccache
+                            && let Err(e) = c.evict()
+                        {
+                            tracing::warn!("compile cache eviction failed: {e:#}");
+                        }
                     }
-                    if let Some(c) = &node.ccache
-                        && let Err(e) = c.evict()
-                    {
-                        tracing::warn!("compile cache eviction failed: {e:#}");
-                    }
-                }
-            })
-            .await;
+                })
+                .await;
         }
     }
 }
@@ -1341,7 +1381,8 @@ pub async fn run(
     }
     // Sandboxes left by a crashed node hold plaintext sources: remove them now,
     // and keep retrying in the background what cannot be removed yet (CF-9).
-    crate::exec::sweep_jobs(&data_dir.join("jobs"));
+    let cleanup = crate::cleanup::Cleanup::new()?;
+    crate::exec::sweep_jobs_with_cleanup(&data_dir.join("jobs"), &cleanup);
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
@@ -1397,6 +1438,8 @@ pub async fn run(
         (false, _) => None,
     };
     let node = Arc::new(Node {
+        tasks: crate::tasks::Tasks::new(shutdown.clone()),
+        cleanup,
         ccache,
         cache_ask_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_ASK_CONCURRENCY)),
         cache_serve_sem: Arc::new(Semaphore::new(crate::executor::SERVE_CACHE_LIMIT)),
@@ -1468,7 +1511,7 @@ pub async fn run(
         ) {
             Ok(m) => {
                 let n = node.clone();
-                tokio::spawn(async move {
+                node.tasks.spawn(async move {
                     // Unauthenticated multicast feeds this: bounded candidates and
                     // rate-limited attempts (DESIGN section 4).
                     let cands = Arc::new(Mutex::new(CandidateSet::default()));
@@ -1479,10 +1522,10 @@ pub async fn run(
                         {
                             continue;
                         }
-                        let (n, cands) = (n.clone(), cands.clone());
-                        tokio::spawn(
-                            async move { n.try_mdns_candidate(instance, addr, cands).await },
-                        );
+                        let (child, cands) = (n.clone(), cands.clone());
+                        n.tasks.spawn(async move {
+                            child.try_mdns_candidate(instance, addr, cands).await
+                        });
                     }
                 });
                 Some(m)
@@ -1498,11 +1541,10 @@ pub async fn run(
         None
     };
 
-    let tasks = vec![
-        tokio::spawn(node.clone().peer_listener(listener)),
-        tokio::spawn(node.clone().ipc_listener(ipc_listener, ipc_token)),
-        tokio::spawn(node.clone().housekeeping()),
-    ];
+    node.tasks.spawn(node.clone().peer_listener(listener));
+    node.tasks
+        .spawn(node.clone().ipc_listener(ipc_listener, ipc_token));
+    node.tasks.spawn(node.clone().housekeeping());
 
     shutdown.cancelled().await;
     tracing::info!("node shutting down");
@@ -1511,17 +1553,31 @@ pub async fn run(
     if let Some(m) = mdns {
         m.stop();
     }
-    for t in tasks {
-        let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
-    }
-    let n = node.clone();
-    let _ = tokio::task::spawn_blocking(move || n.persist()).await;
+    node.tasks.finish().await;
+    node.persist();
+    // History and cleanup writers finish while the directory lock is held.
+    drop(node);
     Ok(())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn peer_failure_and_recovery_update_backoff_atomically() {
+        let mut peer = PeerState::new_for_test(NodeId([1; 16]), "fixture");
+        let now = Instant::now();
+        peer.set_reach(Reach::Direct, now);
+        assert!(!peer.connect_failed(now));
+        assert!(peer.connect_failed(now));
+        assert_eq!(peer.reach, Reach::Failing);
+        assert!(peer.unreachable_until.is_some());
+        peer.set_reach(Reach::Direct, now);
+        assert_eq!(peer.reach_failures, 0);
+        assert!(peer.unreachable_until.is_none());
+        assert!(peer.direct_failed_until.is_none());
+    }
 
     type Book = Arc<Mutex<HashMap<NodeId, PeerState>>>;
 
@@ -1693,7 +1749,10 @@ pub(crate) mod tests {
         };
         let tls = TlsContext::new(&id).unwrap();
         let (status_tx, _) = watch::channel(0u64);
+        let shutdown = CancellationToken::new();
         Arc::new(Node {
+            tasks: crate::tasks::Tasks::new(shutdown.clone()),
+            cleanup: crate::cleanup::Cleanup::new().unwrap(),
             ccache: None,
             cache_ask_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_ASK_CONCURRENCY)),
             cache_serve_sem: Arc::new(Semaphore::new(crate::executor::SERVE_CACHE_LIMIT)),
@@ -1716,7 +1775,7 @@ pub(crate) mod tests {
             invites: Mutex::new(Invites::load(dir).unwrap()),
             prep_sem: Semaphore::new(4),
             status_tx,
-            shutdown: CancellationToken::new(),
+            shutdown,
             listen_addr: "127.0.0.1:0".parse().unwrap(),
             inbound: InboundLimits::new(MAX_INBOUND, MAX_UNAUTHENTICATED),
             allow_loopback_gossip: true,

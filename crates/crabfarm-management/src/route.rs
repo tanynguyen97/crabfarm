@@ -449,6 +449,15 @@ mod tests {
 
     fn git(cwd: &Path, args: &[&str]) {
         let mut command = Command::new("git");
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            command.env_remove(name);
+        }
         command
             .current_dir(cwd)
             .args(args)

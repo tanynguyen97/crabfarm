@@ -50,14 +50,15 @@ impl<S> FramedConn<S> {
 impl<S: AsyncWrite + Unpin + Send> FramedConn<S> {
     /// Encode and write one frame (u32 LE length + postcard), flush.
     pub async fn send(&mut self, msg: &Message) -> anyhow::Result<()> {
-        let body = postcard::to_stdvec(msg).context("encode frame")?;
-        if body.len() > MAX_FRAME {
+        let size = postcard::experimental::serialized_size(msg).context("size frame")?;
+        if size > MAX_FRAME {
             bail!(
                 "frame of {} bytes exceeds the {} byte limit",
-                body.len(),
+                size,
                 MAX_FRAME
             );
         }
+        let body = postcard::to_stdvec(msg).context("encode frame")?;
         // One write so the length prefix and body leave in the same TLS record burst.
         let mut buf = Vec::with_capacity(4 + body.len());
         buf.extend_from_slice(&(body.len() as u32).to_le_bytes());

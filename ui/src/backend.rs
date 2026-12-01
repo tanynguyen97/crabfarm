@@ -1,6 +1,5 @@
 //! All blocking farm work lives off the native event/render thread.
-use crabfarm::{cargo_cmd, ccache, config, daemon, discovery, doctor, farm, node, proto, service};
-use std::time::Duration;
+use crabfarm::{cargo_cmd, ccache, config, daemon, doctor, farm, node, proto, service};
 use zeroize::Zeroizing;
 
 pub struct Snapshot {
@@ -33,7 +32,9 @@ impl Snapshot {
             compatible: status.zip(self.local.as_ref()).is_some_and(|(p, l)| {
                 p.host_triple == l.host_triple && l.host_triple.contains("windows")
             }),
-            failing: self.counter(&format!("reach.{}", info.node_id.to_hex())) == 3,
+            failing: node::Reach::from_code(
+                self.counter(&format!("reach.{}", info.node_id.to_hex())),
+            ) == node::Reach::Failing,
             total: status.map_or(0, |s| s.slots_total),
             busy: status.map_or(0, |s| s.slots_busy),
         }
@@ -181,36 +182,19 @@ fn with_startup_home<T>(
 
 fn setup(dir: &std::path::Path, name: String, code: Zeroizing<String>) -> anyhow::Result<Reply> {
     anyhow::ensure!(!farm::has_identity(dir), "already in a farm");
-    let _lock = node::NodeLock::acquire(dir)?;
     if code.trim().is_empty() {
-        farm::create(dir, &name)?;
+        crabfarm::farm_admin::create(dir, &name)?;
     } else {
         let code = farm::JoinCode::parse(&code)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let (identity, peers) = runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(30), farm::join(dir, &name, &code)).await?
-        })?;
-        let mut book = discovery::PeerBook::load(dir)?;
-        book.merge(
-            &discovery::sanitize_gossip(&peers, discovery::is_loopback_peer(&code.addr)),
-            identity.node_id,
-        );
-        book.save(dir)?;
+        runtime.block_on(crabfarm::farm_admin::join(dir, &name, &code))?;
     }
     Ok(Reply::Done("Farm configured. Start the node when ready."))
 }
 fn invite(dir: &std::path::Path, address: String) -> anyhow::Result<Reply> {
-    let identity = farm::load(dir)?.ok_or_else(|| anyhow::anyhow!("no farm"))?;
-    anyhow::ensure!(identity.ca_key_der.is_some(), "creator node required");
-    let mut code = farm::JoinCode {
-        token: [0; 16],
-        cert_fp: farm::cert_fingerprint(&identity.node_cert_der),
-        addr: address,
-    };
-    farm::JoinCode::parse(&code.encode())?;
-    code.token = farm::Invites::load(dir)?.issue(dir)?;
+    let code = crabfarm::farm_admin::invite(dir, address)?;
     Ok(Reply::Invite(Zeroizing::new(code.encode())))
 }
 

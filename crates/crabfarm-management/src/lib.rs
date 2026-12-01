@@ -10,6 +10,7 @@ pub mod cargo_cmd;
 pub mod daemon;
 pub mod doctor;
 pub mod enable;
+pub mod farm_admin;
 pub mod route;
 pub mod service;
 pub mod status;

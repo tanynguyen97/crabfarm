@@ -8,6 +8,28 @@ use common::{Behavior, FakeNode, make_crate, run_wrapper};
 
 const REMOTE_ONLY_ERROR: &str = "error: remote-only failure of the peer";
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_remote_diagnostics_request_counted_local_retry_without_printing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let work = make_crate(tmp.path(), "pub fn f() {}\n");
+    let node = FakeNode::start(
+        &home,
+        vec![Behavior::PeerCompileError {
+            stderr_line: format!(
+                "REMOTE_BUDGET_MARKER{}",
+                "x".repeat(crabfarm_compiler::artifacts::MAX_DIAGNOSTIC_LINE)
+            ),
+        }],
+    )
+    .await;
+    let ran = run_wrapper(&home, &work, &[], 120);
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert_eq!(node.retries.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(!ran.stderr.contains("REMOTE_BUDGET_MARKER"));
+    assert!(!ran.stdout.contains("REMOTE_BUDGET_MARKER"));
+}
+
 /// A crate whose source lies under a fake `CARGO_HOME` registry directory: the
 /// peer's error must not end the build, the local rerun judges it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

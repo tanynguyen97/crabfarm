@@ -2,8 +2,8 @@
 //! owner can `select!` on incoming messages without dropping a half-read frame
 //! (`FramedConn::recv` is not cancel-safe).
 //!
-//! Dropping a `Link` drops its sender, so the writer drains its queue and
-//! closes the write half (the peer sees EOF), and it aborts the reader task:
+//! Dropping a `Link` aborts both halves. Explicit `close` drains the writer
+//! under a deadline before aborting any unfinished work:
 //! a reader blocked on a peer that never speaks would otherwise keep the
 //! connection's read half, and the socket, open for good. `close` does the
 //! same but waits for the queue to be flushed.
@@ -58,8 +58,9 @@ pub struct Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        // The writer is left to drain its queue (its sender is dropped with
-        // `self`); only the reader can block for ever.
+        if let Some(writer) = &self.writer {
+            writer.abort();
+        }
         self.reader.abort();
     }
 }
@@ -213,21 +214,25 @@ impl Link {
     }
 
     /// Flush everything queued, then close.
-    pub async fn close(mut self) {
+    pub async fn close(self) {
+        self.close_with_timeout(Duration::from_secs(10)).await;
+    }
+
+    async fn close_with_timeout(mut self, wait: Duration) {
         // Replacing the channel ends drops the real ones: the writer then
         // drains its queue and shuts the write half down.
         drop(std::mem::replace(&mut self.tx, mpsc::channel(1).0));
         drop(std::mem::replace(&mut self.rx, mpsc::channel(1).1));
-        if let Some(writer) = self.writer.take() {
+        if let Some(mut writer) = self.writer.take() {
             // Bounded so a stuck peer cannot hold the caller forever.
-            if tokio::time::timeout(std::time::Duration::from_secs(10), writer)
-                .await
-                .is_err()
-            {
+            if tokio::time::timeout(wait, &mut writer).await.is_err() {
                 tracing::debug!("link writer did not finish in time");
+                writer.abort();
+                let _ = writer.await;
             }
         }
-        // `Drop` aborts the reader.
+        self.reader.abort();
+        let _ = (&mut self.reader).await;
     }
 }
 
@@ -372,6 +377,20 @@ mod tests {
         link.close().await;
         assert!(matches!(b.recv().await, Ok(Some(Message::Started))));
         assert!(matches!(b.recv().await, Ok(None)), "EOF after the flush");
+    }
+
+    #[tokio::test]
+    async fn closing_a_blocked_writer_releases_the_socket_after_timeout() {
+        let (stream, _peer) = tokio::io::duplex(1);
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let link = Link::new(FramedConn::new(Probe {
+            inner: stream,
+            dropped: dropped.clone(),
+        }));
+        link.send(Message::Started).await.unwrap();
+        link.close_with_timeout(Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
+        assert!(dropped.load(Ordering::SeqCst), "writer still owns socket");
     }
 
     #[tokio::test]

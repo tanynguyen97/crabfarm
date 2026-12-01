@@ -4,9 +4,9 @@
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use crabfarm::config::{self, Config};
-use crabfarm::discovery::PeerBook;
-use crabfarm::farm::{self, Invites, JoinCode};
+use crabfarm::farm::{self, JoinCode};
 use crabfarm::{cargo_cmd, node, status, wrapper};
+use crabfarm_management::farm_admin;
 use std::path::Path;
 
 #[derive(Parser)]
@@ -564,7 +564,7 @@ fn farm_cmd(cmd: FarmCmd) -> anyhow::Result<i32> {
     match cmd {
         FarmCmd::Create { name } => {
             let name = name.unwrap_or_else(|| cfg.node_name.clone());
-            let id = farm::create(&data_dir, &name)?;
+            let id = farm_admin::create(&data_dir, &name)?;
             println!(
                 "Created farm {} with this machine as `{}`.",
                 id.short_farm_id(),
@@ -587,13 +587,7 @@ fn farm_cmd(cmd: FarmCmd) -> anyhow::Result<i32> {
                 Some(a) => a,
                 None => default_invite_addr(&data_dir, &cfg)?,
             };
-            let mut invites = Invites::load(&data_dir)?;
-            let token = invites.issue(&data_dir)?;
-            let code = JoinCode {
-                token,
-                cert_fp: farm::cert_fingerprint(&id.node_cert_der),
-                addr,
-            };
+            let code = farm_admin::invite(&data_dir, addr)?;
             println!("{}", code.encode());
             eprintln!(
                 "Valid for 10 minutes, single use. On the new machine run:\n  crabfarm farm join <code>"
@@ -604,16 +598,7 @@ fn farm_cmd(cmd: FarmCmd) -> anyhow::Result<i32> {
             let code = JoinCode::parse(&code)?;
             let name = name.unwrap_or_else(|| cfg.node_name.clone());
             let rt = runtime()?;
-            let (id, known) = rt.block_on(farm::join(&data_dir, &name, &code))?;
-            let mut book = PeerBook::load(&data_dir)?;
-            // The inviter's list is gossip too (CF-19); loopback addresses only
-            // make sense when the code itself pointed at this machine.
-            let known = crabfarm::discovery::sanitize_gossip(
-                &known,
-                crabfarm::discovery::is_loopback_peer(&code.addr),
-            );
-            book.merge(&known, id.node_id);
-            book.save(&data_dir)?;
+            let id = rt.block_on(farm_admin::join(&data_dir, &name, &code))?;
             println!("Joined farm {} as `{}`.", id.short_farm_id(), id.node_name);
             start_node_after_setup();
             println!(

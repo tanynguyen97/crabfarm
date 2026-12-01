@@ -80,6 +80,7 @@ pub struct Installed {
 
 #[derive(Default)]
 struct State {
+    stopping: bool,
     installed: Vec<Installed>,
     /// The single background install, with the PID of its current rustup child.
     installing: Option<InstallState>,
@@ -130,6 +131,7 @@ struct InstallState {
 type TargetLists = HashMap<(String, String), Arc<HashSet<String>>>;
 
 struct Inner {
+    workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
     data_dir: PathBuf,
     auto_install: bool,
     /// Most toolchains this node installs on its own (`max_auto_toolchains`).
@@ -194,6 +196,7 @@ impl Toolchains {
         let auto = load_auto(data_dir, &installed);
         Toolchains {
             inner: Arc::new(Inner {
+                workers: Mutex::new(Vec::new()),
                 data_dir: data_dir.to_path_buf(),
                 auto_install,
                 max_auto,
@@ -298,9 +301,17 @@ impl Toolchains {
     /// Kill the rustup child of a running install, if any (node shutdown).
     /// Only the recorded PID is touched.
     pub fn shutdown(&self) {
-        let pid = self.lock().installing.as_ref().and_then(|i| i.pid);
+        let mut state = self.lock();
+        state.stopping = true;
+        let pid = state.installing.as_ref().and_then(|i| i.pid);
         if let Some(pid) = pid {
             kill_pid(pid);
+        }
+        let workers =
+            std::mem::take(&mut *self.inner.workers.lock().unwrap_or_else(|e| e.into_inner()));
+        drop(state);
+        for worker in workers {
+            let _ = worker.join();
         }
     }
 
@@ -320,7 +331,7 @@ impl Toolchains {
         {
             return found;
         }
-        if !self.inner.auto_install || st.installing.is_some() {
+        if st.stopping || !self.inner.auto_install || st.installing.is_some() {
             return None;
         }
         // The id comes from a peer and ends up as rustup arguments and a
@@ -341,7 +352,6 @@ impl Toolchains {
             return None;
         }
         st.installing = Some(InstallState { pid: None });
-        drop(st);
 
         let this = self.clone();
         let id = id.clone();
@@ -362,9 +372,21 @@ impl Toolchains {
                     st.failed.insert((spec, target));
                 }
             });
-        if spawned.is_err() {
-            let mut st = self.lock();
-            st.installing = None;
+        match spawned {
+            Ok(worker) => {
+                let mut workers = self.inner.workers.lock().unwrap_or_else(|e| e.into_inner());
+                // Reap completed workers rather than retaining one per install.
+                let mut index = 0;
+                while index < workers.len() {
+                    if workers[index].is_finished() {
+                        let _ = workers.swap_remove(index).join();
+                    } else {
+                        index += 1;
+                    }
+                }
+                workers.push(worker);
+            }
+            Err(_) => st.installing = None,
         }
         None
     }
@@ -439,10 +461,13 @@ impl Toolchains {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        let mut state = self.lock();
+        anyhow::ensure!(!state.stopping, "toolchain registry is shutting down");
         let mut child = cmd.spawn().context("spawn rustup")?;
-        if let Some(i) = self.lock().installing.as_mut() {
+        if let Some(i) = state.installing.as_mut() {
             i.pid = Some(child.id());
         }
+        drop(state);
         let res = wait_with_timeout(&mut child, timeout);
         if let Some(i) = self.lock().installing.as_mut() {
             i.pid = None;
@@ -856,6 +881,33 @@ fn fresh_entry(name: &str, rustc: &Path, stamp: String) -> anyhow::Result<CacheE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_joins_workers_and_closes_install_admission() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Toolchains::with_installed(dir.path(), true, Vec::new());
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        registry
+            .inner
+            .workers
+            .lock()
+            .unwrap()
+            .push(std::thread::spawn(move || {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }));
+        registry.shutdown();
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            registry
+                .resolve(
+                    &parse_version_verbose(STABLE).unwrap(),
+                    "x86_64-pc-windows-msvc"
+                )
+                .is_none()
+        );
+        assert!(!registry.is_installing());
+    }
 
     const STABLE: &str = "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-pc-windows-msvc\nrelease: 1.100.0\nLLVM version: 23.1.5\n";
     const BETA: &str = "rustc 1.101.0-beta.3 (aaaabbbb1 2026-11-12)\r\nbinary: rustc\r\ncommit-hash: aaaabbbb1111222233334444555566667777888\r\ncommit-date: 2026-11-12\r\nhost: aarch64-apple-darwin\r\nrelease: 1.101.0-beta.3\r\nLLVM version: 23.1.6\r\n";
