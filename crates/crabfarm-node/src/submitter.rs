@@ -42,7 +42,7 @@ const DIRECT_BUDGET: Duration = Duration::from_secs(4);
 /// After no address of a peer answered, dial-backs come first for this long.
 const DIRECT_RETRY_AFTER: Duration = Duration::from_secs(300);
 /// A peer that could not be reached either way gets no jobs for this long.
-const UNREACHABLE_PAUSE: Duration = Duration::from_secs(60);
+pub(crate) const UNREACHABLE_PAUSE: Duration = Duration::from_secs(60);
 
 /// The answer to `Reserve` on a fresh job connection.
 enum Reservation {
@@ -475,6 +475,7 @@ use crabfarm_compiler::artifacts::is_early_emit;
 /// diagnostics and keeps cargo from seeing a notice before its file exists.
 #[derive(Default)]
 struct Relay {
+    diagnostics: crabfarm_compiler::artifacts::DiagnosticBudget,
     staged: Staged,
     held: Vec<Message>,
     holding: bool,
@@ -493,6 +494,9 @@ impl Relay {
         m: Message,
         style: crate::proto::PathStyle,
     ) -> anyhow::Result<Option<(Message, bool)>> {
+        if let Message::Stderr { line } | Message::Stdout { line } = &m {
+            self.diagnostics.admit(line.len())?;
+        }
         let notice = match &m {
             Message::Stderr { line } => crate::rewrite::artifact(line),
             _ => None,
@@ -799,7 +803,7 @@ impl Drop for ProbeGuard {
 /// an untried or already-failing peer marks `Failing` on the first failure,
 /// while an already-working peer (`Direct` or `DialBack`) absorbs one
 /// transient failure before being paused.
-fn record_connect_failure(reach: Reach, failures: &mut u32) -> bool {
+pub(crate) fn record_connect_failure(reach: Reach, failures: &mut u32) -> bool {
     *failures = failures.saturating_add(1);
     matches!(reach, Reach::Untried | Reach::Failing) || *failures >= 2
 }
@@ -1039,12 +1043,14 @@ impl Node {
                     && let Some(c) = ctx
                 {
                     let (node, key) = (self.clone(), c.key);
-                    let _ = tokio::task::spawn_blocking(move || {
-                        if node.ccache.as_ref().is_some_and(|cc| cc.remove(&key)) {
-                            node.count("cache_rejected_removed", 1);
-                        }
-                    })
-                    .await;
+                    let _ = self
+                        .tasks
+                        .blocking(move || {
+                            if node.ccache.as_ref().is_some_and(|cc| cc.remove(&key)) {
+                                node.count("cache_rejected_removed", 1);
+                            }
+                        })
+                        .await;
                 }
                 self.local_phase(wrapper, reason, info, live, ctx).await;
             }
@@ -1079,7 +1085,8 @@ impl Node {
     /// job's toolchain once for `--print target-list`.
     async fn target_cacheable(self: &Arc<Self>, spec: &JobSpec) -> bool {
         let (node, id, target) = (self.clone(), spec.toolchain.clone(), spec.target.clone());
-        tokio::task::spawn_blocking(move || node.toolchains.is_builtin_target(&id, &target))
+        self.tasks
+            .blocking(move || node.toolchains.is_builtin_target(&id, &target))
             .await
             .unwrap_or(false)
     }
@@ -1106,26 +1113,28 @@ impl Node {
     ) -> bool {
         let node = self.clone();
         let key = ctx.key;
-        let local = tokio::task::spawn_blocking(move || {
-            let cc = node.ccache.as_ref()?;
-            let e = cc.lookup(&key)?;
-            // Everything is read and verified before the first frame goes out.
-            match cc.load(&e) {
-                Ok(files) => Some((e, files)),
-                Err(err) => {
-                    tracing::info!("cache entry unusable, running normally: {err:#}");
-                    cc.forget(&key, &e);
-                    node.count("cache_corrupt", 1);
-                    None
+        let local = self
+            .tasks
+            .blocking(move || {
+                let cc = node.ccache.as_ref()?;
+                let e = cc.lookup(&key)?;
+                // Everything is read and verified before the first frame goes out.
+                match cc.load(&e) {
+                    Ok(files) => Some((e, files)),
+                    Err(err) => {
+                        tracing::info!("cache entry unusable, running normally: {err:#}");
+                        cc.forget(&key, &e);
+                        node.count("cache_corrupt", 1);
+                        None
+                    }
                 }
-            }
-        })
-        .await
-        .ok()
-        .flatten();
+            })
+            .await
+            .ok()
+            .flatten();
         if let Some((entry, files)) = local {
             let (a, b) = tokio::io::duplex(1 << 20);
-            let feeder = tokio::spawn(async move {
+            let feeder = self.tasks.spawn(async move {
                 let link = Link::new(crate::transport::FramedConn::new(a));
                 let _ = crate::executor::replay_entry(&link, &entry, &files).await;
                 link.close().await;
@@ -1143,6 +1152,7 @@ impl Node {
                 )
                 .await;
             feeder.abort();
+            let _ = feeder.await;
             if self
                 .finish_hit(wrapper, info, live, ctx, end, Origin::Local)
                 .await
@@ -1213,14 +1223,16 @@ impl Node {
     async fn store_capture(self: &Arc<Self>, ctx: &CacheCtx, cap: Captured) {
         let node = self.clone();
         let (key, spec) = (ctx.key, ctx.spec.clone());
-        let stored = tokio::task::spawn_blocking(move || {
-            let cc = node.ccache.as_ref()?;
-            let e = ccache::entry_from(&spec, &key, cap, ccache::Ccache::now())?;
-            cc.store(&key, &e).ok()
-        })
-        .await
-        .ok()
-        .flatten();
+        let stored = self
+            .tasks
+            .blocking(move || {
+                let cc = node.ccache.as_ref()?;
+                let e = ccache::entry_from(&spec, &key, cap, ccache::Ccache::now())?;
+                cc.store(&key, &e).ok()
+            })
+            .await
+            .ok()
+            .flatten();
         if stored.is_some() {
             self.count("cache_stored", 1);
         } else {
@@ -1241,65 +1253,67 @@ impl Node {
         let key = ctx.key;
         let spec = ctx.spec.clone();
         let produces = info.produces.clone();
-        let stored = tokio::task::spawn_blocking(move || {
-            let cc = node.ccache.as_ref()?;
-            for i in &spec.inputs {
-                let now = lock(&node.hashes).hash(&i.path, &i.path.to_local()).ok()?;
-                if now.0 != i.hash {
+        let stored = self
+            .tasks
+            .blocking(move || {
+                let cc = node.ccache.as_ref()?;
+                for i in &spec.inputs {
+                    let now = lock(&node.hashes).hash(&i.path, &i.path.to_local()).ok()?;
+                    if now.0 != i.hash {
+                        return None;
+                    }
+                }
+                let plain: Vec<String> = spec
+                    .args
+                    .iter()
+                    .filter_map(|a| match a {
+                        crate::proto::Arg::Plain(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let extra = crabfarm_compiler::artifacts::extra_filename(&plain);
+                let files = ccache::local_output_files(&spec, &produces, &extra, started)?;
+                let mut outputs = Vec::new();
+                let mut dep_info = None;
+                let mut total = 0u64;
+                if files.len() > ccache::MAX_ENTRY_FILES {
                     return None;
                 }
-            }
-            let plain: Vec<String> = spec
-                .args
-                .iter()
-                .filter_map(|a| match a {
-                    crate::proto::Arg::Plain(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect();
-            let extra = crabfarm_compiler::artifacts::extra_filename(&plain);
-            let files = ccache::local_output_files(&spec, &produces, &extra, started)?;
-            let mut outputs = Vec::new();
-            let mut dep_info = None;
-            let mut total = 0u64;
-            if files.len() > ccache::MAX_ENTRY_FILES {
-                return None;
-            }
-            for f in files {
-                // What a replay could never carry is refused by its size,
-                // before a byte of it is read into memory (R7).
-                let room = ccache::MAX_ENTRY_BYTES
-                    .saturating_sub(total)
-                    .min(ccache::MAX_ENTRY_FILE_BYTES);
-                let data = ccache::read_capped(&f.to_local(), room)?;
-                total += data.len() as u64;
-                let hash = BlobHash::of(&data);
-                cc.put_blob(&hash, &data).ok()?;
-                let size = data.len() as u64;
-                if f.path.ends_with(".d") {
-                    dep_info = String::from_utf8(data).ok();
+                for f in files {
+                    // What a replay could never carry is refused by its size,
+                    // before a byte of it is read into memory (R7).
+                    let room = ccache::MAX_ENTRY_BYTES
+                        .saturating_sub(total)
+                        .min(ccache::MAX_ENTRY_FILE_BYTES);
+                    let data = ccache::read_capped(&f.to_local(), room)?;
+                    total += data.len() as u64;
+                    let hash = BlobHash::of(&data);
+                    cc.put_blob(&hash, &data).ok()?;
+                    let size = data.len() as u64;
+                    if f.path.ends_with(".d") {
+                        dep_info = String::from_utf8(data).ok();
+                    }
+                    outputs.push(EntryOutput {
+                        path: f,
+                        hash,
+                        size,
+                    });
                 }
-                outputs.push(EntryOutput {
-                    path: f,
-                    hash,
-                    size,
-                });
-            }
-            let e = ccache::entry_from(
-                &spec,
-                &key,
-                Captured {
-                    outputs,
-                    lines: capture.lines,
-                    dep_info,
-                },
-                ccache::Ccache::now(),
-            )?;
-            cc.store(&key, &e).ok()
-        })
-        .await
-        .ok()
-        .flatten();
+                let e = ccache::entry_from(
+                    &spec,
+                    &key,
+                    Captured {
+                        outputs,
+                        lines: capture.lines,
+                        dep_info,
+                    },
+                    ccache::Ccache::now(),
+                )?;
+                cc.store(&key, &e).ok()
+            })
+            .await
+            .ok()
+            .flatten();
         if stored.is_some() {
             self.count("cache_stored", 1);
         } else {
@@ -1466,11 +1480,11 @@ impl Node {
             search_dirs: info.search_dirs.clone(),
             link_libs: info.link_libs.clone(),
         };
-        let built = tokio::task::spawn_blocking(move || {
-            build_inputs(&node, &spec_for_build, &info_for_build)
-        })
-        .await
-        .map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
+        let built = self
+            .tasks
+            .blocking(move || build_inputs(&node, &spec_for_build, &info_for_build))
+            .await
+            .map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
 
         spec.needs_host |= built.has_proc_macro;
         spec.no_retain = !self.cfg.retain_blobs || sensitive;
@@ -1701,23 +1715,7 @@ impl Node {
                 "job connections: {reach:?}"
             );
         }
-        p.reach = reach;
-        match reach {
-            Reach::Direct => {
-                p.reach_failures = 0;
-                p.direct_failed_until = None;
-                p.unreachable_until = None;
-            }
-            Reach::DialBack => {
-                p.reach_failures = 0;
-                p.unreachable_until = None;
-            }
-            Reach::Failing => p.unreachable_until = Some(now + UNREACHABLE_PAUSE),
-            Reach::Untried => {
-                p.reach_failures = 0;
-                p.unreachable_until = None;
-            }
-        }
+        p.set_reach(reach, now);
     }
 
     /// Record a failed job connection attempt (direct and dial-back both
@@ -1731,7 +1729,7 @@ impl Node {
             let Some(p) = peers.get_mut(&peer) else {
                 return;
             };
-            let fail = record_connect_failure(p.reach, &mut p.reach_failures);
+            let fail = p.connect_failed(Instant::now());
             (
                 fail,
                 crate::proto::log_safe(&p.info.node_name),
@@ -1739,7 +1737,7 @@ impl Node {
             )
         };
         if should_fail {
-            self.note_reach(peer, Reach::Failing);
+            tracing::info!(peer = peer_name.as_str(), "job connections: Failing");
         } else {
             tracing::info!(
                 peer = peer_name.as_str(),
@@ -2339,20 +2337,22 @@ impl Node {
                         let node = self.clone();
                         let hash = *want;
                         let keep = record;
-                        let (tmp, kept, dep) = tokio::task::spawn_blocking(move || {
-                            let tmp = write_temp(&to, &plain)?;
-                            // The compile cache keeps what it can verify later.
-                            let kept = keep
-                                && node
-                                    .ccache
-                                    .as_ref()
-                                    .is_some_and(|c| c.put_blob(&hash, &plain).is_ok());
-                            let dep = (keep && to.extension().is_some_and(|e| e == "d"))
-                                .then(|| String::from_utf8(plain).ok())
-                                .flatten();
-                            anyhow::Ok((tmp, kept, dep))
-                        })
-                        .await??;
+                        let (tmp, kept, dep) = self
+                            .tasks
+                            .blocking(move || {
+                                let tmp = write_temp(&to, &plain)?;
+                                // The compile cache keeps what it can verify later.
+                                let kept = keep
+                                    && node
+                                        .ccache
+                                        .as_ref()
+                                        .is_some_and(|c| c.put_blob(&hash, &plain).is_ok());
+                                let dep = (keep && to.extension().is_some_and(|e| e == "d"))
+                                    .then(|| String::from_utf8(plain).ok())
+                                    .flatten();
+                                anyhow::Ok((tmp, kept, dep))
+                            })
+                            .await??;
                         relay.staged.add(path.clone(), tmp, dest);
                         if !matches!(source, Source::Cache(Origin::Local)) {
                             self.count("bytes_down", n);
@@ -2415,7 +2415,7 @@ impl Node {
                     }
                     let held = {
                         let mut r = std::mem::take(&mut relay);
-                        tokio::task::spawn_blocking(move || r.finish(ok)).await??
+                        self.tasks.blocking(move || r.finish(ok)).await??
                     };
                     lock(&self.depgraph).finish(&info.produces, code == 0);
                     if let Source::Job { .. } = &source {
@@ -2489,7 +2489,10 @@ impl Node {
                 .get(h)
                 .ok_or_else(|| anyhow::anyhow!("peer asked for a blob this job does not have"))?
                 .clone();
-            let data = tokio::task::spawn_blocking(move || std::fs::read(path)).await??;
+            let data = self
+                .tasks
+                .blocking(move || crabfarm_compiler::artifacts::read_output(&path))
+                .await??;
             // The file may have changed since it was hashed; the build is then
             // not what cargo asked for, so do not ship it.
             if BlobHash::of(&data) != *h {
@@ -2526,6 +2529,25 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn relay_rejects_diagnostics_over_the_job_budget() {
+        let mut relay = super::Relay::default();
+        let line = "x".repeat(1024 * 1024);
+        let mut rejected = false;
+        for _ in 0..80 {
+            if relay
+                .offer(
+                    crate::proto::Message::Stdout { line: line.clone() },
+                    crate::proto::PathStyle::Posix,
+                )
+                .is_err()
+            {
+                rejected = true;
+                break;
+            }
+        }
+        assert!(rejected, "unbounded diagnostic stream accepted");
+    }
     /// CF-29: the cause of a remote failure is the first `error` diagnostic.
     #[test]
     fn first_error_message_picks_errors_only() {

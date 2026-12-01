@@ -5,6 +5,121 @@ fn manifest(relative: &str) -> toml::Value {
     toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+const PACKAGES: &[(&str, &str, &[&str])] = &[
+    (
+        "crabfarm",
+        "Cargo.toml",
+        &[
+            "protocol",
+            "platform",
+            "compiler",
+            "storage",
+            "net",
+            "node",
+            "management",
+        ],
+    ),
+    ("protocol", "crates/crabfarm-protocol/Cargo.toml", &[]),
+    (
+        "platform",
+        "crates/crabfarm-platform/Cargo.toml",
+        &["protocol"],
+    ),
+    (
+        "compiler",
+        "crates/crabfarm-compiler/Cargo.toml",
+        &["protocol", "platform"],
+    ),
+    (
+        "storage",
+        "crates/crabfarm-storage/Cargo.toml",
+        &["protocol"],
+    ),
+    (
+        "net",
+        "crates/crabfarm-net/Cargo.toml",
+        &["protocol", "platform"],
+    ),
+    (
+        "node",
+        "crates/crabfarm-node/Cargo.toml",
+        &["protocol", "platform", "compiler", "storage", "net"],
+    ),
+    (
+        "management",
+        "crates/crabfarm-management/Cargo.toml",
+        &["protocol", "platform", "compiler", "storage", "net"],
+    ),
+    ("ui", "ui/Cargo.toml", &["management"]),
+];
+
+fn check_dependencies(value: &toml::Value, allowed: &[&str], version: &str) -> Result<(), String> {
+    let Some(table) = value.as_table() else {
+        return Ok(());
+    };
+    for (key, value) in table {
+        if matches!(
+            key.as_str(),
+            "dependencies" | "dev-dependencies" | "build-dependencies"
+        ) {
+            for (alias, dependency) in value.as_table().ok_or("invalid dependency table")? {
+                let package = dependency
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(alias);
+                let internal = if package == "crabfarm" {
+                    Some("crabfarm")
+                } else {
+                    package.strip_prefix("crabfarm-")
+                };
+                if let Some(internal) = internal {
+                    if !allowed.contains(&internal) {
+                        return Err(format!("forbidden dependency {package}"));
+                    }
+                    if dependency.get("version").and_then(toml::Value::as_str)
+                        != Some(format!("={version}").as_str())
+                    {
+                        return Err(format!("{package} does not pin ={version}"));
+                    }
+                }
+            }
+        } else if key == "target" {
+            for target in value.as_table().ok_or("invalid target table")?.values() {
+                check_dependencies(target, allowed, version)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn all_dependency_kinds_obey_the_allowed_matrix_and_exact_versions() {
+    let root = manifest("Cargo.toml");
+    let version = root["package"]["version"].as_str().unwrap();
+    for (package, path, allowed) in PACKAGES {
+        let manifest = manifest(path);
+        assert_eq!(
+            manifest["package"]["version"].as_str(),
+            Some(version),
+            "{package}"
+        );
+        check_dependencies(&manifest, allowed, version)
+            .unwrap_or_else(|error| panic!("{package}: {error}"));
+    }
+}
+
+#[test]
+fn checker_rejects_aliases_target_edges_and_non_exact_requirements() {
+    for text in [
+        "[dependencies]\nrenamed = { package = 'crabfarm-node', version = '=1.0.1' }",
+        "[target.'cfg(windows)'.build-dependencies]\nrenamed = { package = 'crabfarm-node', version = '=1.0.1' }",
+        "[dev-dependencies]\ncrabfarm-management = { version = '1.0.1' }",
+    ] {
+        let value = toml::from_str(text).unwrap();
+        assert!(check_dependencies(&value, &["management"], "1.0.1").is_err());
+    }
+}
+
 #[test]
 fn ui_depends_on_management_not_the_application_or_node() {
     let ui = manifest("ui/Cargo.toml");

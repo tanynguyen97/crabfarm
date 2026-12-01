@@ -15,7 +15,7 @@ use anyhow::{Context, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
 
 /// Node-wide jobserver shared by all rustc processes on this peer.
@@ -67,6 +67,7 @@ pub enum ExecAborted {
 }
 
 pub struct ExecContext<'a> {
+    pub cleanup: &'a crate::cleanup::Cleanup,
     /// `<data>/jobs`
     pub jobs_dir: PathBuf,
     pub store: &'a BlobStore,
@@ -272,12 +273,9 @@ fn sandbox_path(map: &SandboxMap, p: &ClientPath) -> anyhow::Result<PathBuf> {
 
 /// Background removal: first retry after `BASE`, doubling up to `CAP`, at most
 /// `ATTEMPTS` tries (about ten minutes with the defaults).
-const CLEANUP_ATTEMPTS: u32 = 20;
-const CLEANUP_BASE: std::time::Duration = std::time::Duration::from_secs(1);
-const CLEANUP_CAP: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// Try to remove `dir` until it is gone; `true` when it is. Logs the first
 /// failure and the end, never file names inside the directory.
+#[cfg(test)]
 fn retry_remove(
     dir: &Path,
     attempts: u32,
@@ -319,33 +317,19 @@ fn retry_remove(
     gone
 }
 
-/// Retry the removal of `dir` on a thread of its own, bounded and logged. A
-/// directory that cannot be removed holds plaintext sources of another
-/// machine, so giving up after one second is not acceptable (CF-9).
-pub fn spawn_cleanup(dir: PathBuf) {
-    let spawned = std::thread::Builder::new()
-        .name("crabfarm-cleanup".into())
-        .spawn({
-            let dir = dir.clone();
-            move || {
-                retry_remove(&dir, CLEANUP_ATTEMPTS, CLEANUP_BASE, CLEANUP_CAP);
-            }
-        });
-    if let Err(e) = spawned {
-        tracing::error!("could not start the cleanup of {}: {e}", dir.display());
-    }
-}
-
 /// Deletes the job directory when dropped. The normal path calls
 /// `remove_job_dir` explicitly; this covers a dropped future.
-struct DirGuard(PathBuf);
+struct DirGuard<'a>(PathBuf, &'a crate::cleanup::Cleanup, bool);
 
-impl Drop for DirGuard {
+impl Drop for DirGuard<'_> {
     fn drop(&mut self) {
+        if !self.2 {
+            return;
+        }
         match std::fs::remove_dir_all(&self.0) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => spawn_cleanup(self.0.clone()),
+            Err(_) => self.1.request(self.0.clone()),
         }
     }
 }
@@ -353,7 +337,7 @@ impl Drop for DirGuard {
 /// Remove the job directory, retrying briefly: on Windows a file stays locked
 /// for a moment after its process exited (virus scanner, handle teardown).
 /// Whatever is still there after that goes to the background cleanup.
-async fn remove_job_dir(dir: &Path) {
+async fn remove_job_dir(dir: &Path, cleanup: &crate::cleanup::Cleanup) {
     for _ in 0..10 {
         match std::fs::remove_dir_all(dir) {
             Ok(()) => return,
@@ -361,13 +345,19 @@ async fn remove_job_dir(dir: &Path) {
             Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
         }
     }
-    spawn_cleanup(dir.to_path_buf());
+    cleanup.request(dir.to_path_buf());
 }
 
 /// Delete everything below `<data>/jobs`: sandboxes a crashed node left
 /// behind. Directories that cannot be removed yet are retried in the
 /// background. Call at node start, before any job runs.
 pub fn sweep_jobs(jobs_dir: &Path) {
+    if let Ok(cleanup) = crate::cleanup::Cleanup::new() {
+        sweep_jobs_with_cleanup(jobs_dir, &cleanup);
+    }
+}
+
+pub fn sweep_jobs_with_cleanup(jobs_dir: &Path, cleanup: &crate::cleanup::Cleanup) {
     let Ok(rd) = std::fs::read_dir(jobs_dir) else {
         return;
     };
@@ -379,7 +369,7 @@ pub fn sweep_jobs(jobs_dir: &Path) {
             std::fs::remove_file(&path)
         };
         if removed.is_err() && path.exists() {
-            spawn_cleanup(path);
+            cleanup.request(path);
         }
     }
 }
@@ -495,6 +485,7 @@ fn render_job_args(
 enum Line {
     Out(String),
     Err(String),
+    Oversized,
 }
 
 fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
@@ -508,9 +499,15 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
         let mut buf = Vec::new();
         loop {
             buf.clear();
-            match br.read_until(b'\n', &mut buf).await {
+            let limit = crabfarm_compiler::artifacts::MAX_DIAGNOSTIC_LINE;
+            let mut bounded = (&mut br).take(limit as u64 + 1);
+            match bounded.read_until(b'\n', &mut buf).await {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
+                    if buf.len() > limit {
+                        let _ = tx.send(Line::Oversized).await;
+                        return;
+                    }
                     while matches!(buf.last(), Some(b'\n' | b'\r')) {
                         buf.pop();
                     }
@@ -641,6 +638,10 @@ fn contains_bytes(hay: &[u8], needle: &[u8]) -> bool {
 
 /// Sends events and remembers what was already emitted as an output.
 struct Emitter<'a> {
+    diagnostics: crabfarm_compiler::artifacts::DiagnosticBudget,
+    output_bytes: u64,
+    cancel: &'a tokio_util::sync::CancellationToken,
+    deadline: tokio::time::Instant,
     ctx: &'a ExecContext<'a>,
     spec: &'a JobSpec,
     map: &'a SandboxMap,
@@ -656,14 +657,21 @@ struct Emitter<'a> {
 impl Emitter<'_> {
     async fn send(&self, ev: ExecEvent) -> anyhow::Result<()> {
         // The receiver is gone: nobody wants this job any more.
-        self.events
-            .send(ev)
-            .await
-            .map_err(|_| anyhow::Error::from(ExecAborted::Cancelled))
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err(anyhow::Error::from(ExecAborted::Cancelled)),
+            _ = tokio::time::sleep_until(self.deadline) => Err(anyhow::Error::from(ExecAborted::Timeout)),
+            result = self.events.send(ev) => result.map_err(|_| anyhow::Error::from(ExecAborted::Cancelled)),
+        }
     }
 
     /// Send one produced file (rewriting `.d` files) and store it.
     async fn output(&mut self, path: ClientPath, mut data: Vec<u8>) -> anyhow::Result<()> {
+        self.output_bytes = self.output_bytes.saturating_add(data.len() as u64);
+        anyhow::ensure!(
+            self.output_bytes <= crabfarm_compiler::artifacts::MAX_OUTPUT_BYTES,
+            "job outputs exceed budget"
+        );
         if path.path.ends_with(".d") {
             data = self
                 .rewriter
@@ -717,8 +725,7 @@ impl Emitter<'_> {
                 .map
                 .from_sandbox(&abs, self.spec.cwd.style)
                 .context("artifact notification points outside the sandbox")?;
-            let data =
-                std::fs::read(&abs).with_context(|| format!("read artifact {}", client.path))?;
+            let data = crabfarm_compiler::artifacts::read_output(&abs).context("read artifact")?;
             self.output(client, data).await?;
         }
         self.send(ExecEvent::Stderr(self.rewriter.stderr_line(line)))
@@ -758,13 +765,14 @@ pub async fn run(
     // delete or evict. Dropped after the `no_retain` cleanup below, which then
     // takes effect right away.
     let _pin = ctx.store.pin(ctx.owner, spec.inputs.iter().map(|i| i.hash));
-    let _guard = DirGuard(job_dir.clone());
+    let mut guard = DirGuard(job_dir.clone(), ctx.cleanup, true);
     // A directory left by a crashed run would leak old files into this job.
     let _ = std::fs::remove_dir_all(&job_dir);
 
     let result = run_in_sandbox(ctx, spec, toolchain, &events, &cancel, &map).await;
 
-    remove_job_dir(&job_dir).await;
+    remove_job_dir(&job_dir, ctx.cleanup).await;
+    guard.2 = false;
     if spec.no_retain {
         for i in &spec.inputs {
             let _ = ctx.store.remove(ctx.owner, &i.hash);
@@ -787,6 +795,9 @@ async fn run_in_sandbox(
     let mut input_info: HashMap<ClientPath, (BlobHash, u64)> = HashMap::new();
     let mut written: u64 = 0;
     for input in &spec.inputs {
+        if cancel.is_cancelled() {
+            return Err(anyhow::Error::from(ExecAborted::Cancelled));
+        }
         let dst = sandbox_path(map, &input.path)?;
         if let Some(parent) = dst.parent() {
             std::fs::create_dir_all(parent)
@@ -877,9 +888,23 @@ async fn run_in_sandbox(
         spawn_reader(stdout, tx.clone(), false),
         spawn_reader(stderr, tx, true),
     ];
+    // Even an externally dropped execution future must stop its pipe readers.
+    struct Readers([tokio::task::JoinHandle<()>; 2]);
+    impl Drop for Readers {
+        fn drop(&mut self) {
+            for reader in &self.0 {
+                reader.abort();
+            }
+        }
+    }
+    let mut readers = Readers(readers);
 
     let deadline = tokio::time::Instant::now() + ctx.timeout;
     let mut em = Emitter {
+        diagnostics: Default::default(),
+        output_bytes: 0,
+        cancel,
+        deadline,
         ctx,
         spec,
         map,
@@ -898,8 +923,9 @@ async fn run_in_sandbox(
                 _ = cancel.cancelled() => return Err(anyhow::Error::from(ExecAborted::Cancelled)),
                 _ = tokio::time::sleep_until(deadline) => return Err(anyhow::Error::from(ExecAborted::Timeout)),
                 line = rx.recv() => match line {
-                    Some(Line::Err(l)) => em.stderr_line(&l).await?,
-                    Some(Line::Out(l)) => em.send(ExecEvent::Stdout(rewriter.text(&l))).await?,
+                    Some(Line::Err(l)) => { em.diagnostics.admit(l.len())?; em.stderr_line(&l).await?; },
+                    Some(Line::Out(l)) => { em.diagnostics.admit(l.len())?; em.send(ExecEvent::Stdout(rewriter.text(&l))).await?; },
+                    Some(Line::Oversized) => bail!("diagnostic line exceeds budget"),
                     None => break,
                 },
             }
@@ -919,12 +945,16 @@ async fn run_in_sandbox(
             // Kill only the tree of the child this call spawned.
             tree.kill();
             let _ = child.kill().await;
-            for r in &readers {
+            for r in &mut readers.0 {
                 r.abort();
+                let _ = r.await;
             }
             return Err(e);
         }
     };
+    for reader in &mut readers.0 {
+        let _ = reader.await;
+    }
     tree.finished();
     let code = status.code().unwrap_or(-1);
 
@@ -944,7 +974,7 @@ async fn run_in_sandbox(
                 continue;
             };
             let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-            let data = std::fs::read(&f).with_context(|| format!("read output {}", client.path))?;
+            let data = crabfarm_compiler::artifacts::read_output(&f).context("read output")?;
             // Unchanged inputs living in the out-dir (dependency rlibs in
             // `deps/`) are not outputs.
             if let Some((h, sz)) = input_info.get(&client)
@@ -973,6 +1003,26 @@ async fn run_in_sandbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn newline_free_diagnostic_is_bounded_and_rejected() {
+        let (write, read) = tokio::io::duplex(4096);
+        let (tx, mut rx) = mpsc::channel(1);
+        let reader = spawn_reader(read, tx, false);
+        let writer = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let mut write = write;
+            let _ = write
+                .write_all(&vec![
+                    b'x';
+                    crabfarm_compiler::artifacts::MAX_DIAGNOSTIC_LINE + 1
+                ])
+                .await;
+        });
+        assert!(matches!(rx.recv().await, Some(Line::Oversized)));
+        reader.await.unwrap();
+        writer.await.unwrap();
+    }
     use crate::proto::{InputFile, PathStyle};
     use crate::toolchain::{self, Toolchains};
     use std::time::Duration;
@@ -995,6 +1045,7 @@ mod tests {
     }
 
     struct Fixture {
+        cleanup: crate::cleanup::Cleanup,
         _tmp: tempfile::TempDir,
         root: PathBuf,
         jobs: PathBuf,
@@ -1012,6 +1063,7 @@ mod tests {
         let tc = active_toolchain(tmp.path());
         let jobs = tmp.path().join("jobs");
         Fixture {
+            cleanup: crate::cleanup::Cleanup::new().unwrap(),
             root,
             jobs,
             store,
@@ -1070,6 +1122,7 @@ mod tests {
 
     fn ctx<'a>(f: &'a Fixture, timeout: Duration) -> ExecContext<'a> {
         ExecContext {
+            cleanup: &f.cleanup,
             jobs_dir: f.jobs.clone(),
             store: &f.store,
             jobserver: &f.js,

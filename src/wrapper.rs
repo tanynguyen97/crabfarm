@@ -553,6 +553,8 @@ fn submit(
     // (CF-21): any remote failure is judged by a local run, registry crates
     // included (they compile with `--cap-lints allow`, so little is buffered).
     let mut buffered: Vec<(bool, String)> = Vec::new();
+    let mut diagnostics = crabfarm_compiler::artifacts::DiagnosticBudget::default();
+    let mut budget_retry_pending = false;
     let mut local_retry_allowed = true;
     // Artifact notices cargo has already seen for this job (CF-16): a local
     // rerun rewrites the files but must not announce them a second time.
@@ -577,6 +579,30 @@ fn submit(
                 break Verdict::Local { reason: None };
             }
         };
+        // Frames already queued for the rejected attempt (including Exit)
+        // cannot become authoritative while the node arranges local admission.
+        if budget_retry_pending && !matches!(msg, Message::RunLocal { .. } | Message::Error { .. })
+        {
+            continue;
+        }
+        if let Message::Stderr { line } | Message::Stdout { line } = &msg
+            && diagnostics.admit(line.len()).is_err()
+        {
+            buffered.clear();
+            if local_retry_allowed
+                && rt
+                    .block_on(conn.send(&Message::RetryLocal {
+                        reason: LocalReason::RemoteFailed,
+                    }))
+                    .is_ok()
+            {
+                local_retry_allowed = false;
+                budget_retry_pending = true;
+                diagnostics = Default::default();
+                continue;
+            }
+            break Verdict::Local { reason: None };
+        }
         match msg {
             Message::Keepalive => {}
             Message::RunLocal { reason } => {

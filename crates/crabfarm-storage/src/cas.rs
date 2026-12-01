@@ -203,13 +203,12 @@ impl BlobStore {
     /// Delete a blob. A pinned blob is deleted when its last pin is released.
     pub fn remove(&self, owner: NodeId, hash: &BlobHash) -> anyhow::Result<()> {
         let path = self.path_of(owner, hash);
-        {
-            let mut pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(pin) = pins.get_mut(&path) {
-                pin.remove_when_free = true;
-                return Ok(());
-            }
+        let mut pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pin) = pins.get_mut(&path) {
+            pin.remove_when_free = true;
+            return Ok(());
         }
+        // Keep pin admission serialized with the physical deletion.
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -220,6 +219,10 @@ impl BlobStore {
     /// Delete least recently used blobs until total size <= max_bytes.
     /// Returns the number of bytes freed.
     pub fn evict(&self) -> anyhow::Result<u64> {
+        self.evict_before_delete(|| {})
+    }
+
+    fn evict_before_delete(&self, before_delete: impl FnOnce()) -> anyhow::Result<u64> {
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let mut total = 0u64;
         let now = SystemTime::now();
@@ -251,10 +254,15 @@ impl BlobStore {
             files.push((mtime, md.len(), entry.into_path()));
         }
         files.sort_by_key(|(mtime, _, _)| *mtime);
+        before_delete();
         let mut freed = 0u64;
         for (_, len, path) in files {
             if total <= self.max_bytes {
                 break;
+            }
+            let pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());
+            if pins.contains_key(&path) {
+                continue;
             }
             if fs::remove_file(&path).is_ok() {
                 total -= len;
@@ -504,6 +512,20 @@ mod tests {
         drop(g);
         s.evict().unwrap();
         assert!(!s.has(owner(1), &later), "unpinned again, evicted");
+    }
+
+    #[test]
+    fn pin_acquired_after_eviction_scan_survives_deletion() {
+        let (_dir, store) = store(0);
+        let hash = put(&store, owner(1), &[7; 32], b"late pin");
+        let mut pin = None;
+        store
+            .evict_before_delete(|| pin = Some(store.pin(owner(1), [hash])))
+            .unwrap();
+        assert!(store.has(owner(1), &hash));
+        drop(pin);
+        store.evict().unwrap();
+        assert!(!store.has(owner(1), &hash));
     }
 
     #[test]
