@@ -31,6 +31,13 @@ because joining and certificate verification use each other.
 `crabfarm-node` owns the tightly coupled scheduler, submitter, executor, sandbox
 execution and activity persistence. Shared artifact helpers live in the compiler
 layer, and the Cargo/IPC concurrency invariant lives below both in protocol.
+`crabfarm-management` owns authenticated status/activity clients, diagnostics,
+configuration editing, routing, updates and explicit startup operations. It and
+the node runtime have no dependency on each other. Data-directory locking lives
+in platform and reported reachability in protocol; daemon execution stays in node.
+The UI is a non-default workspace member and depends only on management (using
+the existing `crabfarm` import alias). Its presentation-specific peer model stays
+in the UI. The root lockfile governs all nine packages.
 
 Supporting libraries must not depend on the root application. The node runtime
 will own scheduling, submission and execution. Management will provide local

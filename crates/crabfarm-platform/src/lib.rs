@@ -1,6 +1,7 @@
 //! Configuration, secure files and operating-system primitives.
 pub use crabfarm_protocol::proto;
 pub mod config;
+pub mod node_lock;
 pub mod pathenv;
 pub mod proctree;
 pub mod secfile;

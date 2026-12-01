@@ -5,6 +5,7 @@ pub use crabfarm_platform::{config, proctree, secfile};
 pub use crabfarm_protocol::{paths, proto};
 pub use crabfarm_storage::{cas, ccache, depgraph};
 pub mod activity;
+pub mod daemon;
 pub mod exec;
 pub mod executor;
 pub mod node;

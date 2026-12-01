@@ -61,39 +61,7 @@ pub const DIALBACK_WAIT: Duration = Duration::from_secs(6);
 /// How job and cache connections to a peer get through (CF-34), shown by
 /// `crabfarm status`. A peer behind a VPN or NAT is often reachable only one
 /// way; the control connection may come from the other side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Reach {
-    /// No job connection tried yet.
-    #[default]
-    Untried,
-    /// This node connects to the peer.
-    Direct,
-    /// Only the peer connects to this node: it dials back on request.
-    DialBack,
-    /// Neither way worked the last time.
-    Failing,
-}
-
-impl Reach {
-    /// The value in the status counters (`reach.<node id>`).
-    pub fn code(self) -> u64 {
-        match self {
-            Reach::Untried => 0,
-            Reach::Direct => 1,
-            Reach::DialBack => 2,
-            Reach::Failing => 3,
-        }
-    }
-
-    pub fn from_code(c: u64) -> Reach {
-        match c {
-            1 => Reach::Direct,
-            2 => Reach::DialBack,
-            3 => Reach::Failing,
-            _ => Reach::Untried,
-        }
-    }
-}
+pub use crabfarm_protocol::reach::Reach;
 
 /// A dial-back this node asked for and waits on.
 pub struct PendingDial {
@@ -1355,67 +1323,7 @@ pub fn init_logging(data_dir: &Path) {
         .try_init();
 }
 
-/// Exclusive claim on a data directory (CF-19): one node per directory.
-/// Held for the life of the node; the operating system releases it when the
-/// process ends, however it ends.
-pub struct NodeLock {
-    file: std::fs::File,
-}
-
-impl NodeLock {
-    /// Take `<data>/node.lock`, or fail at once with a message that names the
-    /// problem. Nothing else in the directory is touched: callers take this
-    /// before logging, the job sweep, or binding any port.
-    pub fn acquire(data_dir: &Path) -> anyhow::Result<NodeLock> {
-        std::fs::create_dir_all(data_dir)
-            .with_context(|| format!("create {}", data_dir.display()))?;
-        let path = data_dir.join("node.lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("open {}", path.display()))?;
-        match file.try_lock() {
-            Ok(()) => Ok(NodeLock { file }),
-            Err(std::fs::TryLockError::WouldBlock) => anyhow::bail!(
-                "another crabfarm node is already running with this data directory ({}); stop it first, or set CRABFARM_HOME to run a second node",
-                data_dir.display()
-            ),
-            Err(std::fs::TryLockError::Error(e)) => {
-                Err(e).with_context(|| format!("lock {}", path.display()))
-            }
-        }
-    }
-}
-
-impl NodeLock {
-    /// Whether a node holds `<data>/node.lock` right now, without side
-    /// effects: nothing is created (a missing directory or file means no node)
-    /// and the file is only opened to ask for a shared lock. Being denied
-    /// access to the file (a sharing violation) counts as held.
-    pub fn is_held(data_dir: &Path) -> bool {
-        let file = match std::fs::File::open(data_dir.join("node.lock")) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
-            Err(_) => return true,
-        };
-        match file.try_lock_shared() {
-            Ok(()) => {
-                let _ = file.unlock();
-                false
-            }
-            Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(_)) => false,
-        }
-    }
-}
-
-impl Drop for NodeLock {
-    fn drop(&mut self) {
-        let _ = self.file.unlock();
-    }
-}
+pub use crabfarm_platform::node_lock::NodeLock;
 
 /// Run the node until `shutdown` is cancelled. `_lock` is the data directory
 /// claim from [`NodeLock::acquire`], kept until the node has shut down.
