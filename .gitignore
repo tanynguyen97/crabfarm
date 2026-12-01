@@ -3,6 +3,7 @@
 # Machine-local Cargo config (template: .cargo/config.example.toml)
 /.cargo/config.toml
 # Agent worktrees
+/.dev/
 /.claude/
 /ui/target/
 /ui/gen/
