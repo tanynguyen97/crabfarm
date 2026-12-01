@@ -275,7 +275,7 @@ fn build_version_stays_in_bottom_left_on_every_tab(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let version_id = concat!("build-version-v", env!("CARGO_PKG_VERSION"));
         let initial = window.find(version_id).bounds();
-        for i in 0..6 {
+        for i in 0..Tab::ALL.len() {
             window.click(format!("tab-{i}"), cx);
             let version = window.find(version_id);
             assert!(version.visible());
@@ -316,7 +316,7 @@ fn sidebar_actions_stay_above_status_at_minimum_size(cx: &mut TestAppContext) {
             cx,
         );
         window.click("dialog-cancel", cx);
-        for i in 0..6 {
+        for i in 0..Tab::ALL.len() {
             let button = window.find(format!("tab-{i}"));
             assert!(button.visible());
             assert!(button.bounds().bottom() <= sidebar.bottom());
