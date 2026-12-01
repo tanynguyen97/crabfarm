@@ -19,7 +19,7 @@ const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Timeout of the kill helper (`taskkill` / `kill`).
 const KILL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default of the `max_auto_toolchains` config value.
-pub const DEFAULT_MAX_AUTO_TOOLCHAINS: usize = 4;
+pub use crate::config::DEFAULT_MAX_AUTO_TOOLCHAINS;
 /// Remembered failed (spec, target) pairs; the least recently used is dropped.
 const FAILED_CAP: usize = 64;
 /// File in the data dir listing the toolchains this node installed itself.

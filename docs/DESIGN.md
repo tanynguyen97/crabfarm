@@ -18,7 +18,10 @@ sandbox mapping in `paths.rs`. These stay together because `ClientPath` and its
 inherent methods must belong to the same crate. The root library re-exports its
 existing `proto` and `paths` modules, preserving type identity and existing users.
 Protocol version remains 7. Default workspace members currently include the root
-application and protocol library; other libraries have not yet been extracted.
+application and extracted backend libraries. `crabfarm-platform` now owns
+configuration, secure files, process trees, registry and explicit PATH operations.
+The automatic-toolchain default is owned by configuration, avoiding a dependency
+from configuration into toolchain execution. Root module imports remain available.
 
 Supporting libraries must not depend on the root application. The node runtime
 will own scheduling, submission and execution. Management will provide local
