@@ -120,6 +120,28 @@ fn near(a: gpui_kit::Pixels, b: gpui_kit::Pixels) {
 }
 
 #[gpui_kit::test]
+fn build_version_stays_in_bottom_left_on_every_tab(cx: &mut TestAppContext) {
+    let (handle, _, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let version_id = concat!("build-version-v", env!("CARGO_PKG_VERSION"));
+        let initial = window.find(version_id).bounds();
+        for i in 0..6 {
+            window.click(format!("tab-{i}"), cx);
+            let version = window.find(version_id);
+            assert!(version.visible());
+            assert_eq!(version.bounds(), initial);
+            near(version.bounds().left(), px(12.));
+            assert!(version.bounds().top() >= window.find("sidebar").bounds().bottom());
+            assert!(version.bounds().bottom() <= px(520.));
+            assert!(version.bounds().bottom() >= px(500.));
+        }
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn sidebar_actions_stay_above_status_at_minimum_size(cx: &mut TestAppContext) {
     let (handle, view, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
