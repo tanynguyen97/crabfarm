@@ -45,25 +45,50 @@ fn start_node(tmp: &Path) -> (std::path::PathBuf, Proc) {
         .status()
         .unwrap();
     assert!(st.success());
-    let node = Proc(
+    let log = home.join("test-node.stderr");
+    let mut node = Proc(
         crabfarm(&home)
             .arg("node")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
             .spawn()
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(60);
     while !home.join("ipc.port").exists() {
+        assert!(
+            node.0.try_wait().unwrap().is_none(),
+            "node exited: {}",
+            std::fs::read_to_string(&log).unwrap()
+        );
         assert!(Instant::now() < deadline, "the node did not start");
         std::thread::sleep(Duration::from_millis(100));
     }
+    // Publishing ipc.port precedes the node's accept loop. Wait for an
+    // authenticated reply before flooding it, rather than racing startup.
+    while !matches!(
+        crabfarm::cargo_cmd::query_status(&home),
+        Some(crabfarm::proto::Message::FarmStatus { .. })
+    ) {
+        assert!(Instant::now() < deadline, "the node did not become ready");
+        assert!(
+            node.0.try_wait().unwrap().is_none(),
+            "node exited: {}",
+            std::fs::read_to_string(&log).unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        node.0.try_wait().unwrap().is_none(),
+        "node exited: {}",
+        std::fs::read_to_string(&log).unwrap()
+    );
     (home, node)
 }
 
 /// A connection that sends nothing is closed by the node after 2 s; but while
-/// 16 of them wait, further ones are dropped at accept.
+/// the configured authentication cap wait, further ones are dropped at accept.
 #[test]
 fn ipc_connections_waiting_for_auth_are_capped() {
     let tmp = tempfile::tempdir().unwrap();

@@ -4,20 +4,20 @@ crabfarm spreads `rustc` work from one machine over a peer-to-peer **farm** of m
 
 Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first working version: Windows to Windows), **P2** (cross-OS jobs without proc macros, result cache, live status), **P3** (cross-OS proc macros). Everything marked P1 is the acceptance target of the first build round.
 
-## Crate architecture (migration in progress)
+## Crate architecture
 
-The target is a nine-crate workspace: the existing `crabfarm` application and
+The project is a nine-crate workspace: the existing `crabfarm` application and
 `crabfarm-ui` companion, plus `crabfarm-protocol`, `crabfarm-platform`,
 `crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node` and
 `crabfarm-management`. Libraries are extracted incrementally, without changing
 wire encodings, persistent formats, executable names or compilation policy.
 
-The first extraction is `crabfarm-protocol`: canonical wire definitions live in
+`crabfarm-protocol` owns canonical wire definitions in
 `crates/crabfarm-protocol/src/proto.rs`, alongside portable path validation and
 sandbox mapping in `paths.rs`. These stay together because `ClientPath` and its
 inherent methods must belong to the same crate. The root library re-exports its
 existing `proto` and `paths` modules, preserving type identity and existing users.
-Protocol version remains 7. Default workspace members currently include the root
+Protocol version remains 7. Default workspace members include the root
 application and extracted backend libraries. `crabfarm-platform` now owns
 configuration, secure files, process trees, registry and explicit PATH operations.
 The automatic-toolchain default is owned by configuration, avoiding a dependency
@@ -39,14 +39,12 @@ The UI is a non-default workspace member and depends only on management (using
 the existing `crabfarm` import alias). Its presentation-specific peer model stays
 in the UI. The root lockfile governs all nine packages.
 
-Supporting libraries must not depend on the root application. The node runtime
-will own scheduling, submission and execution. Management will provide local
-administration shared by CLI and UI through existing authenticated IPC and the
-daemon executable, without depending on the node job engine. Presentation,
-confirmation dialogs and polling/worker transport remain in the UI. The UI stays
-outside the workspace during this first stage, with its independent lockfile;
-when migrated it will be a non-default member, keeping GUI dependencies out of
-ordinary CLI/node builds. Preserving registry installation requires publishing
+Supporting libraries do not depend on the root application. Management provides
+local administration shared by CLI and UI through existing authenticated IPC and
+the daemon executable, without depending on the node job engine. Presentation,
+confirmation dialogs and polling/worker transport remain in the UI. Its non-default
+membership keeps GUI dependencies out of ordinary CLI/node builds.
+Preserving registry installation requires publishing
 the extracted dependencies before the root package, initially at matching versions.
 
 ## Desktop companion (development)

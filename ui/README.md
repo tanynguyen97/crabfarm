@@ -13,8 +13,12 @@ From the repository root, with the pinned Rust toolchain:
 
 ```sh
 cargo build
-cargo run --manifest-path ui/Cargo.toml
+cargo run -p crabfarm-ui
 ```
+
+The UI is a non-default member of the root workspace and uses the root
+`Cargo.lock`. Its backend dependency is `crabfarm-management`, not the application
+facade or node runtime. Ordinary root builds do not compile GUI dependencies.
 
 The app draws a native GPU-rendered desktop window. Windows uses GPUI's DirectX
 backend and does not require WebView2. Linux builds need GPUI's native
