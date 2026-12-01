@@ -128,7 +128,11 @@ impl Dashboard {
                         .gap_1()
                         .p_3()
                         .border_b_1()
-                        .child(div().font_weight(FontWeight::BOLD).child(job.crate_name.clone()))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(job.crate_name.clone()),
+                        )
                         .child(format!(
                             "{destination} · {:?} · {time} · {:.2}s",
                             job.state,
@@ -521,13 +525,12 @@ impl Dashboard {
             .justify_between()
             .mb_6()
             .child(div().text_3xl().child(s.tab.title()));
-        if matches!(s.tab, Tab::Overview | Tab::Machines) {
-            let enabled = !s.busy
-                && s.snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.can_invite && s.running);
-            header =
-                header.child(self.button("invite", "Invite machine…", Action::Invite, enabled, cx));
+        let empty_farm = s.overview().connected == 0;
+        if s.tab == Tab::Machines || (s.tab == Tab::Overview && empty_farm) {
+            header = header.child(
+                self.button("invite", "Invite machines…", Action::Invite, true, cx)
+                    .when(s.tab == Tab::Overview, |button| button.primary()),
+            );
         }
         header
     }

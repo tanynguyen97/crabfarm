@@ -61,6 +61,10 @@ machines should use their own machine-local Cargo configuration.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
+  Invitations are available in Machines and emphasized in Overview while no remote
+  machines are connected. The dialog explains setup/creator requirements rather
+  than disabling its entry button. Codes can be generated before starting the
+  creator node; it must be running when the other machine joins.
 - Node controls: explicit start/stop and authenticated shutdown.
 - Windows: closing or minimizing hides the app to a tray icon; its menu reopens
   or quits it. If the tray cannot be created, both buttons behave normally.

@@ -56,8 +56,13 @@ remote machine administration is introduced. Presentation-policy tests are Rust.
 
 Explicit controls create/join a farm, start/stop the local node, enable/disable
 per-user node startup, and clear the local compile cache after confirmation.
-Only the farm CA holder can issue invitations; the user supplies a reachable
-host:port. Codes are concealed, never logged and cleared from the view when
+The invitation button is available in Machines; Overview additionally emphasizes
+it when no remote machines are connected (offline known peers do not count).
+Opening it explains missing farm setup or CA-holder authority instead of leaving
+an unexplained disabled control. Only the farm CA holder can issue invitations;
+the user supplies a reachable host:port. Codes may be generated while the node is
+stopped, as in the CLI; the dialog reminds the user to start it before joining.
+Codes are concealed, never logged and cleared from the view when
 closed or after their ten-minute validity; code buffers are zeroized on clear
 and drop. User-entered join codes use a masked GPUI Component input that is
 cleared and destroyed on submission or dismissal; the framework's internal text
