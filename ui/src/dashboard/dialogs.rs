@@ -2,6 +2,8 @@
 use super::{Action, Dashboard};
 use crate::{backend::Request, state::Dialog};
 use gpui_kit::{
+    component::ActiveTheme,
+    component::button::ButtonVariants,
     component::input::{Input, InputState},
     prelude::*,
     *,
@@ -81,19 +83,21 @@ impl Dashboard {
             .max_w_full()
             .max_h_full()
             .overflow_y_scroll()
+            .p_6()
+            .gap_4()
             .shadow_lg();
         let body = match dialog {
             Dialog::RouteEnable(route_enabled) => body
                 .child(div().text_xl().child(if route_enabled { "Enable repository routing?" } else { "Disable repository routing?" }))
                 .child(self.project.read(cx).value().to_string())
                 .child("Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; test execution and linking stay local. Only enable repositories you trust.")
-                .child(self.button("route-confirm", "Confirm", Action::Submit, enabled, cx)),
+                .child(self.button("route-confirm", "Confirm", Action::Submit, enabled, cx).primary()),
             Dialog::Setup => self.setup_content(body, enabled, cx),
             Dialog::Invite => self.invite_content(body, enabled, cx),
             Dialog::Confirm(confirmation) => body
                 .child(div().text_xl().child(confirmation.title()))
                 .child(confirmation.message())
-                .child(self.button("confirm", "Confirm", Action::Submit, enabled, cx)),
+                .child(self.button("confirm", "Confirm", Action::Submit, enabled, cx).primary()),
         };
         div()
             .id("dialog-overlay")
@@ -131,8 +135,8 @@ impl Dashboard {
                     .disabled(!enabled),
             );
         }
-        body.child("Setup does not start the node or enable startup. Windows may ask for a private-network firewall exception when you start it.")
-            .child(self.button("setup-submit", "Create / join", Action::Submit, enabled, cx))
+        body.child(self.note("Setup does not start the node or enable startup. Windows may ask for a private-network firewall exception when you start it.", cx))
+            .child(self.button("setup-submit", "Create / join", Action::Submit, enabled, cx).primary())
     }
 
     fn invite_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
@@ -167,7 +171,7 @@ impl Dashboard {
                 Action::GenerateInvite,
                 enabled,
                 cx,
-            ));
+            ).primary());
         if self.state.invite.is_empty() {
             return body;
         }
@@ -177,11 +181,21 @@ impl Dashboard {
         } else {
             ("••••••••••••••••••••••••".into(), "Reveal code")
         };
-        body.child(code)
-            .child(self.button("invite-reveal", label, Action::RevealInvite, true, cx))
-            .child(self.button("invite-copy", "Copy code", Action::CopyInvite, true, cx))
+        body.child(div().p_3().rounded_md().bg(cx.theme().muted).child(code))
             .child(
-                "Single use, expires after 10 minutes. Copying places it on your system clipboard.",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.button("invite-reveal", label, Action::RevealInvite, true, cx))
+                    .child(
+                        self.button("invite-copy", "Copy code", Action::CopyInvite, true, cx)
+                            .primary(),
+                    ),
             )
+            .child(self.note(
+                "Single use · expires in 10 minutes. Copying places it on your system clipboard.",
+                cx,
+            ))
     }
 }

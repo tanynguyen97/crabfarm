@@ -12,26 +12,51 @@ use gpui_kit::{prelude::*, *};
 impl Dashboard {
     fn routing_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
         let mut page = div().flex().flex_col().gap_4().w_full()
-            .child(div().text_xl().child("1 · Install the Cargo dispatcher"))
-            .child("Opt-in machine setup. Keeps Rustup's Cargo intact. Restart terminals and this app after changing PATH.")
-            .child(self.button("route-install", "Install dispatcher…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx))
-            .child(div().text_xl().child("2 · Enable a repository and its worktrees"))
-            .child(Input::new(&self.project).id("route-project").aria_label("Repository or worktree directory").disabled(!enabled))
-            .child(self.button("route-enable", "Enable repository…", Action::RouteEnable(true), enabled, cx))
-            .child(div().text_xl().child("3 · Check routing"))
-            .child(self.button("route-check", "Check selected repository", Action::RouteCheck, enabled, cx));
+            .child(self.section("1 · Install dispatcher", cx)
+                .child(self.note("Keeps Rustup's Cargo intact. Restart terminals and this app after changing PATH.", cx))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(self.button("route-install", "Install…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx).primary())
+                    .child(self.button("route-uninstall", "Remove…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx))))
+            .child(self.section("2 · Choose repository", cx)
+                .child(Input::new(&self.project).id("route-project").aria_label("Repository or worktree directory").disabled(!enabled))
+                .child(self.note("Applies to this repository and all its worktrees. No project files change.", cx))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(self.button("route-enable", "Enable…", Action::RouteEnable(true), enabled, cx).primary())
+                    .child(self.button("route-disable", "Disable…", Action::RouteEnable(false), enabled, cx))))
+            .child(self.section("3 · Verify routing", cx)
+                .child(self.button("route-check", "Check selected repository", Action::RouteCheck, enabled, cx)));
         if let Some(status) = &self.state.routing {
-            page = page.child(self.card(cx).child(status.summary()).child(format!(
-                "Checked Git common directory: {}", status.common_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No Git repository found at the checked path".into())
-            )).child(format!(
-                "Dispatcher installed: {} · First on this app's PATH: {} · Repository enabled: {}",
-                status.installed, status.on_path, status.registered
-            )));
+            page = page.child(
+                self.card(cx)
+                    .child(status.summary())
+                    .child(format!(
+                            "Checked Git common directory: {}",
+                            status
+                                .common_dir
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(
+                                    || "No Git repository found at the checked path".into()
+                                )
+                        ))
+                    .child(format!(
+                        "Dispatcher: {} · App PATH: {} · Repository: {}",
+                        if status.installed {
+                            "installed"
+                        } else {
+                            "missing"
+                        },
+                        if status.on_path { "ready" } else { "not first" },
+                        if status.registered {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        }
+                    )),
+            );
         }
-        page.child("Checks are on demand and use this app's PATH. Shell aliases/functions and IDEs using an absolute Cargo path can bypass the dispatcher. Run crabfarm route status in the terminal an agent uses to verify it there.")
-            .child("Plain cargo build/check/test/clippy use the farm only in enabled repositories. CRABFARM_ROUTE=off bypasses routing for one process.")
-            .child(self.button("route-disable", "Disable repository…", Action::RouteEnable(false), enabled, cx))
-            .child(self.button("route-uninstall", "Remove dispatcher…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx))
+        page.child(self.note("Routes build, check, test and clippy only in enabled repositories. CRABFARM_ROUTE=off bypasses it.", cx))
+            .child(self.note("This checks the app's PATH, not shell aliases or absolute IDE paths. Also run crabfarm route status in your agent's terminal.", cx))
     }
     pub(super) fn button(
         &self,
@@ -62,7 +87,7 @@ impl Dashboard {
             .flex()
             .flex_col()
             .gap_3()
-            .p_6()
+            .p_4()
             .w_full()
             .rounded_lg()
             .border_1()
@@ -70,10 +95,31 @@ impl Dashboard {
             .bg(cx.theme().background)
     }
 
+    pub(super) fn note(&self, text: impl Into<SharedString>, cx: &App) -> Div {
+        div()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(text.into())
+    }
+
+    fn section(&self, title: &'static str, cx: &App) -> Div {
+        self.card(cx)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+    }
+
+    fn detail(&self, label: &'static str, value: impl Into<SharedString>, cx: &App) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_between()
+            .gap_2()
+            .child(self.note(label, cx))
+            .child(div().child(value.into()))
+    }
+
     fn activity_page(&self, cx: &Context<Self>) -> Div {
         let s = &self.state;
         let mut page = div().flex().flex_col().gap_4().w_full();
-        page = page.child(div().text_xl().child("Recent jobs"));
         match s
             .snapshot
             .as_ref()
@@ -84,12 +130,17 @@ impl Dashboard {
                 page = page.child("No jobs retained from the last seven days.");
             }
             Some(jobs) => {
-                page = page.child("Last seven days, up to 10,000 jobs, newest first. Only jobs submitted through this node are shown.");
+                page = page.child(self.note(
+                    "Submitted through this node · last 7 days · newest first",
+                    cx,
+                ));
                 let pages = jobs.len().div_ceil(100);
                 let index = self.activity_page.min(pages.saturating_sub(1));
                 page = page.child(
                     div()
                         .flex()
+                        .flex_wrap()
+                        .items_center()
                         .gap_3()
                         .child(self.button(
                             "jobs-newer",
@@ -152,18 +203,22 @@ impl Dashboard {
                         .gap_1()
                         .p_3()
                         .border_b_1()
+                        .border_color(cx.theme().border)
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
                                 .child(job.crate_name.clone()),
                         )
-                        .child(format!(
-                            "{destination} · {:?} · {time} · {:.2}s",
-                            job.state,
-                            job.elapsed_ms as f64 / 1000.0
+                        .child(self.note(
+                            format!(
+                                "{destination} · {:?} · {time} · {:.2}s",
+                                job.state,
+                                job.elapsed_ms as f64 / 1000.0
+                            ),
+                            cx,
                         ));
                     if let Some(reason) = job.local_reason {
-                        row = row.child(format!("Local reason: {reason:?}"));
+                        row = row.child(self.note(format!("Local reason: {reason:?}"), cx));
                     }
                     page = page.child(row);
                 }
@@ -178,7 +233,7 @@ impl Dashboard {
                 .child(div().mt_4().text_xl().child("Summary since node restart"))
                 .child(
                     div()
-                        .text_2xl()
+                        .text_lg()
                         .child(format!("{} remote jobs completed", s.counter("remote_ok"))),
                 )
                 .child(format!(
@@ -193,7 +248,10 @@ impl Dashboard {
                     }
                 }
             }
-            page = page.child("Linking, build scripts, and incremental compilation normally stay local. Safety fallbacks preserve local-build correctness.");
+            page = page.child(self.note(
+                "Linking, build scripts and incremental compilation normally stay local.",
+                cx,
+            ));
         } else {
             page = page.child("No live counters available.");
         }
@@ -202,41 +260,95 @@ impl Dashboard {
 
     fn cache_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
         let s = &self.state;
-        div().flex().flex_col().gap_4().w_full()
-            .child(self.button("cache-refresh", "Refresh disk usage", Action::Cache, enabled, cx))
-            .child(if let Some(usage) = s.cache { format!("{:.2} GB · {} cached results", usage.bytes as f64 / 1_073_741_824.0, usage.entries) } else { "Refresh to inspect local disk usage.".into() })
-            .child(format!("{} cache hits since node restart", s.counter("cache_hit_local") + s.counter("cache_hit_farm")))
-            .child("Reuse requires matching compiler, arguments, inputs and paths. A cache miss is normal when those change.")
-            .child(self.button("cache-clear", "Clear this machine's cache…", Action::Confirm(Confirmation::ClearCache), enabled, cx))
+        let hits = if s
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.local.is_some())
+        {
+            format!(
+                "{}",
+                s.counter("cache_hit_local") + s.counter("cache_hit_farm")
+            )
+        } else {
+            "—".into()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .w_full()
+            .child(
+                self.section("Local storage", cx)
+                    .child(div().text_2xl().child(if let Some(usage) = s.cache {
+                        format!("{:.2} GB", usage.bytes as f64 / 1_073_741_824.0)
+                    } else {
+                        "Not measured".into()
+                    }))
+                    .when_some(s.cache, |card, usage| {
+                        card.child(self.note(format!("{} cached results", usage.entries), cx))
+                    })
+                    .child(
+                        self.button(
+                            "cache-refresh",
+                            "Refresh disk usage",
+                            Action::Cache,
+                            enabled,
+                            cx,
+                        )
+                        .primary(),
+                    ),
+            )
+            .child(
+                self.section("Result reuse", cx)
+                    .child(self.detail("Hits since node restart", hits, cx))
+                    .child(self.note(
+                        "A miss is normal when compiler, inputs, arguments or paths change.",
+                        cx,
+                    )),
+            )
+            .child(
+                self.section("Clear local cache", cx)
+                    .child(self.note(
+                        "Removes cached results on this machine only. Future builds repopulate it.",
+                        cx,
+                    ))
+                    .child(self.button(
+                        "cache-clear",
+                        "Clear cache…",
+                        Action::Confirm(Confirmation::ClearCache),
+                        enabled,
+                        cx,
+                    )),
+            )
     }
 
     fn diagnostics_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
-        let mut page = div().flex().flex_col().gap_4().w_full().child(self.button(
-            "diagnose",
-            "Run checks",
-            Action::Diagnostics,
-            enabled,
-            cx,
-        ));
+        let mut page = div().flex().flex_col().gap_4().w_full().child(
+            self.button("diagnose", "Run checks", Action::Diagnostics, enabled, cx)
+                .primary(),
+        );
         if self.state.findings.is_empty() {
-            page = page.child("No checks have run yet.");
+            page = page.child(self.section("Check your setup", cx).child(self.note(
+                "Run checks to find configuration and connection issues. No repairs are made.",
+                cx,
+            )));
         }
         for finding in &self.state.findings {
             let mut card = self
                 .card(cx)
                 .child(format!("{:?} · {}", finding.level, finding.text));
             if let Some(hint) = &finding.hint {
-                card = card.child(hint.clone());
+                card = card.child(self.note(hint.clone(), cx));
             }
             page = page.child(card);
         }
-        page.child("For a secret-free report to share: crabfarm doctor --dump")
+        page.child(self.note("Share a secret-free report: crabfarm doctor --dump", cx))
     }
 
     fn settings_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
         let s = &self.state;
         let startup_available = s.snapshot.as_ref().is_some_and(|s| s.autostart.is_some());
-        let mut themes = div().flex().gap_3();
+        let mut themes = div().flex().flex_wrap().gap_2();
         for (id, label, theme) in [
             ("system", "System", ThemeChoice::System),
             ("light", "Light", ThemeChoice::Light),
@@ -247,65 +359,83 @@ impl Dashboard {
                     .when(s.theme == theme, |b| b.primary()),
             );
         }
-        let mut page = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .w_full()
-            .child(div().text_xl().child("Appearance"))
-            .child("Theme")
-            .child(themes)
-            .child(
-                "System follows your operating system's appearance. Applies to this app session.",
-            )
-            .child(div().mt_4().text_xl().child("Node configuration"));
+        let mut page = div().flex().flex_col().gap_4().w_full().child(
+            self.section("Appearance", cx)
+                .child(themes)
+                .child(self.note("System follows your OS. Theme applies to this session.", cx)),
+        );
+        let mut config = self.section("Node capacity", cx);
+        let mut startup = self.section("Startup at sign-in", cx);
         if let Some(snapshot) = &s.snapshot {
-            page = page
-                .child(format!("Machine: {}", snapshot.settings.node_name))
-                .child(format!(
-                    "Serving slots: {} · Local slots: {}",
-                    snapshot.settings.slots, snapshot.settings.local_slots
+            config = config
+                .child(self.detail("Serving slots", snapshot.settings.slots.to_string(), cx))
+                .child(self.detail("Local slots", snapshot.settings.local_slots.to_string(), cx))
+                .child(self.detail(
+                    "Accept remote jobs",
+                    if snapshot.settings.accept_remote_jobs {
+                        "Yes"
+                    } else {
+                        "No"
+                    },
+                    cx,
                 ))
-                .child(format!(
-                    "Accept remote jobs: {}",
-                    snapshot.settings.accept_remote_jobs
-                ))
-                .child(format!(
-                    "Prefer remote: {}",
-                    snapshot.settings.prefer_remote
-                ))
-                .child(format!(
-                    "Startup at sign-in: {}",
-                    match snapshot.autostart {
-                        Some(true) => "enabled",
-                        Some(false) => "disabled",
-                        None => "unavailable",
-                    }
+                .child(self.detail(
+                    "Prefer remote",
+                    if snapshot.settings.prefer_remote {
+                        "Yes"
+                    } else {
+                        "No"
+                    },
+                    cx,
                 ));
+            startup = startup.child(self.note(
+                match snapshot.autostart {
+                    Some(true) => "Enabled",
+                    Some(false) => "Disabled",
+                    None => "Unavailable for this data home",
+                },
+                cx,
+            ));
+        } else {
+            config = config.child(self.note("Refresh status to inspect capacity.", cx));
+            startup = startup.child(self.note("Startup status unavailable.", cx));
         }
-        page.child("Capacity settings are read-only. Edit config.toml and restart the node.")
-            .child(self.button(
-                "startup-enable",
-                "Enable node startup at sign-in…",
-                Action::Confirm(Confirmation::Startup(true)),
-                enabled && startup_available,
-                cx,
-            ))
-            .child(self.button(
-                "startup-disable",
-                "Disable node startup at sign-in…",
-                Action::Confirm(Confirmation::Startup(false)),
-                enabled && startup_available,
-                cx,
-            ))
-            .child(self.button(
-                "routing-settings",
-                "Set up Cargo routing",
-                Action::Tab(Tab::Projects),
-                true,
-                cx,
-            ))
-            .child("Quitting the companion leaves the independent node running.")
+        config = config.child(self.note(
+            "Read-only. Edit config.toml and restart the node to change capacity.",
+            cx,
+        ));
+        startup = startup.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(self.button(
+                    "startup-enable",
+                    "Enable startup…",
+                    Action::Confirm(Confirmation::Startup(true)),
+                    enabled && startup_available,
+                    cx,
+                ))
+                .child(self.button(
+                    "startup-disable",
+                    "Disable startup…",
+                    Action::Confirm(Confirmation::Startup(false)),
+                    enabled && startup_available,
+                    cx,
+                )),
+        );
+        page = page.child(config).child(startup);
+        page.child(
+            self.section("Cargo integration", cx)
+                .child(self.button(
+                    "routing-settings",
+                    "Set up Cargo routing",
+                    Action::Tab(Tab::Projects),
+                    true,
+                    cx,
+                ))
+                .child(self.note("Quitting this app leaves the node running.", cx)),
+        )
     }
 
     fn overview_page(&self, cx: &Context<Self>) -> Div {
@@ -329,24 +459,33 @@ impl Dashboard {
         };
         let mut page = div().flex().flex_col().gap_4().w_full().child(
             self.card(cx)
-                .items_center()
-                .py_10()
-                .child(div().text_2xl().child(heading))
-                .child(if live {
-                    format!("{} remote machines connected", state.connected)
-                } else if self.state.snapshot.is_none() {
-                    "Refresh status or check Diagnostics.".into()
-                } else if !in_farm {
-                    "Set up a farm before starting the node.".into()
+                .gap_2()
+                .border_color(if live && state.ready {
+                    cx.theme().success
                 } else {
-                    "Start the node or check Diagnostics.".into()
+                    cx.theme().border
                 })
-                .child(div().mt_6().text_sm().child("REMOTE CAPACITY"))
-                .child(div().text_3xl().child(if live {
-                    format!("{} slots available", state.slots)
-                } else {
-                    "No live capacity available".into()
-                }))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(heading),
+                )
+                .child(self.note(
+                    if live {
+                        format!(
+                            "{} connected · {} remote slots available",
+                            state.connected, state.slots
+                        )
+                    } else if self.state.snapshot.is_none() {
+                        "Refresh status or check Diagnostics.".into()
+                    } else if !in_farm {
+                        "Set up a farm before starting the node.".into()
+                    } else {
+                        "Start the node or check Diagnostics.".into()
+                    },
+                    cx,
+                ))
                 .child(self.button(
                     "machines",
                     "View machines",
@@ -357,21 +496,18 @@ impl Dashboard {
         );
         page = page.child(self.running_jobs_chart(cx));
         if state.attention {
-            page = page.child(self.button(
-                "attention",
-                "A job connection needs attention: Diagnostics",
-                Action::Tab(Tab::Diagnostics),
-                true,
-                cx,
-            ));
+            page = page.child(
+                self.button(
+                    "attention",
+                    "A job connection needs attention: Diagnostics",
+                    Action::Tab(Tab::Diagnostics),
+                    true,
+                    cx,
+                )
+                .warning(),
+            );
         }
-        page.child(self.button(
-            "routing-overview",
-            "Next: set up and check Cargo routing",
-            Action::Tab(Tab::Projects),
-            true,
-            cx,
-        ))
+        page
     }
 
     fn running_jobs_chart(&self, cx: &Context<Self>) -> Div {
@@ -392,7 +528,7 @@ impl Dashboard {
             .items_end()
             .gap_px()
             .w_full()
-            .h(px(120.))
+            .h(px(88.))
             .border_b_1()
             .border_color(cx.theme().border);
         for counts in bins {
@@ -412,7 +548,7 @@ impl Dashboard {
                         bar = bar.child(
                             div()
                                 .w_full()
-                                .h(px(116. * count as f32 / peak as f32))
+                                .h(px(84. * count as f32 / peak as f32))
                                 .bg(color),
                         );
                     }
@@ -423,11 +559,16 @@ impl Dashboard {
             }
             chart = chart.child(bar);
         }
-        let mut legend = div().flex().flex_wrap().gap_3().text_sm();
+        let mut legend = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground);
         for (label, count, color) in [
             ("Local", current.map(|c| c.local), colors[0]),
             ("Delegated", current.map(|c| c.remote), colors[1]),
-            ("Serving peers", current.map(|c| c.serving), colors[2]),
+            ("Serving", current.map(|c| c.serving), colors[2]),
         ] {
             legend = legend.child(
                 div()
@@ -442,18 +583,37 @@ impl Dashboard {
             );
         }
         self.card(cx)
-            .child(div().flex().flex_wrap().justify_between().gap_2()
-                .child(div().text_xl().child("Running jobs"))
-                .child(div().text_2xl().child(current.map_or_else(|| "Unavailable".into(), |c| format!("{} now", c.total())))))
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Running jobs"),
+                    )
+                    .child(self.note(
+                        current.map_or_else(
+                            || "No live status".into(),
+                            |c| format!("{} now · peak {peak}", c.total()),
+                        ),
+                        cx,
+                    )),
+            )
             .child(legend)
-            .child(div().text_sm().child(format!("Concurrent jobs · chart maximum {peak}")))
             .child(chart)
-            .child(div().flex().justify_between().text_sm().child("3 minutes ago").child("Now"))
-            .child(div().text_sm().child(if current.is_some() {
-                "Updates every 3 seconds while focused. Gaps mean no sample; short jobs may fall between samples."
-            } else {
-                "Waiting for live node status. No job counts are available."
-            }))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("3 min ago")
+                    .child("Now"),
+            )
     }
 
     fn machines_page(&self, cx: &Context<Self>) -> Div {
@@ -468,23 +628,32 @@ impl Dashboard {
                                 .text_xl()
                                 .child(format!("{} · this machine", local.node_name)),
                         )
-                        .child(local.host_triple.clone())
-                        .child(format!(
-                            "Serving peers: {} / {} busy · Local compiles: {} / {}",
-                            local.slots_busy,
-                            local.slots_total,
-                            s.counter("running_local"),
-                            s.counter("local_slots")
+                        .child(self.note(local.host_triple.clone(), cx))
+                        .child(self.note(
+                            format!(
+                                "Serving peers: {} / {} busy · Local compiles: {} / {}",
+                                local.slots_busy,
+                                local.slots_total,
+                                s.counter("running_local"),
+                                s.counter("local_slots")
+                            ),
+                            cx,
                         )),
                 );
             }
             for (index, (info, status)) in snapshot.peers.iter().enumerate() {
                 page = page.child(self.peer_card(snapshot, info, status.as_ref(), index, cx));
             }
+            if snapshot.peers.is_empty() {
+                page = page.child(
+                    self.section("No remote machines yet", cx)
+                        .child(self.note("Invite a trusted machine to add remote capacity.", cx)),
+                );
+            }
         } else {
             page = page.child("No live machine status available.");
         }
-        page.child("Only connect machines you own and trust. Members execute each other's build-time code.")
+        page.child(self.note("Only connect machines you own and trust. Members execute each other's build-time code.", cx))
     }
 
     fn peer_card(
@@ -495,16 +664,21 @@ impl Dashboard {
         index: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let mut card = self
-            .card(cx)
-            .child(div().text_xl().child(info.node_name.clone()));
+        let mut card = self.card(cx).child(
+            div()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(info.node_name.clone()),
+        );
         if let Some(status) = status {
             let peer = snapshot.peer(info, Some(status));
             card = card
-                .child(status.host_triple.clone())
-                .child(format!(
-                    "{} / {} serving slots busy",
-                    status.slots_busy, status.slots_total
+                .child(self.note(
+                    format!(
+                        "{} · {} / {} slots busy",
+                        status.host_triple, status.slots_busy, status.slots_total
+                    ),
+                    cx,
                 ))
                 .child(if peer.failing {
                     "Job connections failing"
@@ -514,29 +688,72 @@ impl Dashboard {
                     "Not accepting work"
                 } else {
                     "Connected"
-                })
-                .child(format!(
-                    "Job connection: {:?}",
-                    crabfarm::node::Reach::from_code(
-                        snapshot.counter(&format!("reach.{}", info.node_id.to_hex()))
-                    )
-                ))
-                .child(div().mt_3().child("Toolchains and targets"));
-            for (i, toolchain) in status.toolchains.iter().enumerate() {
-                card = card.child(format!(
-                    "{} · {}",
-                    toolchain.release,
-                    toolchain.commit_hash.chars().take(12).collect::<String>()
-                ));
-                if let Some(targets) = status.targets.get(i) {
-                    card = card.children(targets.iter().cloned());
+                });
+            let expanded = self.expanded_peers.contains(&info.node_id);
+            card = card.child(self.button(
+                format!("peer-details-{index}"),
+                if expanded {
+                    "Hide details"
+                } else {
+                    "Connection & toolchains"
+                },
+                Action::PeerDetails(info.node_id),
+                true,
+                cx,
+            ));
+            if expanded {
+                let mut details = div()
+                    .id(("peer-details-content", index))
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(self.detail(
+                        "Job connection",
+                        format!(
+                            "{:?}",
+                            crabfarm::node::Reach::from_code(
+                                snapshot.counter(&format!("reach.{}", info.node_id.to_hex()))
+                            )
+                        ),
+                        cx,
+                    ));
+                for (i, toolchain) in status.toolchains.iter().enumerate() {
+                    details = details.child(self.note(
+                        format!(
+                            "{} · {}",
+                            toolchain.release,
+                            toolchain.commit_hash.chars().take(12).collect::<String>()
+                        ),
+                        cx,
+                    ));
+                    if let Some(targets) = status.targets.get(i) {
+                        details = details
+                            .children(targets.iter().map(|target| self.note(target.clone(), cx)));
+                    }
                 }
+                if status.toolchains.is_empty() {
+                    details = details.child(self.note("No toolchains reported.", cx));
+                }
+                card = card.child(details);
             }
         } else {
-            card = card.child(format!(
-                "Offline · last seen at Unix second {}",
-                info.last_seen
-            ));
+            let last_seen = time::OffsetDateTime::from_unix_timestamp(info.last_seen as i64)
+                .map(|date| {
+                    format!(
+                        "{:04}-{:02}-{:02} {:02}:{:02} UTC",
+                        date.year(),
+                        date.month() as u8,
+                        date.day(),
+                        date.hour(),
+                        date.minute()
+                    )
+                })
+                .unwrap_or_else(|_| "unknown".into());
+            card = card.child(self.note(format!("Offline · last seen {last_seen}"), cx));
         }
         card.id(("peer", index)).into_any_element()
     }
@@ -570,8 +787,13 @@ impl Dashboard {
             navigation = navigation.child(
                 self.button(format!("tab-{i}"), tab.title(), Action::Tab(tab), true, cx)
                     .h(px(32.))
+                    .w_full()
+                    .ghost()
                     .flex_shrink_0()
-                    .when(s.tab == tab, |b| b.primary()),
+                    .when(s.tab == tab, |b| {
+                        b.bg(cx.theme().sidebar_accent)
+                            .text_color(cx.theme().sidebar_accent_foreground)
+                    }),
             );
         }
         let mut actions = div()
@@ -580,7 +802,7 @@ impl Dashboard {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_3()
+            .gap_2()
             .child(self.button(
                 "refresh",
                 "Refresh status",
@@ -614,24 +836,25 @@ impl Dashboard {
         div()
             .id("sidebar")
             .test_support()
-            .w(px(205.))
+            .w(px(180.))
             .flex_shrink_0()
             .flex()
             .flex_col()
             .min_h_0()
             .overflow_hidden()
             .gap_4()
-            .p_5()
+            .p_4()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().sidebar_border)
+            .bg(cx.theme().sidebar)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .gap_2()
-                    .child(div().text_3xl().text_color(rgb(0xc45122)).child("crabfarm"))
-                    .child(div().text_xs().child("YOUR BUILD FARM")),
+                div().flex().flex_col().flex_shrink_0().gap_2().child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xc45122))
+                        .child("crabfarm"),
+                ),
             )
             .child(navigation)
             .child(actions)
@@ -643,15 +866,31 @@ impl Dashboard {
         let mut header = div()
             .flex()
             .items_center()
+            .flex_wrap()
+            .gap_2()
             .justify_between()
-            .mb_6()
-            .child(div().text_3xl().child(s.tab.title()));
+            .mb_4()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(s.tab.title()),
+            );
         let empty_farm = s.overview().connected == 0;
         if s.tab == Tab::Machines || (s.tab == Tab::Overview && empty_farm) {
             header = header.child(
                 self.button("invite", "Invite machines…", Action::Invite, true, cx)
                     .when(s.tab == Tab::Overview, |button| button.primary()),
             );
+        }
+        if s.tab == Tab::Overview && !empty_farm {
+            header = header.child(self.button(
+                "routing-overview",
+                "Cargo routing",
+                Action::Tab(Tab::Projects),
+                true,
+                cx,
+            ));
         }
         header
     }
@@ -667,7 +906,7 @@ impl Render for Dashboard {
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
+            .bg(cx.theme().muted)
             .text_color(cx.theme().foreground)
             .text_base()
             .child(

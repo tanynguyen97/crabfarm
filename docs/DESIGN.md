@@ -86,6 +86,18 @@ GPUI Kit is exact-pinned and owns matching framework/component versions and
 bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScript
 extensions; window initialization uses Kit's automatically mounted root.
 
+The companion uses compact, theme-aware cards with muted secondary metadata,
+a narrow navigation rail and distinct sections for each page's task. Overview
+keeps its readiness summary and running-jobs chart above the fold at the minimum
+640×520 window size; Cargo routing is a header shortcut when peers are connected,
+while empty farms prioritize invitations. Machine cards show identity, capacity
+and connection health first; connection method, toolchains and targets expand
+on demand without worker requests. Cache separates storage, reuse and clearing;
+unavailable live hit counts show a dash rather than a fabricated zero. Settings
+groups appearance, read-only capacity, startup and Cargo integration. Cargo routing
+groups installation/removal, repository opt-in/out and verification in three cards.
+Safety warnings and explicit mutation confirmations remain visible.
+
 Overview contains readiness, available remote capacity and one attention
 indicator, plus a rolling three-minute stacked running-jobs chart. The chart
 samples local compiles, delegated jobs and this node's serving slots from each

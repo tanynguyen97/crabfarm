@@ -19,6 +19,22 @@ type Fixture = (
 );
 
 #[gpui_kit::test]
+fn overview_chart_fits_minimum_window_without_scrolling(cx: &mut TestAppContext) {
+    let (handle, _, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window.find("page-scroll").bounds();
+        let chart = window.find("running-jobs-chart").bounds();
+        assert!(
+            chart.bottom() <= viewport.bottom(),
+            "Overview buries live work below the fold: {chart:?} outside {viewport:?}"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn routing_setup_is_explicit_and_check_is_worker_backed(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 900., 1000.);
     cx.update_window(handle, |_, window, cx| {
@@ -116,6 +132,7 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
             cx,
             |window, cx| {
                 cx.new(|cx| Dashboard {
+                    expanded_peers: Default::default(),
                     project: cx
                         .new(|cx| InputState::new(window, cx).placeholder("Repository directory")),
                     activity_page: 0,
@@ -187,6 +204,16 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
         assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("invite").visible());
         assert!(requests.try_recv().is_err());
+
+        assert!(window.try_find(("peer-details-content", 0usize)).is_none());
+        window.click("peer-details-0", cx);
+        assert!(window.find(("peer-details-content", 0usize)).visible());
+        window.click("peer-details-0", cx);
+        assert!(window.try_find(("peer-details-content", 0usize)).is_none());
+        assert!(
+            requests.try_recv().is_err(),
+            "expanding details is presentation-only"
+        );
 
         window.click("tab-0", cx);
         view.update(cx, |dashboard, cx| {

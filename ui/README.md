@@ -80,6 +80,14 @@ machines should use their own machine-local Cargo configuration.
 
 ## Scope
 
+Pages use compact theme-aware cards and quieter secondary metadata. Overview
+keeps readiness and its live chart visible at the minimum 640×520 size. Machines
+prioritizes capacity and health, with connection/toolchain details expanded on
+demand. Cache separates storage, reuse and clearing; Settings groups appearance,
+capacity, startup and Cargo integration. Cargo routing groups its three explicit
+steps and keeps inverse actions beside the action they undo. Safety warnings and
+confirmations remain visible; unavailable cache-hit counts are shown as a dash.
+
 The bottom-left status bar shows the package version and build channel. `stable`
 requires a clean Git checkout at a matching `v<version>` tag with no prerelease
 suffix. All other builds show `dev`, even with `--release`; missing Git metadata

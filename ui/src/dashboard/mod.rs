@@ -19,6 +19,7 @@ use std::time::Duration;
 
 #[derive(Clone, Copy)]
 enum Action {
+    PeerDetails(crabfarm::proto::NodeId),
     RouteCheck,
     RouteEnable(bool),
     Tab(Tab),
@@ -39,6 +40,7 @@ enum Action {
 }
 
 pub(crate) struct Dashboard {
+    expanded_peers: std::collections::HashSet<crabfarm::proto::NodeId>,
     project: Entity<InputState>,
     state: State,
     activity_page: usize,
@@ -75,6 +77,7 @@ impl Dashboard {
         #[cfg(windows)]
         let tray = tray::Tray::new(window, cx);
         Self {
+            expanded_peers: Default::default(),
             project,
             state: State::new(Worker::spawn(backend::execute)),
             activity_page: 0,
@@ -147,6 +150,11 @@ impl Dashboard {
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Action::PeerDetails(id) => {
+                if !self.expanded_peers.remove(&id) {
+                    self.expanded_peers.insert(id);
+                }
+            }
             Action::RouteCheck => {
                 self.state.routing = None;
                 self.state.send(Request::RouteCheck(
