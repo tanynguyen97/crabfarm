@@ -7,3 +7,6 @@
 /.claude/
 /ui/target/
 /ui/gen/
+# Local automation (already tracked scripts remain tracked)
+/scripts/
+/.githooks/

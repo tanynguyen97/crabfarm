@@ -32,11 +32,39 @@ installers do not yet include the companion.
 
 The machine-local `.cargo/config.toml` selects
 `O:\CodingCache\cargo-target\crabfarm-selfhost` for this checkout and its
-worktrees. Use that configured directory consistently; do not override it with
-`--target-dir` just to work around a running UI's executable lock. Exit the UI
-before rebuilding it instead.
+worktrees for ordinary Cargo commands. For independent development instances,
+use the worktree lifecycle helper (PowerShell 7.4+ on Windows):
 
-The executable to open or use for shortcuts is:
+```powershell
+./scripts/ui-worktree.ps1 Start
+./scripts/ui-worktree.ps1 Status
+./scripts/ui-worktree.ps1 Stop
+./scripts/ui-worktree.ps1 Build
+./scripts/ui-worktree.ps1 Test
+```
+
+Run the script belonging to the desired worktree. It derives a stable directory
+from that worktree's absolute path, under `crabfarm-ui-worktrees/<hash>` beside
+the configured Cargo target directory. Start builds the UI and companion daemon
+there; two worktrees can run different builds concurrently. Window titles and
+tray tooltips identify each worktree. Stop targets only the recorded PID, with
+matching start time and executable path, and leaves nodes/other UIs running.
+Stop is forced process termination; use the tray's Quit for a graceful exit.
+Stale records never authorize stopping an unrelated process. Lifecycle commands
+are serialized per worktree and refuse to rebuild its recorded running UI.
+
+The hook's UI checks use the same worktree-specific output directory. Ordinary
+`cargo run` still uses the shared directory and is not managed by this helper.
+No persistent environment, Cargo configuration, service or startup entry changes.
+Builds and test compilation inherit the machine-local Cargo `build.rustc-wrapper`
+and inner cache configuration: use the existing crabfarm wrapper outside these
+worktree outputs, not a replacement direct cache wrapper. Tests themselves run
+locally; crabfarm distributes only eligible compiler work with normal fallbacks.
+Farm data remains shared unless you explicitly set a process-local `CRABFARM_HOME`
+before Start; custom homes keep startup controls disabled. UI isolation does not
+automatically create or join a farm.
+
+The shared, unmanaged executable is:
 
 ```text
 O:\CodingCache\cargo-target\crabfarm-selfhost\debug\crabfarm-ui.exe

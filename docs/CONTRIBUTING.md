@@ -1,0 +1,118 @@
+# Local commit and merge checks
+
+Install the tracked hooks once per clone (Python 3 and Git's POSIX shell are
+required):
+
+```sh
+sh scripts/install-git-hooks.sh
+```
+
+On Windows, run this in Git Bash. Linked worktrees inherit the clone's
+`core.hooksPath`; each worktree must contain the tracked hook files. The installer
+refuses to overwrite another hook directory. No global Git configuration,
+environment, service or autostart settings are changed.
+
+## Commit gate
+
+Builds and test compilation self-host through the existing machine-local Cargo
+`build.rustc-wrapper` (crabfarm), preserving its inner cache wrapper. Hooks and
+worktree helpers inherit this configuration; UI `--target-dir` isolation does not
+disable distribution. Test execution is local. Keep the running wrapper outside
+the outputs being rebuilt; bootstrap without it only if no working wrapper exists,
+and explicitly report that exception rather than silently bypassing crabfarm.
+
+Following claude-code-mux's pattern, pre-commit selects checks from the staged
+paths. It does not run a full suite for every commit:
+
+- Library changes run formatting and the package's library unit tests once.
+  Crabfarm is one library crate, so module-name test filters would miss consumers.
+- Binary-only changes select binary unit tests. Changed top-level integration
+  tests are combined into one Cargo invocation with unique `--test` targets.
+- Shared test helpers, fixtures and removed targets conservatively select
+  `--tests`, which already includes library/binary unit tests; no separate unit
+  pass is added.
+- Root manifest, lockfile, build script, toolchain and Cargo configuration changes
+  select the full root test gate instead of also running narrow tests.
+- UI code/build inputs select only its binary unit-test harness at commit time
+  (`cargo test --manifest-path ui/Cargo.toml --locked --bin crabfarm-ui`). This
+  does not rebuild the normal `crabfarm-ui.exe`, which Windows locks while the
+  development UI is running. UI integration tests, including the PE subsystem
+  check, are deferred to explicit verification even when their files change.
+  Hook/planner changes run
+  the lightweight Python regression suite. Unix installer changes select its
+  existing fake-archive test. Windows installer lifecycle tests remain CI-only:
+  they must never modify a developer's installed app or persistent environment.
+- Docs-only changes usually skip code tests. The two protocol-example documents
+  select their existing `cf27_docs` regression test.
+
+Formatting checks the affected package, without changing files. Since Cargo reads
+the working tree rather than the index, commits with unstaged tracked changes are
+rejected: stage or stash those changes explicitly. The hook never stashes, stages,
+rewrites or commits files for you. Untracked files are not staged automatically.
+
+Preview without building:
+
+```sh
+sh scripts/test-affected.sh --staged --dry-run
+```
+
+## Merging and final verification
+
+There is deliberately no second `pre-merge-commit` or `post-merge` test gate.
+Conflict-resolved merge commits (`MERGE_HEAD` present) skip pre-commit too, matching
+CCM: do not replay both parents' commit tests. Fast-forward merges do not run
+pre-commit either. This skip is not proof that a merge result is correct.
+
+Before merging or handing off a branch, run the affected verification gate:
+
+```sh
+sh scripts/verify.sh --dry-run
+sh scripts/verify.sh
+```
+
+It compares the actual working tree (including staged and untracked files, but
+excluding untracked nested repositories/worktrees) with
+the merge-base of `HEAD` and `main`. Override the base with
+`CRABFARM_VERIFY_BASE_REF`. For an already merged result, use the pre-merge commit
+as the base; comparing `main` with itself would otherwise select nothing.
+
+Verification adds build and warning-free Clippy checks for affected packages.
+Root library/binary changes select the full root tests once, and library changes
+compile-check the UI consumer without rerunning its tests. UI changes run its
+package gate. Each test target appears only once per plan; verification is a
+fresh check of the combined result, not a cache of previous commit successes.
+Close the development UI before explicit UI verification: its build/full test
+gate still links the normal executable. The hook does not stop the UI or override
+the worktree-specific target directory. UI Cargo checks append `--target-dir`
+using the same absolute-worktree-path identity as `scripts/ui-worktree.ps1`;
+other worktrees' running UIs and the self-hosted root wrapper are not overwritten.
+CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
+selected by these scripts.
+
+## Future multi-crate workspaces
+
+No crate split or manifest changes are needed for the hooks. When Cargo metadata
+reports multiple workspace members, the planner automatically switches to
+package-aware selection using `cargo metadata --no-deps --locked` (no builds or
+external dependency-graph downloads). Package ownership follows the longest
+manifest-directory match, not a hard-coded `crates/` layout; custom integration
+target names come from metadata too.
+
+Commit checks select changed packages with explicit `-p` arguments. Shared test
+helpers select that package's `--tests` gate; member manifest/build-script changes
+select its full package gate. Root manifest/lock/toolchain changes and unknown
+Rust ownership (such as a removed crate) conservatively select every workspace
+member, including non-default members. Broad gates replace narrow ones.
+
+Verification runs the selected packages' full test gates and compile-checks their
+direct workspace consumers from Cargo's local dependency paths. Already-selected
+consumers are not checked a second time. The UI uses package ownership if it joins
+the workspace; its unit-only commit exception also applies to global changes.
+While excluded, it retains its independent gate. This preparation
+does not restructure the current repository.
+
+Planner regressions can be run without Cargo:
+
+```sh
+python -B -m unittest discover -s scripts -p test_test_affected.py
+```

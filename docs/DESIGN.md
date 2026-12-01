@@ -10,6 +10,15 @@ The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
 companion. Layout, interactions, presentation policy and background operations
 are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
 GUI dependencies to the CLI or node. Release installers do not yet ship it.
+Development UI instances may run independently per worktree. The Windows
+PowerShell lifecycle helper builds each UI and companion daemon in an external
+directory keyed by the canonical worktree path; UI hook checks use that same
+directory. Each window/tray identifies its worktree. Start/status/stop are
+serialized per worktree; stop targets only a recorded PID with matching start
+time and executable, never process-name-wide termination, and leaves the node
+running. Farm data is shared by default; an explicit process-local CRABFARM_HOME
+selects a separate home. No automatic farm setup or persistent configuration
+changes are introduced. Other worktrees' builds do not replace a running UI.
 GPUI Kit is exact-pinned and owns matching framework/component versions and
 bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScript
 extensions; window initialization uses Kit's automatically mounted root.
