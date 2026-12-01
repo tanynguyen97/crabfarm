@@ -21,6 +21,7 @@ use std::time::Duration;
 enum Action {
     Tab(Tab),
     RequestSnapshot,
+    ActivityPage(usize),
     Setup,
     Start,
     Confirm(Confirmation),
@@ -37,6 +38,7 @@ enum Action {
 
 pub(crate) struct Dashboard {
     state: State,
+    activity_page: usize,
     name: Entity<InputState>,
     join_code: Option<Entity<InputState>>,
     address: Entity<InputState>,
@@ -68,6 +70,7 @@ impl Dashboard {
         let tray = tray::Tray::new(window, cx);
         Self {
             state: State::new(Worker::spawn(backend::execute)),
+            activity_page: 0,
             name,
             join_code: None,
             address,
@@ -116,6 +119,7 @@ impl Dashboard {
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            Action::ActivityPage(page) => self.activity_page = page,
             Action::Tab(tab) => self.state.tab = tab,
             Action::Theme(theme) => self.state.theme = theme,
             Action::CloseDialog => self.close_dialog(window, cx),

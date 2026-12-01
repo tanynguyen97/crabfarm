@@ -46,12 +46,108 @@ impl Dashboard {
             .bg(cx.theme().background)
     }
 
-    fn activity_page(&self) -> Div {
+    fn activity_page(&self, cx: &Context<Self>) -> Div {
         let s = &self.state;
         let mut page = div().flex().flex_col().gap_4().w_full();
+        page = page.child(div().text_xl().child("Recent jobs"));
+        match s
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.local.is_some())
+            .and_then(|snapshot| snapshot.jobs.as_ref())
+        {
+            Some(jobs) if jobs.is_empty() => {
+                page = page.child("No jobs retained from the last seven days.");
+            }
+            Some(jobs) => {
+                page = page.child("Last seven days, up to 10,000 jobs, newest first. Only jobs submitted through this node are shown.");
+                let pages = jobs.len().div_ceil(100);
+                let index = self.activity_page.min(pages.saturating_sub(1));
+                page = page.child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(self.button(
+                            "jobs-newer",
+                            "Newer",
+                            Action::ActivityPage(index.saturating_sub(1)),
+                            index > 0,
+                            cx,
+                        ))
+                        .child(format!(
+                            "Page {} of {pages} · {} jobs",
+                            index + 1,
+                            jobs.len()
+                        ))
+                        .child(self.button(
+                            "jobs-older",
+                            "Older",
+                            Action::ActivityPage(index + 1),
+                            index + 1 < pages,
+                            cx,
+                        )),
+                );
+                for job in jobs.iter().skip(index * 100).take(100) {
+                    let destination = match job.destination {
+                        Some(crabfarm::proto::JobDestination::Local) => {
+                            "Local · this machine".to_string()
+                        }
+                        Some(crabfarm::proto::JobDestination::Remote(id)) => {
+                            let name = s
+                                .snapshot
+                                .as_ref()
+                                .and_then(|snapshot| {
+                                    snapshot.peers.iter().find(|(peer, _)| peer.node_id == id)
+                                })
+                                .map(|(peer, _)| crabfarm::proto::log_safe(&peer.node_name))
+                                .unwrap_or_else(|| id.to_hex()[..8].to_string());
+                            format!("Remote · {name}")
+                        }
+                        Some(crabfarm::proto::JobDestination::Cache) => {
+                            "Cache · reused result".to_string()
+                        }
+                        None => "Awaiting delegation".to_string(),
+                    };
+                    let seconds = job.started_unix_ms / 1000;
+                    let time = time::OffsetDateTime::from_unix_timestamp(seconds as i64)
+                        .map(|date| {
+                            format!(
+                                "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+                                date.year(),
+                                date.month() as u8,
+                                date.day(),
+                                date.hour(),
+                                date.minute(),
+                                date.second()
+                            )
+                        })
+                        .unwrap_or_else(|_| "Unknown time".into());
+                    let mut row = div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_3()
+                        .border_b_1()
+                        .child(div().font_weight(FontWeight::BOLD).child(job.crate_name.clone()))
+                        .child(format!(
+                            "{destination} · {:?} · {time} · {:.2}s",
+                            job.state,
+                            job.elapsed_ms as f64 / 1000.0
+                        ));
+                    if let Some(reason) = job.local_reason {
+                        row = row.child(format!("Local reason: {reason:?}"));
+                    }
+                    page = page.child(row);
+                }
+            }
+            None => {
+                page = page
+                    .child("No live job history available. A node update/restart may be required.")
+            }
+        }
         if s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
             page = page
-                .child("Node-wide counters since restart, not a project build history.")
+                .child(div().mt_4().text_xl().child("Summary since node restart"))
                 .child(
                     div()
                         .text_2xl()
@@ -327,7 +423,7 @@ impl Dashboard {
         match self.state.tab {
             Tab::Overview => self.overview_page(cx),
             Tab::Machines => self.machines_page(cx),
-            Tab::Activity => self.activity_page(),
+            Tab::Activity => self.activity_page(cx),
             Tab::Cache => self.cache_page(enabled, cx),
             Tab::Diagnostics => self.diagnostics_page(enabled, cx),
             Tab::Settings => self.settings_page(enabled, cx),

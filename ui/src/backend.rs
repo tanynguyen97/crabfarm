@@ -11,6 +11,7 @@ pub struct Snapshot {
     pub local: Option<proto::Status>,
     pub peers: Vec<(proto::PeerInfo, Option<proto::Status>)>,
     pub counters: Vec<(String, u64)>,
+    pub jobs: Option<Vec<proto::JobActivity>>,
     pub settings: config::Config,
 }
 
@@ -79,6 +80,7 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
 
 fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
     let settings = config::Config::load(dir)?;
+    let jobs = cargo_cmd::query_activity(dir);
     let (local, peers, counters) = match cargo_cmd::query_status(dir) {
         Some(proto::Message::FarmStatus {
             local,
@@ -100,6 +102,7 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
         local,
         peers,
         counters,
+        jobs,
         settings,
     })))
 }
@@ -237,6 +240,7 @@ mod tests {
             }),
             peers: vec![],
             counters: vec![("jobs.completed".into(), 7)],
+            jobs: Some(vec![]),
             settings: Default::default(),
         }
     }

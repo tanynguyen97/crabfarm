@@ -10,6 +10,7 @@ crabfarm = { path = ".." }
 gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets", "x11"] }
 tokio = { version = "1", features = ["time"] }
 zeroize = "1"
+time = "0.3"
 
 [dev-dependencies]
 gpui-kit = { version = "=0.11.0", default-features = false, features = ["test-support"] }

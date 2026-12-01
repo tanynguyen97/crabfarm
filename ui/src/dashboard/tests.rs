@@ -34,6 +34,7 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
             cx,
             |window, cx| {
                 cx.new(|cx| Dashboard {
+                    activity_page: 0,
                     state,
                     name: cx.new(|cx| InputState::new(window, cx).placeholder("Machine name")),
                     address: cx
@@ -102,6 +103,7 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
 
 fn snapshot(in_farm: bool) -> Box<Snapshot> {
     Box::new(Snapshot {
+        jobs: Some(vec![]),
         in_farm,
         can_invite: in_farm,
         running: false,

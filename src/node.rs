@@ -358,6 +358,7 @@ pub struct Node {
     pub running_local: AtomicU32,
     pub running_remote: AtomicU32,
     counters: Mutex<BTreeMap<String, u64>>,
+    pub activity: Mutex<crate::activity::History>,
     invites: Mutex<Invites>,
     /// Limits concurrent input collection and hashing.
     pub prep_sem: Semaphore,
@@ -1509,6 +1510,7 @@ pub async fn run(
         running_local: AtomicU32::new(0),
         running_remote: AtomicU32::new(0),
         counters: Mutex::new(BTreeMap::new()),
+        activity: Mutex::new(crate::activity::History::open(&data_dir)?),
         invites: Mutex::new(Invites::load(&data_dir)?),
         prep_sem: Semaphore::new(8),
         status_tx,
@@ -1802,6 +1804,7 @@ pub(crate) mod tests {
             running_local: AtomicU32::new(0),
             running_remote: AtomicU32::new(0),
             counters: Mutex::new(BTreeMap::new()),
+            activity: Mutex::new(Default::default()),
             invites: Mutex::new(Invites::load(dir).unwrap()),
             prep_sem: Semaphore::new(4),
             status_tx,

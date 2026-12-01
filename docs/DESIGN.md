@@ -20,7 +20,22 @@ Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
-restart, not a per-build timeline. Missing IPC status removes stale readiness
+restart for summary counters, not a per-build timeline. Its primary view lists submitted
+jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
+UTC submission time, elapsed time and local fallback reason. Metadata is persisted
+in owner-only `activity.json` in the node data directory, retaining the last seven
+days capped at 10,000 jobs. A dedicated writer coalesces updates and atomically
+replaces the file off the job-handling thread. Unfinished jobs are marked
+disconnected on restart. Retention is applied on load, updates and reads;
+the UI pages through history 100 rows at a time. Write failures emit a
+metadata-free warning and are retried; an unreadable/corrupt history prevents
+startup rather than silently overwriting it. Pending writes are flushed when
+the history is dropped; an abrupt termination may lose the latest updates.
+Arguments, paths, environment and
+job contents are never retained in history. Jobs bypassing the node are not shown.
+`QueryActivity`/`RecentActivity` are appended authenticated-local-IPC-only messages;
+existing wire encodings and peer protocol version remain unchanged. Older nodes
+show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
 and capacity. Status is refreshed serially every three seconds while focused;
 cache disk scans and Doctor checks run on demand, not in the polling loop.
 Automatic refreshes are silent: they do not replace the status message or disable

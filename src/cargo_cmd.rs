@@ -307,6 +307,21 @@ pub fn query_status(data_dir: &std::path::Path) -> Option<Message> {
     })
 }
 
+pub fn query_activity(data_dir: &Path) -> Option<Vec<crate::proto::JobActivity>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        let mut conn = ipc::connect(data_dir).await.ok()?;
+        conn.send(&Message::QueryActivity).await.ok()?;
+        match tokio::time::timeout(Duration::from_secs(3), conn.recv()).await {
+            Ok(Ok(Some(Message::RecentActivity { jobs }))) => Some(jobs),
+            _ => None,
+        }
+    })
+}
+
 /// The arguments for [`run`] when this process is `cargo-crabfarm`: cargo
 /// calls `cargo-crabfarm crabfarm <args>` for `cargo crabfarm <args>`, so the
 /// program name and that one inserted `crabfarm` are dropped. Started by hand

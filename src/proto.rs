@@ -406,6 +406,39 @@ pub enum Message {
     Dialed {
         token: [u8; 16],
     },
+    /// Authenticated local IPC only; appended without changing existing frames.
+    QueryActivity,
+    RecentActivity {
+        jobs: Vec<JobActivity>,
+    },
+}
+
+/// Metadata only: never includes arguments, paths, environment or diagnostics.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JobActivity {
+    pub job_id: JobId,
+    pub crate_name: String,
+    pub started_unix_ms: u64,
+    pub elapsed_ms: u64,
+    pub destination: Option<JobDestination>,
+    pub state: JobState,
+    pub local_reason: Option<LocalReason>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum JobDestination {
+    Local,
+    Remote(NodeId),
+    Cache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Disconnected,
 }
 
 /// The output of a local rustc run, for the compile cache: lines in the order
@@ -615,6 +648,11 @@ impl std::fmt::Debug for Message {
                 .field("token", &Redacted)
                 .finish(),
             Message::Dialed { .. } => f.debug_struct("Dialed").field("token", &Redacted).finish(),
+            Message::QueryActivity => f.write_str("QueryActivity"),
+            Message::RecentActivity { jobs } => f
+                .debug_struct("RecentActivity")
+                .field("jobs", &jobs.len())
+                .finish(),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

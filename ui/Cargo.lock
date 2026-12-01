@@ -1507,6 +1507,7 @@ dependencies = [
  "crabfarm",
  "gpui-kit",
  "raw-window-handle",
+ "time",
  "tokio",
  "tray-icon",
  "windows-sys 0.61.2",
