@@ -320,8 +320,10 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "clap",
+ "crabfarm-compiler",
  "crabfarm-platform",
  "crabfarm-protocol",
+ "crabfarm-storage",
  "data-encoding",
  "directories",
  "if-addrs",
@@ -355,6 +357,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "crabfarm-compiler"
+version = "1.0.1"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "crabfarm-platform",
+ "crabfarm-protocol",
+ "data-encoding",
+ "directories",
+ "postcard",
+ "rand",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
 name = "crabfarm-platform"
 version = "1.0.1"
 dependencies = [
@@ -376,6 +399,23 @@ dependencies = [
  "blake3",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "crabfarm-storage"
+version = "1.0.1"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "chacha20poly1305",
+ "crabfarm-protocol",
+ "data-encoding",
+ "postcard",
+ "rand",
+ "serde",
+ "tempfile",
+ "walkdir",
+ "zstd",
 ]
 
 [[package]]

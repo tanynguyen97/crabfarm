@@ -22,6 +22,9 @@ application and extracted backend libraries. `crabfarm-platform` now owns
 configuration, secure files, process trees, registry and explicit PATH operations.
 The automatic-toolchain default is owned by configuration, avoiding a dependency
 from configuration into toolchain execution. Root module imports remain available.
+`crabfarm-compiler` owns classification, guards, rewriting, input collection,
+toolchains and environment dependency tracking. `crabfarm-storage` owns encrypted
+blobs, compile-cache entries and the dependency graph; neither depends on the node.
 
 Supporting libraries must not depend on the root application. The node runtime
 will own scheduling, submission and execution. Management will provide local

@@ -6,6 +6,14 @@ default-members = [".", "crates/*"]
 exclude = ["ui", "tests/fixture"]
 
 [workspace.dependencies]
+data-encoding = "2.11.1"
+rand = "0.10.4"
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+walkdir = "2.5.0"
+chacha20poly1305 = "0.11.0"
+zstd = "0.14.4"
 tokio = { version = "1.54.1", features = ["full"] }
 anyhow = "1.0.104"
 directories = "6.0.0"
@@ -63,6 +71,8 @@ anyhow = "1.0.104"
 blake3.workspace = true
 crabfarm-protocol = { version = "=1.0.1", path = "crates/crabfarm-protocol" }
 crabfarm-platform = { version = "=1.0.1", path = "crates/crabfarm-platform" }
+crabfarm-compiler = { version = "=1.0.1", path = "crates/crabfarm-compiler" }
+crabfarm-storage = { version = "=1.0.1", path = "crates/crabfarm-storage" }
 chacha20poly1305 = "0.11.0"
 clap = { version = "4.6.8", features = ["derive"] }
 data-encoding = "2.11.1"
