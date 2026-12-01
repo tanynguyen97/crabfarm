@@ -89,15 +89,13 @@ impl Dashboard {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(windows)]
-        if let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
-            match action {
-                tray::TrayAction::Open => tray::restore(window),
-                tray::TrayAction::Quit => {
-                    self.tray = None;
-                    cx.quit();
-                    return;
-                }
+        while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
+            if matches!(action, tray::TrayAction::Quit) {
+                self.tray = None;
+                cx.quit();
+                return;
             }
+            self.tray_action(action, window, cx);
         }
         if self.state.dialog.is_none()
             && self.name.read(cx).value().is_empty()
@@ -121,6 +119,29 @@ impl Dashboard {
         }
         if self.state.tick(window.is_window_active()) {
             cx.notify();
+        }
+    }
+
+    #[cfg(windows)]
+    fn tray_action(
+        &mut self,
+        action: tray::TrayAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            tray::TrayAction::Page(tab) => {
+                self.state.tab = tab;
+                tray::restore(window);
+                cx.notify();
+            }
+            tray::TrayAction::Refresh => {
+                self.state.send(Request::Snapshot);
+                cx.notify();
+            }
+            tray::TrayAction::Open => tray::restore(window),
+            // Quit is handled by tick before dispatching any UI actions.
+            tray::TrayAction::Quit => {}
         }
     }
 

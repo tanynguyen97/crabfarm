@@ -88,8 +88,12 @@ background worker. Overview and Settings link to this flow. Checks use the app's
 inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
 the app after PATH setup and check the agent's terminal too. Opening a page or
 polling farm status never installs a dispatcher or enables a repository.
-On Windows, closing or minimizing the window hides it to the tray if available;
-without a tray, close exits and minimize behaves normally. On macOS/Linux,
+On Windows, closing or minimizing the window hides it to the tray if available.
+Left-clicking the tray icon restores and activates the UI. Only right-click
+opens its menu, which offers Open, shortcuts to all pages, Refresh status,
+and Quit app (keep node running). Page shortcuts restore the window without
+dismissing an open dialog; Refresh status uses the existing worker queue.
+Without a tray, close exits and minimize behaves normally. On macOS/Linux,
 closing exits normally (tray support is not implemented there yet). Exiting
 does not stop the independent node.
 The Windows executable embeds the same crab artwork as the tray/window icon
