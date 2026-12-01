@@ -1,0 +1,32 @@
+[package]
+name = "crabfarm-net"
+version = "1.0.1"
+edition = "2024"
+rust-version = "1.100"
+description = "Farm identity and authenticated networking for crabfarm"
+license = "MIT"
+repository = "https://github.com/rennerdo30/crabfarm"
+
+[dependencies]
+crabfarm-protocol = { version = "=1.0.1", path = "../crabfarm-protocol" }
+crabfarm-platform = { version = "=1.0.1", path = "../crabfarm-platform" }
+anyhow.workspace = true
+data-encoding.workspace = true
+mdns-sd.workspace = true
+postcard.workspace = true
+rand.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+serde.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+subtle.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+toml.workspace = true
+tracing.workspace = true
+x509-parser.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

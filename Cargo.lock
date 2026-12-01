@@ -321,6 +321,7 @@ dependencies = [
  "chacha20poly1305",
  "clap",
  "crabfarm-compiler",
+ "crabfarm-net",
  "crabfarm-platform",
  "crabfarm-protocol",
  "crabfarm-storage",
@@ -375,6 +376,32 @@ dependencies = [
  "toml",
  "tracing",
  "walkdir",
+]
+
+[[package]]
+name = "crabfarm-net"
+version = "1.0.1"
+dependencies = [
+ "anyhow",
+ "crabfarm-platform",
+ "crabfarm-protocol",
+ "data-encoding",
+ "mdns-sd",
+ "postcard",
+ "rand",
+ "rcgen",
+ "rustls",
+ "serde",
+ "sha2",
+ "socket2",
+ "subtle",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "tracing",
+ "x509-parser",
 ]
 
 [[package]]

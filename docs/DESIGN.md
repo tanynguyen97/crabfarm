@@ -25,6 +25,9 @@ from configuration into toolchain execution. Root module imports remain availabl
 `crabfarm-compiler` owns classification, guards, rewriting, input collection,
 toolchains and environment dependency tracking. `crabfarm-storage` owns encrypted
 blobs, compile-cache entries and the dependency graph; neither depends on the node.
+`crabfarm-net` owns farm identity, discovery, mutual TLS, framing, authenticated
+local IPC and connection lifecycle. Identity and transport stay in the same crate
+because joining and certificate verification use each other.
 
 Supporting libraries must not depend on the root application. The node runtime
 will own scheduling, submission and execution. Management will provide local
