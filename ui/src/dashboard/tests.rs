@@ -75,6 +75,7 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
         ..local.clone()
     };
     farm.running = true;
+    farm.counters = vec![("running_local".into(), 3), ("running_remote".into(), 4)];
     farm.local = Some(local);
     farm.peers.push((
         PeerInfo {
@@ -92,11 +93,44 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
         let overview = view.read(cx).state.overview();
         assert!(overview.ready);
         assert_eq!((overview.connected, overview.slots), (1, 6));
+        let state = &view.read(cx).state;
+        let counts = state.job_history.bins(state.sampled_at)[59].unwrap();
+        assert_eq!((counts.local, counts.remote, counts.serving), (3, 4, 2));
+        assert!(window.find("running-jobs-chart").bounds().size.width > px(0.));
         assert!(window.find("stop").visible());
         window.click("machines", cx);
         assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("invite").visible());
         assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn unavailable_status_clears_running_jobs_chart(cx: &mut TestAppContext) {
+    let (handle, view, _, replies) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, _| {
+            dashboard.state.job_history.record(
+                dashboard.state.sampled_at,
+                crate::activity::Counts {
+                    local: 2,
+                    ..Default::default()
+                },
+            );
+        });
+        replies.send(Err(Failure::Snapshot)).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        let state = &view.read(cx).state;
+        assert!(
+            state
+                .job_history
+                .bins(state.sampled_at)
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(window.find("running-jobs-chart").visible());
     })
     .unwrap();
 }

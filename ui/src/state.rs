@@ -34,6 +34,8 @@ pub struct State {
     pub dialog: Option<Dialog>,
     pub invite: Zeroizing<String>,
     pub reveal: bool,
+    pub job_history: crate::activity::History,
+    pub sampled_at: Instant,
     worker: Worker,
     worker_available: bool,
     background_poll: bool,
@@ -61,6 +63,8 @@ impl State {
             dialog: None,
             invite: Zeroizing::new(String::new()),
             reveal: false,
+            job_history: Default::default(),
+            sampled_at: Instant::now(),
             worker,
             worker_available: true,
             background_poll: false,
@@ -117,6 +121,7 @@ impl State {
         self.background_poll = false;
         self.accept_invite = false;
         self.snapshot = None;
+        self.job_history.clear();
         self.message = "Background worker stopped. Restart the companion to try again.".into();
     }
 
@@ -147,7 +152,22 @@ impl State {
             self.last_poll = now;
             let accept_invite = !background && std::mem::take(&mut self.accept_invite);
             match reply {
-                Ok(Reply::Snapshot(s)) => self.snapshot = Some(s),
+                Ok(Reply::Snapshot(s)) => {
+                    if let Some(local) = &s.local {
+                        self.job_history.record(
+                            now,
+                            crate::activity::Counts {
+                                local: s.counter("running_local"),
+                                remote: s.counter("running_remote"),
+                                serving: u64::from(local.slots_busy),
+                            },
+                        );
+                    } else {
+                        self.job_history.clear();
+                    }
+                    self.sampled_at = now;
+                    self.snapshot = Some(s);
+                }
                 Ok(Reply::Cache(usage)) => self.cache = Some(usage),
                 Ok(Reply::Diagnostics(findings)) => self.findings = findings,
                 Ok(Reply::Invite(code)) => {
@@ -165,6 +185,7 @@ impl State {
                 Err(failure) => {
                     if matches!(failure, Failure::Snapshot) {
                         self.snapshot = None;
+                        self.job_history.clear();
                     }
                     self.message =
                         "Operation failed. Run crabfarm doctor for setup details.".into();

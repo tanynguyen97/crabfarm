@@ -128,7 +128,11 @@ impl Dashboard {
                         .gap_1()
                         .p_3()
                         .border_b_1()
-                        .child(div().font_weight(FontWeight::BOLD).child(job.crate_name.clone()))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(job.crate_name.clone()),
+                        )
                         .child(format!(
                             "{destination} · {:?} · {time} · {:.2}s",
                             job.state,
@@ -321,6 +325,7 @@ impl Dashboard {
                     cx,
                 )),
         );
+        page = page.child(self.running_jobs_chart(cx));
         if state.attention {
             page = page.child(self.button(
                 "attention",
@@ -331,6 +336,88 @@ impl Dashboard {
             ));
         }
         page
+    }
+
+    fn running_jobs_chart(&self, cx: &Context<Self>) -> Div {
+        let bins = self.state.job_history.bins(self.state.sampled_at);
+        let current = bins.last().copied().flatten();
+        let peak = bins
+            .iter()
+            .flatten()
+            .map(|c| c.total())
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        let colors = [rgb(0x3b82f6), rgb(0x14b8a6), rgb(0xf59e0b)];
+        let mut chart = div()
+            .id("running-jobs-chart")
+            .test_support()
+            .flex()
+            .items_end()
+            .gap_px()
+            .w_full()
+            .h(px(120.))
+            .border_b_1()
+            .border_color(cx.theme().border);
+        for counts in bins {
+            let mut bar = div()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .flex_1()
+                .min_w_0()
+                .h_full();
+            if let Some(counts) = counts {
+                for (count, color) in [counts.serving, counts.remote, counts.local]
+                    .into_iter()
+                    .zip(colors.into_iter().rev())
+                {
+                    if count > 0 {
+                        bar = bar.child(
+                            div()
+                                .w_full()
+                                .h(px(116. * count as f32 / peak as f32))
+                                .bg(color),
+                        );
+                    }
+                }
+                if counts.total() == 0 {
+                    bar = bar.child(div().w_full().h(px(2.)).bg(cx.theme().border));
+                }
+            }
+            chart = chart.child(bar);
+        }
+        let mut legend = div().flex().flex_wrap().gap_3().text_sm();
+        for (label, count, color) in [
+            ("Local", current.map(|c| c.local), colors[0]),
+            ("Delegated", current.map(|c| c.remote), colors[1]),
+            ("Serving peers", current.map(|c| c.serving), colors[2]),
+        ] {
+            legend = legend.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().size(px(8.)).rounded_full().bg(color))
+                    .child(format!(
+                        "{label}: {}",
+                        count.map_or_else(|| "—".into(), |c| c.to_string())
+                    )),
+            );
+        }
+        self.card(cx)
+            .child(div().flex().flex_wrap().justify_between().gap_2()
+                .child(div().text_xl().child("Running jobs"))
+                .child(div().text_2xl().child(current.map_or_else(|| "Unavailable".into(), |c| format!("{} now", c.total())))))
+            .child(legend)
+            .child(div().text_sm().child(format!("Concurrent jobs · chart maximum {peak}")))
+            .child(chart)
+            .child(div().flex().justify_between().text_sm().child("3 minutes ago").child("Now"))
+            .child(div().text_sm().child(if current.is_some() {
+                "Updates every 3 seconds while focused. Gaps mean no sample; short jobs may fall between samples."
+            } else {
+                "Waiting for live node status. No job counts are available."
+            }))
     }
 
     fn machines_page(&self, cx: &Context<Self>) -> Div {
