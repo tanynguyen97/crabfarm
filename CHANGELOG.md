@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.0.0-rc.10
+
+- **Persistent job activity:** Show recent local and remote job delegations, cache reuse, status, timings and local fallback reasons in the desktop Activity tab. Retain metadata across node restarts for seven days, capped at 10,000 jobs, with owner-only storage and 100-row UI pages.
+- **Desktop polish:** Keep automatic status refreshes silent without disabling controls or interrupting queued actions, and hide the Windows console for debug UI builds.
+
 - **Native desktop companion (development):** Add an optional Rust-only GPUI Kit app with a minimal farm overview, separate Machines/Activity/Cache/Diagnostics/Settings tabs, authenticated local status, explicit setup and node controls, CA-holder invitations, confirmed local cache clearing, system/light/dark themes and Windows tray support. No JavaScript or WebView is required. Exiting leaves the node running. Capacity configuration remains read-only; release installers do not yet ship the companion. See `ui/README.md`.
 
 ## 1.0.0-rc.9
