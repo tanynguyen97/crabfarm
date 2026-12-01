@@ -176,10 +176,7 @@ fn setup(dir: &std::path::Path, name: String, code: Zeroizing<String>) -> anyhow
 }
 fn invite(dir: &std::path::Path, address: String) -> anyhow::Result<Reply> {
     let identity = farm::load(dir)?.ok_or_else(|| anyhow::anyhow!("no farm"))?;
-    anyhow::ensure!(
-        identity.ca_key_der.is_some() && daemon::node_running(dir),
-        "creator node required"
-    );
+    anyhow::ensure!(identity.ca_key_der.is_some(), "creator node required");
     let mut code = farm::JoinCode {
         token: [0; 16],
         cert_fp: farm::cert_fingerprint(&identity.node_cert_der),

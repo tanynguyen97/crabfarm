@@ -98,10 +98,22 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
         assert_eq!((counts.local, counts.remote, counts.serving), (3, 4, 2));
         assert!(window.find("running-jobs-chart").bounds().size.width > px(0.));
         assert!(window.find("stop").visible());
+        assert!(window.try_find("invite").is_none());
         window.click("machines", cx);
         assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("invite").visible());
         assert!(requests.try_recv().is_err());
+
+        window.click("tab-0", cx);
+        view.update(cx, |dashboard, cx| {
+            // Known but offline machines must not suppress the empty-farm CTA.
+            dashboard.state.snapshot.as_mut().unwrap().peers[0].1 = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("invite").visible());
+        window.click("invite", cx);
+        assert!(matches!(view.read(cx).state.dialog, Some(Dialog::Invite)));
     })
     .unwrap();
 }
@@ -147,6 +159,46 @@ fn snapshot(in_farm: bool) -> Box<Snapshot> {
         counters: vec![],
         settings: Default::default(),
     })
+}
+
+#[gpui_kit::test]
+fn empty_farm_invites_work_before_starting_node(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
+    replies.send(Ok(Reply::Snapshot(snapshot(true)))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        window.click("invite", cx);
+        assert!(matches!(view.read(cx).state.dialog, Some(Dialog::Invite)));
+        window.input("desktop.example:47070", cx);
+        window.click("invite-generate", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Invite(address)) if address == "desktop.example:47070"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn invite_entry_explains_setup_and_creator_requirements(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("invite", cx);
+        assert!(matches!(view.read(cx).state.dialog, Some(Dialog::Invite)));
+        assert!(window.try_find("invite-generate").is_none());
+        window.click("dialog-cancel", cx);
+
+        let mut farm = snapshot(true);
+        farm.can_invite = false;
+        replies.send(Ok(Reply::Snapshot(farm))).unwrap();
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        window.click("tab-1", cx);
+        window.click("invite", cx);
+        assert!(matches!(view.read(cx).state.dialog, Some(Dialog::Invite)));
+        assert!(window.try_find("invite-generate").is_none());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
 }
 
 fn near(a: gpui_kit::Pixels, b: gpui_kit::Pixels) {
@@ -334,6 +386,7 @@ fn invitation_reply_from_cancelled_dialog_is_not_shown_in_reopened_dialog(cx: &m
     let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
             dashboard.open_dialog(Dialog::Invite, window, cx)
         });
         window.render_frame(cx);
