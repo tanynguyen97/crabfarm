@@ -58,7 +58,9 @@ On Windows, closing or minimizing the window hides it to the tray if available;
 without a tray, close exits and minimize behaves normally. On macOS/Linux,
 closing exits normally (tray support is not implemented there yet). Exiting
 does not stop the independent node.
-The Windows executable embeds the same crab artwork as the tray/window icon.
+The Windows executable embeds the same crab artwork as the tray/window icon
+and uses the Windows GUI subsystem in both debug and release builds, so opening
+it does not create a console window.
 Setup, invitation and confirmation dialogs are anchored at the window center.
 Dialog height is bounded by the padded window; oversized contents scroll rather
 than extending outside the minimum-size window.
