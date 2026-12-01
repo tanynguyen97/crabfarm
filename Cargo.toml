@@ -6,6 +6,10 @@ default-members = [".", "crates/*"]
 exclude = ["ui", "tests/fixture"]
 
 [workspace.dependencies]
+jobserver = "0.1.35"
+if-addrs = "0.15"
+tokio-util = "0.7.20"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 rcgen = { version = "0.14.10", features = ["x509-parser"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
@@ -83,6 +87,7 @@ crabfarm-platform = { version = "=1.0.1", path = "crates/crabfarm-platform" }
 crabfarm-compiler = { version = "=1.0.1", path = "crates/crabfarm-compiler" }
 crabfarm-storage = { version = "=1.0.1", path = "crates/crabfarm-storage" }
 crabfarm-net = { version = "=1.0.1", path = "crates/crabfarm-net" }
+crabfarm-node = { version = "=1.0.1", path = "crates/crabfarm-node" }
 chacha20poly1305 = "0.11.0"
 clap = { version = "4.6.8", features = ["derive"] }
 data-encoding = "2.11.1"

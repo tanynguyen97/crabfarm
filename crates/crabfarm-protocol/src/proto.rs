@@ -15,6 +15,9 @@ pub const CHUNK_SIZE: usize = 1024 * 1024;
 /// Default TCP port for peer connections.
 pub const DEFAULT_PORT: u16 = 47070;
 
+/// Maximum Cargo wrapper concurrency, also covered by the IPC authentication cap.
+pub const MAX_JOBS: u32 = 128;
+
 /// 32-byte BLAKE3 hash of a blob's plaintext.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct BlobHash(pub [u8; 32]);

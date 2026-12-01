@@ -28,6 +28,9 @@ blobs, compile-cache entries and the dependency graph; neither depends on the no
 `crabfarm-net` owns farm identity, discovery, mutual TLS, framing, authenticated
 local IPC and connection lifecycle. Identity and transport stay in the same crate
 because joining and certificate verification use each other.
+`crabfarm-node` owns the tightly coupled scheduler, submitter, executor, sandbox
+execution and activity persistence. Shared artifact helpers live in the compiler
+layer, and the Cargo/IPC concurrency invariant lives below both in protocol.
 
 Supporting libraries must not depend on the root application. The node runtime
 will own scheduling, submission and execution. Management will provide local

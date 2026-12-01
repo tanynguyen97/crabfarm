@@ -15,7 +15,7 @@ use std::time::Duration;
 pub const INNER_WRAPPER_ENV: &str = "CRABFARM_INNER_WRAPPER";
 
 /// `-j` cap (DESIGN section 4).
-pub const MAX_JOBS: u32 = 128;
+pub use crate::proto::MAX_JOBS;
 
 /// Subcommands that accept `-j`; anything else gets no extra flag.
 const JOBS_COMMANDS: [&str; 19] = [

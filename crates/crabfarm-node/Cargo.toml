@@ -1,0 +1,40 @@
+[package]
+name = "crabfarm-node"
+version = "1.0.1"
+edition = "2024"
+rust-version = "1.100"
+description = "Distributed compilation node runtime for crabfarm"
+license = "MIT"
+repository = "https://github.com/rennerdo30/crabfarm"
+
+[dependencies]
+crabfarm-protocol = { version = "=1.0.1", path = "../crabfarm-protocol" }
+crabfarm-platform = { version = "=1.0.1", path = "../crabfarm-platform" }
+crabfarm-compiler = { version = "=1.0.1", path = "../crabfarm-compiler" }
+crabfarm-storage = { version = "=1.0.1", path = "../crabfarm-storage" }
+crabfarm-net = { version = "=1.0.1", path = "../crabfarm-net" }
+anyhow.workspace = true
+blake3.workspace = true
+data-encoding.workspace = true
+postcard.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+walkdir.workspace = true
+jobserver.workspace = true
+if-addrs.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tempfile.workspace = true

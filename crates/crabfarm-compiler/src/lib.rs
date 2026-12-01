@@ -1,6 +1,7 @@
 //! Compiler classification, input collection and execution policy.
 pub use crabfarm_platform::{config, proctree};
 pub use crabfarm_protocol::{paths, proto};
+pub mod artifacts;
 pub mod envlearn;
 pub mod guard;
 pub mod inputs;

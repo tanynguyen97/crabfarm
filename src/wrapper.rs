@@ -365,26 +365,7 @@ fn build_env_names_from_out_dir(out_dir: &Path) -> Option<Vec<String>> {
 }
 
 /// `-C extra-filename=X` in any of the spellings cargo and users write.
-pub fn extra_filename(args: &[String]) -> String {
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let value = if a == "-C" || a == "--codegen" {
-            args.get(i + 1).map(|s| s.as_str())
-        } else if let Some(v) = a.strip_prefix("--codegen=") {
-            Some(v)
-        } else {
-            a.strip_prefix("-C")
-        };
-        if let Some(v) = value
-            && let Some(x) = v.strip_prefix("extra-filename=")
-        {
-            return x.to_string();
-        }
-        i += 1;
-    }
-    String::new()
-}
+pub use crabfarm_compiler::artifacts::extra_filename;
 
 /// Where rustc wrote the dep-info of this invocation.
 fn dep_info_file(cand: &RemoteCandidate, args: &[String]) -> PathBuf {
@@ -608,7 +589,7 @@ fn submit(
                 // the diagnostics of a path crate are buffered: the submitter
                 // has already put their (clean) files in place, and cargo
                 // starts dependents on the notice (CF-16).
-                Some((file, emit)) if crate::submitter::is_early_emit(&emit) => {
+                Some((file, emit)) if crabfarm_compiler::artifacts::is_early_emit(&emit) => {
                     if emit == "dep-info" && local_retry_allowed && !stale_early {
                         // The dep-info is written before the metadata. A variable
                         // it lists that was not forwarded means this result is
