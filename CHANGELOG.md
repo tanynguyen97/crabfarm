@@ -2,12 +2,39 @@
 
 ## Unreleased
 
-## 1.0.0-rc.10
+## 1.0.1
 
-- **Persistent job activity:** Show recent local and remote job delegations, cache reuse, status, timings and local fallback reasons in the desktop Activity tab. Retain metadata across node restarts for seven days, capped at 10,000 jobs, with owner-only storage and 100-row UI pages.
-- **Desktop polish:** Keep automatic status refreshes silent without disabling controls or interrupting queued actions, and hide the Windows console for debug UI builds.
+Changes since 1.0.0-rc.9:
 
-- **Native desktop companion (development):** Add an optional Rust-only GPUI Kit app with a minimal farm overview, separate Machines/Activity/Cache/Diagnostics/Settings tabs, authenticated local status, explicit setup and node controls, CA-holder invitations, confirmed local cache clearing, system/light/dark themes and Windows tray support. No JavaScript or WebView is required. Exiting leaves the node running. Capacity configuration remains read-only; release installers do not yet ship the companion. See `ui/README.md`.
+### Native desktop companion
+
+- Add the optional `crabfarm-ui` companion using exact-pinned GPUI Kit 0.11.0 and its standard native GPU backend. The application is Rust-only: no HTML/CSS/JavaScript frontend, Tauri, browser engine or WebView. GUI dependencies stay in the separate `ui/` crate, not the CLI or daemon.
+- Add six tabs: Overview for readiness and available capacity; Machines for peer status, compatibility, slots and toolchains/targets; Activity for job history; Cache for usage and hits; Diagnostics for Doctor findings; Settings for themes, startup controls and read-only capacity settings.
+- Add explicit farm creation/joining, CA-holder invitations with a user-entered reachable address, node start/stop, per-user startup enable/disable and confirmed local cache clearing. Setup never starts the node or enables startup automatically; exiting the companion leaves the node running.
+- Add system/light/dark themes, centered and height-bounded scrolling dialogs, blocking modal overlays, independently scrolling navigation and pinned sidebar actions. Keep settings and setup reachable at the minimum window size.
+- Add Windows tray reopen/quit actions, close/minimize-to-tray behavior, recognizable embedded crab artwork for tray/window/Explorer icons, and console-free debug as well as release UI builds. Without a tray, normal close/minimize behavior is preserved; macOS/Linux tray support is not implemented.
+
+### Persistent job activity
+
+- Replace the counters-only Activity view with recent submitted jobs, newest first: crate name, local machine or remote peer, cache reuse, queued/running/result state, full UTC submission date/time, elapsed time and local fallback reason. Keep node-wide summary counters as secondary information.
+- Persist metadata in owner-only `activity.json` in the node data directory for seven days, capped at 10,000 jobs. Prune on load, changes and reads, with periodic disk cleanup; display 100 rows per page.
+- Write atomic file replacements from a dedicated background thread with bounded/coalesced notifications. Retry write failures with metadata-free warnings and flush pending writes when history is dropped. Abrupt termination can lose the latest pending updates.
+- Mark unfinished retained jobs disconnected after a restart. Refuse unreadable/corrupt history rather than silently overwrite it. Never retain source contents, arguments, paths, environment values or compiler diagnostics in history. Jobs that bypass the node are not recorded.
+- Append authenticated-local-IPC-only `QueryActivity` and `RecentActivity` messages without changing existing frame encodings or peer protocol version 7. Older nodes report history unavailable rather than fabricated job records.
+
+### Responsiveness, safety and correctness
+
+- Run blocking farm operations on one background worker using typed requests and an injected nonblocking transport. Split backend operations, state/polling, dashboard rendering, dialogs, navigation and OS adapters into separate responsibilities.
+- Refresh status serially every three seconds while focused. Automatic refreshes do not flicker the status message, disable controls or complete queued user actions. Cache scans and Doctor checks remain on demand.
+- Clear stale readiness/capacity when status is unavailable; exclude offline, non-accepting, incompatible and known-failing peers from usable capacity. Preserve the last snapshot for unrelated operation failures and avoid suggesting farm setup until a successful refresh confirms no identity.
+- Handle worker disconnection by clearing busy/stale readiness state and requesting a companion restart. Rejected submissions retain dialogs and inputs. Discard invitation replies from cancelled dialogs even if another invitation dialog has since opened.
+- Conceal join codes, expire generated invitations from the UI after ten minutes, zeroize owned code buffers, and clear/destroy the masked join editor on submission or dismissal. Framework text/undo buffers do not guarantee zeroization; explicitly copied codes remain on the OS clipboard. Refuse default-startup access for custom data homes.
+
+### Tests, documentation and delivery scope
+
+- Add isolated backend, presentation-policy, worker/state, Windows adapter and headless dashboard regression tests. Cover six-tab layouts, minimum-size scrolling, modal blocking, setup input/focus/masking, confirmation routing, cancellation, themes, invitation expiry, polling and worker failure without touching the real farm.
+- Add history tests for seven-day expiry, count limits/order, in-place updates, successful-result persistence, unfinished-job recovery and corruption handling. Update the design and companion documentation, and include native-framework research notes.
+- The companion remains a development build and is not yet included in release installers. Capacity configuration is read-only in the UI; project integration, advanced configuration, Doctor repairs and diagnostic export remain in the CLI. No remote administration API is introduced. See `ui/README.md`.
 
 ## 1.0.0-rc.9
 

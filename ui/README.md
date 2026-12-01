@@ -50,7 +50,12 @@ machines should use their own machine-local Cargo configuration.
 
 - Overview: readiness, available remote capacity, one attention indicator.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
-- Activity: aggregate node counters and reasons for local work, not build history.
+- Activity: recent submitted jobs with local/remote destination, cache reuse,
+  status, UTC submission date/time, elapsed time and local fallback reason.
+  Metadata persists for seven days, capped at 10,000 jobs, in owner-only
+  `activity.json` in the node data directory; the UI shows 100 jobs per page.
+  Summary counters remain node-wide since restart, not per-build statistics.
+  Jobs bypassing the node are not recorded.
 - Cache: on-demand local usage, live hits, confirmed local cache clearing.
 - Diagnostics: existing Doctor checks, explicitly triggered.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,

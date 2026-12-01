@@ -1,6 +1,6 @@
 [package]
 name = "crabfarm-ui"
-version = "1.0.0-rc.10"
+version = "1.0.1"
 edition = "2024"
 publish = false
 
