@@ -701,6 +701,68 @@ fn recent_jobs_use_compact_aligned_columns(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn wheel_over_activity_table_scrolls_page_without_sliding_columns(cx: &mut TestAppContext) {
+    use crabfarm::proto::{JobActivity, JobDestination, JobId, JobState, NodeId, Status};
+    let (handle, view, _, _) = fixture(cx, 900., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.tab = Tab::Activity;
+            let farm = dashboard.state.snapshot.as_mut().unwrap();
+            farm.local = Some(Status {
+                node_id: NodeId([1; 16]),
+                node_name: "Local".into(),
+                host_triple: String::new(),
+                slots_total: 8,
+                slots_busy: 0,
+                queue_len: 0,
+                speed: 100,
+                toolchains: vec![],
+                targets: vec![],
+                accepting: true,
+            });
+            farm.jobs = Some(
+                (0..100)
+                    .map(|i| JobActivity {
+                        job_id: JobId([i as u8; 16]),
+                        crate_name: format!("crate_{i}"),
+                        started_unix_ms: 1_700_000_000_000,
+                        elapsed_ms: 1234,
+                        destination: Some(JobDestination::Local),
+                        state: JobState::Succeeded,
+                        local_reason: None,
+                    })
+                    .collect(),
+            );
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let header = window.find("jobs-table-header").bounds();
+        let first = window.find(("job-row", 0usize)).bounds();
+        window.scroll(
+            ("job-row", 0usize),
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-240.))),
+            cx,
+        );
+        let scrolled = window.find(("job-row", 0usize)).bounds();
+        assert!(
+            scrolled.top() < first.top(),
+            "wheel over the table must scroll the page: {first:?} -> {scrolled:?}"
+        );
+        assert_eq!(
+            scrolled.left(),
+            first.left(),
+            "wheel-down must not slide the table sideways"
+        );
+        assert_eq!(
+            window.find("jobs-table-header").bounds().left(),
+            header.left(),
+            "header must stay aligned with the rows"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn empty_farm_invites_work_before_starting_node(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
     replies.send(Ok(Reply::Snapshot(snapshot(true)))).unwrap();
