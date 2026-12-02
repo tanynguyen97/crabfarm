@@ -260,8 +260,8 @@ fn cargo_routing_follows_machines_and_includes_diagnostics(cx: &mut TestAppConte
         window.click("diagnose", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
         window.render_frame(cx);
-        assert!(view.read(cx).state.busy);
         assert_eq!(window.find("diagnose").disabled(), Some(true));
+        assert!(view.read(cx).state.busy);
         window.click("diagnose", cx);
         assert!(
             requests.try_recv().is_err(),
@@ -726,8 +726,12 @@ fn sidebar_actions_stay_above_status_at_minimum_size(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn settings_scroll_reaches_bottom_without_moving_sidebar_actions(cx: &mut TestAppContext) {
-    let (handle, _, requests, _) = fixture(cx, 640., 520.);
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot.as_mut().unwrap().autostart = Some(true);
+            cx.notify();
+        });
         window.render_frame(cx);
         window.click("tab-5", cx);
         let actions = window.find("sidebar-actions").bounds();
@@ -757,9 +761,44 @@ fn settings_scroll_reaches_bottom_without_moving_sidebar_actions(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn configured_farm_without_startup_support_shows_start_but_disables_startup(
-    cx: &mut TestAppContext,
-) {
+fn startup_shows_only_current_action_and_requires_confirmation(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 900., 1000.);
+    for autostart in [false, true] {
+        let mut farm = snapshot(true);
+        farm.autostart = Some(autostart);
+        replies.send(Ok(Reply::Snapshot(farm))).unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+            window.render_frame(cx);
+            window.click("tab-5", cx);
+            let (shown, hidden) = if autostart {
+                ("startup-disable", "startup-enable")
+            } else {
+                ("startup-enable", "startup-disable")
+            };
+            assert!(window.try_find(hidden).is_none());
+            assert_ne!(window.find(shown).disabled(), Some(true));
+            window.click(shown, cx);
+            assert!(requests.try_recv().is_err(), "startup needs confirmation");
+            window.render_frame(cx);
+            window.click("confirm", cx);
+            assert!(
+                matches!(requests.try_recv(), Ok(Request::Startup(enabled)) if enabled != autostart)
+            );
+            window.render_frame(cx);
+            assert_eq!(window.find(shown).disabled(), Some(true));
+            replies
+                .send(Ok(Reply::Done("Startup configuration updated.")))
+                .unwrap();
+            view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+            assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn configured_farm_without_startup_support_shows_start_but_hides_startup(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
         replies.send(Ok(Reply::Snapshot(snapshot(true)))).unwrap();
@@ -770,8 +809,8 @@ fn configured_farm_without_startup_support_shows_start_but_disables_startup(
         assert!(window.try_find("setup").is_none());
         assert_ne!(window.find("start").disabled(), Some(true));
         window.click("tab-5", cx);
-        assert_eq!(window.find("startup-enable").disabled(), Some(true));
-        assert_eq!(window.find("startup-disable").disabled(), Some(true));
+        assert!(window.try_find("startup-enable").is_none());
+        assert!(window.try_find("startup-disable").is_none());
         assert!(requests.try_recv().is_err());
         window.click("tab-2", cx);
         window.click("diagnose", cx);
