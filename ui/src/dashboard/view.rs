@@ -132,6 +132,7 @@ impl Dashboard {
             .child(summary)
             .child(self.section("1 · Install on this machine", cx)
                 .child(self.note("Install the Cargo dispatcher once. Rustup's Cargo stays intact.", cx))
+                .child(self.note("This adds only cargo, not the crabfarm command. Run crabfarm path add to put the command itself on PATH.", cx))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(self.button("route-install", "Install dispatcher…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx).primary())
                     .child(self.button("route-uninstall", "Remove…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx).ghost()))
@@ -682,6 +683,7 @@ impl Dashboard {
                         BuildMode::Automatic => "Automatic",
                         BuildMode::PreferRemote => "Prefer remote",
                         BuildMode::PreferLocal => "Prefer local",
+                        BuildMode::Adaptive => "Adaptive",
                     },
                     cx,
                 ))
@@ -691,15 +693,18 @@ impl Dashboard {
                             BuildMode::Automatic => 0,
                             BuildMode::PreferRemote => 1,
                             BuildMode::PreferLocal => 2,
+                            BuildMode::Adaptive => 3,
                         }))
                         .disabled(!enabled)
                         .child("Automatic")
                         .child("Prefer remote")
                         .child("Prefer local")
+                        .child("Adaptive")
                         .on_change(cx.listener(|this, index, window, cx| {
                             let mode = match *index {
                                 1 => BuildMode::PreferRemote,
                                 2 => BuildMode::PreferLocal,
+                                3 => BuildMode::Adaptive,
                                 _ => BuildMode::Automatic,
                             };
                             if this
@@ -748,7 +753,7 @@ impl Dashboard {
             ));
         }
         scheduling = scheduling
-            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full.", cx))
+            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full. Adaptive: prefer eligible peers; queue local compilers until CPU and memory headroom are available.", cx))
             .child(self.note("Saved to config.toml. Restart the node to apply changes; saving does not stop active builds.", cx));
         page = page.child(config).child(scheduling).child(startup);
         page.child(
@@ -1216,15 +1221,6 @@ impl Dashboard {
                 self.button("invite", "Invite machines…", Action::Invite, true, cx)
                     .when(s.tab == Tab::Overview, |button| button.primary()),
             );
-        }
-        if s.tab == Tab::Overview && !empty_farm {
-            header = header.child(self.button(
-                "routing-overview",
-                "Cargo routing",
-                Action::Tab(Tab::Projects),
-                true,
-                cx,
-            ));
         }
         header
     }

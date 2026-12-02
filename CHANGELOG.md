@@ -5,6 +5,16 @@
 - Remove the companion's sidebar Refresh status button; status still refreshes
   automatically while focused and on demand from the tray menu. Move Join another
   farm from the sidebar to the Machines page.
+- `crabfarm path add` now puts its folder in front of an earlier `crabfarm`
+  install instead of appending behind it (and reports the reorder), so the
+  install you run it from is the one a new terminal finds.
+- Doctor separates the Cargo dispatcher from the `crabfarm` CLI: `route install`
+  never puts `crabfarm` on PATH, the routing hint names the actual next step
+  instead of repeating the setup, and `path add` is described correctly (it
+  takes no path argument).
+- The companion's routing page and install confirmation say the same: the
+  dispatcher is `cargo` only, and `crabfarm path add` is what puts the command
+  itself on PATH.
 
 ## 1.0.2
 

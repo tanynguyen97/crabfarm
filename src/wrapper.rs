@@ -26,7 +26,7 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
         if debug {
             eprintln!("crabfarm: local (not rustc)");
         }
-        return passthrough(rustc, args);
+        return adaptive_passthrough(rustc, args);
     }
     let Ok(data_dir) = config::data_dir() else {
         return passthrough(rustc, args);
@@ -72,7 +72,7 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
             if debug {
                 eprintln!("crabfarm: local ({why})");
             }
-            passthrough(rustc, args)
+            adaptive_passthrough(rustc, args)
         }
         Classified::Remote(cand) => {
             let out_dir_env = std::env::var("OUT_DIR").ok();
@@ -151,6 +151,80 @@ fn passthrough(rustc: &str, args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Local-only compilers join the node's queue in Adaptive mode. Arguments and
+/// environment never leave this wrapper, and the configured inner wrapper is
+/// retained. Version/probe invocations must not wait behind the compilation
+/// whose build script is asking the probe.
+fn adaptive_passthrough(rustc: &str, args: &[String]) -> i32 {
+    if args.iter().any(|a| {
+        matches!(a.as_str(), "-vV" | "-V" | "--version" | "--print") || a.starts_with("--print=")
+    }) {
+        return passthrough(rustc, args);
+    }
+    let Ok(dir) = config::data_dir() else {
+        return passthrough(rustc, args);
+    };
+    if !Config::load(&dir).is_ok_and(|cfg| cfg.build_mode() == config::BuildMode::Adaptive)
+        || ipc::unresponsive_until(&dir).is_some()
+    {
+        return passthrough(rustc, args);
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return passthrough(rustc, args);
+    };
+    let Ok(mut conn) = rt.block_on(ipc::connect(&dir)) else {
+        return passthrough(rustc, args);
+    };
+    let crate_name = args
+        .windows(2)
+        .find(|pair| pair[0] == "--crate-name")
+        .map(|pair| pair[1].clone())
+        .unwrap_or_else(|| "local_compiler".to_string());
+    let mut id = [0u8; 16];
+    rand::fill(&mut id[..]);
+    if rt
+        .block_on(conn.send(&Message::QueueLocal {
+            job_id: JobId(id),
+            crate_name,
+        }))
+        .is_err()
+    {
+        return passthrough(rustc, args);
+    }
+    loop {
+        match rt.block_on(ipc::recv_outcome(&mut conn, ipc::NODE_SILENCE_LIMIT)) {
+            ipc::Recv::Frame(m) => match *m {
+                Message::Keepalive => {}
+                Message::RunLocal { .. } => break,
+                _ => {
+                    rt.block_on(close_ipc(conn));
+                    return passthrough(rustc, args);
+                }
+            },
+            ipc::Recv::TimedOut => {
+                ipc::mark_unresponsive(&dir);
+                rt.block_on(close_ipc(conn));
+                return passthrough(rustc, args);
+            }
+            ipc::Recv::Closed => {
+                rt.block_on(close_ipc(conn));
+                return passthrough(rustc, args);
+            }
+        }
+    }
+    let code = passthrough(rustc, args);
+    let _ = rt.block_on(conn.send(&Message::LocalDone {
+        code,
+        produces: Vec::new(),
+        capture: None,
+    }));
+    rt.block_on(close_ipc(conn));
+    code
 }
 
 // ------------------------------------------------------------ toolchain id
