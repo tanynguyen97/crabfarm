@@ -547,6 +547,7 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
         assert!(window.find("running-jobs-chart").bounds().size.width > px(0.));
         assert!(window.find("stop").visible());
         assert!(window.try_find("invite").is_none());
+        assert!(window.try_find("routing-overview").is_none());
         window.click("machines", cx);
         assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("invite").visible());

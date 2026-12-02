@@ -14,6 +14,26 @@ foreach ($action in @('build', 'test')) {
     Assert-True (($arguments -join '|') -eq "$action|--manifest-path|ui/Cargo.toml|--locked|--target-dir|isolated-ui-target|--jobs|2") 'UI builds must bound parallelism without changing scope or wrapper configuration.'
 }
 Assert-True ((Get-WorktreeKey $root) -ne (Get-WorktreeKey "$root/other")) 'Worktrees must have distinct identities.'
+# Duplicate names on PATH must still resolve to one executable path, not an array.
+$probe = "crabfarm-ui-probe-$([guid]::NewGuid().ToString('N'))"
+$probeRoot = Join-Path ([IO.Path]::GetTempPath()) $probe
+$first = Join-Path $probeRoot 'first'
+$second = Join-Path $probeRoot 'second'
+$null = New-Item -ItemType Directory -Path $first, $second -Force
+$previousPath = $env:PATH
+try {
+    foreach ($directory in @($first, $second)) {
+        Set-Content -LiteralPath (Join-Path $directory "$probe.cmd") -Value '@exit /b 0'
+    }
+    $env:PATH = "$first;$second;$previousPath"
+    Assert-True (@(Get-Command $probe -CommandType Application).Count -eq 2) 'The duplicate-name fixture must exercise the bug.'
+    $resolved = Get-ApplicationPath $probe
+    Assert-True ($resolved -is [string]) 'Duplicate PATH names must resolve to a single executable path.'
+    Assert-True ($resolved -eq (Join-Path $first "$probe.cmd")) 'The first PATH match must keep precedence.'
+} finally {
+    $env:PATH = $previousPath
+    Remove-Item -LiteralPath $probeRoot -Recurse -Force
+}
 if ($IsWindows) {
     Assert-True ((Get-WorktreeKey $root.ToUpperInvariant()) -eq (Get-WorktreeKey $root)) 'Windows path case must not change identity.'
 }
