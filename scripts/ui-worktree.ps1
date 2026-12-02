@@ -5,6 +5,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Get-ApplicationPath([string]$Name) {
+    # Several PATH entries can resolve to the same application name (for example
+    # the crabfarm cargo routing wrapper plus the rustup cargo shim). Taking the
+    # first match keeps PATH precedence, and returning one string keeps the value
+    # usable as a single -FilePath.
+    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $command) { throw "No '$Name' application was found on PATH." }
+    return $command.Source
+}
+
 function Get-WorktreeKey([string]$Root) {
     $canonical = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     if ($IsWindows) { $canonical = $canonical.ToLowerInvariant() }
@@ -35,7 +46,7 @@ function Stop-RecordedUi([object]$Record) {
 }
 
 function Invoke-BoundedCargo([string[]]$CargoArguments) {
-    $cargo = (Get-Command cargo -CommandType Application | Select-Object -First 1).Source
+    $cargo = Get-ApplicationPath 'cargo'
     $arguments = ($CargoArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $child = Start-Process -FilePath $cargo -ArgumentList $arguments -NoNewWindow -PassThru
     try {
@@ -87,7 +98,7 @@ function Test-NeedsCompanionDaemon([string]$RequestedAction) {
 
 function Invoke-UiWorktree([string]$RequestedAction) {
     if (-not $IsWindows) { throw 'This lifecycle helper currently requires PowerShell 7 on Windows.' }
-    $root = (Invoke-BoundedCapture (Get-Command git -CommandType Application).Source @('-C', $PSScriptRoot, 'rev-parse', '--show-toplevel')).Trim()
+    $root = (Invoke-BoundedCapture (Get-ApplicationPath 'git') @('-C', $PSScriptRoot, 'rev-parse', '--show-toplevel')).Trim()
     $root = [IO.Path]::GetFullPath($root)
     $key = Get-WorktreeKey $root
     $mutex = [Threading.Mutex]::new($false, "Local\crabfarm-ui-worktree-$key")
@@ -99,7 +110,7 @@ function Invoke-UiWorktree([string]$RequestedAction) {
         # Metadata honors machine-local Cargo configuration without changing it.
         Push-Location $root
         try {
-            $json = Invoke-BoundedCapture (Get-Command cargo -CommandType Application | Select-Object -First 1).Source @('metadata', '--format-version', '1', '--no-deps', '--locked')
+            $json = Invoke-BoundedCapture (Get-ApplicationPath 'cargo') @('metadata', '--format-version', '1', '--no-deps', '--locked')
             $metadata = $json | ConvertFrom-Json
             $target = Join-Path (Split-Path $metadata.target_directory -Parent) "crabfarm-ui-worktrees/$key"
             $recordPath = Join-Path $target 'ui-process.json'

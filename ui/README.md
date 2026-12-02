@@ -40,14 +40,18 @@ For build-only updates from committed **local `main`**, run in PowerShell 7.4+:
 ./scripts/dev-watch.ps1          # initial build, then poll main every 10 seconds
 ./scripts/dev-watch.ps1 Once     # build current main once, unless already published
 ./scripts/dev-watch.ps1 Status   # print the last successful snapshot's JSON
+./scripts/dev-watch.ps1 Stop     # stop this checkout's dev processes and watcher
 ```
 
 The watcher does not fetch/pull, include uncommitted edits, launch applications,
 restart nodes, install anything, or touch `release/`. Stop the foreground watcher
-with Ctrl+C. One watcher per checkout is enforced by a mutex. Failed builds retain
-the last successful snapshot and retry after 60 seconds; a new main commit is
-picked up after the current build finishes. `-PollSeconds` and `-RetrySeconds`
-override those intervals. Each Cargo build has a 60-minute timeout and `--jobs 2`.
+with Ctrl+C, or run `Stop` from another terminal: it stops only executables this
+checkout's watcher produced (snapshot generations and its keyed isolated target)
+and leaves stable installs, `release/` and self-host debug builds running. One
+watcher per checkout is enforced by a mutex. Failed builds retain the last
+successful snapshot and retry after 60 seconds; a new main commit is picked up
+after the current build finishes. `-PollSeconds` and `-RetrySeconds` override
+those intervals. Each Cargo build has a 60-minute timeout and `--jobs 2`.
 
 Git archives provide immutable source inputs, under gitignored
 `.dev/build-watch/sources/`. The machine-local `.cargo/config.toml` is copied

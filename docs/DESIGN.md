@@ -153,8 +153,8 @@ extensions; window initialization uses Kit's automatically mounted root.
 The companion uses compact, theme-aware cards with muted secondary metadata,
 a narrow navigation rail and distinct sections for each page's task. Overview
 keeps its readiness summary and running-jobs chart above the fold at the minimum
-640×520 window size; Cargo routing is a header shortcut when peers are connected,
-while empty farms prioritize invitations. Machine cards show identity, capacity
+640×520 window size, and its header offers an invitation while no peers are
+connected. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
 unavailable live hit counts show a dash rather than a fabricated zero. Settings
@@ -266,7 +266,8 @@ enter a repository/worktree directory and enable it, then check routing on deman
 The same page includes explicit setup/connection checks and their findings and repair
 hints; running these diagnostics makes no repairs.
 Installation/removal and repository opt-ins require confirmation and run on the
-background worker. Overview and Settings link to this flow. Checks use the app's
+background worker. Settings links to this flow, and Overview surfaces it only when
+a job connection needs attention. Checks use the app's
 inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
 the app after PATH setup and check the agent's terminal too. Opening a page or
 polling farm status never installs a dispatcher or enables a repository.
@@ -313,12 +314,19 @@ the last snapshot and display an error.
 `scripts/dev-watch.ps1` watches committed local `main` without fetching or changing
 the checkout. It builds immutable Git-archive inputs with the existing machine-local
 Crabfarm outer/inner wrappers, an isolated external target directory, two Cargo
-jobs and a 60-minute build timeout. It does not start/stop runtime processes or
-change persistent settings. Complete four-executable snapshots and provenance live
+jobs and a 60-minute build timeout. It never launches runtime processes and never
+changes persistent settings. Complete four-executable snapshots and provenance live
 under gitignored `.dev/build-watch/`; an atomic `latest.json` pointer advances only
 after successful compilation and hash-verified copies. Failures retain the previous
 snapshot and retry with backoff; only one watcher runs per checkout. Release output
 is never touched. Archived UI builds report `dev`. See `ui/README.md` for commands.
+
+`Stop` is the only terminating action: it stops executables this checkout's
+watcher produced, recognised by path under `.dev/build-watch/snapshots/` or its
+keyed `crabfarm-dev-watch/<checkout-hash>` target, and asks the watcher to exit
+after the current step. It never matches by process name alone and never touches
+stable installs, `release/`, the self-host debug output or another checkout's dev
+build.
 
 ## 1. Goals and non-goals
 

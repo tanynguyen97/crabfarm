@@ -1215,15 +1215,6 @@ impl Dashboard {
                     .when(s.tab == Tab::Overview, |button| button.primary()),
             );
         }
-        if s.tab == Tab::Overview && !empty_farm {
-            header = header.child(self.button(
-                "routing-overview",
-                "Cargo routing",
-                Action::Tab(Tab::Projects),
-                true,
-                cx,
-            ));
-        }
         header
     }
 }
