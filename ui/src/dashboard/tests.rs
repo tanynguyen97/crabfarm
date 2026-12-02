@@ -75,7 +75,8 @@ fn routing_readiness_and_setup_checks_are_visible_at_minimum_size(cx: &mut TestA
 
 #[gpui_kit::test]
 fn cargo_routing_follows_machines_and_includes_diagnostics(cx: &mut TestAppContext) {
-    let (handle, view, requests, _) = fixture(cx, 1080., 1200.);
+    // Keep the fake worker connected while checking its in-flight request.
+    let (handle, view, requests, _replies) = fixture(cx, 1080., 1200.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("tab-2", cx);
@@ -91,8 +92,14 @@ fn cargo_routing_follows_machines_and_includes_diagnostics(cx: &mut TestAppConte
         );
         window.click("diagnose", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
-        assert_eq!(window.find("diagnose").disabled(), Some(true));
+        window.render_frame(cx);
         assert!(view.read(cx).state.busy);
+        assert_eq!(window.find("diagnose").disabled(), Some(true));
+        window.click("diagnose", cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "busy diagnostics must not submit twice"
+        );
     })
     .unwrap();
 }
