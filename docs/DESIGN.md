@@ -140,7 +140,7 @@ while empty farms prioritize invitations. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
 unavailable live hit counts show a dash rather than a fabricated zero. Settings
-groups appearance, read-only capacity, startup and Cargo integration. Cargo routing
+ groups appearance, read-only capacity, build scheduling, startup and Cargo integration. Cargo routing
 appears immediately below Machines in the navigation and combines installation/removal,
 repository opt-in/out and routing verification with on-demand Doctor diagnostics.
 Diagnostics is a section of this setup page, not a separate navigation or tray tab.
@@ -228,7 +228,17 @@ invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
-UI; Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
+UI. Settings exposes `build_mode` as a three-option Build mode radio group:
+Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
+scores and upload cost, with ties going local; Prefer local uses a free local slot
+first and spills eligible jobs to the best peer when local capacity is full.
+A management operation edits `build_mode` and synchronizes the legacy
+`prefer_remote` switch in the current data home's `config.toml`, preserving comments and other
+settings and refusing invalid configuration. Saving runs on the background worker,
+does not start or stop a node, and requires a subsequent node restart to take effect.
+The UI states this requirement alongside the controls and after saving. Selecting
+the already saved mode does not write configuration again.
+Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
 The Cargo routing page adds an explicit three-step flow: install the dispatcher,
 enter a repository/worktree directory and enable it, then check routing on demand.
 The same page includes explicit setup/connection checks and their findings and repair
@@ -402,6 +412,12 @@ Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm
 - **Scheduling** (on the submitting node, per job):
   1. Candidates are peers that are reachable, `accepting`, and can run the job now: toolchain installed (or installable, see section 7: an installing peer is not a candidate for that job), target installed, and (proc-macro jobs or jobs with `--extern` proc macros) `host_triple == submitter host_triple` until P3.
   2. Local slots count as a candidate (the local node itself) with link cost 0.
+     `build_mode = "prefer_local"` chooses local whenever a local slot is free,
+     regardless of peer scores; when local is full it selects the best eligible
+     peer with a free slot. `build_mode = "prefer_remote"` selects the best
+     eligible peer whenever one is free. `"automatic"` uses the scoring below.
+     The optional `build_mode` overrides legacy `prefer_remote`; when absent,
+     `prefer_remote = true` means Prefer remote and false means Automatic.
   3. Score = `free_slots * speed - link_penalty(upload_bytes)`, where `link_penalty` is one reference slot (100 points) per second of upload at the measured peer bandwidth (EWMA over uploads of at least 2 MiB; default 100 Mbit/s until measured). `upload_bytes` counts the inputs not yet sent to that peer (the submitter remembers what it sent; peers keep blobs). `free_slots` of a peer is its reported free slots minus the reservations this node is about to make; a reservation stops counting once the peer confirmed it. Pick the max; ties go local. Peers without a free slot are never chosen. Local has `free local slots * 100` and link cost 0. Config `prefer_remote = true` picks the best peer with a free slot even when local slots are free.
   4. A slot is reserved on the chosen peer with `Reserve` (on the job connection); if the peer refuses (full) or is unreachable, retry the next candidate once, then run locally. The whole open phase (connect, handshake, `Reserve`) of one job has ONE deadline of 12 s over all addresses and both candidates (CF-27): the addresses of a peer are connected at the same time, the first that answers wins and is remembered to go first next time (the others start 300 ms later then), and the wrapper's liveness is touched only when the peer actually answered. Input collection (the expensive step) only happens after a first scoring without upload cost says a peer beats local. With the compile cache on, the inputs are collected first for every eligible job, because the cache key needs their hashes (section 16).
 - **Backpressure**: a node never queues more remote jobs than `slots_total`; it refuses with `Busy`. `slots` (serving capacity) and `local_slots` (concurrent local rustc runs, default logical CPUs) are separate. Its own local wrappers get a `RunLocal` permit when a local slot is free, else they wait in a FIFO.
@@ -538,6 +554,7 @@ accept_build_env = true         # accept names a submitter's build script declar
 local_slots = 16                # concurrent local rustc runs; default: logical CPUs
 mdns = true                     # tests and fixed setups set false
 prefer_remote = false           # true: eligible jobs go to a peer with a free slot even if local slots are free
+# build_mode = "automatic"      # optional: automatic | prefer_remote | prefer_local; overrides prefer_remote
 ```
 
 ## 13. Observability
