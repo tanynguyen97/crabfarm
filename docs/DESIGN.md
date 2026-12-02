@@ -226,7 +226,7 @@ remote machine administration is introduced. Presentation-policy tests are Rust.
 
 Explicit controls create/join a farm, start/stop the local node, enable/disable
 per-user node startup, and clear the local compile cache after confirmation.
-When already in a farm, the sidebar offers Join another farm. Its masked,
+When already in a farm, the Machines page offers Join another farm. Its masked,
 required join-code input leads to a separate leave-and-join confirmation; a
 running node must be explicitly stopped first. Confirmation explains the
 `left-farms` backup, failure leaving the machine outside a farm, and loss of
@@ -287,7 +287,8 @@ than extending outside the minimum-size window. Submit/confirmation and Cancel
 stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
-The sidebar keeps refresh and setup/node controls pinned above the status bar.
+The sidebar keeps setup/node controls pinned above the status bar; status
+refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from
 its Cargo package metadata, independently of the selected page or node status.
 It also shows `stable` only for a clean Git checkout whose HEAD has a tag exactly

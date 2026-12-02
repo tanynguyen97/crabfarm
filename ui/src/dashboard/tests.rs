@@ -905,14 +905,6 @@ fn configured_farm_without_startup_support_shows_start_but_hides_startup(cx: &mu
         assert!(!view.read(cx).state.busy);
         assert!(window.try_find("setup").is_none());
         assert!(window.find("start").visible());
-        window.click("refresh", cx);
-        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
-        replies.send(Err(Failure::Snapshot)).unwrap();
-        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
-        window.render_frame(cx);
-        assert!(view.read(cx).state.snapshot.is_none());
-        assert!(window.try_find("start").is_none());
-        assert!(window.try_find("setup").is_none());
     })
     .unwrap();
 }
@@ -974,6 +966,10 @@ fn existing_farm_has_an_explicit_join_entry(cx: &mut TestAppContext) {
             cx.notify();
         });
         window.render_frame(cx);
+        assert!(window.try_find("join-farm").is_none());
+        assert!(window.try_find("refresh").is_none());
+        window.click("tab-1", cx);
+        assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("join-farm").visible());
         window.click("join-farm", cx);
         assert!(
@@ -1005,6 +1001,7 @@ fn joining_requires_code_stopped_node_and_confirmation(cx: &mut TestAppContext) 
             cx.notify();
         });
         window.render_frame(cx);
+        window.click("tab-1", cx);
         window.click("join-farm", cx);
         view.update(cx, |dashboard, cx| {
             assert!(!dashboard.submit_dialog(window, cx));

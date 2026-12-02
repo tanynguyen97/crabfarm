@@ -28,7 +28,6 @@ enum Action {
     RouteCheck,
     RouteEnable(bool),
     Tab(Tab),
-    RequestSnapshot,
     ActivityPage(usize),
     JobDestination(DestinationFilter),
     JobStatus(StatusFilter),
@@ -220,7 +219,6 @@ impl Dashboard {
             Action::Confirm(confirmation) => {
                 self.open_dialog(Dialog::Confirm(confirmation), window, cx)
             }
-            Action::RequestSnapshot => self.state.send(Request::Snapshot),
             Action::Start => self.state.send(Request::Start),
             Action::Cache => self.state.send(Request::Cache),
             Action::Diagnostics => self.state.send(Request::Diagnostics),

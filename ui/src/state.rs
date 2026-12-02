@@ -206,7 +206,7 @@ impl State {
                     if matches!(failure, Failure::JoinFarm) {
                         self.snapshot = None;
                         self.job_history.clear();
-                        self.message = "Joining failed. Check the code and that the inviting node is running. If the old farm was left, its identity is backed up under left-farms. Refresh status before retrying.".into();
+                        self.message = "Joining failed. Check the code and that the inviting node is running. If the old farm was left, its identity is backed up under left-farms.".into();
                         self.send(Request::Snapshot);
                     }
                 }

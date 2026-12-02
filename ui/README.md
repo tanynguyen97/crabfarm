@@ -179,7 +179,7 @@ also defaults to `dev`. The channel is captured at build time.
   or automatically start/stop the node. Remote eligibility and local fallbacks
   are unchanged.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
-  Already configured machines have **Join another farm…** in the sidebar. Stop
+  Already configured machines have **Join another farm…** on the Machines page. Stop
   the node first, enter a code from the destination farm's creator, then confirm
   **Leave and join**. The old identity is backed up under `left-farms`; if joining
   fails it is not restored automatically. Leaving the creator also removes its
@@ -259,8 +259,9 @@ rejected submissions retaining input state, worker disconnection, rate-limited
 focus-only polling, and invitation expiry while inactive. Time-policy tests use
 explicit timestamps instead of sleeping. State and transport regressions run
 as part of the full UI test command, alongside the headless window tests.
-The sidebar pins refresh and setup/node controls above the status bar, with
-independently scrolling navigation. Regression coverage keeps setup reachable
+The sidebar pins setup/node controls above the status bar, with
+independently scrolling navigation. Status refreshes automatically while focused,
+and on demand from the tray menu. Regression coverage keeps setup reachable
 without scrolling or overlapping a populated status bar at the minimum size.
 Settings scrolling is exercised in both directions at the minimum size while
 sidebar actions stay fixed. The check caught a stretched content wrapper that

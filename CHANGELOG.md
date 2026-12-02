@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Remove the companion's sidebar Refresh status button; status still refreshes
+  automatically while focused and on demand from the tray menu. Move Join another
+  farm from the sidebar to the Machines page.
+
 ## 1.0.2
 
 - Add opt-in `crabfarm route install|uninstall|enable|disable|status`: a native Cargo
