@@ -180,7 +180,11 @@ in owner-only `activity.json` in the node data directory, retaining the last sev
 days capped at 10,000 jobs. A dedicated writer coalesces updates and atomically
 replaces the file off the job-handling thread. Unfinished jobs are marked
 disconnected on restart. Retention is applied on load, updates and reads;
-the UI pages through history 100 rows at a time. Write failures emit a
+the UI presents compact, column-aligned rows with horizontal scrolling in narrow
+windows. Case-insensitive crate-name search and destination/status filters apply
+to all retained history before pagination (100 rows per page); changing a filter
+returns to the newest matching page. Filters are presentation-only and do not
+affect retention or node-wide summary counters. Write failures emit a
 metadata-free warning and are retried; an unreadable/corrupt history prevents
 startup rather than silently overwriting it. Pending writes are flushed when
 the history is dropped; an abrupt termination may lose the latest updates.

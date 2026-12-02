@@ -9,12 +9,16 @@ mod view;
 #[cfg(windows)]
 use crate::tray;
 use crate::{
+    activity::{DestinationFilter, JobFilters, StatusFilter},
     backend::{self, Request},
     model::{Tab, ThemeChoice},
     state::{Confirmation, Dialog, State},
     worker::Worker,
 };
-use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, input::InputState};
+use gpui_kit::component::{
+    ActiveTheme, Theme, ThemeMode,
+    input::{InputEvent, InputState},
+};
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -26,6 +30,9 @@ enum Action {
     Tab(Tab),
     RequestSnapshot,
     ActivityPage(usize),
+    JobDestination(DestinationFilter),
+    JobStatus(StatusFilter),
+    ClearJobFilters,
     Setup,
     JoinFarm,
     Start,
@@ -49,6 +56,8 @@ pub(crate) struct Dashboard {
     project: Entity<InputState>,
     state: State,
     activity_page: usize,
+    job_filters: JobFilters,
+    job_search: Entity<InputState>,
     name: Entity<InputState>,
     join_code: Option<Entity<InputState>>,
     address: Entity<InputState>,
@@ -64,6 +73,7 @@ impl Dashboard {
         let project = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Absolute path to a repository or worktree")
         });
+        let job_search = Self::job_search(window, cx);
         let handle = window.window_handle();
         let executor = cx.background_executor().clone();
         let task = cx.spawn(async move |this, cx| {
@@ -88,6 +98,8 @@ impl Dashboard {
             project,
             state: State::new(Worker::spawn(backend::execute)),
             activity_page: 0,
+            job_filters: Default::default(),
+            job_search,
             name,
             join_code: None,
             address,
@@ -95,6 +107,18 @@ impl Dashboard {
             #[cfg(windows)]
             tray,
         }
+    }
+
+    fn job_search(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search crate name…"));
+        cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.activity_page = 0;
+                cx.notify();
+            }
+        })
+        .detach();
+        input
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -172,6 +196,20 @@ impl Dashboard {
                 self.open_dialog(Dialog::RouteEnable(enabled), window, cx)
             }
             Action::ActivityPage(page) => self.activity_page = page,
+            Action::JobDestination(destination) => {
+                self.job_filters.destination = destination;
+                self.activity_page = 0;
+            }
+            Action::JobStatus(status) => {
+                self.job_filters.status = status;
+                self.activity_page = 0;
+            }
+            Action::ClearJobFilters => {
+                self.job_filters = Default::default();
+                self.activity_page = 0;
+                self.job_search
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
             Action::Tab(tab) => self.state.tab = tab,
             Action::Theme(theme) => self.state.theme = theme,
             Action::BuildMode(mode) => self.state.send(Request::BuildMode(mode)),

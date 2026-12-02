@@ -481,6 +481,8 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
                     project: cx
                         .new(|cx| InputState::new(window, cx).placeholder("Repository directory")),
                     activity_page: 0,
+                    job_filters: Default::default(),
+                    job_search: Dashboard::job_search(window, cx),
                     state,
                     name: cx.new(|cx| InputState::new(window, cx).placeholder("Machine name")),
                     address: cx
@@ -615,6 +617,87 @@ fn snapshot(in_farm: bool) -> Box<Snapshot> {
         counters: vec![],
         settings: Default::default(),
     })
+}
+
+#[gpui_kit::test]
+fn recent_jobs_use_compact_aligned_columns(cx: &mut TestAppContext) {
+    use crabfarm::proto::{JobActivity, JobDestination, JobId, JobState, NodeId, Status};
+    let (handle, view, _, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.tab = Tab::Activity;
+            let farm = dashboard.state.snapshot.as_mut().unwrap();
+            farm.local = Some(Status {
+                node_id: NodeId([1; 16]),
+                node_name: "Local".into(),
+                host_triple: String::new(),
+                slots_total: 8,
+                slots_busy: 0,
+                queue_len: 0,
+                speed: 100,
+                toolchains: vec![],
+                targets: vec![],
+                accepting: true,
+            });
+            farm.jobs = Some(
+                (0..2)
+                    .map(|i| JobActivity {
+                        job_id: JobId([i; 16]),
+                        crate_name: format!("crate_{i}"),
+                        started_unix_ms: 1_700_000_000_000,
+                        elapsed_ms: 1234,
+                        destination: Some(if i == 0 {
+                            JobDestination::Local
+                        } else {
+                            JobDestination::Cache
+                        }),
+                        state: JobState::Succeeded,
+                        local_reason: None,
+                    })
+                    .collect(),
+            );
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let header = window.find("jobs-table-header").bounds();
+        let first = window.find(("job-row", 0usize)).bounds();
+        let second = window.find(("job-row", 1usize)).bounds();
+        assert!(first.size.height <= px(36.), "rows should be compact");
+        assert_eq!(header.origin.x, first.origin.x);
+        assert_eq!(first.origin.x, second.origin.x);
+        assert_eq!(first.size.width, second.size.width);
+        assert_eq!(
+            first.bottom(),
+            second.origin.y,
+            "rows must have no card gaps"
+        );
+        window.click("jobs-destination-1", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("job-row", 1usize)).is_none());
+        assert!(view.read(cx).job_filters.destination == crate::activity::DestinationFilter::Local);
+        window.click("jobs-status-3", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("job-row", 0usize)).is_none());
+        window.click("jobs-clear", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("job-row", 1usize)).is_some());
+        view.update(cx, |dashboard, _| dashboard.activity_page = 1);
+        window.click("jobs-search", cx);
+        window.input("CRATE_1", cx);
+        assert_eq!(
+            view.read(cx).job_search.read(cx).value().as_str(),
+            "CRATE_1"
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).activity_page, 0);
+        assert!(window.try_find(("job-row", 1usize)).is_none());
+        assert!(window.try_find(("job-row", 0usize)).is_some());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

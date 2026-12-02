@@ -7,6 +7,110 @@ use std::{
 pub const SAMPLES: usize = 60;
 pub const INTERVAL: Duration = Duration::from_secs(3);
 
+use crabfarm::proto::{JobActivity, JobDestination, JobState};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum DestinationFilter {
+    #[default]
+    All,
+    Local,
+    Remote,
+    Cache,
+    Pending,
+}
+
+impl DestinationFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Local,
+        Self::Remote,
+        Self::Cache,
+        Self::Pending,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All destinations",
+            Self::Local => "Local",
+            Self::Remote => "Remote",
+            Self::Cache => "Cache",
+            Self::Pending => "Pending",
+        }
+    }
+
+    fn matches(self, destination: Option<JobDestination>) -> bool {
+        matches!(
+            (self, destination),
+            (Self::All, _)
+                | (Self::Local, Some(JobDestination::Local))
+                | (Self::Remote, Some(JobDestination::Remote(_)))
+                | (Self::Cache, Some(JobDestination::Cache))
+                | (Self::Pending, None)
+        )
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum StatusFilter {
+    #[default]
+    All,
+    Active,
+    Succeeded,
+    Failed,
+    Disconnected,
+}
+
+impl StatusFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Active,
+        Self::Succeeded,
+        Self::Failed,
+        Self::Disconnected,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All statuses",
+            Self::Active => "Active",
+            Self::Succeeded => "Succeeded",
+            Self::Failed => "Failed",
+            Self::Disconnected => "Disconnected",
+        }
+    }
+
+    fn matches(self, state: JobState) -> bool {
+        matches!(
+            (self, state),
+            (Self::All, _)
+                | (Self::Active, JobState::Queued | JobState::Running)
+                | (Self::Succeeded, JobState::Succeeded)
+                | (Self::Failed, JobState::Failed)
+                | (Self::Disconnected, JobState::Disconnected)
+        )
+    }
+}
+
+/// Presentation-only filtering of the full retained history, before pagination.
+#[derive(Default)]
+pub struct JobFilters {
+    pub destination: DestinationFilter,
+    pub status: StatusFilter,
+}
+
+impl JobFilters {
+    pub fn apply<'a>(&self, jobs: &'a [JobActivity], query: &str) -> Vec<&'a JobActivity> {
+        let query = query.trim().to_lowercase();
+        jobs.iter()
+            .filter(|job| {
+                job.crate_name.to_lowercase().contains(&query)
+                    && self.destination.matches(job.destination)
+                    && self.status.matches(job.state)
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub local: u64,
