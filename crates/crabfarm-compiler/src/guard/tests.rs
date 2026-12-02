@@ -656,6 +656,23 @@ fn the_crate_name_must_be_valid_and_match_the_arguments() {
 }
 
 #[test]
+fn executor_accepts_the_submitter_total_input_limit() {
+    assert_eq!(MAX_MATERIALIZED_BYTES, crate::inputs::MAX_TOTAL);
+    let mut s = spec(vec![], &[]);
+    s.inputs = (0..8)
+        .map(|i| InputFile {
+            path: cp(&format!(r"C:\w\f{i}.rs")),
+            hash: crate::proto::BlobHash([0; 32]),
+            size: 256 * 1024 * 1024,
+            executable: false,
+        })
+        .collect();
+    assert_eq!(check_caps(&s), Ok(()));
+    s.inputs[0].size += 1;
+    assert!(check_caps(&s).is_err());
+}
+
+#[test]
 fn caps_apply_before_anything_is_written() {
     let mut s = spec(vec![], &[]);
     let f = |i: usize, size: u64| InputFile {

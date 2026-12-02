@@ -96,11 +96,10 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
         spec.target.contains("msvc"),
     )
     .map_err(|e| match e {
-        CollectError::TooLarge => {
+        CollectError::FileTooLarge { .. } | CollectError::TotalTooLarge { .. } => {
             tracing::info!(
                 crate_name = spec.crate_name.as_str(),
-                "running locally: {e} (limit {} MiB)",
-                inputs::MAX_TOTAL / (1024 * 1024)
+                "running locally: {e}"
             );
             PrepError::Local(LocalReason::TooLarge)
         }
@@ -158,16 +157,25 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
     }
     for c in closure {
         let local = c.to_local();
-        total =
-            total.saturating_add(std::fs::metadata(&local).map(|m| m.len()).map_err(|_| {
-                PrepError::UnknownDep(crate::depgraph::Unknown::Changed(c.clone()))
-            })?);
+        let size = std::fs::metadata(&local)
+            .map(|m| m.len())
+            .map_err(|_| PrepError::UnknownDep(crate::depgraph::Unknown::Changed(c.clone())))?;
+        if size > inputs::MAX_FILE {
+            tracing::info!(
+                crate_name = spec.crate_name.as_str(),
+                size_bytes = size,
+                limit_bytes = inputs::MAX_FILE,
+                "running locally: single dependency input exceeds per-file size cap"
+            );
+            return Err(PrepError::Local(LocalReason::TooLarge));
+        }
+        total = total.saturating_add(size);
         if total > inputs::MAX_TOTAL {
             tracing::info!(
                 crate_name = spec.crate_name.as_str(),
-                mib = total / (1024 * 1024),
-                "running locally: job inputs with dependencies exceed {} MiB cap",
-                inputs::MAX_TOTAL / (1024 * 1024)
+                size_bytes = total,
+                limit_bytes = inputs::MAX_TOTAL,
+                "running locally: total job inputs including dependencies exceed total size cap"
             );
             return Err(PrepError::Local(LocalReason::TooLarge));
         }

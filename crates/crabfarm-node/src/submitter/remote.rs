@@ -7,7 +7,6 @@ use super::planning::Plan;
 use super::{Liveness, RemoteScope, RunningGuard, SubmitInfo};
 use crate::cas::{self, Assembler};
 use crate::ccache::{self, Captured, EntryOutput};
-use crate::inputs;
 use crate::link::Link;
 use crate::node::{Node, lock};
 use crate::proto::{BlobHash, ClientPath, JobSpec, Message, NodeId};
@@ -316,7 +315,7 @@ impl Node {
                     if !output_allowed(&spec.out_dir, &info.produces, &path) {
                         bail!("peer sent an output outside the job's out-dir");
                     }
-                    if size > inputs::MAX_TOTAL {
+                    if size > cas::MAX_BLOB_BYTES {
                         bail!("output too large");
                     }
                     budget.admit(size)?;

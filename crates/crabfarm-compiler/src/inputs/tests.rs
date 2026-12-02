@@ -30,6 +30,58 @@ fn collect_pkg(root: &Path) -> Collected {
 }
 
 #[test]
+fn input_limits_are_256_mib_per_file_and_2_gib_total() {
+    assert_eq!(MAX_FILE, 256 * 1024 * 1024);
+    assert_eq!(MAX_TOTAL, 2 * 1024 * 1024 * 1024);
+}
+
+#[test]
+fn size_errors_distinguish_single_file_from_total() {
+    let d = tempfile::tempdir().expect("tmp");
+    let pkg = d.path().join("pkg");
+    let out = d.path().join("out");
+    write(&pkg.join("lib.rs"), b"12345");
+    write(&out.join("gen.rs"), &[0u8; 11]);
+    let file = collect_with_limits(&pkg, Some(&out), &[], &[], true, 10, 1000)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        file,
+        "single input file is 11 bytes (per-file limit 10 bytes)"
+    );
+    let total = collect_with_limits(&pkg, Some(&out), &[], &[], true, 20, 15)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        total,
+        "total job inputs are 16 bytes (total limit 15 bytes)"
+    );
+}
+
+#[test]
+fn native_library_file_cap_reports_size_and_limit() {
+    let d = tempfile::tempdir().expect("tmp");
+    let pkg = d.path().join("pkg");
+    let native = d.path().join("native");
+    write(&pkg.join("lib.rs"), b"x");
+    write(&native.join("example.lib"), &[0u8; 11]);
+    let search = vec![("native".into(), native)];
+    let libs = vec![("static".into(), "example".into())];
+    assert!(collect_with_limits(&pkg, None, &search, &libs, true, 11, 12).is_ok());
+    let e = collect_with_limits(&pkg, None, &search, &libs, true, 10, 1000);
+    assert!(
+        matches!(
+            e,
+            Err(CollectError::FileTooLarge {
+                size: 11,
+                limit: 10
+            })
+        ),
+        "{e:?}"
+    );
+}
+
+#[test]
 fn package_skips_target_git_and_dot_dirs() {
     let d = tempfile::tempdir().expect("tmp");
     let r = d.path();
@@ -68,7 +120,16 @@ fn files_over_max_file_are_skipped_in_package_but_fail_in_out_dir() {
     assert_eq!(names(&c, &pkg), vec!["small.rs"]);
     write(&out.join("gen.rs"), &[0u8; 11]);
     let e = collect_with_limits(&pkg, Some(&out), &[], &[], true, 10, 1000);
-    assert!(matches!(e, Err(CollectError::TooLarge)), "{e:?}");
+    assert!(
+        matches!(
+            e,
+            Err(CollectError::FileTooLarge {
+                size: 11,
+                limit: 10
+            })
+        ),
+        "{e:?}"
+    );
 }
 
 #[test]
@@ -78,7 +139,16 @@ fn total_cap_is_enforced() {
     write(&d.path().join("b"), &[0u8; 6]);
     assert!(collect_with_limits(d.path(), None, &[], &[], true, 10, 12).is_ok());
     let e = collect_with_limits(d.path(), None, &[], &[], true, 10, 11);
-    assert!(matches!(e, Err(CollectError::TooLarge)), "{e:?}");
+    assert!(
+        matches!(
+            e,
+            Err(CollectError::TotalTooLarge {
+                size: 12,
+                limit: 11
+            })
+        ),
+        "{e:?}"
+    );
 }
 
 #[test]
