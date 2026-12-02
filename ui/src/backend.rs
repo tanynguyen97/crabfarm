@@ -55,6 +55,7 @@ pub enum Request {
     Start,
     Stop,
     Startup(bool),
+    BuildMode(config::BuildMode),
     Setup {
         name: String,
         code: Zeroizing<String>,
@@ -101,6 +102,12 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::Start => start(&dir),
         Request::Stop => stop(&dir),
         Request::Startup(enabled) => startup(&dir, enabled),
+        Request::BuildMode(mode) => {
+            crabfarm::settings::set_build_mode(&dir, mode)?;
+            Ok(Reply::Done(
+                "Build scheduling saved. Restart the node to apply the change.",
+            ))
+        }
         Request::Setup { name, code } => setup(&dir, name, code),
         Request::Invite(address) => invite(&dir, address),
     }
