@@ -49,7 +49,7 @@ use the worktree lifecycle helper (PowerShell 7.4+ on Windows):
 
 Run the script belonging to the desired worktree. It derives a stable directory
 from that worktree's absolute path, under `crabfarm-ui-worktrees/<hash>` beside
-the configured Cargo target directory. Start builds the UI and companion daemon
+the configured Cargo target directory. Start and Build build the UI and companion daemon
 there; two worktrees can run different builds concurrently. Window titles and
 tray tooltips identify each worktree. Stop targets only the recorded PID, with
 matching start time and executable path, and leaves nodes/other UIs running.
@@ -72,7 +72,7 @@ and inner cache configuration: use the existing crabfarm wrapper outside these
 worktree outputs, not a replacement direct cache wrapper. Tests themselves run
 locally; crabfarm distributes only eligible compiler work with normal fallbacks.
 Farm data remains shared unless you explicitly set a process-local `CRABFARM_HOME`
-before Start; custom homes keep startup controls disabled. UI isolation does not
+before Start; custom homes do not offer startup controls. UI isolation does not
 automatically create or join a farm.
 
 The shared, unmanaged **debug** executable is:
@@ -103,6 +103,11 @@ beside the action they undo. A compact readiness summary and setup-check action 
 above the fold; verification results sit with their action, and diagnostic findings
 put problems first with severity labels and repair hints. Safety warnings and
 confirmations remain visible; unavailable cache-hit counts are shown as a dash.
+Read-only text can be selected by dragging (or double-clicking a word), then
+copied with Ctrl+C on Windows/Linux or Cmd+C on macOS. This includes status
+messages, machine details, activity, diagnostics and dialog explanations.
+Buttons remain clickable controls; invitation codes use the explicit Copy code
+button rather than general text selection.
 
 The bottom-left status bar shows the package version and build channel. `stable`
 requires a clean Git checkout at a matching `v<version>` tag with no prerelease
@@ -210,6 +215,9 @@ Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
 Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
 and confirmation overlays, background-action blocking, setup focus/editing and
 masked submission, and theme switching after resize and display-scale changes.
+Text-selection regressions dispatch real drags and copy shortcuts for status
+and diagnostic text, check that diagnostics stay read-only, and keep revealed
+invitation codes outside general selection while exercising Copy code.
 Additional regressions check cache-action blocking while busy, setup cancellation
 and password-editor recreation, stop/startup confirmation routing, and invitation
 cleanup on cancellation (including replies received after the dialog closes).

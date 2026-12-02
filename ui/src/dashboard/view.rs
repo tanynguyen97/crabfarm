@@ -38,7 +38,7 @@ impl Dashboard {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(heading),
+                    .child(self.text(heading)),
             )
             .child(self.note(
                 "Use your farm for Cargo builds in repositories you explicitly enable.",
@@ -51,34 +51,38 @@ impl Dashboard {
                     .gap_x_4()
                     .gap_y_1()
                     .text_sm()
-                    .children([
-                        format!(
-                            "Dispatcher: {}",
-                            status.map_or("Not checked", |s| if s.installed {
-                                "Installed"
-                            } else {
-                                "Missing"
-                            })
-                        ),
-                        format!(
-                            "App PATH: {}",
-                            status.map_or("Not checked", |s| if s.on_path {
-                                "Ready"
-                            } else {
-                                "Needs setup"
-                            })
-                        ),
-                        format!(
-                            "Repository: {}",
-                            status.map_or("Not checked", |s| if s.common_dir.is_none() {
-                                "Not found"
-                            } else if s.registered {
-                                "Enabled"
-                            } else {
-                                "Not enabled"
-                            })
-                        ),
-                    ]),
+                    .children(
+                        [
+                            format!(
+                                "Dispatcher: {}",
+                                status.map_or("Not checked", |s| if s.installed {
+                                    "Installed"
+                                } else {
+                                    "Missing"
+                                })
+                            ),
+                            format!(
+                                "App PATH: {}",
+                                status.map_or("Not checked", |s| if s.on_path {
+                                    "Ready"
+                                } else {
+                                    "Needs setup"
+                                })
+                            ),
+                            format!(
+                                "Repository: {}",
+                                status.map_or("Not checked", |s| if s.common_dir.is_none() {
+                                    "Not found"
+                                } else if s.registered {
+                                    "Enabled"
+                                } else {
+                                    "Not enabled"
+                                })
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|text| self.text(text)),
+                    ),
             )
             .when(status.is_some_and(|s| s.bypassed), |card| {
                 card.child(self.note("Routing is bypassed by CRABFARM_ROUTE=off.", cx))
@@ -185,12 +189,15 @@ impl Dashboard {
         div()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(text.into())
+            .child(self.text(text))
     }
 
     fn section(&self, title: &'static str, cx: &App) -> Div {
-        self.card(cx)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        self.card(cx).child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(self.text(title)),
+        )
     }
 
     fn detail(&self, label: &'static str, value: impl Into<SharedString>, cx: &App) -> Div {
@@ -200,7 +207,7 @@ impl Dashboard {
             .justify_between()
             .gap_2()
             .child(self.note(label, cx))
-            .child(div().child(value.into()))
+            .child(div().child(self.text(value)))
     }
 
     fn activity_page(&self, cx: &Context<Self>) -> Div {
@@ -213,7 +220,7 @@ impl Dashboard {
             .and_then(|snapshot| snapshot.jobs.as_ref())
         {
             Some(jobs) if jobs.is_empty() => {
-                page = page.child("No jobs retained from the last seven days.");
+                page = page.child(self.text("No jobs retained from the last seven days."));
             }
             Some(jobs) => {
                 page = page.child(self.note(
@@ -235,11 +242,11 @@ impl Dashboard {
                             index > 0,
                             cx,
                         ))
-                        .child(format!(
+                        .child(self.text(format!(
                             "Page {} of {pages} · {} jobs",
                             index + 1,
                             jobs.len()
-                        ))
+                        )))
                         .child(self.button(
                             "jobs-older",
                             "Older",
@@ -293,7 +300,7 @@ impl Dashboard {
                         .child(
                             div()
                                 .font_weight(FontWeight::BOLD)
-                                .child(job.crate_name.clone()),
+                                .child(self.text(job.crate_name.clone())),
                         )
                         .child(self.note(
                             format!(
@@ -310,27 +317,34 @@ impl Dashboard {
                 }
             }
             None => {
-                page = page
-                    .child("No live job history available. A node update/restart may be required.")
+                page =
+                    page.child(self.text(
+                        "No live job history available. A node update/restart may be required.",
+                    ))
             }
         }
         if s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
             page = page
-                .child(div().mt_4().text_xl().child("Summary since node restart"))
                 .child(
                     div()
-                        .text_lg()
-                        .child(format!("{} remote jobs completed", s.counter("remote_ok"))),
+                        .mt_4()
+                        .text_xl()
+                        .child(self.text("Summary since node restart")),
                 )
-                .child(format!(
+                .child(
+                    div().text_lg().child(
+                        self.text(format!("{} remote jobs completed", s.counter("remote_ok"))),
+                    ),
+                )
+                .child(self.text(format!(
                     "{} remote failures/retries",
                     s.counter("remote_failed") + s.counter("remote_exit_nonzero")
-                ))
-                .child(div().text_xl().child("Why work stayed local"));
+                )))
+                .child(div().text_xl().child(self.text("Why work stayed local")));
             if let Some(snapshot) = &s.snapshot {
                 for (key, count) in &snapshot.counters {
                     if let Some(reason) = key.strip_prefix("local.") {
-                        page = page.child(format!("{reason}: {count}"));
+                        page = page.child(self.text(format!("{reason}: {count}")));
                     }
                 }
             }
@@ -339,7 +353,7 @@ impl Dashboard {
                 cx,
             ));
         } else {
-            page = page.child("No live counters available.");
+            page = page.child(self.text("No live counters available."));
         }
         page
     }
@@ -365,11 +379,15 @@ impl Dashboard {
             .w_full()
             .child(
                 self.section("Local storage", cx)
-                    .child(div().text_2xl().child(if let Some(usage) = s.cache {
-                        format!("{:.2} GB", usage.bytes as f64 / 1_073_741_824.0)
-                    } else {
-                        "Not measured".into()
-                    }))
+                    .child(
+                        div()
+                            .text_2xl()
+                            .child(self.text(if let Some(usage) = s.cache {
+                                format!("{:.2} GB", usage.bytes as f64 / 1_073_741_824.0)
+                            } else {
+                                "Not measured".into()
+                            })),
+                    )
                     .when_some(s.cache, |card, usage| {
                         card.child(self.note(format!("{} cached results", usage.entries), cx))
                     })
@@ -467,9 +485,14 @@ impl Dashboard {
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color)
-                        .child(label),
+                        .child(self.text(label)),
                 )
-                .child(finding.text.clone());
+                .child(
+                    div()
+                        .id(("diagnostic-text", index))
+                        .test_support()
+                        .child(self.text(finding.text.clone())),
+                );
             if let Some(hint) = &finding.hint {
                 card = card.child(self.note(hint.clone(), cx));
             }
@@ -480,7 +503,6 @@ impl Dashboard {
 
     fn settings_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
         let s = &self.state;
-        let startup_available = s.snapshot.as_ref().is_some_and(|s| s.autostart.is_some());
         let mut themes = div().flex().flex_wrap().gap_2();
         for (id, label, theme) in [
             ("system", "System", ThemeChoice::System),
@@ -568,26 +590,20 @@ impl Dashboard {
             "Read-only. Edit config.toml and restart the node to change capacity.",
             cx,
         ));
-        startup = startup.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(self.button(
-                    "startup-enable",
-                    "Enable startup…",
-                    Action::Confirm(Confirmation::Startup(true)),
-                    enabled && startup_available,
-                    cx,
-                ))
-                .child(self.button(
-                    "startup-disable",
-                    "Disable startup…",
-                    Action::Confirm(Confirmation::Startup(false)),
-                    enabled && startup_available,
-                    cx,
-                )),
-        );
+        if let Some(autostart) = s.snapshot.as_ref().and_then(|s| s.autostart) {
+            let (id, label) = if autostart {
+                ("startup-disable", "Disable startup…")
+            } else {
+                ("startup-enable", "Enable startup…")
+            };
+            startup = startup.child(self.button(
+                id,
+                label,
+                Action::Confirm(Confirmation::Startup(!autostart)),
+                enabled,
+                cx,
+            ));
+        }
         scheduling = scheduling
             .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full.", cx))
             .child(self.note("Saved to config.toml. Restart the node to apply changes; saving does not stop active builds.", cx));
@@ -636,7 +652,7 @@ impl Dashboard {
                     div()
                         .text_lg()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(heading),
+                        .child(self.text(heading)),
                 )
                 .child(self.note(
                     if live {
@@ -743,10 +759,10 @@ impl Dashboard {
                     .items_center()
                     .gap_2()
                     .child(div().size(px(8.)).rounded_full().bg(color))
-                    .child(format!(
+                    .child(self.text(format!(
                         "{label}: {}",
                         count.map_or_else(|| "—".into(), |c| c.to_string())
-                    )),
+                    ))),
             );
         }
         self.card(cx)
@@ -760,7 +776,7 @@ impl Dashboard {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Running jobs"),
+                            .child(self.text("Running jobs")),
                     )
                     .child(self.note(
                         current.map_or_else(
@@ -778,8 +794,8 @@ impl Dashboard {
                     .justify_between()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("3 min ago")
-                    .child("Now"),
+                    .child(self.text("3 min ago"))
+                    .child(self.text("Now")),
             )
     }
 
@@ -793,7 +809,7 @@ impl Dashboard {
                         .child(
                             div()
                                 .text_xl()
-                                .child(format!("{} · this machine", local.node_name)),
+                                .child(self.text(format!("{} · this machine", local.node_name))),
                         )
                         .child(self.note(local.host_triple.clone(), cx))
                         .child(self.note(
@@ -818,7 +834,7 @@ impl Dashboard {
                 );
             }
         } else {
-            page = page.child("No live machine status available.");
+            page = page.child(self.text("No live machine status available."));
         }
         page.child(self.note("Only connect machines you own and trust. Members execute each other's build-time code.", cx))
     }
@@ -835,7 +851,7 @@ impl Dashboard {
             div()
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(info.node_name.clone()),
+                .child(self.text(info.node_name.clone())),
         );
         if let Some(status) = status {
             let peer = snapshot.peer(info, Some(status));
@@ -847,7 +863,7 @@ impl Dashboard {
                     ),
                     cx,
                 ))
-                .child(if peer.failing {
+                .child(self.text(if peer.failing {
                     "Job connections failing"
                 } else if !peer.compatible {
                     "Compatibility limited in the Windows-first release"
@@ -855,7 +871,7 @@ impl Dashboard {
                     "Not accepting work"
                 } else {
                     "Connected"
-                });
+                }));
             let expanded = self.expanded_peers.contains(&info.node_id);
             card = card.child(self.button(
                 format!("peer-details-{index}"),
@@ -1028,7 +1044,7 @@ impl Dashboard {
                         .text_xl()
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(0xc45122))
-                        .child("crabfarm"),
+                        .child(self.text("crabfarm")),
                 ),
             )
             .child(navigation)
@@ -1049,7 +1065,7 @@ impl Dashboard {
                 div()
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(s.tab.title()),
+                    .child(self.text(s.tab.title())),
             );
         let empty_farm = s.overview().connected == 0;
         if s.tab == Tab::Machines || (s.tab == Tab::Overview && empty_farm) {
@@ -1073,10 +1089,23 @@ impl Dashboard {
 
 impl Render for Dashboard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.text_index.set(0);
         let s = &self.state;
         let sidebar = self.sidebar(cx);
         let header = self.header(cx);
         div()
+            .track_focus(&self.text_focus)
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    // SelectableText has no editor focus of its own. Give the
+                    // selected page text a keyboard path to Kit Root's Copy action.
+                    // Input editors use their own selection and keep their focus.
+                    if gpui_kit::base::TextSelection::has_selection(window, cx) {
+                        this.text_focus.focus(window, cx);
+                    }
+                }),
+            )
             .relative()
             .size_full()
             .flex()
@@ -1128,14 +1157,21 @@ impl Render for Dashboard {
                             .flex_shrink_0()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(concat!(
+                            .child(self.text(concat!(
                                 "v",
                                 env!("CARGO_PKG_VERSION"),
                                 " · ",
                                 env!("CRABFARM_BUILD_CHANNEL")
-                            )),
+                            ))),
                     )
-                    .child(div().flex_1().min_w_0().child(s.message.clone())),
+                    .child(
+                        div()
+                            .id("status-message")
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.text(s.message.clone())),
+                    ),
             )
             .when_some(s.dialog, |root, dialog| root.child(self.dialog(dialog, cx)))
     }

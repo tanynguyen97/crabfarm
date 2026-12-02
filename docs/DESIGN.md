@@ -155,6 +155,10 @@ actions from quiet inverse actions; routing results live beside verification rat
 than in a detached card. Diagnostic findings show problems before healthy checks,
 with explicit severity labels and repair hints. Unchecked routing is never shown as ready.
 Safety warnings and explicit mutation confirmations remain visible.
+Read-only page, dialog and status text supports pointer selection and the
+platform copy shortcut through Kit's window-scoped text selection. Buttons
+remain controls, not selectable labels. Generated invitation codes retain their
+explicit Copy code action and do not participate in general text selection.
 
 Overview contains readiness, available remote capacity and one attention
 indicator, plus a rolling three-minute stacked running-jobs chart. The chart
@@ -279,7 +283,10 @@ Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
-Startup controls are disabled when startup status is unavailable. A failed
+The worktree helper's Start and Build actions both build that companion daemon.
+Settings shows only Enable when startup is off or Disable when it is on, with
+confirmation required before changing the entry. When startup status is
+unavailable (including custom data homes), no startup action is offered. A failed
 status refresh clears the displayed snapshot without offering farm setup until
 a successful refresh confirms no identity. Other operation failures preserve
 the last snapshot and display an error.

@@ -20,6 +20,42 @@ type Fixture = (
 );
 
 #[gpui_kit::test]
+fn status_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.message = "Copy this status".into();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let bounds = window.find("status-message").bounds();
+        window.drag(
+            gpui_kit::point(bounds.left() + px(1.), bounds.top() + px(10.)),
+            gpui_kit::point(bounds.right() - px(1.), bounds.top() + px(10.)),
+            cx,
+        );
+        assert_eq!(
+            gpui_kit::base::TextSelection::selected_text(window, cx).trim(),
+            "Copy this status"
+        );
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            cx,
+        );
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap().trim(),
+            "Copy this status"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn build_scheduling_is_configurable_without_starting_or_stopping_node(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
     cx.update_window(handle, |_, window, cx| {
@@ -229,7 +265,7 @@ fn cargo_routing_follows_machines_and_includes_diagnostics(cx: &mut TestAppConte
         window.click("diagnose", cx);
         assert!(
             requests.try_recv().is_err(),
-            "busy controls must not queue another operation"
+            "busy diagnostics must not submit twice"
         );
     })
     .unwrap();
@@ -245,6 +281,91 @@ fn overview_chart_fits_minimum_window_without_scrolling(cx: &mut TestAppContext)
         assert!(
             chart.bottom() <= viewport.bottom(),
             "Overview buries live work below the fold: {chart:?} outside {viewport:?}"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn diagnostic_text_is_copyable_but_not_editable(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.findings.push(crabfarm::doctor::Finding {
+                level: crabfarm::doctor::Level::Warn,
+                text: "Fixture connection issue".into(),
+                hint: None,
+                fix: None,
+            });
+            dashboard.act(Action::Tab(Tab::Projects), window, cx);
+        });
+        window.render_frame(cx);
+        window.scroll(
+            "page-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1000.))),
+            cx,
+        );
+        let bounds = window.find(("diagnostic-text", 0usize)).bounds();
+        window.drag(
+            gpui_kit::point(bounds.left() + px(1.), bounds.top() + px(10.)),
+            gpui_kit::point(bounds.right() - px(1.), bounds.top() + px(10.)),
+            cx,
+        );
+        assert_eq!(
+            gpui_kit::base::TextSelection::selected_text(window, cx).trim(),
+            "Fixture connection issue"
+        );
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            cx,
+        );
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap().trim(),
+            "Fixture connection issue"
+        );
+        window.press("backspace", cx);
+        assert_eq!(
+            view.read(cx).state.findings[0].text,
+            "Fixture connection issue"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn revealed_invitation_stays_out_of_general_text_selection(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            let snapshot = dashboard.state.snapshot.as_mut().unwrap();
+            snapshot.in_farm = true;
+            snapshot.can_invite = true;
+            dashboard.open_dialog(Dialog::Invite, window, cx);
+            dashboard.state.invite = "fixture-secret-code".to_string().into();
+            dashboard.state.reveal = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let bounds = window.find("invite-code-display").bounds();
+        window.drag(
+            gpui_kit::point(bounds.left() + px(13.), bounds.top() + px(22.)),
+            gpui_kit::point(bounds.right() - px(13.), bounds.top() + px(22.)),
+            cx,
+        );
+        assert!(
+            !gpui_kit::base::TextSelection::selected_text(window, cx)
+                .contains("fixture-secret-code")
+        );
+        window.click("invite-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "fixture-secret-code"
         );
         assert!(requests.try_recv().is_err());
     })
@@ -354,6 +475,8 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
             cx,
             |window, cx| {
                 cx.new(|cx| Dashboard {
+                    text_focus: cx.focus_handle(),
+                    text_index: Default::default(),
                     expanded_peers: Default::default(),
                     project: cx
                         .new(|cx| InputState::new(window, cx).placeholder("Repository directory")),
@@ -603,8 +726,12 @@ fn sidebar_actions_stay_above_status_at_minimum_size(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn settings_scroll_reaches_bottom_without_moving_sidebar_actions(cx: &mut TestAppContext) {
-    let (handle, _, requests, _) = fixture(cx, 640., 520.);
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot.as_mut().unwrap().autostart = Some(true);
+            cx.notify();
+        });
         window.render_frame(cx);
         window.click("tab-5", cx);
         let actions = window.find("sidebar-actions").bounds();
@@ -634,9 +761,44 @@ fn settings_scroll_reaches_bottom_without_moving_sidebar_actions(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn configured_farm_without_startup_support_shows_start_but_disables_startup(
-    cx: &mut TestAppContext,
-) {
+fn startup_shows_only_current_action_and_requires_confirmation(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 900., 1000.);
+    for autostart in [false, true] {
+        let mut farm = snapshot(true);
+        farm.autostart = Some(autostart);
+        replies.send(Ok(Reply::Snapshot(farm))).unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+            window.render_frame(cx);
+            window.click("tab-5", cx);
+            let (shown, hidden) = if autostart {
+                ("startup-disable", "startup-enable")
+            } else {
+                ("startup-enable", "startup-disable")
+            };
+            assert!(window.try_find(hidden).is_none());
+            assert_ne!(window.find(shown).disabled(), Some(true));
+            window.click(shown, cx);
+            assert!(requests.try_recv().is_err(), "startup needs confirmation");
+            window.render_frame(cx);
+            window.click("confirm", cx);
+            assert!(
+                matches!(requests.try_recv(), Ok(Request::Startup(enabled)) if enabled != autostart)
+            );
+            window.render_frame(cx);
+            assert_eq!(window.find(shown).disabled(), Some(true));
+            replies
+                .send(Ok(Reply::Done("Startup configuration updated.")))
+                .unwrap();
+            view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+            assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn configured_farm_without_startup_support_shows_start_but_hides_startup(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
         replies.send(Ok(Reply::Snapshot(snapshot(true)))).unwrap();
@@ -647,8 +809,8 @@ fn configured_farm_without_startup_support_shows_start_but_disables_startup(
         assert!(window.try_find("setup").is_none());
         assert_ne!(window.find("start").disabled(), Some(true));
         window.click("tab-5", cx);
-        assert_eq!(window.find("startup-enable").disabled(), Some(true));
-        assert_eq!(window.find("startup-disable").disabled(), Some(true));
+        assert!(window.try_find("startup-enable").is_none());
+        assert!(window.try_find("startup-disable").is_none());
         assert!(requests.try_recv().is_err());
         window.click("tab-2", cx);
         window.click("diagnose", cx);
