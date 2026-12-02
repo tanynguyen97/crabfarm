@@ -76,6 +76,28 @@ contents of every edited manifest, the lockfile and changelog.
 
 ## Local release builds on the owner Windows PC
 
+For a local version-bump release, use this order:
+
+1. On `main`, synchronize all nine manifest versions and exact internal dependency
+   requirements with `Get-ReleaseManifestPlan` from `scripts/release-versions.ps1`,
+   regenerate `Cargo.lock` offline, and move the Unreleased changelog notes into
+   the new version section. Do not run the full `scripts/release.ps1` for a
+   local-only rebuild: it also tags and pushes.
+2. Preview `scripts/verify.sh --dry-run`, then run `scripts/verify.sh` against the
+   appropriate base. Resolve failures before preparing the final binaries.
+3. Commit the reviewed release changes on `main` as `Release X.Y.Z`, then confirm
+   the checkout is clean. A requested local release includes this local commit;
+   if commit authorization is unclear, ask before building the final binaries.
+   Tagging, pushing and publishing require separate authorization. For a stable
+   UI build, create the matching `vX.Y.Z` tag only when authorized.
+4. Build all four optimized executables from that clean release commit using the
+   isolated output directory below, preserving the configured compiler wrappers.
+   Pre-commit verification builds are checks, not the final release artifacts.
+5. Confirm no destination executable is running, copy all four binaries together,
+   compare source/destination hashes, and check the copied CLI's version. If a
+   release input changes after the commit, verify and commit it before rebuilding
+   the final artifacts; do not distribute an uncommitted rebuild as the release.
+
 The current local release destination is **`O:\CodingRepos\crabfarm\release\`**
 in the `main` checkout. `/release/` is gitignored. Keep these four executables
 side by side: `crabfarm.exe`, `crabfarmd.exe`, `cargo-crabfarm.exe` and
