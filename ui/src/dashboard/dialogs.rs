@@ -88,15 +88,15 @@ impl Dashboard {
             .shadow_lg();
         let body = match dialog {
             Dialog::RouteEnable(route_enabled) => body
-                .child(div().text_xl().child(if route_enabled { "Enable repository routing?" } else { "Disable repository routing?" }))
-                .child(self.project.read(cx).value().to_string())
-                .child("Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; test execution and linking stay local. Only enable repositories you trust.")
+                .child(div().text_xl().child(self.text(if route_enabled { "Enable repository routing?" } else { "Disable repository routing?" })))
+                .child(self.text(self.project.read(cx).value().to_string()))
+                .child(self.text("Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; test execution and linking stay local. Only enable repositories you trust."))
                 .child(self.button("route-confirm", "Confirm", Action::Submit, enabled, cx).primary()),
             Dialog::Setup => self.setup_content(body, enabled, cx),
             Dialog::Invite => self.invite_content(body, enabled, cx),
             Dialog::Confirm(confirmation) => body
-                .child(div().text_xl().child(confirmation.title()))
-                .child(confirmation.message())
+                .child(div().text_xl().child(self.text(confirmation.title())))
+                .child(self.text(confirmation.message()))
                 .child(self.button("confirm", "Confirm", Action::Submit, enabled, cx).primary()),
         };
         div()
@@ -122,11 +122,11 @@ impl Dashboard {
     }
 
     fn setup_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
-        let mut body = body.child(div().text_xl().child("Set up farm"))
-            .child("Only join machines you own and trust. Members can execute build-time code on each other.")
-            .child("Machine name")
+        let mut body = body.child(div().text_xl().child(self.text("Set up farm")))
+            .child(self.text("Only join machines you own and trust. Members can execute build-time code on each other."))
+            .child(self.text("Machine name"))
             .child(Input::new(&self.name).id("machine-name").aria_label("Machine name").disabled(!enabled))
-            .child("Join code (leave empty to create a farm)");
+            .child(self.text("Join code (leave empty to create a farm)"));
         if let Some(input) = &self.join_code {
             body = body.child(
                 Input::new(input)
@@ -140,25 +140,26 @@ impl Dashboard {
     }
 
     fn invite_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
-        let body = body.child(div().text_xl().child("Invite a trusted machine"));
+        let body = body.child(div().text_xl().child(self.text("Invite a trusted machine")));
         let Some(snapshot) = &self.state.snapshot else {
-            return body.child("Refresh status before creating an invitation.");
+            return body.child(self.text("Refresh status before creating an invitation."));
         };
         if !snapshot.in_farm {
-            return body
-                .child("Create or join a farm first using Create / join farm in the sidebar.");
+            return body.child(
+                self.text("Create or join a farm first using Create / join farm in the sidebar."),
+            );
         }
         if !snapshot.can_invite {
-            return body.child("Only the machine that created this farm can issue invitations. Open crabfarm on that machine to invite another member.");
+            return body.child(self.text("Only the machine that created this farm can issue invitations. Open crabfarm on that machine to invite another member."));
         }
         let body = if !snapshot.running {
-            body.child("Start this node before the other machine uses the code to join. Creating a code does not start it automatically.")
+            body.child(self.text("Start this node before the other machine uses the code to join. Creating a code does not start it automatically."))
         } else {
             body
         };
         let body = body
-            .child("Only invite machines you own and trust. Members execute each other's build-time code.")
-            .child("Reachable host:port")
+            .child(self.text("Only invite machines you own and trust. Members execute each other's build-time code."))
+            .child(self.text("Reachable host:port"))
             .child(
                 Input::new(&self.address)
                     .id("invite-address")
@@ -181,21 +182,29 @@ impl Dashboard {
         } else {
             ("••••••••••••••••••••••••".into(), "Reveal code")
         };
-        body.child(div().p_3().rounded_md().bg(cx.theme().muted).child(code))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.button("invite-reveal", label, Action::RevealInvite, true, cx))
-                    .child(
-                        self.button("invite-copy", "Copy code", Action::CopyInvite, true, cx)
-                            .primary(),
-                    ),
-            )
-            .child(self.note(
-                "Single use · expires in 10 minutes. Copying places it on your system clipboard.",
-                cx,
-            ))
+        body.child(
+            div()
+                .id("invite-code-display")
+                .test_support()
+                .p_3()
+                .rounded_md()
+                .bg(cx.theme().muted)
+                .child(code),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(self.button("invite-reveal", label, Action::RevealInvite, true, cx))
+                .child(
+                    self.button("invite-copy", "Copy code", Action::CopyInvite, true, cx)
+                        .primary(),
+                ),
+        )
+        .child(self.note(
+            "Single use · expires in 10 minutes. Copying places it on your system clipboard.",
+            cx,
+        ))
     }
 }

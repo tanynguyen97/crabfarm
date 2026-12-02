@@ -19,6 +19,42 @@ type Fixture = (
 );
 
 #[gpui_kit::test]
+fn status_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.message = "Copy this status".into();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let bounds = window.find("status-message").bounds();
+        window.drag(
+            gpui_kit::point(bounds.left() + px(1.), bounds.top() + px(10.)),
+            gpui_kit::point(bounds.right() - px(1.), bounds.top() + px(10.)),
+            cx,
+        );
+        assert_eq!(
+            gpui_kit::base::TextSelection::selected_text(window, cx).trim(),
+            "Copy this status"
+        );
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            cx,
+        );
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap().trim(),
+            "Copy this status"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn overview_chart_fits_minimum_window_without_scrolling(cx: &mut TestAppContext) {
     let (handle, _, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
@@ -28,6 +64,86 @@ fn overview_chart_fits_minimum_window_without_scrolling(cx: &mut TestAppContext)
         assert!(
             chart.bottom() <= viewport.bottom(),
             "Overview buries live work below the fold: {chart:?} outside {viewport:?}"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn diagnostic_text_is_copyable_but_not_editable(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.findings.push(crabfarm::doctor::Finding {
+                level: crabfarm::doctor::Level::Warn,
+                text: "Fixture connection issue".into(),
+                hint: None,
+                fix: None,
+            });
+            dashboard.act(Action::Tab(Tab::Diagnostics), window, cx);
+        });
+        window.render_frame(cx);
+        let bounds = window.find("diagnostic-finding").bounds();
+        window.drag(
+            gpui_kit::point(bounds.left() + px(1.), bounds.top() + px(10.)),
+            gpui_kit::point(bounds.right() - px(1.), bounds.top() + px(10.)),
+            cx,
+        );
+        assert_eq!(
+            gpui_kit::base::TextSelection::selected_text(window, cx).trim(),
+            "Warn · Fixture connection issue"
+        );
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            cx,
+        );
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap().trim(),
+            "Warn · Fixture connection issue"
+        );
+        window.press("backspace", cx);
+        assert_eq!(
+            view.read(cx).state.findings[0].text,
+            "Fixture connection issue"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn revealed_invitation_stays_out_of_general_text_selection(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            let snapshot = dashboard.state.snapshot.as_mut().unwrap();
+            snapshot.in_farm = true;
+            snapshot.can_invite = true;
+            dashboard.open_dialog(Dialog::Invite, window, cx);
+            dashboard.state.invite = "fixture-secret-code".to_string().into();
+            dashboard.state.reveal = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let bounds = window.find("invite-code-display").bounds();
+        window.drag(
+            gpui_kit::point(bounds.left() + px(13.), bounds.top() + px(22.)),
+            gpui_kit::point(bounds.right() - px(13.), bounds.top() + px(22.)),
+            cx,
+        );
+        assert!(
+            !gpui_kit::base::TextSelection::selected_text(window, cx)
+                .contains("fixture-secret-code")
+        );
+        window.click("invite-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "fixture-secret-code"
         );
         assert!(requests.try_recv().is_err());
     })
@@ -132,6 +248,8 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
             cx,
             |window, cx| {
                 cx.new(|cx| Dashboard {
+                    text_focus: cx.focus_handle(),
+                    text_index: Default::default(),
                     expanded_peers: Default::default(),
                     project: cx
                         .new(|cx| InputState::new(window, cx).placeholder("Repository directory")),

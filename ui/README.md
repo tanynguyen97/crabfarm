@@ -87,6 +87,11 @@ demand. Cache separates storage, reuse and clearing; Settings groups appearance,
 capacity, startup and Cargo integration. Cargo routing groups its three explicit
 steps and keeps inverse actions beside the action they undo. Safety warnings and
 confirmations remain visible; unavailable cache-hit counts are shown as a dash.
+Read-only text can be selected by dragging (or double-clicking a word), then
+copied with Ctrl+C on Windows/Linux or Cmd+C on macOS. This includes status
+messages, machine details, activity, diagnostics and dialog explanations.
+Buttons remain clickable controls; invitation codes use the explicit Copy code
+button rather than general text selection.
 
 The bottom-left status bar shows the package version and build channel. `stable`
 requires a clean Git checkout at a matching `v<version>` tag with no prerelease
@@ -179,6 +184,9 @@ Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
 Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
 and confirmation overlays, background-action blocking, setup focus/editing and
 masked submission, and theme switching after resize and display-scale changes.
+Text-selection regressions dispatch real drags and copy shortcuts for status
+and diagnostic text, check that diagnostics stay read-only, and keep revealed
+invitation codes outside general selection while exercising Copy code.
 Additional regressions check cache-action blocking while busy, setup cancellation
 and password-editor recreation, stop/startup confirmation routing, and invitation
 cleanup on cancellation (including replies received after the dialog closes).

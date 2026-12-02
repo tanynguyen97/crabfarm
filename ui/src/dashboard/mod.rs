@@ -3,6 +3,7 @@ mod dialogs;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod headless_tests;
+mod text;
 mod view;
 
 #[cfg(windows)]
@@ -40,6 +41,8 @@ enum Action {
 }
 
 pub(crate) struct Dashboard {
+    text_focus: FocusHandle,
+    text_index: std::cell::Cell<usize>,
     expanded_peers: std::collections::HashSet<crabfarm::proto::NodeId>,
     project: Entity<InputState>,
     state: State,
@@ -77,6 +80,8 @@ impl Dashboard {
         #[cfg(windows)]
         let tray = tray::Tray::new(window, cx);
         Self {
+            text_focus: cx.focus_handle(),
+            text_index: Default::default(),
             expanded_peers: Default::default(),
             project,
             state: State::new(Worker::spawn(backend::execute)),

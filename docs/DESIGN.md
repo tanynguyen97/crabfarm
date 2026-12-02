@@ -131,6 +131,10 @@ unavailable live hit counts show a dash rather than a fabricated zero. Settings
 groups appearance, read-only capacity, startup and Cargo integration. Cargo routing
 groups installation/removal, repository opt-in/out and verification in three cards.
 Safety warnings and explicit mutation confirmations remain visible.
+Read-only page, dialog and status text supports pointer selection and the
+platform copy shortcut through Kit's window-scoped text selection. Buttons
+remain controls, not selectable labels. Generated invitation codes retain their
+explicit Copy code action and do not participate in general text selection.
 
 Overview contains readiness, available remote capacity and one attention
 indicator, plus a rolling three-minute stacked running-jobs chart. The chart
