@@ -16,7 +16,7 @@ use crate::rustc_args::{ALLOWED_EMIT, SEARCH_KINDS, looks_absolute, parse_flag};
 /// Per-job caps, checked before anything is written (CF-8).
 pub const MAX_INPUT_FILES: usize = 100_000;
 pub const MAX_DIRS: usize = 10_000;
-pub const MAX_MATERIALIZED_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_MATERIALIZED_BYTES: u64 = crate::inputs::MAX_TOTAL;
 
 /// Stands in for a structured (mapped) path while the argument list is
 /// checked as text. Plain arguments containing it are refused first, so it

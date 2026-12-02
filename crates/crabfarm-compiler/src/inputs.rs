@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
-pub const MAX_FILE: u64 = 64 * 1024 * 1024;
-pub const MAX_TOTAL: u64 = 256 * 1024 * 1024;
+pub const MAX_FILE: u64 = 256 * 1024 * 1024;
+pub const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct Collected {
@@ -20,7 +20,14 @@ pub struct Collected {
 
 #[derive(Debug)]
 pub enum CollectError {
-    TooLarge,
+    FileTooLarge {
+        size: u64,
+        limit: u64,
+    },
+    TotalTooLarge {
+        size: u64,
+        limit: u64,
+    },
     MissingNativeLib(String),
     /// A generated `.rs` file in `OUT_DIR` embeds the submitter's literal
     /// package or `OUT_DIR` path (CF-43, e.g. `khronos_api`), so rustc on a
@@ -44,7 +51,18 @@ impl From<walkdir::Error> for CollectError {
 impl std::fmt::Display for CollectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CollectError::TooLarge => write!(f, "job inputs exceed the size cap"),
+            CollectError::FileTooLarge { size, limit } => {
+                write!(
+                    f,
+                    "single input file is {size} bytes (per-file limit {limit} bytes)"
+                )
+            }
+            CollectError::TotalTooLarge { size, limit } => {
+                write!(
+                    f,
+                    "total job inputs are {size} bytes (total limit {limit} bytes)"
+                )
+            }
             CollectError::MissingNativeLib(n) => {
                 write!(f, "native library `{n}` not found in the search dirs")
             }
@@ -62,14 +80,14 @@ impl std::error::Error for CollectError {}
 /// in the package dir such as `.env` and `.npmrc`, files > MAX_FILE),
 /// `OUT_DIR` contents, and native libs for static `-l` libraries (`name.lib`
 /// for msvc targets, `lib<name>.a` otherwise) from `native`/`all` search dirs.
-/// Exceeding MAX_TOTAL is `TooLarge`.
+/// Exceeding MAX_TOTAL is `TotalTooLarge`.
 ///
 /// Deliberate choices:
 /// - `target` is skipped only directly under the package dir, so a source
 ///   module directory `src/target/` is kept. A target dir that lives elsewhere
 ///   inside the package dir is not known here; callers pass the package dir.
 /// - A file over MAX_FILE in the package dir is skipped (it is almost surely
-///   not a source); in `OUT_DIR` it is `TooLarge`, because the build needs it.
+///   not a source); in `OUT_DIR` it is `FileTooLarge`, because the build needs it.
 /// - Symlinks are never followed as directories. A symlink to a regular file
 ///   inside the same tree is recorded under the link's path; every other
 ///   symlink is skipped.
@@ -105,7 +123,10 @@ impl Acc {
         }
         self.total = self.total.saturating_add(size);
         if self.total > self.max_total {
-            return Err(CollectError::TooLarge);
+            return Err(CollectError::TotalTooLarge {
+                size: self.total,
+                limit: self.max_total,
+            });
         }
         self.files.push((path, size, exec));
         Ok(())
@@ -170,7 +191,10 @@ fn walk(root: &Path, is_package: bool, max_file: u64, acc: &mut Acc) -> Result<(
             if is_package {
                 continue;
             }
-            return Err(CollectError::TooLarge);
+            return Err(CollectError::FileTooLarge {
+                size: meta.len(),
+                limit: max_file,
+            });
         }
         acc.add(path, meta.len(), is_executable(&meta))?;
     }
@@ -297,7 +321,10 @@ fn collect_with_limits(
         };
         let meta = std::fs::metadata(&path)?;
         if meta.len() > max_file {
-            return Err(CollectError::TooLarge);
+            return Err(CollectError::FileTooLarge {
+                size: meta.len(),
+                limit: max_file,
+            });
         }
         acc.add(path, meta.len(), is_executable(&meta))?;
     }
