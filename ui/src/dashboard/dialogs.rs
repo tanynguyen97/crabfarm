@@ -202,7 +202,9 @@ impl Dashboard {
     fn invite_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
         let body = body.child(div().text_xl().child(self.text("Invite a trusted machine")));
         let Some(snapshot) = &self.state.snapshot else {
-            return body.child(self.text("Refresh status before creating an invitation."));
+            return body.child(self.text(
+                "Farm status is unavailable. Check that the companion is running, then reopen this dialog.",
+            ));
         };
         if !snapshot.in_farm {
             return body.child(

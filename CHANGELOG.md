@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Remove the companion's sidebar Refresh status button; status still refreshes
+  automatically while focused and on demand from the tray menu. Move Join another
+  farm from the sidebar to the Machines page.
 - `crabfarm path add` now puts its folder in front of an earlier `crabfarm`
   install instead of appending behind it (and reports the reorder), so the
   install you run it from is the one a new terminal finds.

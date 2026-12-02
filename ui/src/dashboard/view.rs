@@ -741,9 +741,12 @@ impl Dashboard {
                 cx,
             ));
         } else {
-            config = config.child(self.note("Refresh status to inspect capacity.", cx));
-            scheduling =
-                scheduling.child(self.note("Refresh status to configure build scheduling.", cx));
+            config =
+                config.child(self.note("Farm status is unavailable; capacity is not shown.", cx));
+            scheduling = scheduling.child(self.note(
+                "Farm status is unavailable; build scheduling is not shown.",
+                cx,
+            ));
             startup = startup.child(self.note("Startup status unavailable.", cx));
         }
         config = config.child(self.note(
@@ -821,7 +824,7 @@ impl Dashboard {
                             state.connected, state.slots
                         )
                     } else if self.state.snapshot.is_none() {
-                        "Refresh status or check Cargo routing.".into()
+                        "Farm status is unavailable. Check Cargo routing or reopen this app.".into()
                     } else if !in_farm {
                         "Set up a farm before starting the node.".into()
                     } else {
@@ -996,6 +999,22 @@ impl Dashboard {
         } else {
             page = page.child(self.text("No live machine status available."));
         }
+        if s.snapshot.as_ref().is_some_and(|snapshot| snapshot.in_farm) {
+            page = page.child(
+                self.section("Change farm", cx)
+                    .child(self.button(
+                        "join-farm",
+                        "Join another farm…",
+                        Action::JoinFarm,
+                        !s.busy,
+                        cx,
+                    ))
+                    .child(self.note(
+                        "Stops being part of this farm and joins the one the code names. The node must be stopped first.",
+                        cx,
+                    )),
+            );
+        }
         page.child(self.note("Only connect machines you own and trust. Members execute each other's build-time code.", cx))
     }
 
@@ -1145,14 +1164,7 @@ impl Dashboard {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_2()
-            .child(self.button(
-                "refresh",
-                "Refresh status",
-                Action::RequestSnapshot,
-                !s.busy,
-                cx,
-            ));
+            .gap_2();
         let in_farm = s.snapshot.as_ref().is_some_and(|s| s.in_farm);
         let running = s.snapshot.as_ref().is_some_and(|s| s.running);
         if s.snapshot.is_some() && !in_farm {
@@ -1160,15 +1172,6 @@ impl Dashboard {
                 "setup",
                 "Create / join farm…",
                 Action::Setup,
-                !s.busy,
-                cx,
-            ));
-        }
-        if in_farm {
-            actions = actions.child(self.button(
-                "join-farm",
-                "Join another farm…",
-                Action::JoinFarm,
                 !s.busy,
                 cx,
             ));
