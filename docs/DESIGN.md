@@ -313,12 +313,19 @@ the last snapshot and display an error.
 `scripts/dev-watch.ps1` watches committed local `main` without fetching or changing
 the checkout. It builds immutable Git-archive inputs with the existing machine-local
 Crabfarm outer/inner wrappers, an isolated external target directory, two Cargo
-jobs and a 60-minute build timeout. It does not start/stop runtime processes or
-change persistent settings. Complete four-executable snapshots and provenance live
+jobs and a 60-minute build timeout. It never launches runtime processes and never
+changes persistent settings. Complete four-executable snapshots and provenance live
 under gitignored `.dev/build-watch/`; an atomic `latest.json` pointer advances only
 after successful compilation and hash-verified copies. Failures retain the previous
 snapshot and retry with backoff; only one watcher runs per checkout. Release output
 is never touched. Archived UI builds report `dev`. See `ui/README.md` for commands.
+
+`Stop` is the only terminating action: it stops executables this checkout's
+watcher produced, recognised by path under `.dev/build-watch/snapshots/` or its
+keyed `crabfarm-dev-watch/<checkout-hash>` target, and asks the watcher to exit
+after the current step. It never matches by process name alone and never touches
+stable installs, `release/`, the self-host debug output or another checkout's dev
+build.
 
 ## 1. Goals and non-goals
 
