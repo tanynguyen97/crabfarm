@@ -5,7 +5,9 @@ use crate::{
     model::{Tab, ThemeChoice},
     state::Confirmation,
 };
+use crabfarm::config::BuildMode;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::component::{ActiveTheme, Disableable, button::*};
 use gpui_kit::{prelude::*, *};
 
@@ -495,6 +497,7 @@ impl Dashboard {
                 .child(self.note("System follows your OS. Theme applies to this session.", cx)),
         );
         let mut config = self.section("Node capacity", cx);
+        let mut scheduling = self.section("Build scheduling", cx);
         let mut startup = self.section("Startup at sign-in", cx);
         if let Some(snapshot) = &s.snapshot {
             config = config
@@ -508,16 +511,44 @@ impl Dashboard {
                         "No"
                     },
                     cx,
-                ))
+                ));
+            scheduling = scheduling
                 .child(self.detail(
-                    "Prefer remote",
-                    if snapshot.settings.prefer_remote {
-                        "Yes"
-                    } else {
-                        "No"
+                    "Build mode (saved)",
+                    match snapshot.settings.build_mode() {
+                        BuildMode::Automatic => "Automatic",
+                        BuildMode::PreferRemote => "Prefer remote",
+                        BuildMode::PreferLocal => "Prefer local",
                     },
                     cx,
-                ));
+                ))
+                .child(
+                    RadioGroup::new("build-mode")
+                        .selected_index(Some(match snapshot.settings.build_mode() {
+                            BuildMode::Automatic => 0,
+                            BuildMode::PreferRemote => 1,
+                            BuildMode::PreferLocal => 2,
+                        }))
+                        .disabled(!enabled)
+                        .child("Automatic")
+                        .child("Prefer remote")
+                        .child("Prefer local")
+                        .on_change(cx.listener(|this, index, window, cx| {
+                            let mode = match *index {
+                                1 => BuildMode::PreferRemote,
+                                2 => BuildMode::PreferLocal,
+                                _ => BuildMode::Automatic,
+                            };
+                            if this
+                                .state
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|snapshot| snapshot.settings.build_mode() != mode)
+                            {
+                                this.act(Action::BuildMode(mode), window, cx);
+                            }
+                        })),
+                );
             startup = startup.child(self.note(
                 match snapshot.autostart {
                     Some(true) => "Enabled",
@@ -528,6 +559,8 @@ impl Dashboard {
             ));
         } else {
             config = config.child(self.note("Refresh status to inspect capacity.", cx));
+            scheduling =
+                scheduling.child(self.note("Refresh status to configure build scheduling.", cx));
             startup = startup.child(self.note("Startup status unavailable.", cx));
         }
         config = config.child(self.note(
@@ -548,7 +581,10 @@ impl Dashboard {
                 cx,
             ));
         }
-        page = page.child(config).child(startup);
+        scheduling = scheduling
+            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full.", cx))
+            .child(self.note("Saved to config.toml. Restart the node to apply changes; saving does not stop active builds.", cx));
+        page = page.child(config).child(scheduling).child(startup);
         page.child(
             self.section("Cargo integration", cx)
                 .child(self.button(
@@ -940,6 +976,15 @@ impl Dashboard {
                 "setup",
                 "Create / join farm…",
                 Action::Setup,
+                !s.busy,
+                cx,
+            ));
+        }
+        if in_farm {
+            actions = actions.child(self.button(
+                "join-farm",
+                "Join another farm…",
+                Action::JoinFarm,
                 !s.busy,
                 cx,
             ));

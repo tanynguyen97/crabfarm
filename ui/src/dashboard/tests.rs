@@ -5,6 +5,7 @@ use crate::{
     model::{Tab, ThemeChoice},
     state::{Confirmation, Dialog, Failure, State, WorkerReply},
 };
+use crabfarm::config::BuildMode;
 use gpui_kit::component::{ActiveTheme, ThemeMode, input::InputState};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
@@ -17,6 +18,172 @@ type Fixture = (
     std::sync::mpsc::Receiver<Request>,
     std::sync::mpsc::Sender<WorkerReply>,
 );
+
+#[gpui_kit::test]
+fn build_scheduling_is_configurable_without_starting_or_stopping_node(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.act(Action::Tab(Tab::Settings), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.within("build-mode").find(1usize).visible());
+        assert_eq!(
+            window.within("build-mode").find(0usize).checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within("build-mode").find(1usize).checked(),
+            Some(false)
+        );
+        assert!(
+            requests.try_recv().is_err(),
+            "navigation must not save settings"
+        );
+        window.within("build-mode").click(0usize, cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "selected mode must not save again"
+        );
+        window.within("build-mode").click(1usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::PreferRemote))
+        ));
+        assert_eq!(
+            window.within("build-mode").find(1usize).disabled(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    let mut saved = snapshot(false);
+    saved.settings.prefer_remote = true;
+    replies
+        .send(Ok(Reply::Done(
+            "Build scheduling saved. Restart the node to apply the change.",
+        )))
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(view.read(cx).state.message.contains("Restart the node"));
+    })
+    .unwrap();
+    replies.send(Ok(Reply::Snapshot(saved))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("build-mode").find(1usize).checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within("build-mode").find(0usize).checked(),
+            Some(false)
+        );
+        window.within("build-mode").click(0usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::Automatic))
+        ));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn prefer_local_radio_saves_and_displays_third_mode(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.act(Action::Tab(Tab::Settings), window, cx)
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("build-mode").find(2usize).checked(),
+            Some(false)
+        );
+        window.within("build-mode").click(2usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::PreferLocal))
+        ));
+    })
+    .unwrap();
+    let mut saved = snapshot(false);
+    saved.settings.build_mode = Some(BuildMode::PreferLocal);
+    replies.send(Ok(Reply::Snapshot(saved))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("build-mode").find(2usize).checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within("build-mode").find(0usize).checked(),
+            Some(false)
+        );
+        assert_eq!(
+            window.within("build-mode").find(1usize).checked(),
+            Some(false)
+        );
+        window.within("build-mode").click(2usize, cx);
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn scheduling_controls_require_snapshot_and_failed_save_keeps_saved_value(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = None;
+            dashboard.act(Action::Tab(Tab::Settings), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("build-mode").is_none());
+        assert!(requests.try_recv().is_err());
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(false));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.within("build-mode").click(1usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::PreferRemote))
+        ));
+    })
+    .unwrap();
+    replies.send(Err(Failure::Operation)).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
+        window.render_frame(cx);
+        assert!(
+            !view
+                .read(cx)
+                .state
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .settings
+                .prefer_remote
+        );
+        assert_eq!(
+            window.within("build-mode").find(0usize).checked(),
+            Some(true)
+        );
+        assert!(view.read(cx).state.message.contains("Operation failed"));
+        assert!(requests.try_recv().is_err());
+        window.within("build-mode").click(1usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::PreferRemote))
+        ));
+    })
+    .unwrap();
+}
 
 #[gpui_kit::test]
 fn routing_readiness_and_setup_checks_are_visible_at_minimum_size(cx: &mut TestAppContext) {
@@ -587,6 +754,84 @@ fn disconnected_worker_keeps_setup_open_for_retry(cx: &mut TestAppContext) {
         assert!(view.read(cx).join_code.is_some());
         assert!(!view.read(cx).state.busy);
         assert!(!view.read(cx).state.message.is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn existing_farm_has_an_explicit_join_entry(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("join-farm").visible());
+        window.click("join-farm", cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "opening join must not leave a farm"
+        );
+        window.render_frame(cx);
+        assert!(window.find("dialog-cancel").visible());
+        window.click("dialog-cancel", cx);
+        assert!(view.read(cx).join_code.is_none());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn joining_requires_code_stopped_node_and_confirmation(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    let code = crabfarm::farm::JoinCode {
+        token: [7; 16],
+        cert_fp: [8; 16],
+        addr: "127.0.0.1:12345".into(),
+    }
+    .encode();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
+            dashboard.state.snapshot.as_mut().unwrap().running = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("join-farm", cx);
+        view.update(cx, |dashboard, cx| {
+            assert!(!dashboard.submit_dialog(window, cx));
+            dashboard.state.snapshot.as_mut().unwrap().running = false;
+            dashboard
+                .name
+                .update(cx, |input, cx| input.set_value("fixture", window, cx));
+            assert!(
+                !dashboard.submit_dialog(window, cx),
+                "empty code cannot leave a farm"
+            );
+            dashboard
+                .join_code
+                .as_ref()
+                .unwrap()
+                .update(cx, |input, cx| input.set_value(&code, window, cx));
+            assert!(dashboard.submit_dialog(window, cx));
+            assert!(matches!(
+                dashboard.state.dialog,
+                Some(Dialog::JoinFarmConfirm)
+            ));
+            dashboard.state.snapshot.as_mut().unwrap().running = true;
+            assert!(!dashboard.submit_dialog(window, cx));
+            dashboard.state.snapshot.as_mut().unwrap().running = false;
+        });
+        assert!(requests.try_recv().is_err());
+        window.render_frame(cx);
+        window.click("join-confirm", cx);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::JoinFarm { name, code: submitted })
+            if name == "fixture" && *submitted == code)
+        );
+        assert!(view.read(cx).join_code.is_none());
+        assert!(view.read(cx).state.dialog.is_none());
     })
     .unwrap();
 }

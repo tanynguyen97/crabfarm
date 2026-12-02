@@ -55,7 +55,12 @@ pub enum Request {
     Start,
     Stop,
     Startup(bool),
+    BuildMode(config::BuildMode),
     Setup {
+        name: String,
+        code: Zeroizing<String>,
+    },
+    JoinFarm {
         name: String,
         code: Zeroizing<String>,
     },
@@ -101,7 +106,14 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::Start => start(&dir),
         Request::Stop => stop(&dir),
         Request::Startup(enabled) => startup(&dir, enabled),
+        Request::BuildMode(mode) => {
+            crabfarm::settings::set_build_mode(&dir, mode)?;
+            Ok(Reply::Done(
+                "Build scheduling saved. Restart the node to apply the change.",
+            ))
+        }
         Request::Setup { name, code } => setup(&dir, name, code),
+        Request::JoinFarm { name, code } => join_farm(&dir, name, code),
         Request::Invite(address) => invite(&dir, address),
     }
 }
@@ -196,6 +208,20 @@ fn setup(dir: &std::path::Path, name: String, code: Zeroizing<String>) -> anyhow
 fn invite(dir: &std::path::Path, address: String) -> anyhow::Result<Reply> {
     let code = crabfarm::farm_admin::invite(dir, address)?;
     Ok(Reply::Invite(Zeroizing::new(code.encode())))
+}
+
+fn join_farm(
+    dir: &std::path::Path,
+    name: String,
+    code: Zeroizing<String>,
+) -> anyhow::Result<Reply> {
+    // Parse before leaving, so malformed/empty input never changes the old farm.
+    let code = farm::JoinCode::parse(code.trim())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(crabfarm::farm_admin::join_another(dir, &name, &code))?;
+    Ok(Reply::Done("Joined the farm. Start the node when ready."))
 }
 
 #[cfg(test)]

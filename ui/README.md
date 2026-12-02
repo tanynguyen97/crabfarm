@@ -129,9 +129,24 @@ also defaults to `dev`. The channel is captured at build time.
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
   the agent's terminal with `crabfarm route status` too. The Diagnostics section
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
-- Settings: read-only capacity/configuration, explicit startup enable/disable,
-  light/dark/system theme controls.
+- Settings: read-only capacity, a **Build mode** radio group (**Automatic**,
+  **Prefer remote**, or **Prefer local**), explicit startup enable/disable, and light/dark/system theme
+  controls. Prefer remote sends eligible jobs to the best peer with a free slot;
+  Automatic scores free slots and upload cost (ties go local). Prefer local uses
+  a free local slot first, then spills eligible jobs to peers when local slots
+  are full. Existing `prefer_remote` configuration remains supported when no
+  explicit `build_mode` is set. Changes
+  preserve other configuration and comments in the current data home's
+  `config.toml`. Restart the node to apply them; saving does not interrupt builds
+  or automatically start/stop the node. Remote eligibility and local fallbacks
+  are unchanged.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
+  Already configured machines have **Join another farm…** in the sidebar. Stop
+  the node first, enter a code from the destination farm's creator, then confirm
+  **Leave and join**. The old identity is backed up under `left-farms`; if joining
+  fails it is not restored automatically. Leaving the creator also removes its
+  ability to issue invitations for the old farm. Startup settings are unchanged,
+  and the node is not started automatically.
   Invitations are available in Machines and emphasized in Overview while no remote
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the
