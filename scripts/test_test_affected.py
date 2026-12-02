@@ -120,6 +120,17 @@ class PlanTests(unittest.TestCase):
         command = ["cargo", "test", "--locked", "-p", "crabfarm-ui", "--bin", "crabfarm-ui"]
         self.assertIn("--target-dir", isolate_ui_command(command, self.root, metadata))
 
+    def test_ui_compilation_limits_jobs_without_overriding_wrapper_or_test_scope(self):
+        metadata = {"target_directory": str(self.root / "shared-target")}
+        for action in ("test", "build", "check", "clippy"):
+            command = ["cargo", action, "--locked", "-p", "crabfarm-ui", "--bin", "crabfarm-ui"]
+            isolated = isolate_ui_command(command, self.root, metadata)
+            self.assertEqual(isolated[isolated.index("--jobs") + 1], "2")
+            self.assertEqual(isolated[:len(command)], command)
+            self.assertNotIn("--config", isolated)
+        formatting = ["cargo", "fmt", "-p", "crabfarm-ui", "--check"]
+        self.assertEqual(isolate_ui_command(formatting, self.root, metadata), formatting)
+
     def test_tooling_changes_run_the_planner_tests_once(self):
         self.assertEqual(self.plan(".githooks/pre-commit", "scripts/test_affected.py"), [
             ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_test_affected.py"],

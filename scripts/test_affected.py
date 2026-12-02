@@ -40,7 +40,8 @@ def isolate_ui_command(command, root, metadata):
     if not ui:
         return command
     boundary = command.index("--") if "--" in command else len(command)
-    return command[:boundary] + ["--target-dir", str(ui_worktree_target(root, metadata))] + command[boundary:]
+    return command[:boundary] + ["--target-dir", str(ui_worktree_target(root, metadata)),
+                                 "--jobs", "2"] + command[boundary:]
 
 
 def build_plan(root, files, *, verify=False, metadata=None):

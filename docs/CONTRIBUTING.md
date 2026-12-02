@@ -158,6 +158,10 @@ gate still links the normal executable. The hook does not stop the UI or overrid
 the worktree-specific target directory. UI Cargo checks append `--target-dir`
 using the same absolute-worktree-path identity as `scripts/ui-worktree.ps1`;
 other worktrees' running UIs and the self-hosted root wrapper are not overwritten.
+UI compiler commands in both the gate and lifecycle helper use `--jobs 2` to
+leave memory headroom for GPUI's large crates and concurrent worktrees instead
+of inheriting high machine-wide backend parallelism. This is per invocation;
+it changes no persistent configuration, wrapper routing or test selection.
 CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
 selected by these scripts.
 

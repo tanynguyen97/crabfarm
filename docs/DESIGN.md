@@ -116,7 +116,9 @@ GUI dependencies to the CLI or node. Release installers do not yet ship it.
 Development UI instances may run independently per worktree. The Windows
 PowerShell lifecycle helper builds each UI and companion daemon in an external
 directory keyed by the canonical worktree path; UI hook checks use that same
-directory. Each window/tray identifies its worktree. Start/status/stop are
+directory. UI compiler commands in the helper and affected gates use two Cargo
+jobs per invocation to bound memory pressure from large GPUI crates; compiler
+wrappers and test coverage are unchanged. Each window/tray identifies its worktree. Start/status/stop are
 serialized per worktree; stop targets only a recorded PID with matching start
 time and executable, never process-name-wide termination, and leaves the node
 running. Farm data is shared by default; an explicit process-local CRABFARM_HOME
