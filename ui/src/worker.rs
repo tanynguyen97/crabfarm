@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 pub(crate) enum Failure {
     Snapshot,
     Operation,
+    JoinFarm,
 }
 
 pub(crate) type WorkerReply = Result<Reply, Failure>;
@@ -24,6 +25,8 @@ impl Worker {
             while let Ok(request) = requests.recv() {
                 let failure = if matches!(request, Request::Snapshot) {
                     Failure::Snapshot
+                } else if matches!(request, Request::JoinFarm { .. }) {
+                    Failure::JoinFarm
                 } else {
                     Failure::Operation
                 };

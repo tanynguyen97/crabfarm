@@ -129,7 +129,8 @@ fn paths(data_dir: &Path) -> IdentityPaths {
 
 // ---------------------------------------------------------------- certs
 
-fn validate_node_name(name: &str) -> anyhow::Result<()> {
+/// Validate a machine name before a caller changes an existing identity.
+pub fn validate_node_name(name: &str) -> anyhow::Result<()> {
     ensure!(!name.is_empty(), "node name is empty");
     ensure!(
         name.chars().count() <= MAX_NODE_NAME,

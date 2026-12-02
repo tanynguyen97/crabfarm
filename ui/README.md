@@ -57,6 +57,13 @@ Stop is forced process termination; use the tray's Quit for a graceful exit.
 Stale records never authorize stopping an unrelated process. Lifecycle commands
 are serialized per worktree and refuse to rebuild its recorded running UI.
 
+When deleting an agent-owned worktree, record its exact helper-derived build
+directory first and stop only its recorded UI/own builds. After worktree removal
+succeeds, delete that worktree's exclusively owned external build directory too.
+Do not delete shared caches, other worktree outputs, farm data or main's release
+binaries. Retain output if ownership or active-process checks are uncertain. See
+[worktree cleanup](../docs/CONTRIBUTING.md#cleaning-up-an-agent-worktree).
+
 The hook's UI checks use the same worktree-specific output directory. Ordinary
 `cargo run` still uses the shared directory and is not managed by this helper.
 No persistent environment, Cargo configuration, service or startup entry changes.
@@ -68,15 +75,21 @@ Farm data remains shared unless you explicitly set a process-local `CRABFARM_HOM
 before Start; custom homes keep startup controls disabled. UI isolation does not
 automatically create or join a farm.
 
-The shared, unmanaged executable is:
+The shared, unmanaged **debug** executable is:
 
 ```text
 O:\CodingCache\cargo-target\crabfarm-selfhost\debug\crabfarm-ui.exe
 ```
 
-The separate `cargo-target\crabfarm` directory contains farm runtime and compiler
-wrapper binaries; it is not the companion's development build location. Other
-machines should use their own machine-local Cargo configuration.
+The current local **release** destination is
+`O:\CodingRepos\crabfarm\release\crabfarm-ui.exe`, beside `crabfarm.exe`,
+`crabfarmd.exe` and `cargo-crabfarm.exe`. The root `/release/` directory is
+gitignored. Build in the external worktree-isolated target directory and copy the
+executables there; retain the external build cache. See
+[local release build instructions](../docs/RELEASING.md#local-release-builds-on-the-owner-windows-pc).
+Older `cargo-target\crabfarm\release` paths are historical, not the current
+release destination. Other machines should use their own machine-local Cargo
+configuration.
 
 ## Scope
 
@@ -84,8 +97,11 @@ Pages use compact theme-aware cards and quieter secondary metadata. Overview
 keeps readiness and its live chart visible at the minimum 640×520 size. Machines
 prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Cache separates storage, reuse and clearing; Settings groups appearance,
-capacity, startup and Cargo integration. Cargo routing groups its three explicit
-steps and keeps inverse actions beside the action they undo. Safety warnings and
+capacity, startup and Cargo integration. Cargo routing appears directly below Machines,
+groups its three explicit steps with setup diagnostics, and keeps inverse actions
+beside the action they undo. A compact readiness summary and setup-check action stay
+above the fold; verification results sit with their action, and diagnostic findings
+put problems first with severity labels and repair hints. Safety warnings and
 confirmations remain visible; unavailable cache-hit counts are shown as a dash.
 
 The bottom-left status bar shows the package version and build channel. `stable`
@@ -105,17 +121,23 @@ also defaults to `dev`. The channel is captured at build time.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
 - Cache: on-demand local usage, live hits, confirmed local cache clearing.
-- Diagnostics: existing Doctor checks, explicitly triggered.
 - Cargo routing: three steps (install dispatcher, enable a repository, check
   routing). Enter a repository/worktree directory explicitly. Install/remove and
   repository enable/disable require confirmation and run on the background worker.
   Windows install prepends user PATH; Unix prints a setup line without editing
   profiles. Checks use this app's PATH and never imply shell aliases or absolute
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
-  the agent's terminal with `crabfarm route status` too.
+  the agent's terminal with `crabfarm route status` too. The Diagnostics section
+  runs existing Doctor checks explicitly and shows findings and hints without repairs.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
+  Already configured machines have **Join another farm…** in the sidebar. Stop
+  the node first, enter a code from the destination farm's creator, then confirm
+  **Leave and join**. The old identity is backed up under `left-farms`; if joining
+  fails it is not restored automatically. Leaving the creator also removes its
+  ability to issue invitations for the old farm. Startup settings are unchanged,
+  and the node is not started automatically.
   Invitations are available in Machines and emphasized in Overview while no remote
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the
@@ -123,7 +145,7 @@ also defaults to `dev`. The channel is captured at build time.
 - Node controls: explicit start/stop and authenticated shutdown.
 - Windows: closing or minimizing hides the app to a tray icon. Left-click opens
   the UI; only right-click shows the menu. The menu includes Open, shortcuts to
-  Overview, Machines, Activity, Cache, Diagnostics, Settings and Cargo routing, Refresh status,
+  Overview, Machines, Cargo routing, Activity, Cache and Settings, Refresh status,
   and Quit app (keep node running). Page shortcuts preserve any open dialog.
   If the tray cannot be created, both buttons behave normally.
   On macOS/Linux closing exits normally; tray support there is not implemented.

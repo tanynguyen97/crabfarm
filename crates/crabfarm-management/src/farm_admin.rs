@@ -9,6 +9,27 @@ pub fn create(dir: &Path, name: &str) -> anyhow::Result<farm::Identity> {
 
 pub async fn join(dir: &Path, name: &str, code: &farm::JoinCode) -> anyhow::Result<farm::Identity> {
     let _lock = NodeLock::acquire(dir)?;
+    join_locked(dir, name, code).await
+}
+
+/// Explicitly switch farms while the node is stopped. The previous identity is
+/// retained under left-farms; a failed join does not silently restore it.
+pub async fn join_another(
+    dir: &Path,
+    name: &str,
+    code: &farm::JoinCode,
+) -> anyhow::Result<farm::Identity> {
+    farm::validate_node_name(name)?;
+    let _lock = NodeLock::acquire(dir)?;
+    farm::leave(dir)?;
+    join_locked(dir, name, code).await
+}
+
+async fn join_locked(
+    dir: &Path,
+    name: &str,
+    code: &farm::JoinCode,
+) -> anyhow::Result<farm::Identity> {
     let (identity, peers) =
         tokio::time::timeout(Duration::from_secs(30), farm::join(dir, name, code)).await??;
     let mut book = discovery::PeerBook::load(dir)?;

@@ -41,20 +41,18 @@ pub enum Tab {
     Machines,
     Activity,
     Cache,
-    Diagnostics,
     Projects,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Machines,
+        Self::Projects,
         Self::Activity,
         Self::Cache,
-        Self::Diagnostics,
         Self::Settings,
-        Self::Projects,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -62,7 +60,6 @@ impl Tab {
             Self::Machines => "Machines",
             Self::Activity => "Activity",
             Self::Cache => "Cache",
-            Self::Diagnostics => "Diagnostics",
             Self::Projects => "Cargo routing",
             Self::Settings => "Settings",
         }

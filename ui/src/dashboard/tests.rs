@@ -19,6 +19,51 @@ type Fixture = (
 );
 
 #[gpui_kit::test]
+fn routing_readiness_and_setup_checks_are_visible_at_minimum_size(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.act(Action::Tab(Tab::Projects), window, cx);
+        });
+        window.render_frame(cx);
+        let viewport = window.find("page-scroll").bounds();
+        let summary = window.find("routing-readiness").bounds();
+        assert!(summary.top() >= viewport.top());
+        assert!(summary.bottom() <= viewport.bottom());
+        assert!(window.find("diagnose").visible());
+        assert!(window.find("diagnose").bounds().bottom() <= viewport.bottom());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn cargo_routing_follows_machines_and_includes_diagnostics(cx: &mut TestAppContext) {
+    // Keep the worker reply channel alive while checking the in-flight request.
+    let (handle, view, requests, _replies) = fixture(cx, 1080., 1200.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-2", cx);
+        assert_eq!(view.read(cx).state.tab.title(), "Cargo routing");
+        assert_eq!(Tab::ALL.len(), 6, "Diagnostics shares the routing page");
+        assert!(window.find("route-install").visible());
+        assert!(window.find("route-project").visible());
+        assert!(window.find("route-check").visible());
+        assert!(window.find("diagnose").visible());
+        assert!(
+            requests.try_recv().is_err(),
+            "navigation must not run setup"
+        );
+        window.click("diagnose", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
+        window.render_frame(cx);
+        assert_eq!(window.find("diagnose").disabled(), Some(true));
+        assert!(view.read(cx).state.busy);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn overview_chart_fits_minimum_window_without_scrolling(cx: &mut TestAppContext) {
     let (handle, _, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
@@ -68,6 +113,11 @@ fn routing_setup_is_explicit_and_check_is_worker_backed(cx: &mut TestAppContext)
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
         window.render_frame(cx);
+        window.scroll(
+            "page-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
+            cx,
+        );
         window.click("route-check", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::RouteCheck(path)) if path == std::path::Path::new("C:/fixture/repo")));
     }).unwrap();
@@ -428,7 +478,7 @@ fn configured_farm_without_startup_support_shows_start_but_disables_startup(
         assert_eq!(window.find("startup-enable").disabled(), Some(true));
         assert_eq!(window.find("startup-disable").disabled(), Some(true));
         assert!(requests.try_recv().is_err());
-        window.click("tab-4", cx);
+        window.click("tab-2", cx);
         window.click("diagnose", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
         assert_eq!(window.find("diagnose").disabled(), Some(true));
@@ -494,6 +544,84 @@ fn disconnected_worker_keeps_setup_open_for_retry(cx: &mut TestAppContext) {
         assert!(view.read(cx).join_code.is_some());
         assert!(!view.read(cx).state.busy);
         assert!(!view.read(cx).state.message.is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn existing_farm_has_an_explicit_join_entry(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("join-farm").visible());
+        window.click("join-farm", cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "opening join must not leave a farm"
+        );
+        window.render_frame(cx);
+        assert!(window.find("dialog-cancel").visible());
+        window.click("dialog-cancel", cx);
+        assert!(view.read(cx).join_code.is_none());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn joining_requires_code_stopped_node_and_confirmation(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    let code = crabfarm::farm::JoinCode {
+        token: [7; 16],
+        cert_fp: [8; 16],
+        addr: "127.0.0.1:12345".into(),
+    }
+    .encode();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
+            dashboard.state.snapshot.as_mut().unwrap().running = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("join-farm", cx);
+        view.update(cx, |dashboard, cx| {
+            assert!(!dashboard.submit_dialog(window, cx));
+            dashboard.state.snapshot.as_mut().unwrap().running = false;
+            dashboard
+                .name
+                .update(cx, |input, cx| input.set_value("fixture", window, cx));
+            assert!(
+                !dashboard.submit_dialog(window, cx),
+                "empty code cannot leave a farm"
+            );
+            dashboard
+                .join_code
+                .as_ref()
+                .unwrap()
+                .update(cx, |input, cx| input.set_value(&code, window, cx));
+            assert!(dashboard.submit_dialog(window, cx));
+            assert!(matches!(
+                dashboard.state.dialog,
+                Some(Dialog::JoinFarmConfirm)
+            ));
+            dashboard.state.snapshot.as_mut().unwrap().running = true;
+            assert!(!dashboard.submit_dialog(window, cx));
+            dashboard.state.snapshot.as_mut().unwrap().running = false;
+        });
+        assert!(requests.try_recv().is_err());
+        window.render_frame(cx);
+        window.click("join-confirm", cx);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::JoinFarm { name, code: submitted })
+            if name == "fixture" && *submitted == code)
+        );
+        assert!(view.read(cx).join_code.is_none());
+        assert!(view.read(cx).state.dialog.is_none());
     })
     .unwrap();
 }
@@ -604,7 +732,7 @@ fn cache_refresh_disables_cache_actions_until_reply(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-3", cx);
+        window.click("tab-4", cx);
         window.click("cache-refresh", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::Cache)));
         assert_eq!(window.find("cache-refresh").disabled(), Some(true));
@@ -635,7 +763,7 @@ fn invite_dialog_discards_codes_after_cancel(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
         window.render_frame(cx);
-        window.click("tab-3", cx);
+        window.click("tab-4", cx);
         assert!(window.try_find("invite").is_none());
         window.click("tab-1", cx);
         window.click("invite", cx);
@@ -673,7 +801,7 @@ fn confirmation_is_centered_and_blocks_background_actions(cx: &mut TestAppContex
     let (handle, view, requests, _) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-3", cx);
+        window.click("tab-4", cx);
         window.click("cache-clear", cx);
         assert!(matches!(
             view.read(cx).state.dialog,

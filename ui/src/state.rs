@@ -13,6 +13,8 @@ use zeroize::{Zeroize, Zeroizing};
 pub enum Dialog {
     RouteEnable(bool),
     Setup,
+    JoinFarm,
+    JoinFarmConfirm,
     Invite,
     Confirm(Confirmation),
 }
@@ -201,6 +203,12 @@ impl State {
                     }
                     self.message =
                         "Operation failed. Run crabfarm doctor for setup details.".into();
+                    if matches!(failure, Failure::JoinFarm) {
+                        self.snapshot = None;
+                        self.job_history.clear();
+                        self.message = "Joining failed. Check the code and that the inviting node is running. If the old farm was left, its identity is backed up under left-farms. Refresh status before retrying.".into();
+                        self.send(Request::Snapshot);
+                    }
                 }
             }
         }

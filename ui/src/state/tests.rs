@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn failed_join_refreshes_membership_without_exposing_backend_errors() {
+    let (mut state, requests, replies) = State::for_test();
+    state.send(Request::JoinFarm {
+        name: "fixture".into(),
+        code: "secret".to_string().into(),
+    });
+    assert!(matches!(requests.try_recv(), Ok(Request::JoinFarm { .. })));
+    replies.send(Err(Failure::JoinFarm)).unwrap();
+    state.tick(false);
+    assert!(state.snapshot.is_none());
+    assert!(state.message.contains("left-farms"));
+    assert!(!state.message.contains("secret"));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+}
+
+#[test]
 fn background_poll_keeps_controls_available_and_preserves_queued_action() {
     let (mut state, requests, replies) = State::for_test();
     let now = state.last_poll;

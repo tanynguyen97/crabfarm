@@ -36,6 +36,48 @@ Run UI checks separately with the Windows lifecycle helper or the verification
 gate below. Do not create a separate UI lockfile. Releases synchronize all nine
 versions and internal requirements; see [RELEASING.md](RELEASING.md).
 
+On the owner Windows PC, finished local release binaries belong in the gitignored
+`O:\CodingRepos\crabfarm\release\` directory in `main`, not the external build
+cache. Build externally with the existing self-host wrapper, then copy all four
+executables together. See [local release builds](RELEASING.md#local-release-builds-on-the-owner-windows-pc)
+for commands and timeout/concurrency guidance.
+
+## Cleaning up an agent worktree
+
+Removing an agent-owned worktree includes cleaning up its own isolated external
+build output, **after Git worktree removal succeeds**. Git does not delete external
+Cargo target directories automatically.
+
+1. Before removing the checkout, record its canonical absolute path and the exact
+   build directory. The UI helper derives a key from the first 16 lowercase hex
+   characters of SHA-256 over the canonical path (lowercased on Windows, with
+   trailing separators removed). Its directory is
+   `<parent of Cargo metadata target_directory>/crabfarm-ui-worktrees/<key>`.
+   Obtain metadata from the target worktree so its machine-local configuration is
+   honored; do not guess ownership from a directory name or modification time.
+   Record any additional explicitly configured, exclusively owned build directory
+   as well; shared targets are not cleanup candidates.
+2. Finish or stop only builds launched for that worktree by the agent. Use its
+   `scripts/ui-worktree.ps1 Status` and `Stop` before deleting the checkout,
+   retaining the helper's PID/start-time/executable-path checks. Do not stop a node
+   or unrelated process automatically; if one uses the output, retain the directory
+   and report the blocker.
+3. Check for uncommitted/untracked user work and remove the intended worktree
+   normally. Never force removal or discard changes without explicit permission.
+   If removal fails, leave its external build directory intact.
+4. Once removal succeeds, confirm the recorded output is exclusively owned by the
+   removed worktree and has no active build or executable users. Remove only that
+   exact directory, using a literal path rather than a wildcard. On Windows this
+   may require `Remove-Item -LiteralPath <verified-directory> -Recurse -Force`;
+   this is build-artifact cleanup, not permission to force-remove the worktree.
+   If checks are uncertain or deletion fails, report the retained path rather than
+   broadening the deletion or killing unrelated processes.
+
+Never delete the `crabfarm-ui-worktrees` parent, shared Cargo target directories,
+compiler caches, another worktree's output, farm data, or main's retained build
+output and `O:\CodingRepos\crabfarm\release\` binaries. The main checkout is not a
+disposable agent worktree.
+
 ## Hook setup
 
 Install the tracked hooks once per clone (Python 3 and Git's POSIX shell are
@@ -72,6 +114,12 @@ paths. It does not run a full suite for every commit:
 - Root manifest, lockfile, build script, toolchain and Cargo configuration changes
   select all workspace packages instead of also running narrow tests (the UI
   retains its unit-only commit exception).
+- Workspace formatting is batched with explicit package selections and runs
+  before compilation, avoiding repeated cargo-fmt startup and metadata work and
+  failing early on formatting errors in any selected package. Compiler commands
+  remain package-scoped: combining them could unify dependency features differently
+  and change test coverage. UI compilation retains its isolated worktree output.
+  No selected checks are skipped or previous successes reused.
 - UI code/build inputs select only its binary unit-test harness at commit time
   (`cargo test --manifest-path ui/Cargo.toml --locked --bin crabfarm-ui`). This
   does not rebuild the normal `crabfarm-ui.exe`, which Windows locks while the
@@ -125,6 +173,10 @@ gate still links the normal executable. The hook does not stop the UI or overrid
 the worktree-specific target directory. UI Cargo checks append `--target-dir`
 using the same absolute-worktree-path identity as `scripts/ui-worktree.ps1`;
 other worktrees' running UIs and the self-hosted root wrapper are not overwritten.
+UI compiler commands in both the gate and lifecycle helper use `--jobs 2` to
+leave memory headroom for GPUI's large crates and concurrent worktrees instead
+of inheriting high machine-wide backend parallelism. This is per invocation;
+it changes no persistent configuration, wrapper routing or test selection.
 CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
 selected by these scripts.
 
