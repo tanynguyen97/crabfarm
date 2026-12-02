@@ -295,6 +295,18 @@ status refresh clears the displayed snapshot without offering farm setup until
 a successful refresh confirms no identity. Other operation failures preserve
 the last snapshot and display an error.
 
+### Build-only development watcher (Windows)
+
+`scripts/dev-watch.ps1` watches committed local `main` without fetching or changing
+the checkout. It builds immutable Git-archive inputs with the existing machine-local
+Crabfarm outer/inner wrappers, an isolated external target directory, two Cargo
+jobs and a 60-minute build timeout. It does not start/stop runtime processes or
+change persistent settings. Complete four-executable snapshots and provenance live
+under gitignored `.dev/build-watch/`; an atomic `latest.json` pointer advances only
+after successful compilation and hash-verified copies. Failures retain the previous
+snapshot and retry with backoff; only one watcher runs per checkout. Release output
+is never touched. Archived UI builds report `dev`. See `ui/README.md` for commands.
+
 ## 1. Goals and non-goals
 
 Goals
