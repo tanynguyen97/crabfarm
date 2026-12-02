@@ -1,7 +1,7 @@
 #requires -Version 7.4
 [CmdletBinding()]
 param(
-    [ValidateSet('Watch', 'Once', 'Status')]
+    [ValidateSet('Watch', 'Once', 'Status', 'Stop')]
     [string]$Action = 'Watch',
     [ValidateRange(1, 3600)] [int]$PollSeconds = 10,
     [ValidateRange(1, 3600)] [int]$RetrySeconds = 60
@@ -22,6 +22,78 @@ function Get-DevSnapshotRecord([string]$Commit, [string]$Directory) {
     return @{ commit = $Commit; directory = $Directory; builtUtc = [datetime]::UtcNow.ToString('o') }
 }
 
+function Get-DevStopRequestPath([string]$State) {
+    return Join-Path $State 'stop-request.json'
+}
+
+function Test-DevStopRequested([string]$State) {
+    return Test-Path -LiteralPath (Get-DevStopRequestPath $State)
+}
+
+function Get-DevCheckoutKey([string]$Root) {
+    $keyBytes = [Text.Encoding]::UTF8.GetBytes($Root.ToLowerInvariant().TrimEnd('\', '/'))
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($keyBytes)).ToLowerInvariant().Substring(0, 16)
+}
+
+# Get-Command returns every match on PATH, so a shadowing cargo-route dispatcher
+# can turn this into a joined multi-path string. Take one real executable.
+function Resolve-DevExecutable([string]$Name) {
+    $match = @(Get-Command $Name -CommandType Application -ErrorAction Stop |
+        Where-Object { $_.Path -and [IO.File]::Exists($_.Path) }) | Select-Object -First 1
+    if (-not $match) { throw "$Name was not found as an executable." }
+    return $match.Path
+}
+
+function Get-DevStateDirectory([string]$Root) {
+    return Join-Path $Root '.dev/build-watch'
+}
+
+function Get-DevTargetDirectory([string]$Root, [string]$MetadataTargetDirectory) {
+    $key = Get-DevCheckoutKey $Root
+    return Join-Path (Split-Path $MetadataTargetDirectory -Parent) "crabfarm-dev-watch/$key"
+}
+
+# A dev process is one this checkout's watcher produced: a snapshot generation
+# under .dev/build-watch, or an artifact of its keyed isolated target directory.
+# Stable installs, release/ output, self-host debug builds and other checkouts
+# never match, so Stop never touches them by name or by broad path prefix.
+function Test-DevProcessPath([string]$ExecutablePath, [string]$Root) {
+    if (-not $ExecutablePath -or -not $Root) { return $false }
+    try { $path = [IO.Path]::GetFullPath($ExecutablePath) } catch { return $false }
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $snapshot = [IO.Path]::GetFullPath((Join-Path $Root '.dev/build-watch/snapshots')).TrimEnd('\', '/') + $separator
+    if ($path.StartsWith($snapshot, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $key = Get-DevCheckoutKey ([IO.Path]::GetFullPath($Root))
+    $devTarget = [regex]::Escape("$separator") + 'crabfarm-dev-watch' + [regex]::Escape("$separator") + $key + [regex]::Escape("$separator")
+    return [regex]::IsMatch($path, $devTarget, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
+function Get-DevProcesses([string]$Root) {
+    foreach ($process in Get-CimInstance Win32_Process -Filter "Name='crabfarm.exe' OR Name='crabfarmd.exe' OR Name='cargo-crabfarm.exe' OR Name='crabfarm-ui.exe'") {
+        if (-not $process.ExecutablePath) { continue }
+        if (Test-DevProcessPath $process.ExecutablePath $Root) {
+            [pscustomobject]@{ Id = [int]$process.ProcessId; Name = $process.Name; Path = $process.ExecutablePath; Started = $process.CreationDate }
+        }
+    }
+}
+
+function Stop-DevProcesses([string]$Root) {
+    foreach ($process in @(Get-DevProcesses $Root)) {
+        try {
+            $live = Get-Process -Id $process.Id -ErrorAction Stop
+            $null = $live.Handle
+            # PID reuse must never let Stop target a different executable.
+            if ($live.Path -ne $process.Path) { continue }
+            $live.Kill()
+            $null = $live.WaitForExit(10000)
+            "Stopped dev process: PID $($process.Id) $($process.Path)"
+        }
+        catch {
+            "Skipped dev process PID $($process.Id): $($_.Exception.Message)"
+        }
+    }
+}
+
 function Publish-DevSnapshot([string]$State, [string]$Commit, [string]$BuiltDirectory) {
     $generation = Join-Path $State "snapshots/$Commit-$([guid]::NewGuid().ToString('N'))"
     $null = New-Item -ItemType Directory -Force -Path $generation
@@ -39,7 +111,7 @@ function Publish-DevSnapshot([string]$State, [string]$Commit, [string]$BuiltDire
 }
 
 function Invoke-DevCommand([string]$Executable, [string[]]$Arguments, [string]$Directory,
-    [int]$TimeoutSeconds = 60, [string]$Log = '') {
+    [int]$TimeoutSeconds = 60, [string]$Log = '', [string]$StopPath = '') {
     $info = [Diagnostics.ProcessStartInfo]::new($Executable)
     $info.WorkingDirectory = $Directory
     $info.UseShellExecute = $false
@@ -59,10 +131,18 @@ function Invoke-DevCommand([string]$Executable, [string[]]$Arguments, [string]$D
         $started = $true
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        if (-not $child.WaitForExit($TimeoutSeconds * 1000)) {
-            $child.Kill($true)
-            $null = $child.WaitForExit(10000)
-            throw "$Executable exceeded its timeout."
+        $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while (-not $child.WaitForExit(1000)) {
+            if ($StopPath -and (Test-Path -LiteralPath $StopPath)) {
+                $child.Kill($true)
+                $null = $child.WaitForExit(10000)
+                throw 'Stopped by request.'
+            }
+            if ([datetime]::UtcNow -ge $deadline) {
+                $child.Kill($true)
+                $null = $child.WaitForExit(10000)
+                throw "$Executable exceeded its timeout."
+            }
         }
         if (-not [Threading.Tasks.Task]::WaitAll(@($stdout, $stderr), 10000)) {
             throw "$Executable output capture exceeded its timeout."
@@ -87,26 +167,43 @@ function Invoke-DevCommand([string]$Executable, [string[]]$Arguments, [string]$D
 function Invoke-DevWatch {
     if (-not $IsWindows) { throw 'This watcher requires Windows and PowerShell 7.4+.' }
     $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $state = Join-Path $root '.dev/build-watch'
+    $state = Get-DevStateDirectory $root
     $latest = Join-Path $state 'latest.json'
     if ($Action -eq 'Status') {
         if (Test-Path -LiteralPath $latest) { Get-Content -LiteralPath $latest }
         else { 'No successful dev snapshot yet.' }
         return
     }
-    $keyBytes = [Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant().TrimEnd('\', '/'))
-    $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($keyBytes)).ToLowerInvariant().Substring(0, 16)
+    $key = Get-DevCheckoutKey $root
     $mutex = [Threading.Mutex]::new($false, "Local\crabfarm-build-watch-$key")
+    if ($Action -eq 'Stop') {
+        # A watcher holds this mutex; Stop must never wait on it. Only an active
+        # watcher gets a stop request, so no stale marker can abort a later run.
+        $active = $false
+        try { $active = -not $mutex.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $active = $false }
+        if ($active) {
+            $null = New-Item -ItemType Directory -Force -Path $state
+            Set-Content -LiteralPath (Get-DevStopRequestPath $state) -Value ([datetime]::UtcNow.ToString('o')) -Encoding utf8
+        }
+        else {
+            $mutex.ReleaseMutex()
+        }
+        Stop-DevProcesses $root
+        if ($active) { "Requested watcher stop for this checkout; it exits after the current step." }
+        else { 'No active watcher for this checkout.' }
+        return
+    }
     $held = $false
     try {
         try { $held = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $held = $true }
         if (-not $held) { throw 'A build watcher is already active for this checkout.' }
-        $git = (Get-Command git -CommandType Application).Source
-        $cargo = (Get-Command cargo -CommandType Application).Source
-        $tar = (Get-Command tar -CommandType Application).Source
+        $cargo = Resolve-DevExecutable 'cargo'
+        $git = Resolve-DevExecutable 'git'
+        $tar = Resolve-DevExecutable 'tar'
         $metadata = Invoke-DevCommand $cargo @('metadata', '--no-deps', '--locked', '--format-version', '1') $root | ConvertFrom-Json
-        $target = Join-Path (Split-Path $metadata.target_directory -Parent) "crabfarm-dev-watch/$key"
+        $target = Get-DevTargetDirectory $root $metadata.target_directory
         # Require the configured self-host wrapper; never silently bootstrap or bypass it.
         $config = Join-Path $root '.cargo/config.toml'
         if (-not (Test-Path -LiteralPath $config)) { throw 'Machine-local self-host Cargo config is required.' }
@@ -124,10 +221,12 @@ function Invoke-DevWatch {
             if (Test-Path "Env:$variable") { throw "$variable overrides wrapper routing; refusing to change or bypass it." }
         }
         $null = New-Item -ItemType Directory -Force -Path $state
+        if (Test-DevStopRequested $state) { Remove-Item -LiteralPath (Get-DevStopRequestPath $state) -Force }
         $lastSuccess = if (Test-Path -LiteralPath $latest) { (Get-Content -LiteralPath $latest -Raw | ConvertFrom-Json).commit } else { '' }
         $lastAttempt = ''
         $retryAt = [datetime]::MinValue
         do {
+            if (Test-DevStopRequested $state) { break }
             try {
                 $commit = Invoke-DevCommand $git @('rev-parse', '--verify', 'refs/heads/main^{commit}') $root
                 if ($commit -ne $lastSuccess -and (Test-DevBuildDue $commit $lastAttempt $retryAt)) {
@@ -152,7 +251,7 @@ function Invoke-DevWatch {
                     if (-not (Test-Path -LiteralPath $config)) { throw 'Machine-local self-host Cargo config is required.' }
                     $null = New-Item -ItemType Directory -Force -Path (Join-Path $source '.cargo')
                     Copy-Item -LiteralPath $config -Destination (Join-Path $source '.cargo/config.toml') -Force
-                    $null = Invoke-DevCommand $cargo (Get-DevBuildArguments $target) $source 3600 $log
+                    $null = Invoke-DevCommand $cargo (Get-DevBuildArguments $target) $source 3600 $log (Get-DevStopRequestPath $state)
                     # Stage a unique immutable generation. Never replace live executables.
                     $generation = Publish-DevSnapshot $state $commit "$target/release"
                     $lastSuccess = $commit
