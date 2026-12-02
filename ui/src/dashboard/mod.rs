@@ -27,6 +27,7 @@ enum Action {
     RequestSnapshot,
     ActivityPage(usize),
     Setup,
+    JoinFarm,
     Start,
     Confirm(Confirmation),
     Invite,
@@ -174,6 +175,7 @@ impl Dashboard {
             Action::Theme(theme) => self.state.theme = theme,
             Action::CloseDialog => self.close_dialog(window, cx),
             Action::Setup => self.open_dialog(Dialog::Setup, window, cx),
+            Action::JoinFarm => self.open_dialog(Dialog::JoinFarm, window, cx),
             Action::Invite => self.open_dialog(Dialog::Invite, window, cx),
             Action::Confirm(confirmation) => {
                 self.open_dialog(Dialog::Confirm(confirmation), window, cx)

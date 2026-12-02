@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from test_affected import (build_plan, build_workspace_plan, cargo_metadata,
@@ -119,6 +120,17 @@ class PlanTests(unittest.TestCase):
         command = ["cargo", "test", "--locked", "-p", "crabfarm-ui", "--bin", "crabfarm-ui"]
         self.assertIn("--target-dir", isolate_ui_command(command, self.root, metadata))
 
+    def test_ui_compilation_limits_jobs_without_overriding_wrapper_or_test_scope(self):
+        metadata = {"target_directory": str(self.root / "shared-target")}
+        for action in ("test", "build", "check", "clippy"):
+            command = ["cargo", action, "--locked", "-p", "crabfarm-ui", "--bin", "crabfarm-ui"]
+            isolated = isolate_ui_command(command, self.root, metadata)
+            self.assertEqual(isolated[isolated.index("--jobs") + 1], "2")
+            self.assertEqual(isolated[:len(command)], command)
+            self.assertNotIn("--config", isolated)
+        formatting = ["cargo", "fmt", "-p", "crabfarm-ui", "--check"]
+        self.assertEqual(isolate_ui_command(formatting, self.root, metadata), formatting)
+
     def test_tooling_changes_run_the_planner_tests_once(self):
         self.assertEqual(self.plan(".githooks/pre-commit", "scripts/test_affected.py"), [
             ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_test_affected.py"],
@@ -181,6 +193,70 @@ class WorkspaceTests(unittest.TestCase):
             ["cargo", "test", "--locked", "-p", "cli"],
             ["cargo", "test", "--locked", "-p", "core"],
             ["cargo", "test", "--locked", "-p", "node"],
+        ])
+
+    def test_formatting_shares_one_invocation_before_package_scoped_tests(self):
+        self.assertEqual(self.plan("crates/core/src/lib.rs", "crates/node/src/lib.rs"), [
+            ["cargo", "fmt", "-p", "core", "-p", "node", "--check"],
+            ["cargo", "test", "--locked", "-p", "core", "--lib"],
+            ["cargo", "test", "--locked", "-p", "node", "--lib"],
+        ])
+
+    def test_different_test_scopes_are_not_widened_by_batching(self):
+        plan = self.plan("crates/core/src/lib.rs", "crates/node/Cargo.toml")
+        self.assertEqual([c for c in plan if c[:2] == ["cargo", "test"]], [
+            ["cargo", "test", "--locked", "-p", "core", "--lib"],
+            ["cargo", "test", "--locked", "-p", "node"],
+        ])
+
+    def test_verification_preserves_compiler_commands_and_consumer_checks(self):
+        plan = self.plan("crates/core/src/lib.rs", "crates/node/src/lib.rs", verify=True)
+        self.assertEqual(plan, [
+            ["cargo", "fmt", "-p", "core", "-p", "node", "--check"],
+            ["cargo", "build", "--locked", "-p", "core"],
+            ["cargo", "clippy", "--locked", "-p", "core", "--all-targets", "--", "-D", "warnings"],
+            ["cargo", "test", "--locked", "-p", "core"],
+            ["cargo", "build", "--locked", "-p", "node"],
+            ["cargo", "clippy", "--locked", "-p", "node", "--all-targets", "--", "-D", "warnings"],
+            ["cargo", "test", "--locked", "-p", "node"],
+            ["cargo", "check", "--locked", "-p", "cli", "--all-targets"],
+        ])
+
+    def test_batching_preserves_every_package_and_scope(self):
+        def expand(commands):
+            expanded = []
+            for command in commands:
+                packages, scope = [], []
+                index = 0
+                while index < len(command):
+                    if command[index] == "-p":
+                        packages.append(command[index + 1])
+                        index += 2
+                    else:
+                        scope.append(command[index])
+                        index += 1
+                expanded.extend((package, tuple(scope)) for package in packages)
+            return sorted(expanded)
+
+        for files in (("Cargo.lock",), ("crates/core/src/lib.rs", "crates/node/src/lib.rs"),
+                      ("crates/core/tests/common/mod.rs", "crates/node/Cargo.toml")):
+            for verify in (False, True):
+                with self.subTest(files=files, verify=verify):
+                    with patch("test_affected.batch_workspace_commands", side_effect=lambda commands: commands):
+                        original = self.plan(*files, verify=verify)
+                    batched = self.plan(*files, verify=verify)
+                    self.assertEqual(expand(original), expand(batched))
+                    self.assertEqual([c for c in original if c[:2] != ["cargo", "fmt"]],
+                                     [c for c in batched if c[:2] != ["cargo", "fmt"]])
+
+    def test_named_targets_remain_package_scoped_even_with_matching_names(self):
+        for package in self.metadata["packages"][:2]:
+            package["targets"].append({"kind": ["test"], "name": "scenario",
+                                       "src_path": str(Path(package["manifest_path"]).parent / "tests/scenario.rs")})
+        plan = self.plan("crates/core/tests/scenario.rs", "crates/node/tests/scenario.rs")
+        self.assertEqual([c for c in plan if c[:2] == ["cargo", "test"]], [
+            ["cargo", "test", "--locked", "-p", "core", "--test", "scenario"],
+            ["cargo", "test", "--locked", "-p", "node", "--test", "scenario"],
         ])
 
     def test_member_manifest_changes_are_package_scoped(self):

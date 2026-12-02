@@ -114,6 +114,12 @@ case-insensitive; prefix temp variables.
 
 ## 3. Autostart, and the `CRABFARM_HOME` trap
 
+The executable path below is historical. The current local release destination
+is `O:\CodingRepos\crabfarm\release\` (see
+[RELEASING.md](RELEASING.md#local-release-builds-on-the-owner-windows-pc)). Moving
+build output does not update an existing autostart entry; that requires an
+explicit owner-run service command.
+
 `crabfarm service install` writes a bare `HKCU\...\Run` value:
 
 ```

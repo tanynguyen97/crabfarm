@@ -6,6 +6,10 @@ function Assert-True($condition, $message) {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
+foreach ($action in @('build', 'test')) {
+    $arguments = Get-UiCargoArguments $action 'isolated-ui-target'
+    Assert-True (($arguments -join '|') -eq "$action|--manifest-path|ui/Cargo.toml|--locked|--target-dir|isolated-ui-target|--jobs|2") 'UI builds must bound parallelism without changing scope or wrapper configuration.'
+}
 Assert-True ((Get-WorktreeKey $root) -ne (Get-WorktreeKey "$root/other")) 'Worktrees must have distinct identities.'
 if ($IsWindows) {
     Assert-True ((Get-WorktreeKey $root.ToUpperInvariant()) -eq (Get-WorktreeKey $root)) 'Windows path case must not change identity.'

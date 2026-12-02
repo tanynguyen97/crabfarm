@@ -80,6 +80,10 @@ CLI and UI share management operations for locked farm creation, join with a
 30-second overall deadline and sanitized peer persistence, and address-validated
 invitation issuance. Presentation and post-setup startup remain caller policy:
 CLI starts the node automatically; UI lets the user start when ready.
+Management also owns explicit farm switching: validate the name, acquire the
+node lock, move the old identity aside with `farm::leave`, then join under the
+same lock and deadline. Invalid codes are parsed by the caller before switching.
+A failed network join retains the backup without automatically restoring it.
 
 | Package / location | Owns | Internal dependencies |
 | --- | --- | --- |
@@ -101,6 +105,12 @@ requirements move together; the UI is never published. The release helper update
 all manifests and the root lockfile, and publication supports explicit recovery
 after a partial upload (see `docs/RELEASING.md`).
 
+Local affected-check gates batch workspace formatting using explicit package
+selections before builds. Compiler commands remain package-scoped to preserve
+dependency feature resolution and test coverage; UI compilation retains isolated
+worktree output. Batching preserves the selected checks, fail-fast failures and
+self-host compiler routing; it does not cache successful gates or skip tests.
+
 ## Desktop companion (development)
 
 The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
@@ -110,7 +120,9 @@ GUI dependencies to the CLI or node. Release installers do not yet ship it.
 Development UI instances may run independently per worktree. The Windows
 PowerShell lifecycle helper builds each UI and companion daemon in an external
 directory keyed by the canonical worktree path; UI hook checks use that same
-directory. Each window/tray identifies its worktree. Start/status/stop are
+directory. UI compiler commands in the helper and affected gates use two Cargo
+jobs per invocation to bound memory pressure from large GPUI crates; compiler
+wrappers and test coverage are unchanged. Each window/tray identifies its worktree. Start/status/stop are
 serialized per worktree; stop targets only a recorded PID with matching start
 time and executable, never process-name-wide termination, and leaves the node
 running. Farm data is shared by default; an explicit process-local CRABFARM_HOME
@@ -129,7 +141,14 @@ and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
 unavailable live hit counts show a dash rather than a fabricated zero. Settings
 groups appearance, read-only capacity, startup and Cargo integration. Cargo routing
-groups installation/removal, repository opt-in/out and verification in three cards.
+appears immediately below Machines in the navigation and combines installation/removal,
+repository opt-in/out and routing verification with on-demand Doctor diagnostics.
+Diagnostics is a section of this setup page, not a separate navigation or tray tab.
+The routing page starts with a compact last-check readiness summary and a setup-check
+action visible at the minimum window size. Numbered setup cards distinguish primary
+actions from quiet inverse actions; routing results live beside verification rather
+than in a detached card. Diagnostic findings show problems before healthy checks,
+with explicit severity labels and repair hints. Unchecked routing is never shown as ready.
 Safety warnings and explicit mutation confirmations remain visible.
 Read-only page, dialog and status text supports pointer selection and the
 platform copy shortcut through Kit's window-scoped text selection. Buttons
@@ -144,7 +163,7 @@ at most 60 samples in memory, coalesces rapid refreshes, and leaves unsampled
 intervals blank rather than inventing zero counts. Missing status clears the
 chart; inactive windows do not collect samples. Counts are instantaneous, so
 jobs shorter than the polling interval can be missed. This is this node's work,
-not farm-wide utilization. Machines, Activity, Cache, Diagnostics and Settings carry detail.
+not farm-wide utilization. Machines, Cargo routing, Activity, Cache and Settings carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
@@ -185,6 +204,13 @@ remote machine administration is introduced. Presentation-policy tests are Rust.
 
 Explicit controls create/join a farm, start/stop the local node, enable/disable
 per-user node startup, and clear the local compile cache after confirmation.
+When already in a farm, the sidebar offers Join another farm. Its masked,
+required join-code input leads to a separate leave-and-join confirmation; a
+running node must be explicitly stopped first. Confirmation explains the
+`left-farms` backup, failure leaving the machine outside a farm, and loss of
+invitation authority if the machine held the old CA key. Switching runs on the
+worker without starting the node or modifying startup. A failed switch clears
+stale membership and requests a fresh snapshot; raw errors/codes are not shown.
 The invitation button is available in Machines; Overview additionally emphasizes
 it when no remote machines are connected (offline known peers do not count).
 Opening it explains missing farm setup or CA-holder authority instead of leaving
@@ -205,6 +231,8 @@ the node or install a service. Advanced capacity settings are read-only in the
 UI; Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
 The Cargo routing page adds an explicit three-step flow: install the dispatcher,
 enter a repository/worktree directory and enable it, then check routing on demand.
+The same page includes explicit setup/connection checks and their findings and repair
+hints; running these diagnostics makes no repairs.
 Installation/removal and repository opt-ins require confirmation and run on the
 background worker. Overview and Settings link to this flow. Checks use the app's
 inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
@@ -223,7 +251,9 @@ and uses the Windows GUI subsystem in both debug and release builds, so opening
 it does not create a console window.
 Setup, invitation and confirmation dialogs are anchored at the window center.
 Dialog height is bounded by the padded window; oversized contents scroll rather
-than extending outside the minimum-size window.
+than extending outside the minimum-size window. Submit/confirmation and Cancel
+stay outside the scrolling content so they remain reachable at the minimum
+window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
 The sidebar keeps refresh and setup/node controls pinned above the status bar.
 The bottom-left of the status bar displays the companion's build version from
