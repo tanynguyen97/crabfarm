@@ -1,0 +1,345 @@
+use super::*;
+
+#[test]
+fn the_cargo_subcommand_name_is_dropped_once() {
+    let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        args_from_cargo_subcommand(&v(&["cargo-crabfarm", "crabfarm", "build", "-p", "x"])),
+        v(&["build", "-p", "x"])
+    );
+    assert_eq!(
+        args_from_cargo_subcommand(&v(&["cargo-crabfarm", "crabfarm"])),
+        Vec::<String>::new()
+    );
+    // By hand, without cargo's inserted name; and a second `crabfarm`
+    // belongs to the user.
+    assert_eq!(
+        args_from_cargo_subcommand(&v(&["cargo-crabfarm", "build"])),
+        v(&["build"])
+    );
+    assert_eq!(
+        args_from_cargo_subcommand(&v(&["cargo-crabfarm", "crabfarm", "crabfarm"])),
+        v(&["crabfarm"])
+    );
+    assert!(args_from_cargo_subcommand(&v(&["cargo-crabfarm"])).is_empty());
+    assert!(args_from_cargo_subcommand(&[]).is_empty());
+}
+use crate::proto::{NodeId, PeerInfo, Status};
+
+fn a(xs: &[&str]) -> Vec<String> {
+    xs.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn jobs_go_right_after_the_subcommand() {
+    assert_eq!(
+        insert_jobs(&a(&["build", "--release"]), 24),
+        a(&["build", "-j", "24", "--release"])
+    );
+    assert_eq!(
+        insert_jobs(&a(&["+nightly", "test", "-p", "x"]), 8),
+        a(&["+nightly", "test", "-j", "8", "-p", "x"])
+    );
+    assert_eq!(
+        insert_jobs(&a(&["--config", "a=b", "check"]), 8),
+        a(&["--config", "a=b", "check", "-j", "8"])
+    );
+    assert_eq!(
+        insert_jobs(&a(&["-Z", "unstable", "build"]), 3),
+        a(&["-Z", "unstable", "build", "-j", "3"])
+    );
+    assert_eq!(
+        insert_jobs(&a(&["run", "--", "-j", "2"]), 9),
+        a(&["run", "-j", "9", "--", "-j", "2"])
+    );
+}
+
+/// CF-19: every way the user can choose a job count wins; crabfarm adds nothing.
+#[test]
+fn jobs_set_by_the_user_in_any_form_win() {
+    let t = tempfile::tempdir().unwrap();
+    let none = |_: &str| None::<OsString>;
+    let set = |args: &[&str], env: &dyn Fn(&str) -> Option<OsString>| {
+        user_set_jobs(&a(args), t.path(), None, env)
+    };
+    assert!(!set(&["build"], &none));
+    for args in [
+        &["build", "-j", "4"][..],
+        &["build", "-j=4"],
+        &["build", "-j4"],
+        &["build", "--jobs=4"],
+        &["build", "--jobs", "4"],
+        &["build", "--config", "build.jobs=4"],
+        &["build", "--config=build.jobs=4"],
+        &["build", "--config", "build.jobs = \"default\""],
+    ] {
+        assert!(set(args, &none), "{args:?}");
+        // And `insert_jobs` leaves the explicit flags alone as before.
+    }
+    let env = |n: &str| (n == "CARGO_BUILD_JOBS").then(|| OsString::from("3"));
+    assert!(set(&["build"], &env));
+    let empty = |n: &str| (n == "CARGO_BUILD_JOBS").then(OsString::new);
+    assert!(!set(&["build"], &empty));
+    // A config file up the tree, or in CARGO_HOME.
+    write_cfg(t.path(), "[build]\njobs = 2\n");
+    let deep = t.path().join("a").join("b");
+    std::fs::create_dir_all(&deep).unwrap();
+    assert!(user_set_jobs(&a(&["build"]), &deep, None, &none));
+    let other = tempfile::tempdir().unwrap();
+    assert!(!user_set_jobs(&a(&["build"]), other.path(), None, &none));
+    let home = tempfile::tempdir().unwrap();
+    write_cfg(home.path(), "[build]\njobs = 5\n");
+    assert!(user_set_jobs(
+        &a(&["build"]),
+        other.path(),
+        Some(&home.path().join(".cargo")),
+        &none
+    ));
+    // Other `[build]` keys are not a job count.
+    write_cfg(other.path(), "[build]\ntarget-dir = \"x\"\n");
+    assert!(!user_set_jobs(&a(&["build"]), other.path(), None, &none));
+}
+
+#[test]
+fn user_jobs_and_other_commands_are_left_alone() {
+    for args in [
+        a(&["build", "-j", "4"]),
+        a(&["build", "--jobs=4"]),
+        a(&["build", "-j4"]),
+        a(&["build", "-j=4"]),
+        a(&["build", "--jobs", "4"]),
+    ] {
+        assert_eq!(insert_jobs(&args, 24), args);
+    }
+    assert_eq!(insert_jobs(&a(&["fmt"]), 24), a(&["fmt"]));
+    assert_eq!(insert_jobs(&a(&["--version"]), 24), a(&["--version"]));
+    assert_eq!(insert_jobs(&[], 24), Vec::<String>::new());
+}
+
+fn write_cfg(dir: &Path, text: &str) {
+    std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+    std::fs::write(dir.join(".cargo").join("config.toml"), text).unwrap();
+}
+
+fn no_env(_: &str) -> Option<OsString> {
+    None
+}
+
+/// CF-19: the wrapper in place before crabfarm is found where cargo looks.
+#[test]
+fn a_configured_rustc_wrapper_is_found_in_cargos_order() {
+    let t = tempfile::tempdir().unwrap();
+    let proj = t.path().join("a").join("b");
+    std::fs::create_dir_all(&proj).unwrap();
+    let home = t.path().join("home");
+    write_cfg(
+        &home,
+        "[build]
+rustc-wrapper = \"from-home\"
+",
+    );
+    let find = |env: &dyn Fn(&str) -> Option<OsString>, args: &[String]| {
+        find_inner_wrapper(args, &proj, Some(&home.join(".cargo")), env, None)
+    };
+    // Only CARGO_HOME/config.toml.
+    assert_eq!(find(&no_env, &[]), Some("from-home".into()));
+    // A nearer config wins over a farther one.
+    write_cfg(
+        t.path(),
+        "[build]
+rustc-wrapper = \"far\"
+",
+    );
+    assert_eq!(find(&no_env, &[]), Some("far".into()));
+    write_cfg(
+        &t.path().join("a"),
+        "[build]
+rustc-wrapper = \"near\"
+",
+    );
+    assert_eq!(find(&no_env, &[]), Some("near".into()));
+    // Relative paths with a directory part are relative to the folder that holds `.cargo`.
+    write_cfg(
+        &proj,
+        "[build]
+rustc-wrapper = \"tools/w\"
+",
+    );
+    assert_eq!(
+        find(&no_env, &[]),
+        Some(proj.join("tools/w").to_string_lossy().into_owned())
+    );
+    // `--config`, the build env variable and RUSTC_WRAPPER, in that order of strength.
+    let cli = a(&["build", "--config", "build.rustc-wrapper=\"cli\""]);
+    assert_eq!(find(&no_env, &cli), Some("cli".into()));
+    let build_env = |n: &str| (n == "CARGO_BUILD_RUSTC_WRAPPER").then(|| "benv".into());
+    assert_eq!(find(&build_env, &[]), Some("benv".into()));
+    assert_eq!(find(&build_env, &cli), Some("cli".into()));
+    let both = |n: &str| match n {
+        "RUSTC_WRAPPER" => Some("sccache".into()),
+        "CARGO_BUILD_RUSTC_WRAPPER" => Some("benv".into()),
+        _ => None,
+    };
+    assert_eq!(find(&both, &cli), Some("sccache".into()));
+    // An empty value switches the wrapper off (variable or config file).
+    let empty = |n: &str| (n == "RUSTC_WRAPPER").then(OsString::new);
+    assert_eq!(find(&empty, &[]), None);
+    write_cfg(
+        &proj,
+        "[build]
+rustc-wrapper = \"\"
+",
+    );
+    assert_eq!(find(&no_env, &[]), None);
+    // Nothing configured, or a file that is not valid TOML: no wrapper.
+    let empty_dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        find_inner_wrapper(&[], empty_dir.path(), None, &no_env, None),
+        None
+    );
+    write_cfg(empty_dir.path(), "not = [valid");
+    assert_eq!(
+        find_inner_wrapper(&[], empty_dir.path(), None, &no_env, None),
+        None
+    );
+}
+
+/// CF-25: cargo applies `--config` options in order, the last one that sets
+/// the key wins; a `--config <file>` counts like a setting.
+#[test]
+fn repeated_config_options_last_one_wins_and_files_count() {
+    let t = tempfile::tempdir().unwrap();
+    let find = |args: &[String]| find_inner_wrapper(args, t.path(), None, &no_env, None);
+    let first = "build.rustc-wrapper=\"one\"";
+    let second = "build.rustc-wrapper=\"two\"";
+    assert_eq!(
+        find(&a(&["build", "--config", first, "--config", second])),
+        Some("two".into())
+    );
+    assert_eq!(
+        find(&a(&["build", "--config", second, "--config", first])),
+        Some("one".into())
+    );
+    // The `=` spelling and an unrelated option in between.
+    assert_eq!(
+        find(&a(&[
+            "build",
+            &format!("--config={first}"),
+            "--config",
+            "build.jobs=4",
+            &format!("--config={second}"),
+        ])),
+        Some("two".into())
+    );
+    // An empty value later switches the wrapper off.
+    assert_eq!(
+        find(&a(&[
+            "build",
+            "--config",
+            first,
+            "--config",
+            "build.rustc-wrapper=\"\""
+        ])),
+        None
+    );
+    // A config file, relative to the working directory, ordered with the settings.
+    std::fs::write(
+        t.path().join("extra.toml"),
+        "[build]\nrustc-wrapper = \"from-file\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        find(&a(&["build", "--config", first, "--config", "extra.toml"])),
+        Some("from-file".into())
+    );
+    assert_eq!(
+        find(&a(&["build", "--config", "extra.toml", "--config", second])),
+        Some("two".into())
+    );
+    // A file without the key, or a missing one, changes nothing.
+    std::fs::write(t.path().join("other.toml"), "[build]\njobs = 3\n").unwrap();
+    assert_eq!(
+        find(&a(&[
+            "build",
+            "--config",
+            first,
+            "--config",
+            "other.toml",
+            "--config",
+            "nope.toml"
+        ])),
+        Some("one".into())
+    );
+    // Options after `--` are not cargo's.
+    assert_eq!(find(&a(&["run", "--", "--config", first])), None);
+    assert!(is_config_setting("build.jobs=4"));
+    assert!(!is_config_setting("C:\\a=b\\x.toml"));
+    assert!(!is_config_setting("extra.toml"));
+}
+
+/// crabfarm is never chained to itself, whatever the spelling.
+#[test]
+fn crabfarm_is_never_its_own_inner_wrapper() {
+    let t = tempfile::tempdir().unwrap();
+    let exe = t.path().join("tool.bin");
+    std::fs::write(&exe, b"x").unwrap();
+    let env_exe = |n: &str| (n == "RUSTC_WRAPPER").then(|| exe.clone().into_os_string());
+    // The very file this process runs as.
+    assert_eq!(
+        find_inner_wrapper(&[], t.path(), None, &env_exe, Some(&exe)),
+        None
+    );
+    // Another name for the same program, and the usual file names.
+    for name in ["crabfarm", "crabfarm.exe", "/opt/bin/CrabFarm"] {
+        let e = |n: &str| (n == "RUSTC_WRAPPER").then(|| name.into());
+        assert_eq!(
+            find_inner_wrapper(&[], t.path(), None, &e, None),
+            None,
+            "{name}"
+        );
+    }
+    write_cfg(
+        t.path(),
+        "[build]
+rustc-wrapper = \"crabfarm\"
+",
+    );
+    assert_eq!(find_inner_wrapper(&[], t.path(), None, &no_env, None), None);
+    // A different program is kept.
+    let e = |n: &str| (n == "RUSTC_WRAPPER").then(|| "sccache".into());
+    assert_eq!(
+        find_inner_wrapper(&[], t.path(), None, &e, Some(&exe)),
+        Some("sccache".into())
+    );
+}
+
+fn peer(total: u32, busy: u32, accepting: bool) -> (PeerInfo, Option<Status>) {
+    (
+        PeerInfo {
+            node_id: NodeId([1; 16]),
+            node_name: "p".into(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        Some(Status {
+            node_id: NodeId([1; 16]),
+            node_name: "p".into(),
+            host_triple: "h".into(),
+            slots_total: total,
+            slots_busy: busy,
+            queue_len: 0,
+            speed: 100,
+            toolchains: vec![],
+            targets: vec![],
+            accepting,
+        }),
+    )
+}
+
+#[test]
+fn farm_jobs_adds_free_remote_slots_and_caps() {
+    assert_eq!(farm_jobs(4, &[peer(8, 3, true), peer(16, 0, false)]), 9);
+    assert_eq!(farm_jobs(4, &[(peer(8, 0, true).0, None)]), 4);
+    assert_eq!(farm_jobs(100, &[peer(64, 0, true)]), MAX_JOBS);
+    assert_eq!(farm_jobs(0, &[]), 1);
+}

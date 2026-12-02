@@ -1,9 +1,9 @@
 //! Package B integration tests: farm identity, join, mutual TLS 1.3, framing.
 //! Everything runs in-process on loopback with throwaway farms in tempdirs.
 
-use crabfarm::farm::{self, Identity, Invites, JoinCode, NodeCertSpec, cert_fingerprint};
-use crabfarm::proto::{BlobHash, MAX_FRAME, Message, NodeId, PROTO_VERSION};
-use crabfarm::transport::{self, Accepted, FramedConn, TlsContext};
+use crabfarm_net::farm::{self, Identity, Invites, JoinCode, NodeCertSpec, cert_fingerprint};
+use crabfarm_net::proto::{BlobHash, MAX_FRAME, Message, NodeId, PROTO_VERSION};
+use crabfarm_net::transport::{self, Accepted, FramedConn, TlsContext};
 use rcgen::{ExtendedKeyUsagePurpose, KeyPair, PKCS_ED25519};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

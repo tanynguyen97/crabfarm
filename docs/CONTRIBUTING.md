@@ -8,6 +8,21 @@ owning library under `crates/`; most root `src/` modules are compatibility
 re-exports. CLI/wrapper orchestration stays in the root, while UI presentation
 stays in `ui/` and uses shared management rather than the node engine.
 
+Unit tests live in adjacent module files: `src/<module>/tests.rs`, loaded by
+`#[cfg(test)] mod tests;` in `src/<module>.rs`. Binary entry points use an
+explicit path such as `#[path = "main/tests.rs"]`. Keep the existing test module
+visibility so sibling-module fixtures remain accessible without exposing
+production internals.
+
+Library integration tests live in the owning package's `tests/` directory and
+import that library directly. Compiler command-line regressions belong to
+`crabfarm-compiler`, authenticated transport and identity/DACL tests to
+`crabfarm-net`, and wire golden fixtures to `crabfarm-protocol`. Root `tests/`
+retains CLI/wrapper and daemon-binary tests, multi-package end-to-end tests,
+shared binary fixtures, workspace architecture checks and facade type-identity
+checks. Run a moved suite with its owner, for example
+`cargo test -p crabfarm-net --test cf3_transport --locked`.
+
 All packages use the root lockfile. Backend-wide checks are:
 
 ```sh

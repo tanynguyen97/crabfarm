@@ -29,6 +29,97 @@ fn free_port() -> u16 {
 }
 
 #[test]
+fn ipc_discovery_is_not_published_during_toolchain_initialization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let source = tmp.path().join("rustup_gate.rs");
+    std::fs::write(
+        &source,
+        r#"
+fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "toolchain") {
+        std::fs::write(std::env::var_os("SCAN_STARTED").unwrap(), b"ready").unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !std::path::Path::new(&std::env::var_os("SCAN_RELEASE").unwrap()).exists() {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    let status = std::process::Command::new(std::env::var_os("REAL_RUSTUP").unwrap())
+        .args(args).status().unwrap();
+    std::process::exit(status.code().unwrap_or(1));
+}
+"#,
+    )
+    .unwrap();
+    let executable = bin.join(format!("rustup{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        Command::new("rustc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let real_rustup = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(format!("rustup{}", std::env::consts::EXE_SUFFIX)))
+        .find(|p| p.is_file())
+        .expect("rustup on PATH");
+    std::fs::write(
+        home.join("config.toml"),
+        "listen = \"127.0.0.1:0\"\nmdns = false\nauto_install = false\n",
+    )
+    .unwrap();
+    assert!(
+        crabfarm(&home)
+            .args(["farm", "create", "--name", "ready"])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let started = tmp.path().join("scan-started");
+    let release = tmp.path().join("scan-release");
+    let paths = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let _node = Proc(
+        crabfarm(&home)
+            .arg("node")
+            .env("PATH", paths)
+            .env("REAL_RUSTUP", real_rustup)
+            .env("SCAN_STARTED", &started)
+            .env("SCAN_RELEASE", &release)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "toolchain scan never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let published_early = home.join("ipc.port").exists();
+    std::fs::write(release, b"continue").unwrap();
+    assert!(
+        !published_early,
+        "IPC discovery published before toolchain initialization completed"
+    );
+    while !home.join("ipc.port").exists() {
+        assert!(Instant::now() < deadline, "ready node never published IPC");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn a_second_node_on_the_same_directory_exits_and_touches_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

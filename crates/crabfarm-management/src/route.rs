@@ -377,6 +377,8 @@ pub fn dispatch(exe: &Path, args: &[OsString]) -> anyhow::Result<i32> {
 
 /// Inherited console/stdin/output, bounded child lifetime. Never kill by name.
 pub fn wait(command: &mut Command) -> anyhow::Result<i32> {
+    #[cfg(windows)]
+    crate::proctree::configure(command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -412,117 +414,4 @@ pub fn wait(command: &mut Command) -> anyhow::Result<i32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn directory_is_not_a_manifest_target() {
-        let temp = tempfile::tempdir().unwrap();
-        let directory = temp.path().join("nested");
-        std::fs::create_dir(&directory).unwrap();
-        let args = vec![
-            OsString::from("build"),
-            OsString::from("--manifest-path"),
-            directory.into_os_string(),
-        ];
-        assert!(target_dir(temp.path(), &args).is_none());
-    }
-
-    #[test]
-    fn manifest_target_and_ambiguous_directory_are_conservative() {
-        let temp = tempfile::tempdir().unwrap();
-        std::fs::write(temp.path().join("Cargo.toml"), "[package]").unwrap();
-        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
-        assert_eq!(
-            target_dir(temp.path(), &args(&["test", "--manifest-path=Cargo.toml"])),
-            Some(temp.path().canonicalize().unwrap())
-        );
-        assert!(target_dir(temp.path(), &args(&["-C", "elsewhere", "build"])).is_none());
-        assert!(target_dir(temp.path(), &args(&["build", "--manifest-path", "missing"])).is_none());
-        assert_eq!(
-            target_dir(
-                temp.path(),
-                &args(&["test", "--", "--manifest-path=missing"])
-            ),
-            Some(temp.path().to_path_buf())
-        );
-    }
-
-    fn git(cwd: &Path, args: &[&str]) {
-        let mut command = Command::new("git");
-        for name in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_COMMON_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
-            command.env_remove(name);
-        }
-        command
-            .current_dir(cwd)
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        assert_eq!(wait(&mut command).unwrap(), 0);
-    }
-
-    #[test]
-    fn registration_covers_current_and_future_external_worktrees_not_clones() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("main");
-        let home = temp.path().join("home");
-        std::fs::create_dir(&root).unwrap();
-        git(&root, &["init"]);
-        git(
-            &root,
-            &[
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "fixture",
-            ],
-        );
-        set_enabled(&home, &root, true).unwrap();
-        let worktree = temp.path().join("external");
-        git(
-            &root,
-            &["worktree", "add", "--detach", worktree.to_str().unwrap()],
-        );
-        assert_eq!(common_dir(&root), common_dir(&worktree));
-        assert!(status(&home, &worktree).registered);
-        let clone = temp.path().join("clone");
-        git(
-            temp.path(),
-            &["clone", root.to_str().unwrap(), clone.to_str().unwrap()],
-        );
-        assert!(!status(&home, &clone).registered);
-        set_enabled(&home, &worktree, false).unwrap();
-        assert!(!status(&home, &root).registered);
-        assert!(
-            !home.join("cargo-route").exists(),
-            "registration must not install or change PATH"
-        );
-    }
-    #[test]
-    fn routes_only_builtin_compile_commands() {
-        let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(supported(&args(&[
-            "+nightly",
-            "--color",
-            "always",
-            "test",
-            "--",
-            "--nocapture"
-        ])));
-        for command in ["build", "b", "check", "c", "test", "t", "clippy"] {
-            assert!(supported(&args(&[command])));
-        }
-        for command in ["fmt", "metadata", "crabfarm", "my-build", "--version"] {
-            assert!(!supported(&args(&[command])));
-        }
-    }
-}
+mod tests;

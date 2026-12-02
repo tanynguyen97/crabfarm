@@ -4,9 +4,9 @@
 //! flags; each goes through the wrapper's classifier and then through the
 //! executor's guard.
 
-use crabfarm::guard::validate_args;
-use crabfarm::paths::host_style;
-use crabfarm::rustc_args::{Classified, ClassifyOptions, classify};
+use crabfarm_compiler::guard::validate_args;
+use crabfarm_compiler::paths::host_style;
+use crabfarm_compiler::rustc_args::{Classified, ClassifyOptions, classify};
 
 const LINES: &[&str] = &[
     // derive_mac (proc macro, release)

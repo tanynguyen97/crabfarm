@@ -15,6 +15,9 @@
 
 use std::process::Command;
 
+#[cfg(test)]
+mod tests;
+
 /// Keep a console child from opening a window when the node has no console
 /// (`crabfarmd` on Windows). Harmless when it has one: output is piped anyway.
 pub fn no_window(cmd: &mut Command) {
@@ -31,6 +34,12 @@ pub fn no_window(cmd: &mut Command) {
 /// Prepare `cmd` so its process can be tracked as a tree. Call before spawning.
 pub fn configure(cmd: &mut Command) {
     no_window(cmd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -44,11 +53,18 @@ pub fn configure(cmd: &mut Command) {
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessId, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
 
     pub struct Tree(HANDLE);
@@ -91,6 +107,7 @@ mod imp {
                         std::io::Error::last_os_error()
                     );
                 }
+                resume_primary_thread(process)?;
                 Ok(tree)
             }
         }
@@ -103,6 +120,51 @@ mod imp {
         }
 
         pub fn finished(&mut self) {}
+    }
+
+    // std/tokio retain the process handle, not CreateProcess's primary thread
+    // handle. The suspended child has not run user code or spawned helpers;
+    // find only its thread and resume it after kill-on-close ownership exists.
+    fn resume_primary_thread(process: HANDLE) -> anyhow::Result<()> {
+        // SAFETY: all queried handles are owned here and closed on every path.
+        unsafe {
+            let pid = GetProcessId(process);
+            anyhow::ensure!(
+                pid != 0,
+                "GetProcessId failed: {}",
+                std::io::Error::last_os_error()
+            );
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            anyhow::ensure!(
+                snapshot != INVALID_HANDLE_VALUE,
+                "thread snapshot failed: {}",
+                std::io::Error::last_os_error()
+            );
+            let result = (|| {
+                let mut entry: THREADENTRY32 = std::mem::zeroed();
+                entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+                let mut found = Thread32First(snapshot, &mut entry);
+                while found != 0 {
+                    if entry.th32OwnerProcessID == pid {
+                        let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                        anyhow::ensure!(
+                            !thread.is_null(),
+                            "OpenThread failed: {}",
+                            std::io::Error::last_os_error()
+                        );
+                        let resumed = ResumeThread(thread);
+                        let error = std::io::Error::last_os_error();
+                        CloseHandle(thread);
+                        anyhow::ensure!(resumed != u32::MAX, "ResumeThread failed: {error}");
+                        return Ok(());
+                    }
+                    found = Thread32Next(snapshot, &mut entry);
+                }
+                anyhow::bail!("suspended child has no primary thread")
+            })();
+            CloseHandle(snapshot);
+            result
+        }
     }
 
     impl Drop for Tree {
@@ -174,7 +236,8 @@ mod imp {
 pub struct ProcessTree(imp::Tree);
 
 impl ProcessTree {
-    /// Track a synchronous CLI child with the same ownership guarantees.
+    /// Track a synchronous CLI child prepared with [`configure`] with the same
+    /// ownership guarantees. On Windows adoption also resumes the child.
     pub fn adopt_std(child: &std::process::Child) -> anyhow::Result<ProcessTree> {
         #[cfg(windows)]
         {
@@ -187,9 +250,8 @@ impl ProcessTree {
         }
     }
     /// Track the tree of a freshly spawned `child` (spawned from a command that
-    /// went through [`configure`]). On Windows a helper that rustc started in
-    /// the instant before this call is not part of the job; rustc needs far
-    /// longer than that to reach its first helper.
+    /// went through [`configure`]). Windows children start suspended and are
+    /// resumed only after assignment to the kill-on-close job.
     pub fn adopt(child: &tokio::process::Child) -> anyhow::Result<ProcessTree> {
         #[cfg(windows)]
         {

@@ -5,6 +5,48 @@ fn manifest(relative: &str) -> toml::Value {
     toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+#[test]
+fn unit_tests_are_external_modules_and_library_integration_tests_have_owners() {
+    fn check_sources(directory: &std::path::Path) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                check_sources(&path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    !source.lines().any(|line| {
+                        let line = line.trim();
+                        line == "mod tests {"
+                            || line == "pub mod tests {"
+                            || line == "pub(crate) mod tests {"
+                            || line == "mod budget_tests {"
+                    }),
+                    "inline unit tests in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for directory in ["src", "crates", "ui/src"] {
+        check_sources(&root.join(directory));
+    }
+    for (package, test) in [
+        ("compiler", "cf19_cargo_lines"),
+        ("net", "cf19_dacl"),
+        ("net", "cf3_transport"),
+        ("protocol", "protocol_compat"),
+    ] {
+        assert!(
+            root.join(format!("crates/crabfarm-{package}/tests/{test}.rs"))
+                .is_file(),
+            "{test} belongs to crabfarm-{package}"
+        );
+    }
+}
+
 const PACKAGES: &[(&str, &str, &[&str])] = &[
     (
         "crabfarm",
