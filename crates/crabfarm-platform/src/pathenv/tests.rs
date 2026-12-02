@@ -7,6 +7,8 @@ pub struct FakeEnv {
     pub broadcasts: u32,
     /// Variables `expand` knows (name without percent signs, value).
     pub vars: Vec<(String, String)>,
+    /// Executables that exist, as (directory, file name).
+    pub files: Vec<(String, String)>,
 }
 
 impl FakeEnv {
@@ -39,6 +41,11 @@ impl EnvBackend for FakeEnv {
             s = s.replace(&format!("%{k}%"), v);
         }
         s
+    }
+    fn has_file(&self, dir: &str, name: &str) -> bool {
+        self.files
+            .iter()
+            .any(|(d, n)| norm(d) == norm(dir) && n == name)
     }
 }
 
@@ -163,6 +170,73 @@ fn add_then_remove_restores_the_original_value() {
     add(&mut e, DIR).unwrap();
     remove(&mut e, DIR).unwrap();
     assert_eq!(e.value.unwrap().value, original);
+}
+
+/// Re-running `path add` from a newer install must win over an older crabfarm
+/// that sits earlier in the same PATH; appending alone would lose.
+#[test]
+fn add_moves_past_an_earlier_install_that_would_shadow_it() {
+    let old = r"C:\Program Files\crabfarm-old";
+    let mut e = FakeEnv::with(&format!(r"C:\Windows;{old};C:\other;{DIR}"), true);
+    e.files = vec![(old.into(), "crabfarm.exe".into())];
+    assert_eq!(add(&mut e, DIR).unwrap(), Change::Reordered);
+    assert_eq!(
+        e.value.as_ref().unwrap().value,
+        format!(r"{DIR};C:\Windows;{old};C:\other")
+    );
+    // Idempotent: it is in front now, so nothing shadows it.
+    assert_eq!(add(&mut e, DIR).unwrap(), Change::Unchanged);
+    assert_eq!((e.writes, e.broadcasts), (1, 1));
+}
+
+#[test]
+fn add_leaves_an_existing_entry_alone_when_nothing_shadows_it() {
+    let mut e = FakeEnv::with(&format!(r"C:\Windows;{DIR};C:\other"), true);
+    assert_eq!(add(&mut e, DIR).unwrap(), Change::Unchanged);
+    assert_eq!(e.writes, 0);
+    // A directory before it without a crabfarm executable does not count.
+    let mut e = FakeEnv::with(&format!(r"C:\Windows;{DIR}"), true);
+    e.files = vec![(r"C:\Windows".into(), "cargo.exe".into())];
+    assert_eq!(add(&mut e, DIR).unwrap(), Change::Unchanged);
+}
+
+#[test]
+fn add_finds_a_shadowing_entry_written_with_a_variable() {
+    let mut e = FakeEnv::with(
+        r"%LOCALAPPDATA%\Programs\crabfarm;C:\x;%X%\crabfarm-new",
+        true,
+    );
+    e.vars = vec![
+        ("LOCALAPPDATA".into(), r"C:\Users\a\AppData\Local".into()),
+        ("X".into(), r"C:\Users\a\AppData\Local\Programs".into()),
+    ];
+    e.files = vec![(
+        r"C:\Users\a\AppData\Local\Programs\crabfarm".into(),
+        "crabfarm.exe".into(),
+    )];
+    let new = r"C:\Users\a\AppData\Local\Programs\crabfarm-new";
+    assert_eq!(add(&mut e, new).unwrap(), Change::Reordered);
+    assert_eq!(
+        e.value.as_ref().unwrap().value,
+        format!(r"{new};%LOCALAPPDATA%\Programs\crabfarm;C:\x")
+    );
+}
+
+/// A first `path add` from a new install must also win, not append behind
+/// an older crabfarm that is already there.
+#[test]
+fn add_puts_a_new_entry_in_front_of_an_earlier_install() {
+    let old = r"C:\Program Files\crabfarm-old";
+    let mut e = FakeEnv::with(&format!(r"C:\Windows;{old};"), true);
+    e.files = vec![(old.into(), "crabfarm.exe".into())];
+    assert_eq!(add(&mut e, DIR).unwrap(), Change::Reordered);
+    // The trailing separator survives, as it does for an appended entry (CF-29).
+    assert_eq!(
+        e.value.as_ref().unwrap().value,
+        format!(r"{DIR};C:\Windows;{old};")
+    );
+    remove(&mut e, DIR).unwrap();
+    assert_eq!(e.value.unwrap().value, format!(r"C:\Windows;{old};"));
 }
 
 #[test]

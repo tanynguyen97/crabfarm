@@ -132,6 +132,7 @@ impl Dashboard {
             .child(summary)
             .child(self.section("1 · Install on this machine", cx)
                 .child(self.note("Install the Cargo dispatcher once. Rustup's Cargo stays intact.", cx))
+                .child(self.note("This adds only cargo, not the crabfarm command. Run crabfarm path add to put the command itself on PATH.", cx))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(self.button("route-install", "Install dispatcher…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx).primary())
                     .child(self.button("route-uninstall", "Remove…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx).ghost()))

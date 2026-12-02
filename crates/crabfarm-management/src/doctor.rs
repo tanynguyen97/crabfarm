@@ -133,10 +133,26 @@ fn same_file(a: &Path, b: &Path) -> bool {
 pub fn diagnose(x: &Facts) -> Vec<Finding> {
     let mut out = Vec::new();
     if let Some(status) = &x.routing {
+        let ready = status.installed && status.on_path && status.registered && !status.bypassed;
+        let next = if !status.installed {
+            "`crabfarm route install` installs the dispatcher"
+        } else if !status.on_path {
+            "open a new terminal (this process's PATH still starts with another Cargo), or check aliases and IDE Cargo paths"
+        } else if !status.registered {
+            "`crabfarm route enable` opts in the repository you are in"
+        } else if status.bypassed {
+            "unset CRABFARM_ROUTE to route again"
+        } else {
+            "verify in a terminal with `crabfarm route status`"
+        };
         out.push(f(
-            if status.installed && status.on_path && status.registered && !status.bypassed { Level::Ok } else { Level::Note },
+            if ready { Level::Ok } else { Level::Note },
             status.summary(),
-        ).hint("Explicit setup: `crabfarm route install`, then `crabfarm route enable` in a repository. Check in the agent's terminal with `crabfarm route status`; aliases and absolute IDE Cargo paths can bypass PATH routing. Doctor never changes routing."));
+        ).hint(format!(
+            "Cargo routing is separate from the CLI: `route install` adds only a `cargo` dispatcher, never `crabfarm` itself. \
+             Next: {next}. Check with `crabfarm route status`; aliases and absolute IDE Cargo paths can bypass PATH routing. \
+             Doctor never changes routing."
+        )));
     }
     let port = x.listen_port.unwrap_or(47070);
 
@@ -220,6 +236,7 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
     }
 
     // PATH.
+    let dispatcher = x.routing.as_ref().is_some_and(|s| s.installed && s.on_path);
     match &x.on_path {
         None => out.push(
             f(
@@ -227,7 +244,13 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
                 "`crabfarm` is not on PATH, so terminals do not find it.",
             )
             .hint(if cfg!(windows) {
-                "Run `crabfarm path add` with this crabfarm's full path, then open a new terminal."
+                if dispatcher {
+                    "`route install` only adds the Cargo dispatcher, not `crabfarm`. Run this install's `crabfarm path add` \
+                     (it uses its own executable, there is no path argument), then open a new terminal."
+                } else {
+                    "Run `crabfarm path add` from this install (it uses its own executable, there is no path argument), \
+                     then open a new terminal."
+                }
             } else {
                 "Run `crabfarm path add` for the line to put into your shell profile."
             }),
@@ -242,7 +265,12 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
                 ),
             )
             .hint(
-                "Keep one install: uninstall the other, or run the one you want by its full path.",
+                if cfg!(windows) {
+                    "Keep one install: uninstall the other, or run `crabfarm path add` from the install you want \
+                     (it moves that folder to the front of user PATH), then open a new terminal."
+                } else {
+                    "Keep one install: uninstall the other, or run the one you want by its full path."
+                },
             ),
         ),
         Some(_) => {}

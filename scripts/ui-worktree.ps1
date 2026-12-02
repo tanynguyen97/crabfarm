@@ -35,7 +35,7 @@ function Stop-RecordedUi([object]$Record) {
 }
 
 function Invoke-BoundedCargo([string[]]$CargoArguments) {
-    $cargo = (Get-Command cargo -CommandType Application).Source
+    $cargo = (Get-Command cargo -CommandType Application | Select-Object -First 1).Source
     $arguments = ($CargoArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $child = Start-Process -FilePath $cargo -ArgumentList $arguments -NoNewWindow -PassThru
     try {
@@ -99,7 +99,7 @@ function Invoke-UiWorktree([string]$RequestedAction) {
         # Metadata honors machine-local Cargo configuration without changing it.
         Push-Location $root
         try {
-            $json = Invoke-BoundedCapture (Get-Command cargo -CommandType Application).Source @('metadata', '--format-version', '1', '--no-deps', '--locked')
+            $json = Invoke-BoundedCapture (Get-Command cargo -CommandType Application | Select-Object -First 1).Source @('metadata', '--format-version', '1', '--no-deps', '--locked')
             $metadata = $json | ConvertFrom-Json
             $target = Join-Path (Split-Path $metadata.target_directory -Parent) "crabfarm-ui-worktrees/$key"
             $recordPath = Join-Path $target 'ui-process.json'

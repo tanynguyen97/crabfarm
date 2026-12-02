@@ -163,7 +163,8 @@ also defaults to `dev`. The channel is captured at build time.
   routing). Enter a repository/worktree directory explicitly. Install/remove and
   repository enable/disable require confirmation and run on the background worker.
   Windows install prepends user PATH; Unix prints a setup line without editing
-  profiles. Checks use this app's PATH and never imply shell aliases or absolute
+  profiles. The dispatcher is `cargo` only; the `crabfarm` command is added to
+  PATH separately with `crabfarm path add`. Checks use this app's PATH and never imply shell aliases or absolute
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
   the agent's terminal with `crabfarm route status` too. The Diagnostics section
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
