@@ -2,7 +2,7 @@ use super::*;
 use crate::config::Config;
 
 #[test]
-fn all_three_modes_round_trip_and_override_legacy_remote_preference() {
+fn all_modes_round_trip_and_override_legacy_remote_preference() {
     use crate::config::BuildMode;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("config.toml"), "prefer_remote = true\n").unwrap();
@@ -10,6 +10,7 @@ fn all_three_modes_round_trip_and_override_legacy_remote_preference() {
         BuildMode::PreferLocal,
         BuildMode::PreferRemote,
         BuildMode::Automatic,
+        BuildMode::Adaptive,
     ] {
         set_build_mode(dir.path(), mode).unwrap();
         let config = Config::load(dir.path()).unwrap();

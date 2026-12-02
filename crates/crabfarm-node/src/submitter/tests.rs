@@ -1,8 +1,154 @@
 use super::*;
 use crate::proto::PathStyle;
 
+#[tokio::test]
+async fn adaptive_queue_waits_for_memory_and_drops_disconnected_waiters() {
+    use crate::transport::FramedConn;
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "queue", "peer");
+    let mut node = crate::node::tests::make_test_node(dir.path(), id, 1);
+    Arc::get_mut(&mut node).unwrap().cfg.build_mode = Some(crate::config::BuildMode::Adaptive);
+    *lock(&node.resources.sample) = Some(crate::resources::Sample {
+        cpu_percent: 0.0,
+        total_bytes: 16 << 30,
+        available_bytes: 1 << 30,
+        at: Instant::now(),
+    });
+    let (client, server) = tokio::io::duplex(4096);
+    let task_node = node.clone();
+    let handler = tokio::spawn(async move {
+        task_node
+            .handle_ipc(Link::new(FramedConn::new(server)))
+            .await
+    });
+    let mut client = FramedConn::new(client);
+    client
+        .send(&Message::QueueLocal {
+            job_id: crate::proto::JobId([9; 16]),
+            crate_name: "link_job".into(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), client.recv())
+            .await
+            .is_err()
+    );
+    assert_eq!(node.own_status().queue_len, 1);
+    assert_eq!(node.running_local.load(Ordering::Relaxed), 0);
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(2), handler)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(node.own_status().queue_len, 0);
+    assert_eq!(node.local_sem.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn adaptive_local_only_admission_releases_slot_after_local_done() {
+    use crate::transport::FramedConn;
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "queue", "peer");
+    let mut node = crate::node::tests::make_test_node(dir.path(), id, 1);
+    Arc::get_mut(&mut node).unwrap().cfg.build_mode = Some(crate::config::BuildMode::Adaptive);
+    *lock(&node.resources.sample) = Some(crate::resources::Sample {
+        cpu_percent: 0.0,
+        total_bytes: 16 << 30,
+        available_bytes: 8 << 30,
+        at: Instant::now(),
+    });
+    let (client, server) = tokio::io::duplex(4096);
+    let task_node = node.clone();
+    let handler = tokio::spawn(async move {
+        task_node
+            .handle_ipc(Link::new(FramedConn::new(server)))
+            .await
+    });
+    let mut client = FramedConn::new(client);
+    client
+        .send(&Message::QueueLocal {
+            job_id: crate::proto::JobId([8; 16]),
+            crate_name: "clippy_job".into(),
+        })
+        .await
+        .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(2), client.recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        reply,
+        Message::RunLocal {
+            reason: LocalReason::NotEligible
+        }
+    ));
+    assert_eq!(node.running_local.load(Ordering::Relaxed), 1);
+    client
+        .send(&Message::LocalDone {
+            code: 0,
+            produces: Vec::new(),
+            capture: None,
+        })
+        .await
+        .unwrap();
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(2), handler)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(node.running_local.load(Ordering::Relaxed), 0);
+    assert_eq!(node.local_sem.available_permits(), 1);
+}
+
 fn win(s: &str) -> ClientPath {
     ClientPath::parse(PathStyle::Windows, s).unwrap()
+}
+
+#[tokio::test]
+async fn adaptive_wait_observes_shutdown_without_leaking_queue_or_permit() {
+    use crate::transport::FramedConn;
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "shutdown_queue", "peer");
+    let mut node = crate::node::tests::make_test_node(dir.path(), id, 1);
+    Arc::get_mut(&mut node).unwrap().cfg.build_mode = Some(crate::config::BuildMode::Adaptive);
+    *lock(&node.resources.sample) = Some(crate::resources::Sample {
+        cpu_percent: 99.0,
+        total_bytes: 16 << 30,
+        available_bytes: 8 << 30,
+        at: Instant::now(),
+    });
+    let (client, server) = tokio::io::duplex(4096);
+    let task_node = node.clone();
+    let handler = tokio::spawn(async move {
+        task_node
+            .handle_ipc(Link::new(FramedConn::new(server)))
+            .await
+    });
+    let mut client = FramedConn::new(client);
+    client
+        .send(&Message::QueueLocal {
+            job_id: crate::proto::JobId([7; 16]),
+            crate_name: "waiting_job".into(),
+        })
+        .await
+        .unwrap();
+    // Wait until the request is queued without relying on scheduler timing.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while node.own_status().queue_len == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    node.shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(2), handler)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(node.own_status().queue_len, 0);
+    assert_eq!(node.local_sem.available_permits(), 1);
 }
 
 #[test]

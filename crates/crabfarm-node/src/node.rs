@@ -360,6 +360,8 @@ pub struct Node {
     pub hashes: Mutex<HashCache>,
     /// FIFO permits for local rustc runs (`config.local_slots`).
     pub local_sem: Arc<Semaphore>,
+    pub(crate) resources: crate::resources::Resources,
+    pub(crate) queued_local: AtomicU32,
     /// Remote jobs currently reserved or running on this node.
     pub serving: AtomicU32,
     pub running_local: AtomicU32,
@@ -484,7 +486,7 @@ impl Node {
             host_triple: self.host_triple.clone(),
             slots_total: self.cfg.slots,
             slots_busy: self.serving.load(Ordering::Relaxed),
-            queue_len: 0,
+            queue_len: self.queued_local.load(Ordering::Relaxed),
             speed: crate::scheduler::REFERENCE_SPEED,
             toolchains: list.iter().map(|t| t.id.clone()).collect(),
             targets: list.iter().map(|t| t.targets.clone()).collect(),
@@ -1452,6 +1454,8 @@ pub async fn run(
         depgraph: Mutex::new(depgraph),
         hashes: Mutex::new(hashes),
         local_sem: Arc::new(Semaphore::new(cfg.local_slots.max(1) as usize)),
+        resources: crate::resources::Resources::default(),
+        queued_local: AtomicU32::new(0),
         serving: AtomicU32::new(0),
         running_local: AtomicU32::new(0),
         running_remote: AtomicU32::new(0),
@@ -1489,6 +1493,8 @@ pub async fn run(
         node.cfg.slots,
         node.host_triple
     );
+
+    node.start_resource_monitor();
 
     // Peers from earlier runs and from the config.
     let known = lock(&node.book).peers.clone();

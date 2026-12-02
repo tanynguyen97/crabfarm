@@ -296,6 +296,13 @@ pub fn render_dump(d: &DumpData) -> String {
                 );
             }
             let mut sorted_counters = n.counters.clone();
+            if c.build_mode() == config::BuildMode::Adaptive {
+                let _ = writeln!(
+                    out,
+                    "scheduling note: adaptive prefers eligible peers; local compilers wait for CPU < {}%, RAM reserve >= {} MiB and {} MiB per job",
+                    c.adaptive_cpu_percent, c.adaptive_memory_reserve_mb, c.adaptive_job_memory_mb
+                );
+            }
             sorted_counters.sort_by(|a, b| a.0.cmp(&b.0));
             let _ = writeln!(out, "\ncounters ({}):", sorted_counters.len());
             for (k, v) in sorted_counters {
