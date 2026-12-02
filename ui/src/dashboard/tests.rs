@@ -19,6 +19,49 @@ type Fixture = (
 );
 
 #[gpui_kit::test]
+fn routing_readiness_and_setup_checks_are_visible_at_minimum_size(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.act(Action::Tab(Tab::Projects), window, cx);
+        });
+        window.render_frame(cx);
+        let viewport = window.find("page-scroll").bounds();
+        let summary = window.find("routing-readiness").bounds();
+        assert!(summary.top() >= viewport.top());
+        assert!(summary.bottom() <= viewport.bottom());
+        assert!(window.find("diagnose").visible());
+        assert!(window.find("diagnose").bounds().bottom() <= viewport.bottom());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn cargo_routing_follows_machines_and_includes_diagnostics(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 1200.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-2", cx);
+        assert_eq!(view.read(cx).state.tab.title(), "Cargo routing");
+        assert_eq!(Tab::ALL.len(), 6, "Diagnostics shares the routing page");
+        assert!(window.find("route-install").visible());
+        assert!(window.find("route-project").visible());
+        assert!(window.find("route-check").visible());
+        assert!(window.find("diagnose").visible());
+        assert!(
+            requests.try_recv().is_err(),
+            "navigation must not run setup"
+        );
+        window.click("diagnose", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
+        assert_eq!(window.find("diagnose").disabled(), Some(true));
+        assert!(view.read(cx).state.busy);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn overview_chart_fits_minimum_window_without_scrolling(cx: &mut TestAppContext) {
     let (handle, _, requests, _) = fixture(cx, 640., 520.);
     cx.update_window(handle, |_, window, cx| {
@@ -68,6 +111,11 @@ fn routing_setup_is_explicit_and_check_is_worker_backed(cx: &mut TestAppContext)
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
         window.render_frame(cx);
+        window.scroll(
+            "page-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
+            cx,
+        );
         window.click("route-check", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::RouteCheck(path)) if path == std::path::Path::new("C:/fixture/repo")));
     }).unwrap();
@@ -467,7 +515,7 @@ fn configured_farm_without_startup_support_shows_start_but_hides_startup(cx: &mu
         assert!(window.try_find("startup-enable").is_none());
         assert!(window.try_find("startup-disable").is_none());
         assert!(requests.try_recv().is_err());
-        window.click("tab-4", cx);
+        window.click("tab-2", cx);
         window.click("diagnose", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
         assert_eq!(window.find("diagnose").disabled(), Some(true));
@@ -643,7 +691,7 @@ fn cache_refresh_disables_cache_actions_until_reply(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-3", cx);
+        window.click("tab-4", cx);
         window.click("cache-refresh", cx);
         assert!(matches!(requests.try_recv(), Ok(Request::Cache)));
         assert_eq!(window.find("cache-refresh").disabled(), Some(true));
@@ -674,7 +722,7 @@ fn invite_dialog_discards_codes_after_cancel(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
         window.render_frame(cx);
-        window.click("tab-3", cx);
+        window.click("tab-4", cx);
         assert!(window.try_find("invite").is_none());
         window.click("tab-1", cx);
         window.click("invite", cx);
@@ -712,7 +760,7 @@ fn confirmation_is_centered_and_blocks_background_actions(cx: &mut TestAppContex
     let (handle, view, requests, _) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-3", cx);
+        window.click("tab-4", cx);
         window.click("cache-clear", cx);
         assert!(matches!(
             view.read(cx).state.dialog,

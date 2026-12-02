@@ -129,7 +129,14 @@ and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
 unavailable live hit counts show a dash rather than a fabricated zero. Settings
 groups appearance, read-only capacity, startup and Cargo integration. Cargo routing
-groups installation/removal, repository opt-in/out and verification in three cards.
+appears immediately below Machines in the navigation and combines installation/removal,
+repository opt-in/out and routing verification with on-demand Doctor diagnostics.
+Diagnostics is a section of this setup page, not a separate navigation or tray tab.
+The routing page starts with a compact last-check readiness summary and a setup-check
+action visible at the minimum window size. Numbered setup cards distinguish primary
+actions from quiet inverse actions; routing results live beside verification rather
+than in a detached card. Diagnostic findings show problems before healthy checks,
+with explicit severity labels and repair hints. Unchecked routing is never shown as ready.
 Safety warnings and explicit mutation confirmations remain visible.
 
 Overview contains readiness, available remote capacity and one attention
@@ -140,7 +147,7 @@ at most 60 samples in memory, coalesces rapid refreshes, and leaves unsampled
 intervals blank rather than inventing zero counts. Missing status clears the
 chart; inactive windows do not collect samples. Counts are instantaneous, so
 jobs shorter than the polling interval can be missed. This is this node's work,
-not farm-wide utilization. Machines, Activity, Cache, Diagnostics and Settings carry detail.
+not farm-wide utilization. Machines, Cargo routing, Activity, Cache and Settings carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
@@ -201,6 +208,8 @@ the node or install a service. Advanced capacity settings are read-only in the
 UI; Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
 The Cargo routing page adds an explicit three-step flow: install the dispatcher,
 enter a repository/worktree directory and enable it, then check routing on demand.
+The same page includes explicit setup/connection checks and their findings and repair
+hints; running these diagnostics makes no repairs.
 Installation/removal and repository opt-ins require confirmation and run on the
 background worker. Overview and Settings link to this flow. Checks use the app's
 inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
