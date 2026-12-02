@@ -21,6 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const PENDING_TTL_SECS: u64 = 30 * 60;
 /// Bound for the persisted map so a long-lived node cannot grow it forever.
 const MAX_ENTRIES: usize = 200_000;
+// This is a local cache format, not a wire protocol change.
+const FORMAT_HEADER: &[u8] = b"crabfarm-depgraph-v2\0";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
@@ -29,6 +31,22 @@ struct Entry {
     externs: Vec<ClientPath>,
     /// Unix seconds of `begin`; set while the producing invocation runs.
     pending_since: Option<u64>,
+    /// Captured at completion, never learned from a subsequently changed file.
+    content_hash: Option<[u8; 32]>,
+}
+
+// Postcard is positional: adding a field cannot deserialize old entries safely.
+#[derive(Serialize, Deserialize)]
+struct LegacyEntry {
+    size: u64,
+    mtime_ns: i128,
+    externs: Vec<ClientPath>,
+    pending_since: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LegacyDepGraph {
+    entries: HashMap<ClientPath, LegacyEntry>,
 }
 
 /// Why a closure could not be computed.
@@ -78,6 +96,33 @@ fn stamp(path: &Path) -> Option<(u64, i128)> {
     Some((m.len(), ns))
 }
 
+/// Stream rather than loading large rlibs into memory. Reject a file that
+/// changes while it is being hashed (including a concurrent Cargo timestamp edit).
+fn stable_hash(path: &Path, expected: (u64, i128)) -> Option<[u8; 32]> {
+    if stamp(path)? != expected {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(&mut file).ok()?;
+    (stamp(path)? == expected).then(|| *hasher.finalize().as_bytes())
+}
+
+impl Entry {
+    fn unchanged(&self, path: &Path) -> bool {
+        let Some(current) = stamp(path) else {
+            return false;
+        };
+        if current == (self.size, self.mtime_ns) {
+            return true;
+        }
+        current.0 == self.size
+            && self
+                .content_hash
+                .is_some_and(|hash| stable_hash(path, current) == Some(hash))
+    }
+}
+
 /// Proc-macro libraries are dynamic libraries; rlib and rmeta are not.
 pub fn is_proc_macro_lib(p: &ClientPath) -> bool {
     let lower = p.path.to_ascii_lowercase();
@@ -110,7 +155,31 @@ impl DepGraph {
     pub fn load(path: &Path) -> DepGraph {
         std::fs::read(path)
             .ok()
-            .and_then(|b| postcard::from_bytes::<DepGraph>(&b).ok())
+            .and_then(|b| {
+                if let Some(payload) = b.strip_prefix(FORMAT_HEADER) {
+                    return postcard::from_bytes::<DepGraph>(payload).ok();
+                }
+                let old = postcard::from_bytes::<LegacyDepGraph>(&b).ok()?;
+                Some(DepGraph {
+                    entries: old
+                        .entries
+                        .into_iter()
+                        .map(|(p, e)| {
+                            (
+                                p,
+                                Entry {
+                                    size: e.size,
+                                    mtime_ns: e.mtime_ns,
+                                    externs: e.externs,
+                                    pending_since: e.pending_since,
+                                    content_hash: None,
+                                },
+                            )
+                        })
+                        .collect(),
+                    dirty: true,
+                })
+            })
             .unwrap_or_default()
     }
 
@@ -128,7 +197,8 @@ impl DepGraph {
                 .collect(),
             dirty: false,
         };
-        let bytes = postcard::to_stdvec(&snapshot)?;
+        let mut bytes = FORMAT_HEADER.to_vec();
+        bytes.extend(postcard::to_stdvec(&snapshot)?);
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, bytes)?;
         std::fs::rename(&tmp, path)?;
@@ -148,7 +218,7 @@ impl DepGraph {
         if e.pending_since.is_some() {
             return Some(true);
         }
-        Some(stamp(&p.to_local()) == Some((e.size, e.mtime_ns)))
+        Some(e.unchanged(&p.to_local()))
     }
 
     pub fn len(&self) -> usize {
@@ -176,6 +246,7 @@ impl DepGraph {
                     mtime_ns: 0,
                     externs: externs.to_vec(),
                     pending_since: Some(now),
+                    content_hash: None,
                 },
             );
         }
@@ -191,6 +262,7 @@ impl DepGraph {
                     e.size = size;
                     e.mtime_ns = mtime_ns;
                     e.pending_since = None;
+                    e.content_hash = stable_hash(&p.to_local(), (size, mtime_ns));
                     self.dirty = true;
                 }
                 (Some(_), None) => {
@@ -253,7 +325,7 @@ impl DepGraph {
                 Some(t) if now.saturating_sub(t) <= PENDING_TTL_SECS => {}
                 Some(_) => return Err(Unknown::NotRecorded(p)),
                 None => {
-                    if stamp(&p.to_local()) != Some((e.size, e.mtime_ns)) {
+                    if !e.unchanged(&p.to_local()) {
                         return Err(Unknown::Changed(p));
                     }
                 }

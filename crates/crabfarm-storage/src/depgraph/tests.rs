@@ -10,6 +10,146 @@ fn make(dir: &Path, name: &str, body: &str) -> ClientPath {
     cp(&p)
 }
 
+fn rewind_mtime(p: &ClientPath) {
+    let before = stamp(&p.to_local()).unwrap();
+    let time = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(p.to_local())
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(time))
+        .unwrap();
+    assert_ne!(stamp(&p.to_local()).unwrap().1, before.1);
+}
+
+#[test]
+fn timestamp_only_change_preserves_transitive_closure_and_doctor_state() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "metadata");
+    let b = make(d.path(), "libb.rmeta", "dependent");
+    let mut g = DepGraph::default();
+    g.record(std::slice::from_ref(&a), &[]);
+    g.record(std::slice::from_ref(&b), std::slice::from_ref(&a));
+    // Cargo rewinds check artifacts after the wrapper/node has finished.
+    rewind_mtime(&a);
+    assert_eq!(g.state_of(&a), Some(true));
+    assert_eq!(g.closure(std::slice::from_ref(&b)), Ok(vec![b, a]));
+}
+
+#[test]
+fn timestamp_only_change_is_verified_after_reload() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "metadata");
+    let mut g = DepGraph::default();
+    g.record(std::slice::from_ref(&a), &[]);
+    let file = d.path().join("depgraph.bin");
+    g.save(&file).unwrap();
+    rewind_mtime(&a);
+    let back = DepGraph::load(&file);
+    assert_eq!(back.closure(std::slice::from_ref(&a)), Ok(vec![a]));
+}
+
+#[test]
+fn same_size_content_change_with_new_timestamp_is_rejected() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "original");
+    let mut g = DepGraph::default();
+    g.record(std::slice::from_ref(&a), &[]);
+    std::fs::write(a.to_local(), "modified").unwrap();
+    rewind_mtime(&a);
+    assert_eq!(g.state_of(&a), Some(false));
+    assert_eq!(
+        g.closure(std::slice::from_ref(&a)),
+        Err(Unknown::Changed(a))
+    );
+}
+
+#[test]
+fn missing_recorded_file_is_rejected() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "metadata");
+    let mut g = DepGraph::default();
+    g.record(std::slice::from_ref(&a), &[]);
+    std::fs::remove_file(a.to_local()).unwrap();
+    assert_eq!(g.state_of(&a), Some(false));
+    assert_eq!(
+        g.closure(std::slice::from_ref(&a)),
+        Err(Unknown::Changed(a))
+    );
+}
+
+#[test]
+fn legacy_records_preserve_exact_stamps_but_do_not_trust_timestamp_changes() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "metadata");
+    let (size, mtime_ns) = stamp(&a.to_local()).unwrap();
+    let old = LegacyDepGraph {
+        entries: HashMap::from([(
+            a.clone(),
+            LegacyEntry {
+                size,
+                mtime_ns,
+                externs: vec![],
+                pending_since: None,
+            },
+        )]),
+    };
+    let file = d.path().join("depgraph.bin");
+    std::fs::write(&file, postcard::to_stdvec(&old).unwrap()).unwrap();
+    let mut back = DepGraph::load(&file);
+    assert_eq!(back.state_of(&a), Some(true));
+    back.save(&file).unwrap();
+    assert!(std::fs::read(&file).unwrap().starts_with(FORMAT_HEADER));
+    let back = DepGraph::load(&file);
+    rewind_mtime(&a);
+    assert_eq!(back.state_of(&a), Some(false));
+    assert_eq!(
+        back.closure(std::slice::from_ref(&a)),
+        Err(Unknown::Changed(a))
+    );
+}
+
+#[test]
+fn timestamp_fallback_never_learns_replacement_content() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "original");
+    let mut g = DepGraph::default();
+    g.record(std::slice::from_ref(&a), &[]);
+    rewind_mtime(&a);
+    assert_eq!(g.state_of(&a), Some(true));
+    std::fs::write(a.to_local(), "modified").unwrap();
+    rewind_mtime(&a);
+    assert_eq!(g.state_of(&a), Some(false));
+}
+
+#[test]
+fn proc_macro_transitive_rlib_accepts_timestamp_only_change() {
+    let d = tempfile::tempdir().unwrap();
+    let a_meta = make(d.path(), "liba.rmeta", "metadata");
+    let a_lib = make(d.path(), "liba.rlib", "library");
+    let b = make(d.path(), "libb.rlib", "dependent");
+    let mut g = DepGraph::default();
+    g.record(&[a_meta.clone(), a_lib.clone()], &[]);
+    g.record(std::slice::from_ref(&b), &[a_meta]);
+    rewind_mtime(&a_lib);
+    assert_eq!(
+        g.closure_for(std::slice::from_ref(&b), true),
+        Ok(vec![b, a_lib])
+    );
+}
+
+#[test]
+fn unstable_hash_stamp_is_rejected_and_corrupt_cache_is_empty() {
+    let d = tempfile::tempdir().unwrap();
+    let a = make(d.path(), "liba.rmeta", "metadata");
+    let old = stamp(&a.to_local()).unwrap();
+    rewind_mtime(&a);
+    assert_eq!(stable_hash(&a.to_local(), old), None);
+    let file = d.path().join("depgraph.bin");
+    std::fs::write(&file, FORMAT_HEADER).unwrap();
+    assert!(DepGraph::load(&file).is_empty());
+}
+
 #[test]
 fn closure_is_transitive_and_deduplicated() {
     let d = tempfile::tempdir().unwrap();
