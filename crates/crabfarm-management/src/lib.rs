@@ -13,6 +13,7 @@ pub mod enable;
 pub mod farm_admin;
 pub mod route;
 pub mod service;
+pub mod settings;
 pub mod status;
 pub mod update;
 

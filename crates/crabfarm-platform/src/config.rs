@@ -42,8 +42,29 @@ pub struct Config {
     pub local_slots: u32,
     /// Announce and browse via mDNS (tests set false).
     pub mdns: bool,
-    /// Send eligible jobs to a peer with a free slot even when local slots are free.
+    /// Legacy remote preference; used only when `build_mode` is absent.
     pub prefer_remote: bool,
+    /// Explicit mode overrides the legacy `prefer_remote` switch when present.
+    pub build_mode: Option<BuildMode>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildMode {
+    #[default]
+    Automatic,
+    PreferRemote,
+    PreferLocal,
+}
+
+impl From<bool> for BuildMode {
+    fn from(prefer_remote: bool) -> Self {
+        if prefer_remote {
+            Self::PreferRemote
+        } else {
+            Self::Automatic
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,11 +102,15 @@ impl Default for Config {
                 .unwrap_or(4),
             mdns: true,
             prefer_remote: false,
+            build_mode: None,
         }
     }
 }
 
 impl Config {
+    pub fn build_mode(&self) -> BuildMode {
+        self.build_mode.unwrap_or_else(|| self.prefer_remote.into())
+    }
     /// Load `<data>/config.toml`; defaults when the file does not exist.
     pub fn load(data_dir: &Path) -> anyhow::Result<Config> {
         let path = data_dir.join("config.toml");

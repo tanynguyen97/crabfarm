@@ -1,5 +1,38 @@
 use super::*;
 
+#[test]
+fn prefer_local_uses_local_capacity_then_spills_to_peers() {
+    use crate::config::BuildMode;
+    assert_eq!(
+        choose(1, BuildMode::PreferLocal, &[cand(8, 0)]),
+        Choice::Local
+    );
+    assert_eq!(
+        choose(0, BuildMode::PreferLocal, &[cand(8, 0)]),
+        Choice::Peer(0)
+    );
+    assert_eq!(
+        choose(0, BuildMode::PreferLocal, &[cand(0, 0)]),
+        Choice::Local
+    );
+}
+
+#[test]
+fn explicit_modes_keep_automatic_and_remote_scoring() {
+    assert_eq!(
+        choose(1, BuildMode::Automatic, &[cand(8, 0)]),
+        Choice::Peer(0)
+    );
+    assert_eq!(
+        choose(8, BuildMode::Automatic, &[cand(8, 0)]),
+        Choice::Local
+    );
+    assert_eq!(
+        choose(8, BuildMode::PreferRemote, &[cand(1, 50_000_000)]),
+        Choice::Peer(0)
+    );
+}
+
 fn tc(commit: &str) -> ToolchainId {
     ToolchainId {
         release: "1.100.0".into(),

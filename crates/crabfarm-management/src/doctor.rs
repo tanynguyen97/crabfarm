@@ -1100,6 +1100,7 @@ pub fn render_dump(d: &DumpData) -> String {
         "slots = {}  local_slots = {}  accept_remote_jobs = {}  prefer_remote = {}",
         c.slots, c.local_slots, c.accept_remote_jobs, c.prefer_remote
     );
+    let _ = writeln!(out, "effective build_mode = {:?}", c.build_mode());
     let _ = writeln!(
         out,
         "remote_incremental = {:?}  auto_install = {} (max={})  mdns = {}",
@@ -1289,11 +1290,17 @@ pub fn render_dump(d: &DumpData) -> String {
                     }
                 }
             }
-            if !c.prefer_remote {
+            if c.build_mode() == config::BuildMode::Automatic {
                 let _ = writeln!(
                     out,
                     "scheduling note: prefer_remote = false (local_slots={}); when local free slots >= peer free slots, ties run locally (LocalSlotFree)",
                     c.local_slots
+                );
+            }
+            if c.build_mode() == config::BuildMode::PreferLocal {
+                let _ = writeln!(
+                    out,
+                    "scheduling note: prefer_local uses free local slots first, then spills to peers (LocalSlotFree)"
                 );
             }
             let mut sorted_counters = n.counters.clone();

@@ -1535,7 +1535,7 @@ impl Node {
                 bandwidth_bps: v.bandwidth,
             })
             .collect();
-        if scheduler::choose(local_free, self.cfg.prefer_remote, &cands) == Choice::Local {
+        if scheduler::choose(local_free, self.cfg.build_mode(), &cands) == Choice::Local {
             return Err(LocalReason::LocalSlotFree);
         }
 
@@ -1586,7 +1586,7 @@ impl Node {
                 })
                 .collect()
         };
-        let first = match scheduler::choose(local_free, self.cfg.prefer_remote, &cands) {
+        let first = match scheduler::choose(local_free, self.cfg.build_mode(), &cands) {
             Choice::Local => return Err(LocalReason::LocalSlotFree),
             Choice::Peer(i) => i,
         };

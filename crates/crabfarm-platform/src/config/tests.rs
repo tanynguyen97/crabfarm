@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn explicit_build_mode_overrides_legacy_preference_and_legacy_files_still_work() {
+    for (text, expected) in [
+        ("", BuildMode::Automatic),
+        ("prefer_remote = true", BuildMode::PreferRemote),
+        (
+            "prefer_remote = true\nbuild_mode = 'automatic'",
+            BuildMode::Automatic,
+        ),
+        (
+            "prefer_remote = true\nbuild_mode = 'prefer_local'",
+            BuildMode::PreferLocal,
+        ),
+        ("build_mode = 'prefer_remote'", BuildMode::PreferRemote),
+    ] {
+        assert_eq!(
+            toml::from_str::<Config>(text).unwrap().build_mode(),
+            expected
+        );
+    }
+    assert!(toml::from_str::<Config>("build_mode = 'unknown'").is_err());
+}
+
+#[test]
 fn the_compile_cache_is_on_by_default_with_ten_gb() {
     let c = Config::default();
     assert!(c.cache);

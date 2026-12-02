@@ -5,6 +5,7 @@
 //! node, so a candidate's score is its free slots times 100 minus the link
 //! penalty. One second of upload costs as much as one free slot.
 
+use crate::config::BuildMode;
 use crate::proto::{Status, ToolchainId};
 
 /// Relative per-slot throughput of every node in P1 (no benchmark yet).
@@ -77,8 +78,13 @@ pub enum Choice {
 
 /// Pick where a job runs. Local is a candidate with link cost 0 while it has a
 /// free slot; peers without a free slot are never chosen; ties go local.
-/// `prefer_remote` picks the best peer with a free slot whenever one exists.
-pub fn choose(local_free: u32, prefer_remote: bool, cands: &[Candidate]) -> Choice {
+/// PreferRemote picks the best peer with a free slot whenever one exists.
+/// PreferLocal uses free local capacity first, then spills to the best peer.
+pub fn choose(local_free: u32, mode: impl Into<BuildMode>, cands: &[Candidate]) -> Choice {
+    let mode = mode.into();
+    if mode == BuildMode::PreferLocal && local_free > 0 {
+        return Choice::Local;
+    }
     let best_peer = cands
         .iter()
         .enumerate()
@@ -87,7 +93,7 @@ pub fn choose(local_free: u32, prefer_remote: bool, cands: &[Candidate]) -> Choi
         .map(|(i, c)| (i, c.score()));
     match best_peer {
         None => Choice::Local,
-        Some((i, _)) if prefer_remote => Choice::Peer(i),
+        Some((i, _)) if mode == BuildMode::PreferRemote => Choice::Peer(i),
         Some((i, s)) => {
             if local_free > 0 && score(local_free, REFERENCE_SPEED, 0) >= s {
                 Choice::Local
