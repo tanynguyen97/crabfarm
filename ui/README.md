@@ -84,8 +84,11 @@ Pages use compact theme-aware cards and quieter secondary metadata. Overview
 keeps readiness and its live chart visible at the minimum 640×520 size. Machines
 prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Cache separates storage, reuse and clearing; Settings groups appearance,
-capacity, startup and Cargo integration. Cargo routing groups its three explicit
-steps and keeps inverse actions beside the action they undo. Safety warnings and
+capacity, startup and Cargo integration. Cargo routing appears directly below Machines,
+groups its three explicit steps with setup diagnostics, and keeps inverse actions
+beside the action they undo. A compact readiness summary and setup-check action stay
+above the fold; verification results sit with their action, and diagnostic findings
+put problems first with severity labels and repair hints. Safety warnings and
 confirmations remain visible; unavailable cache-hit counts are shown as a dash.
 
 The bottom-left status bar shows the package version and build channel. `stable`
@@ -105,14 +108,14 @@ also defaults to `dev`. The channel is captured at build time.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
 - Cache: on-demand local usage, live hits, confirmed local cache clearing.
-- Diagnostics: existing Doctor checks, explicitly triggered.
 - Cargo routing: three steps (install dispatcher, enable a repository, check
   routing). Enter a repository/worktree directory explicitly. Install/remove and
   repository enable/disable require confirmation and run on the background worker.
   Windows install prepends user PATH; Unix prints a setup line without editing
   profiles. Checks use this app's PATH and never imply shell aliases or absolute
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
-  the agent's terminal with `crabfarm route status` too.
+  the agent's terminal with `crabfarm route status` too. The Diagnostics section
+  runs existing Doctor checks explicitly and shows findings and hints without repairs.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
@@ -123,7 +126,7 @@ also defaults to `dev`. The channel is captured at build time.
 - Node controls: explicit start/stop and authenticated shutdown.
 - Windows: closing or minimizing hides the app to a tray icon. Left-click opens
   the UI; only right-click shows the menu. The menu includes Open, shortcuts to
-  Overview, Machines, Activity, Cache, Diagnostics, Settings and Cargo routing, Refresh status,
+  Overview, Machines, Cargo routing, Activity, Cache and Settings, Refresh status,
   and Quit app (keep node running). Page shortcuts preserve any open dialog.
   If the tray cannot be created, both buttons behave normally.
   On macOS/Linux closing exits normally; tray support there is not implemented.

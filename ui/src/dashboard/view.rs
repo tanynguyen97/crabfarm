@@ -11,52 +11,136 @@ use gpui_kit::{prelude::*, *};
 
 impl Dashboard {
     fn routing_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
-        let mut page = div().flex().flex_col().gap_4().w_full()
-            .child(self.section("1 · Install dispatcher", cx)
-                .child(self.note("Keeps Rustup's Cargo intact. Restart terminals and this app after changing PATH.", cx))
-                .child(div().flex().flex_wrap().gap_2()
-                    .child(self.button("route-install", "Install…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx).primary())
-                    .child(self.button("route-uninstall", "Remove…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx))))
-            .child(self.section("2 · Choose repository", cx)
-                .child(Input::new(&self.project).id("route-project").aria_label("Repository or worktree directory").disabled(!enabled))
-                .child(self.note("Applies to this repository and all its worktrees. No project files change.", cx))
-                .child(div().flex().flex_wrap().gap_2()
-                    .child(self.button("route-enable", "Enable…", Action::RouteEnable(true), enabled, cx).primary())
-                    .child(self.button("route-disable", "Disable…", Action::RouteEnable(false), enabled, cx))))
-            .child(self.section("3 · Verify routing", cx)
-                .child(self.button("route-check", "Check selected repository", Action::RouteCheck, enabled, cx)));
-        if let Some(status) = &self.state.routing {
-            page = page.child(
-                self.card(cx)
-                    .child(status.summary())
-                    .child(format!(
-                            "Checked Git common directory: {}",
-                            status
-                                .common_dir
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_else(
-                                    || "No Git repository found at the checked path".into()
-                                )
-                        ))
-                    .child(format!(
-                        "Dispatcher: {} · App PATH: {} · Repository: {}",
-                        if status.installed {
-                            "installed"
-                        } else {
-                            "missing"
-                        },
-                        if status.on_path { "ready" } else { "not first" },
-                        if status.registered {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )),
+        let status = self.state.routing.as_ref();
+        let ready = status.is_some_and(|s| {
+            s.installed && s.on_path && s.registered && !s.bypassed && s.common_dir.is_some()
+        });
+        let heading = if ready {
+            "Last check: routing ready"
+        } else if status.is_some() {
+            "Last check: setup needs attention"
+        } else {
+            "Set up once. Build as usual."
+        };
+        let summary = self
+            .card(cx)
+            .id("routing-readiness")
+            .test_support()
+            .gap_2()
+            .border_color(if ready {
+                cx.theme().success
+            } else {
+                cx.theme().border
+            })
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(heading),
+            )
+            .child(self.note(
+                "Use your farm for Cargo builds in repositories you explicitly enable.",
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_1()
+                    .text_sm()
+                    .children([
+                        format!(
+                            "Dispatcher: {}",
+                            status.map_or("Not checked", |s| if s.installed {
+                                "Installed"
+                            } else {
+                                "Missing"
+                            })
+                        ),
+                        format!(
+                            "App PATH: {}",
+                            status.map_or("Not checked", |s| if s.on_path {
+                                "Ready"
+                            } else {
+                                "Needs setup"
+                            })
+                        ),
+                        format!(
+                            "Repository: {}",
+                            status.map_or("Not checked", |s| if s.common_dir.is_none() {
+                                "Not found"
+                            } else if s.registered {
+                                "Enabled"
+                            } else {
+                                "Not enabled"
+                            })
+                        ),
+                    ]),
+            )
+            .when(status.is_some_and(|s| s.bypassed), |card| {
+                card.child(self.note("Routing is bypassed by CRABFARM_ROUTE=off.", cx))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(self.button(
+                        "diagnose",
+                        "Run setup checks",
+                        Action::Diagnostics,
+                        enabled,
+                        cx,
+                    ))
+                    .child(self.note("Read-only · checks configuration and connections", cx)),
             );
+        let mut verify = self
+            .section("3 · Verify routing", cx)
+            .child(self.note("Check the selected repository using this app's PATH.", cx))
+            .child(
+                self.button(
+                    "route-check",
+                    "Check routing",
+                    Action::RouteCheck,
+                    enabled,
+                    cx,
+                )
+                .primary(),
+            );
+        if let Some(status) = &self.state.routing {
+            verify = verify
+                .child(self.note(status.summary(), cx))
+                .child(self.note(
+                    format!("Checked Git common directory: {}", status.common_dir.as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "No Git repository found at the checked path".into())),
+                    cx,
+                ));
         }
-        page.child(self.note("Routes build, check, test and clippy only in enabled repositories. CRABFARM_ROUTE=off bypasses it.", cx))
-            .child(self.note("This checks the app's PATH, not shell aliases or absolute IDE paths. Also run crabfarm route status in your agent's terminal.", cx))
+        verify = verify.child(self.note("Restart this app after PATH setup. Shell aliases and absolute IDE Cargo paths are not checked.", cx))
+            .child(self.note("Also check your terminal: crabfarm route status", cx));
+        div().flex().flex_col().gap_4().w_full()
+            .child(summary)
+            .child(self.section("1 · Install on this machine", cx)
+                .child(self.note("Install the Cargo dispatcher once. Rustup's Cargo stays intact.", cx))
+                .child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(self.button("route-install", "Install dispatcher…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx).primary())
+                    .child(self.button("route-uninstall", "Remove…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx).ghost()))
+                .child(self.note("Changes PATH on Windows. Restart terminals and this app afterwards.", cx)))
+            .child(self.section("2 · Enable a repository", cx)
+                .child(self.note("Repository or worktree directory", cx))
+                .child(Input::new(&self.project).id("route-project").aria_label("Repository or worktree directory").disabled(!enabled || self.state.dialog.is_some()))
+                .child(self.note("Applies to this repository and all its worktrees. No project files change.", cx))
+                .child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(self.button("route-enable", "Enable routing…", Action::RouteEnable(true), enabled, cx).primary())
+                    .child(self.button("route-disable", "Disable…", Action::RouteEnable(false), enabled, cx).ghost())))
+            .child(verify)
+            .child(self.diagnostics_section(enabled, cx))
+            .child(self.section("What gets routed?", cx)
+                .child(self.note("Only build, check, test and clippy in enabled repositories. Other Cargo commands run normally.", cx))
+                .child(self.note("Temporary bypass: CRABFARM_ROUTE=off. Quitting this app does not disable routing.", cx)))
     }
     pub(super) fn button(
         &self,
@@ -322,21 +406,68 @@ impl Dashboard {
             )
     }
 
-    fn diagnostics_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
-        let mut page = div().flex().flex_col().gap_4().w_full().child(
-            self.button("diagnose", "Run checks", Action::Diagnostics, enabled, cx)
-                .primary(),
+    fn diagnostics_section(&self, enabled: bool, cx: &Context<Self>) -> Div {
+        use crabfarm::doctor::Level;
+
+        let issues = self
+            .state
+            .findings
+            .iter()
+            .filter(|f| f.level >= Level::Warn)
+            .count();
+        let mut page = self.section("Diagnostics", cx).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(self.note(
+                    if self.state.findings.is_empty() {
+                        "No setup checks run yet. No repairs are made.".into()
+                    } else {
+                        format!(
+                            "Last checks: {} findings · {issues} need attention",
+                            self.state.findings.len()
+                        )
+                    },
+                    cx,
+                ))
+                .child(self.button(
+                    "diagnose-again",
+                    "Run checks again",
+                    Action::Diagnostics,
+                    enabled,
+                    cx,
+                )),
         );
-        if self.state.findings.is_empty() {
-            page = page.child(self.section("Check your setup", cx).child(self.note(
-                "Run checks to find configuration and connection issues. No repairs are made.",
-                cx,
-            )));
-        }
-        for finding in &self.state.findings {
-            let mut card = self
-                .card(cx)
-                .child(format!("{:?} · {}", finding.level, finding.text));
+        let mut findings: Vec<_> = self.state.findings.iter().collect();
+        findings.sort_by_key(|finding| std::cmp::Reverse(finding.level));
+        for (index, finding) in findings.into_iter().enumerate() {
+            let (label, color) = match finding.level {
+                Level::Problem => ("Problem", cx.theme().danger),
+                Level::Warn => ("Warning", cx.theme().warning),
+                Level::Note => ("Note", cx.theme().muted_foreground),
+                Level::Ok => ("OK", cx.theme().success),
+            };
+            let mut card = div()
+                .id(("diagnostic-finding", index))
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .py_2()
+                .pl_3()
+                .border_l_2()
+                .border_color(color)
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color)
+                        .child(label),
+                )
+                .child(finding.text.clone());
             if let Some(hint) = &finding.hint {
                 card = card.child(self.note(hint.clone(), cx));
             }
@@ -478,11 +609,11 @@ impl Dashboard {
                             state.connected, state.slots
                         )
                     } else if self.state.snapshot.is_none() {
-                        "Refresh status or check Diagnostics.".into()
+                        "Refresh status or check Cargo routing.".into()
                     } else if !in_farm {
                         "Set up a farm before starting the node.".into()
                     } else {
-                        "Start the node or check Diagnostics.".into()
+                        "Start the node or check Cargo routing.".into()
                     },
                     cx,
                 ))
@@ -499,8 +630,8 @@ impl Dashboard {
             page = page.child(
                 self.button(
                     "attention",
-                    "A job connection needs attention: Diagnostics",
-                    Action::Tab(Tab::Diagnostics),
+                    "A job connection needs attention: Check setup",
+                    Action::Tab(Tab::Projects),
                     true,
                     cx,
                 )
@@ -765,7 +896,6 @@ impl Dashboard {
             Tab::Machines => self.machines_page(cx),
             Tab::Activity => self.activity_page(cx),
             Tab::Cache => self.cache_page(enabled, cx),
-            Tab::Diagnostics => self.diagnostics_page(enabled, cx),
             Tab::Projects => self.routing_page(enabled, cx),
             Tab::Settings => self.settings_page(enabled, cx),
         }
