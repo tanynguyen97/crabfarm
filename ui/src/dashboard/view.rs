@@ -1,6 +1,7 @@
 //! Dashboard presentation and tab composition; no worker or OS operations.
 use super::{Action, Dashboard};
 use crate::{
+    activity::{DestinationFilter, StatusFilter},
     backend,
     model::{Tab, ThemeChoice},
     state::Confirmation,
@@ -219,15 +220,85 @@ impl Dashboard {
             .filter(|snapshot| snapshot.local.is_some())
             .and_then(|snapshot| snapshot.jobs.as_ref())
         {
-            Some(jobs) if jobs.is_empty() => {
-                page = page.child(self.text("No jobs retained from the last seven days."));
-            }
             Some(jobs) => {
+                let filtered = self
+                    .job_filters
+                    .apply(jobs, &self.job_search.read(cx).value());
+                page =
+                    page.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            Input::new(&self.job_search)
+                                                .id("jobs-search")
+                                                .aria_label("Search crate name")
+                                                .disabled(self.state.dialog.is_some()),
+                                        ),
+                                    )
+                                    .child(
+                                        self.button(
+                                            "jobs-clear",
+                                            "Clear filters",
+                                            Action::ClearJobFilters,
+                                            true,
+                                            cx,
+                                        )
+                                        .ghost(),
+                                    ),
+                            )
+                            .child(div().flex().flex_wrap().gap_1().children(
+                                DestinationFilter::ALL.into_iter().enumerate().map(
+                                    |(i, filter)| {
+                                        self.button(
+                                            format!("jobs-destination-{i}"),
+                                            filter.label(),
+                                            Action::JobDestination(filter),
+                                            true,
+                                            cx,
+                                        )
+                                        .ghost()
+                                        .h(px(28.))
+                                        .when(self.job_filters.destination == filter, |b| {
+                                            b.bg(cx.theme().secondary)
+                                        })
+                                    },
+                                ),
+                            ))
+                            .child(
+                                div().flex().flex_wrap().gap_1().children(
+                                    StatusFilter::ALL
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(i, filter)| {
+                                            self.button(
+                                                format!("jobs-status-{i}"),
+                                                filter.label(),
+                                                Action::JobStatus(filter),
+                                                true,
+                                                cx,
+                                            )
+                                            .ghost()
+                                            .h(px(28.))
+                                            .when(self.job_filters.status == filter, |b| {
+                                                b.bg(cx.theme().secondary)
+                                            })
+                                        }),
+                                ),
+                            ),
+                    );
                 page = page.child(self.note(
                     "Submitted through this node · last 7 days · newest first",
                     cx,
                 ));
-                let pages = jobs.len().div_ceil(100);
+                let pages = filtered.len().div_ceil(100).max(1);
                 let index = self.activity_page.min(pages.saturating_sub(1));
                 page = page.child(
                     div()
@@ -243,8 +314,9 @@ impl Dashboard {
                             cx,
                         ))
                         .child(self.text(format!(
-                            "Page {} of {pages} · {} jobs",
+                            "Page {} of {pages} · {} of {} jobs",
                             index + 1,
+                            filtered.len(),
                             jobs.len()
                         )))
                         .child(self.button(
@@ -255,11 +327,47 @@ impl Dashboard {
                             cx,
                         )),
                 );
-                for job in jobs.iter().skip(index * 100).take(100) {
+                let widths = [180., 150., 110., 176., 72., 200.];
+                let cell = |text: String, column: usize| {
+                    div()
+                        .w(px(widths[column]))
+                        .flex_shrink_0()
+                        .px_2()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(self.text(text))
+                };
+                let mut table = div().flex().flex_col().w(px(widths.iter().sum())).child(
+                    div()
+                        .id("jobs-table-header")
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().muted_foreground)
+                        .bg(cx.theme().secondary)
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .children(
+                            [
+                                "Crate",
+                                "Destination",
+                                "Status",
+                                "Submitted (UTC)",
+                                "Elapsed",
+                                "Local reason",
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, label)| cell(label.into(), i)),
+                        ),
+                );
+                for (row_index, job) in filtered.iter().skip(index * 100).take(100).enumerate() {
                     let destination = match job.destination {
-                        Some(crabfarm::proto::JobDestination::Local) => {
-                            "Local · this machine".to_string()
-                        }
+                        Some(crabfarm::proto::JobDestination::Local) => "Local".to_string(),
                         Some(crabfarm::proto::JobDestination::Remote(id)) => {
                             let name = s
                                 .snapshot
@@ -271,16 +379,14 @@ impl Dashboard {
                                 .unwrap_or_else(|| id.to_hex()[..8].to_string());
                             format!("Remote · {name}")
                         }
-                        Some(crabfarm::proto::JobDestination::Cache) => {
-                            "Cache · reused result".to_string()
-                        }
-                        None => "Awaiting delegation".to_string(),
+                        Some(crabfarm::proto::JobDestination::Cache) => "Cache".to_string(),
+                        None => "Pending".to_string(),
                     };
                     let seconds = job.started_unix_ms / 1000;
                     let time = time::OffsetDateTime::from_unix_timestamp(seconds as i64)
                         .map(|date| {
                             format!(
-                                "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+                                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
                                 date.year(),
                                 date.month() as u8,
                                 date.day(),
@@ -290,30 +396,64 @@ impl Dashboard {
                             )
                         })
                         .unwrap_or_else(|_| "Unknown time".into());
-                    let mut row = div()
+                    let status_color = match job.state {
+                        crabfarm::proto::JobState::Succeeded => cx.theme().success,
+                        crabfarm::proto::JobState::Failed
+                        | crabfarm::proto::JobState::Disconnected => cx.theme().danger,
+                        _ => cx.theme().foreground,
+                    };
+                    let row = div()
+                        .id(("job-row", row_index))
+                        .test_support()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_3()
+                        .items_center()
+                        .h(px(32.))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .when(row_index % 2 == 1, |row| {
+                            row.bg(cx.theme().secondary.opacity(0.35))
+                        })
+                        .hover(|row| row.bg(cx.theme().secondary))
                         .border_b_1()
                         .border_color(cx.theme().border)
+                        .child(cell(job.crate_name.clone(), 0).font_weight(FontWeight::MEDIUM))
+                        .child(cell(destination, 1))
+                        .child(cell(format!("{:?}", job.state), 2).text_color(status_color))
+                        .child(cell(time, 3).text_color(cx.theme().muted_foreground))
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .child(self.text(job.crate_name.clone())),
+                            cell(format!("{:.2}s", job.elapsed_ms as f64 / 1000.0), 4).text_right(),
                         )
-                        .child(self.note(
-                            format!(
-                                "{destination} · {:?} · {time} · {:.2}s",
-                                job.state,
-                                job.elapsed_ms as f64 / 1000.0
-                            ),
-                            cx,
-                        ));
-                    if let Some(reason) = job.local_reason {
-                        row = row.child(self.note(format!("Local reason: {reason:?}"), cx));
-                    }
-                    page = page.child(row);
+                        .child(
+                            cell(
+                                job.local_reason
+                                    .map_or_else(|| "—".into(), |reason| format!("{reason:?}")),
+                                5,
+                            )
+                            .text_color(cx.theme().muted_foreground),
+                        );
+                    table = table.child(row);
+                }
+                page = page.child(
+                    div()
+                        .id("jobs-table-scroll")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(table),
+                );
+                if filtered.is_empty() {
+                    page = page.child(self.note(
+                        if jobs.is_empty() {
+                            "No jobs retained from the last seven days."
+                        } else {
+                            "No jobs match these filters. Clear filters to show all retained jobs."
+                        },
+                        cx,
+                    ));
                 }
             }
             None => {

@@ -34,6 +34,35 @@ installers do not yet include the companion.
 
 ### Development build location on the owner Windows PC
 
+For build-only updates from committed **local `main`**, run in PowerShell 7.4+:
+
+```powershell
+./scripts/dev-watch.ps1          # initial build, then poll main every 10 seconds
+./scripts/dev-watch.ps1 Once     # build current main once, unless already published
+./scripts/dev-watch.ps1 Status   # print the last successful snapshot's JSON
+```
+
+The watcher does not fetch/pull, include uncommitted edits, launch applications,
+restart nodes, install anything, or touch `release/`. Stop the foreground watcher
+with Ctrl+C. One watcher per checkout is enforced by a mutex. Failed builds retain
+the last successful snapshot and retry after 60 seconds; a new main commit is
+picked up after the current build finishes. `-PollSeconds` and `-RetrySeconds`
+override those intervals. Each Cargo build has a 60-minute timeout and `--jobs 2`.
+
+Git archives provide immutable source inputs, under gitignored
+`.dev/build-watch/sources/`. The machine-local `.cargo/config.toml` is copied
+verbatim into the snapshot: an existing absolute Crabfarm outer wrapper is required,
+and environment wrapper overrides are refused rather than silently bypassed.
+Inner cache settings are preserved. Cargo output is isolated outside the repository
+in `crabfarm-dev-watch/<checkout-hash>` beside the configured target directory.
+All four optimized executables are copied to a unique immutable generation under
+`.dev/build-watch/snapshots/`; `latest.json` is atomically updated only after all
+copies pass SHA-256 checks. It contains the commit, directory and UTC build time.
+Build logs are local `<commit>.build.log` files; watcher messages do not print
+compiler diagnostics. Archived sources have no Git identity and report UI channel
+`dev`, even when main is tagged. Old sources, snapshots and logs are retained;
+there is no automatic pruning or process termination by executable name.
+
 The machine-local `.cargo/config.toml` selects
 `O:\CodingCache\cargo-target\crabfarm-selfhost` for this checkout and its
 worktrees for ordinary Cargo commands. For independent development instances,
@@ -122,7 +151,11 @@ also defaults to `dev`. The channel is captured at build time.
 - Activity: recent submitted jobs with local/remote destination, cache reuse,
   status, UTC submission date/time, elapsed time and local fallback reason.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
-  `activity.json` in the node data directory; the UI shows 100 jobs per page.
+   `activity.json` in the node data directory; the UI shows 100 jobs per page in
+   a compact, column-aligned table (scroll horizontally in narrow windows).
+   Crate-name search is case-insensitive; destination and status filters apply
+   to all retained jobs before pagination. Changing filters returns to the newest
+   matching page; Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
 - Cache: on-demand local usage, live hits, confirmed local cache clearing.

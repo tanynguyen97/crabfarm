@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn job_filters_combine_search_destination_and_status_before_paging() {
+    use crabfarm::proto::{JobId, NodeId};
+    let jobs: Vec<_> = (0..105)
+        .map(|i| JobActivity {
+            job_id: JobId([0; 16]),
+            crate_name: if i == 104 { "Serde_Core" } else { "other" }.into(),
+            started_unix_ms: i,
+            elapsed_ms: 0,
+            destination: Some(JobDestination::Remote(NodeId([1; 16]))),
+            state: JobState::Succeeded,
+            local_reason: None,
+        })
+        .collect();
+    let mut filters = JobFilters::default();
+    assert_eq!(filters.apply(&jobs, "").len(), 105);
+    filters.destination = DestinationFilter::Remote;
+    filters.status = StatusFilter::Succeeded;
+    let result = filters.apply(&jobs, "  SERDE  ");
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].started_unix_ms, 104);
+    filters.destination = DestinationFilter::Local;
+    assert!(filters.apply(&jobs, "serde").is_empty());
+    assert!(DestinationFilter::Pending.matches(None));
+    assert!(!DestinationFilter::Local.matches(None));
+    assert!(DestinationFilter::Cache.matches(Some(JobDestination::Cache)));
+    assert!(!DestinationFilter::Remote.matches(Some(JobDestination::Cache)));
+    assert!(StatusFilter::Active.matches(JobState::Queued));
+    assert!(StatusFilter::Active.matches(JobState::Running));
+    assert!(!StatusFilter::Active.matches(JobState::Succeeded));
+    assert!(StatusFilter::Disconnected.matches(JobState::Disconnected));
+    assert!(StatusFilter::Failed.matches(JobState::Failed));
+    assert!(!StatusFilter::Failed.matches(JobState::Disconnected));
+}
+
+#[test]
 fn history_preserves_counts_and_gaps_without_fabricating_idle_jobs() {
     let now = Instant::now();
     let counts = Counts {
