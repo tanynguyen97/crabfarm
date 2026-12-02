@@ -99,6 +99,12 @@ paths. It does not run a full suite for every commit:
 - Root manifest, lockfile, build script, toolchain and Cargo configuration changes
   select all workspace packages instead of also running narrow tests (the UI
   retains its unit-only commit exception).
+- Workspace formatting is batched with explicit package selections and runs
+  before compilation, avoiding repeated cargo-fmt startup and metadata work and
+  failing early on formatting errors in any selected package. Compiler commands
+  remain package-scoped: combining them could unify dependency features differently
+  and change test coverage. UI compilation retains its isolated worktree output.
+  No selected checks are skipped or previous successes reused.
 - UI code/build inputs select only its binary unit-test harness at commit time
   (`cargo test --manifest-path ui/Cargo.toml --locked --bin crabfarm-ui`). This
   does not rebuild the normal `crabfarm-ui.exe`, which Windows locks while the

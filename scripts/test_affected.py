@@ -116,6 +116,23 @@ def build_plan(root, files, *, verify=False, metadata=None):
     return commands
 
 
+def batch_workspace_commands(commands):
+    """Format all selected packages once, before any expensive compilation.
+
+    Keep compiler commands unchanged: combining packages can unify dependency
+    features differently, changing the coverage of package-scoped tests.
+    """
+    formatting = ["cargo", "fmt"]
+    remaining = []
+    for command in commands:
+        if command[:2] == ["cargo", "fmt"]:
+            package_index = command.index("-p")
+            formatting.extend(command[package_index:package_index + 2])
+        else:
+            remaining.append(command)
+    return ([formatting + ["--check"]] if len(formatting) > 2 else []) + remaining
+
+
 def build_workspace_plan(root, files, metadata, *, verify=False):
     """Select workspace packages by longest manifest-directory ownership.
 
@@ -204,7 +221,7 @@ def build_workspace_plan(root, files, metadata, *, verify=False):
     extras = build_plan(root, extra, verify=verify)
     if not ui_member and verify and selected and not any(p.startswith("ui/") for p in extra) and (root / "ui/Cargo.toml").exists():
         extras.append(["cargo", "check", "--manifest-path", "ui/Cargo.toml", "--all-targets", "--locked"])
-    return extras + commands
+    return extras + batch_workspace_commands(commands)
 
 
 def cargo_metadata(root, files):

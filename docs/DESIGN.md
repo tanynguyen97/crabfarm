@@ -101,6 +101,12 @@ requirements move together; the UI is never published. The release helper update
 all manifests and the root lockfile, and publication supports explicit recovery
 after a partial upload (see `docs/RELEASING.md`).
 
+Local affected-check gates batch workspace formatting using explicit package
+selections before builds. Compiler commands remain package-scoped to preserve
+dependency feature resolution and test coverage; UI compilation retains isolated
+worktree output. Batching preserves the selected checks, fail-fast failures and
+self-host compiler routing; it does not cache successful gates or skip tests.
+
 ## Desktop companion (development)
 
 The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
