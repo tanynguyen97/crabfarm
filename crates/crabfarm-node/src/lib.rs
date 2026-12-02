@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod exec;
 pub mod executor;
 pub mod node;
+mod resources;
 pub mod scheduler;
 pub mod submitter;
 mod tasks;

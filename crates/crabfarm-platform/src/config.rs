@@ -46,6 +46,12 @@ pub struct Config {
     pub prefer_remote: bool,
     /// Explicit mode overrides the legacy `prefer_remote` switch when present.
     pub build_mode: Option<BuildMode>,
+    /// Adaptive local admission: maximum machine-wide CPU utilization.
+    pub adaptive_cpu_percent: u8,
+    /// Keep at least this much RAM (and at least 10% of total) free.
+    pub adaptive_memory_reserve_mb: u64,
+    /// Conservative per-compiler RAM budget, not a hard process limit.
+    pub adaptive_job_memory_mb: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +61,7 @@ pub enum BuildMode {
     Automatic,
     PreferRemote,
     PreferLocal,
+    Adaptive,
 }
 
 impl From<bool> for BuildMode {
@@ -103,11 +110,25 @@ impl Default for Config {
             mdns: true,
             prefer_remote: false,
             build_mode: None,
+            adaptive_cpu_percent: 85,
+            adaptive_memory_reserve_mb: 1024,
+            adaptive_job_memory_mb: 1024,
         }
     }
 }
 
 impl Config {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            (1..=100).contains(&self.adaptive_cpu_percent),
+            "adaptive_cpu_percent must be between 1 and 100"
+        );
+        anyhow::ensure!(
+            self.adaptive_job_memory_mb > 0,
+            "adaptive_job_memory_mb must be positive"
+        );
+        Ok(())
+    }
     pub fn build_mode(&self) -> BuildMode {
         self.build_mode.unwrap_or_else(|| self.prefer_remote.into())
     }
@@ -115,7 +136,11 @@ impl Config {
     pub fn load(data_dir: &Path) -> anyhow::Result<Config> {
         let path = data_dir.join("config.toml");
         match std::fs::read_to_string(&path) {
-            Ok(s) => Ok(toml::from_str(&s)?),
+            Ok(s) => {
+                let cfg: Config = toml::from_str(&s)?;
+                cfg.validate()?;
+                Ok(cfg)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e.into()),
         }

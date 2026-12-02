@@ -683,6 +683,7 @@ impl Dashboard {
                         BuildMode::Automatic => "Automatic",
                         BuildMode::PreferRemote => "Prefer remote",
                         BuildMode::PreferLocal => "Prefer local",
+                        BuildMode::Adaptive => "Adaptive",
                     },
                     cx,
                 ))
@@ -692,15 +693,18 @@ impl Dashboard {
                             BuildMode::Automatic => 0,
                             BuildMode::PreferRemote => 1,
                             BuildMode::PreferLocal => 2,
+                            BuildMode::Adaptive => 3,
                         }))
                         .disabled(!enabled)
                         .child("Automatic")
                         .child("Prefer remote")
                         .child("Prefer local")
+                        .child("Adaptive")
                         .on_change(cx.listener(|this, index, window, cx| {
                             let mode = match *index {
                                 1 => BuildMode::PreferRemote,
                                 2 => BuildMode::PreferLocal,
+                                3 => BuildMode::Adaptive,
                                 _ => BuildMode::Automatic,
                             };
                             if this
@@ -746,7 +750,7 @@ impl Dashboard {
             ));
         }
         scheduling = scheduling
-            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full.", cx))
+            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full. Adaptive: prefer eligible peers; queue local compilers until CPU and memory headroom are available.", cx))
             .child(self.note("Saved to config.toml. Restart the node to apply changes; saving does not stop active builds.", cx));
         page = page.child(config).child(scheduling).child(startup);
         page.child(

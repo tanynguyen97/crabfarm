@@ -170,6 +170,25 @@ fn prefer_local_radio_saves_and_displays_third_mode(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn adaptive_mode_can_be_selected_from_settings(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
+    replies.send(Ok(Reply::Snapshot(snapshot(false)))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.tick(window, cx);
+            dashboard.act(Action::Tab(Tab::Settings), window, cx);
+        });
+        window.render_frame(cx);
+        window.within("build-mode").click(3usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::Adaptive))
+        ));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn scheduling_controls_require_snapshot_and_failed_save_keeps_saved_value(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
     cx.update_window(handle, |_, window, cx| {
@@ -862,6 +881,14 @@ fn startup_shows_only_current_action_and_requires_confirmation(cx: &mut TestAppC
             };
             assert!(window.try_find(hidden).is_none());
             assert_ne!(window.find(shown).disabled(), Some(true));
+            // Settings is scrollable; the additional scheduling mode can put
+            // startup controls below the viewport at this window size.
+            window.scroll(
+                "page-scroll",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1200.))),
+                cx,
+            );
+            window.render_frame(cx);
             window.click(shown, cx);
             assert!(requests.try_recv().is_err(), "startup needs confirmation");
             window.render_frame(cx);

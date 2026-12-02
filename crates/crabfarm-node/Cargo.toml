@@ -28,6 +28,7 @@ tracing-subscriber.workspace = true
 walkdir.workspace = true
 jobserver.workspace = true
 if-addrs.workspace = true
+sysinfo.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

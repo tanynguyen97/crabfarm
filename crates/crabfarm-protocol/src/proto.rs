@@ -414,6 +414,12 @@ pub enum Message {
     RecentActivity {
         jobs: Vec<JobActivity>,
     },
+    /// Authenticated local IPC only: admission for a non-distributable compiler.
+    /// Appended so all existing peer and IPC message encodings stay stable.
+    QueueLocal {
+        job_id: JobId,
+        crate_name: String,
+    },
 }
 
 /// Metadata only: never includes arguments, paths, environment or diagnostics.
@@ -652,6 +658,11 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::Dialed { .. } => f.debug_struct("Dialed").field("token", &Redacted).finish(),
             Message::QueryActivity => f.write_str("QueryActivity"),
+            Message::QueueLocal { job_id, crate_name } => f
+                .debug_struct("QueueLocal")
+                .field("job_id", job_id)
+                .field("crate_name", &log_safe(crate_name))
+                .finish(),
             Message::RecentActivity { jobs } => f
                 .debug_struct("RecentActivity")
                 .field("jobs", &jobs.len())

@@ -10,6 +10,18 @@ fn protocol_version_and_existing_frames_remain_compatible() {
         (Message::Shutdown, vec![27]),
         (Message::QueryActivity, vec![34]),
         (Message::RecentActivity { jobs: vec![] }, vec![35, 0]),
+        (
+            Message::QueueLocal {
+                job_id: JobId([1; 16]),
+                crate_name: "x".into(),
+            },
+            {
+                let mut bytes = vec![36];
+                bytes.extend_from_slice(&[1; 16]);
+                bytes.extend_from_slice(&[1, b'x']);
+                bytes
+            },
+        ),
         (Message::Exit { code: -1 }, vec![16, 1]),
         (
             Message::Reserve {
