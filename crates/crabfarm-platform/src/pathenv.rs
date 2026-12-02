@@ -22,12 +22,21 @@ pub trait EnvBackend {
     fn expand(&self, entry: &str) -> String {
         entry.to_string()
     }
+    /// Whether `dir` holds an executable named `name`; used only to notice
+    /// that an earlier PATH entry would win over the one being added. The
+    /// default reads the filesystem.
+    fn has_file(&self, dir: &str, name: &str) -> bool {
+        std::path::Path::new(dir).join(name).is_file()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Changed,
     Unchanged,
+    /// An earlier entry in the same PATH held another `crabfarm`; the entry
+    /// was put in front of it (moved, or added there for the first time).
+    Reordered,
 }
 
 /// Windows paths compare case-insensitively and ignore a trailing separator.
@@ -52,6 +61,12 @@ fn refuse_nul(value: &str) -> anyhow::Result<()> {
 /// references expanded, so `%LOCALAPPDATA%\Programs\crabfarm` counts). Everything
 /// else in the value stays byte for byte as it was, and the registry type is
 /// kept (a new value is REG_EXPAND_SZ, like the one Windows creates).
+///
+/// An entry that is already there stays where it is unless an earlier entry
+/// holds a `crabfarm` executable: then it moves to the front, so re-running
+/// `path add` from a newer install wins over an older one in the same user
+/// PATH. A new entry is likewise added at the front when it would otherwise
+/// lose to an existing `crabfarm`. A machine PATH entry still takes precedence.
 pub fn add(backend: &mut dyn EnvBackend, dir: &str) -> anyhow::Result<Change> {
     let current = backend.read()?;
     let (value, expand) = match &current {
@@ -60,10 +75,26 @@ pub fn add(backend: &mut dyn EnvBackend, dir: &str) -> anyhow::Result<Change> {
     };
     refuse_nul(value)?;
     refuse_nul(dir)?;
-    if has_entry(&*backend, value, dir) {
+    let present = has_entry(&*backend, value, dir);
+    let front = shadowed(&*backend, value, dir);
+    if present && !front {
         return Ok(Change::Unchanged);
     }
-    let new = if value.trim().is_empty() {
+    let new = if front {
+        // One entry only: dropping another spelling of the same folder (for
+        // example `%LOCALAPPDATA%\Programs\crabfarm`) avoids adding a duplicate.
+        let want = norm(&backend.expand(dir));
+        let kept = value
+            .split(';')
+            .filter(|e| norm(e) != norm(dir) && norm(&backend.expand(e)) != want)
+            .collect::<Vec<_>>()
+            .join(";");
+        if kept.is_empty() {
+            dir.to_string()
+        } else {
+            format!("{dir};{kept}")
+        }
+    } else if value.trim().is_empty() {
         dir.to_string()
     } else if value.ends_with(';') {
         // Keep the closing separator too: `remove` then restores the stored
@@ -75,7 +106,11 @@ pub fn add(backend: &mut dyn EnvBackend, dir: &str) -> anyhow::Result<Change> {
     };
     backend.write(&PathValue { value: new, expand })?;
     backend.broadcast();
-    Ok(Change::Changed)
+    Ok(if front {
+        Change::Reordered
+    } else {
+        Change::Changed
+    })
 }
 
 fn has_entry(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
@@ -83,6 +118,27 @@ fn has_entry(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
     value
         .split(';')
         .any(|e| norm(e) == norm(dir) || norm(&backend.expand(e)) == want)
+}
+
+/// Whether an entry before `dir` holds a `crabfarm` executable, so `dir`
+/// would lose name resolution to it. Empty entries (a trailing or doubled
+/// separator) are not directories and never count.
+fn shadowed(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
+    let name = format!("crabfarm{}", std::env::consts::EXE_SUFFIX);
+    let want = norm(&backend.expand(dir));
+    for entry in value.split(';') {
+        if entry.trim().is_empty() {
+            continue;
+        }
+        let expanded = backend.expand(entry);
+        if norm(&expanded) == want {
+            return false;
+        }
+        if backend.has_file(&expanded, &name) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Opt-in dispatcher integration must precede Rustup rather than append to PATH.

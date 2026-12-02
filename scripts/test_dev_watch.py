@@ -49,6 +49,51 @@ class DevWatchTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_stop_policy(self):
+        script = ROOT / 'scripts/dev-watch.ps1'
+        command = f"""
+        $ErrorActionPreference = 'Stop'
+        . '{script}'
+        $root = '{ROOT}'
+        $key = Get-DevCheckoutKey $root
+        if (-not (Test-DevProcessPath (Join-Path $root '.dev/build-watch/snapshots/x/crabfarm-ui.exe') $root)) {{ throw 'snapshot path rejected' }}
+        $devTarget = "X:/cache/crabfarm-dev-watch/$key/release/crabfarm-ui.exe"
+        if (-not (Test-DevProcessPath $devTarget $root)) {{ throw 'dev target path rejected' }}
+        if (Test-DevProcessPath 'X:/cache/crabfarm-dev-watch/otherkey/release/crabfarm-ui.exe' $root) {{ throw 'foreign checkout target accepted' }}
+        foreach ($stable in @(
+            (Join-Path $root 'release/crabfarm-ui.exe'),
+            'C:/Program Files/crabfarm/crabfarmd.exe',
+            'C:/cache/crabfarm-selfhost/debug/crabfarm.exe',
+            'C:/cache/crabfarm-selfhost/debug/deps/crabfarm-ui.exe')) {{
+            if (Test-DevProcessPath $stable $root) {{ throw "stable path accepted: $stable" }}
+        }}
+        $state = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $state
+        try {{
+            if (Test-DevStopRequested $state) {{ throw 'stop unexpectedly requested' }}
+            Set-Content -LiteralPath (Get-DevStopRequestPath $state) -Value 'stop'
+            if (-not (Test-DevStopRequested $state)) {{ throw 'stop request not detected' }}
+        }} finally {{ Remove-Item -LiteralPath $state -Recurse -Force }}
+        """
+        result = subprocess.run(['pwsh', '-NoProfile', '-Command', command],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_executable_resolution(self):
+        script = ROOT / 'scripts/dev-watch.ps1'
+        command = f"""
+        $ErrorActionPreference = 'Stop'
+        . '{script}'
+        $resolved = Resolve-DevExecutable 'cargo'
+        if ($resolved -match ' ' -or -not [IO.File]::Exists($resolved)) {{ throw "cargo not resolved to one file: $resolved" }}
+        $missing = $false
+        try {{ Resolve-DevExecutable 'crabfarm-no-such-tool' }} catch {{ $missing = $true }}
+        if (-not $missing) {{ throw 'missing executable accepted' }}
+        """
+        result = subprocess.run(['pwsh', '-NoProfile', '-Command', command],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_child_execution(self):
         script = ROOT / 'scripts/dev-watch.ps1'
         command = f"""

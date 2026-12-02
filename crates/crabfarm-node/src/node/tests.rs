@@ -203,6 +203,8 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         depgraph: Mutex::new(DepGraph::default()),
         hashes: Mutex::new(HashCache::default()),
         local_sem: Arc::new(Semaphore::new(1)),
+        resources: crate::resources::Resources::default(),
+        queued_local: AtomicU32::new(0),
         serving: AtomicU32::new(0),
         running_local: AtomicU32::new(0),
         running_remote: AtomicU32::new(0),

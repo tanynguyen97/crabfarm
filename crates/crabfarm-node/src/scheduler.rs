@@ -93,7 +93,9 @@ pub fn choose(local_free: u32, mode: impl Into<BuildMode>, cands: &[Candidate]) 
         .map(|(i, c)| (i, c.score()));
     match best_peer {
         None => Choice::Local,
-        Some((i, _)) if mode == BuildMode::PreferRemote => Choice::Peer(i),
+        Some((i, _)) if matches!(mode, BuildMode::PreferRemote | BuildMode::Adaptive) => {
+            Choice::Peer(i)
+        }
         Some((i, s)) => {
             if local_free > 0 && score(local_free, REFERENCE_SPEED, 0) >= s {
                 Choice::Local

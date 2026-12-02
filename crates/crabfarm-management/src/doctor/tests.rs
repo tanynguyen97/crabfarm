@@ -204,3 +204,82 @@ fn non_accepting_peer_is_noted_by_doctor() {
     );
     assert_eq!(worst(&f), Level::Note);
 }
+
+fn routing(installed: bool, on_path: bool, registered: bool) -> crate::route::Status {
+    crate::route::Status {
+        installed,
+        on_path,
+        registered,
+        bypassed: false,
+        common_dir: None,
+    }
+}
+
+#[test]
+fn routing_hint_points_at_the_next_step_not_at_install_again() {
+    let mut x = healthy();
+    x.routing = Some(routing(true, true, false));
+    let r = render(&diagnose(&x));
+    assert!(
+        r.contains("`crabfarm route enable` opts in the repository"),
+        "{r}"
+    );
+    assert!(!r.contains("`crabfarm route install`, then"), "{r}");
+
+    x.routing = Some(routing(true, true, true));
+    let f = diagnose(&x);
+    let r = render(&f);
+    assert_eq!(worst(&f), Level::Ok, "{r}");
+    assert!(
+        r.contains("Cargo routing enabled for this repository"),
+        "{r}"
+    );
+}
+
+#[test]
+fn routing_hint_separates_the_dispatcher_from_the_cli_on_path() {
+    let mut x = healthy();
+    x.routing = Some(routing(true, false, true));
+    let r = render(&diagnose(&x));
+    assert!(
+        r.contains("never `crabfarm` itself") && r.contains("open a new terminal"),
+        "{r}"
+    );
+}
+
+#[test]
+fn missing_cli_hint_names_the_dispatcher_confusion_when_routing_is_installed() {
+    let mut x = healthy();
+    x.on_path = None;
+    x.routing = Some(routing(true, true, true));
+    let r = render(&diagnose(&x));
+    if cfg!(windows) {
+        assert!(
+            r.contains("`route install` only adds the Cargo dispatcher, not `crabfarm`"),
+            "{r}"
+        );
+        assert!(r.contains("there is no path argument"), "{r}");
+    }
+
+    x.routing = Some(routing(false, false, false));
+    let r = render(&diagnose(&x));
+    assert!(!r.contains("only adds the Cargo dispatcher"), "{r}");
+    assert!(r.contains("`crabfarm path add`"), "{r}");
+}
+
+#[test]
+fn another_cli_install_hint_offers_the_winning_path_add() {
+    let mut x = healthy();
+    x.on_path = Some(PathBuf::from("C:/elsewhere/crabfarm.exe"));
+    let r = render(&diagnose(&x));
+    assert!(
+        r.contains("The `crabfarm` on PATH is another install"),
+        "{r}"
+    );
+    if cfg!(windows) {
+        assert!(
+            r.contains("moves that folder to the front of user PATH"),
+            "{r}"
+        );
+    }
+}

@@ -295,21 +295,24 @@ fn path_cmd(cmd: PathCmd) -> anyhow::Result<i32> {
         use crabfarm::pathenv::{self, Change};
         let dir = dir.to_string_lossy().into_owned();
         let mut env = pathenv::RegistryEnv;
-        let (changed, done, already) = match cmd {
-            PathCmd::Add => (
-                pathenv::add(&mut env, &dir)?,
-                "Added to your PATH",
-                "Already on your PATH",
-            ),
-            PathCmd::Remove => (
-                pathenv::remove(&mut env, &dir)?,
-                "Removed from your PATH",
-                "Was not on your PATH",
-            ),
-        };
-        match changed {
-            Change::Changed => println!("{done}: {dir}\nOpen a new terminal to see it."),
-            Change::Unchanged => println!("{already}: {dir}"),
+        match cmd {
+            PathCmd::Add => match pathenv::add(&mut env, &dir)? {
+                Change::Changed => {
+                    println!("Added to your PATH: {dir}\nOpen a new terminal to see it.")
+                }
+                Change::Reordered => println!(
+                    "Moved to the front of your PATH: {dir}\n\
+                     An earlier entry held another crabfarm; open a new terminal to use this one."
+                ),
+                Change::Unchanged => println!("Already on your PATH: {dir}"),
+            },
+            PathCmd::Remove => match pathenv::remove(&mut env, &dir)? {
+                Change::Changed => {
+                    println!("Removed from your PATH: {dir}\nOpen a new terminal to see it.")
+                }
+                Change::Reordered => unreachable!("remove never reorders"),
+                Change::Unchanged => println!("Was not on your PATH: {dir}"),
+            },
         }
     }
     #[cfg(not(windows))]

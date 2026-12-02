@@ -279,7 +279,7 @@ impl Confirmation {
     pub fn message(self) -> &'static str {
         match self {
             Self::RouteInstall(true) => {
-                "Install a Cargo dispatcher without replacing Rustup? On Windows this prepends its directory to your user PATH. On macOS/Linux it prints a PATH setup line; no shell profile is edited. Repositories remain disabled until you opt them in. Restart terminals and this app, then check routing."
+                "Install a Cargo dispatcher without replacing Rustup? On Windows this prepends its directory to your user PATH. On macOS/Linux it prints a PATH setup line; no shell profile is edited. This adds only cargo, not the crabfarm command: use crabfarm path add for that. Repositories remain disabled until you opt them in. Restart terminals and this app, then check routing."
             }
             Self::RouteInstall(false) => {
                 "Remove the dispatcher and its Windows user PATH entry? Repository registrations are retained. On macOS/Linux remove the PATH line you added."
