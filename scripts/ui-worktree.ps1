@@ -49,6 +49,12 @@ function Invoke-BoundedCargo([string[]]$CargoArguments) {
     finally { $child.Dispose() }
 }
 
+function Get-UiCargoArguments([string]$Action, [string]$Target) {
+    # GPUI's large crates need memory headroom; do not inherit machine-wide
+    # parallelism intended for small backend crates into each isolated UI build.
+    return @($Action, '--manifest-path', 'ui/Cargo.toml', '--locked', '--target-dir', $Target, '--jobs', '2')
+}
+
 function Invoke-BoundedCapture([string]$Executable, [string[]]$Arguments) {
     $temporary = Join-Path $env:LOCALAPPDATA 'Temp/opencode'
     $null = New-Item -ItemType Directory -Force -Path $temporary
@@ -120,7 +126,7 @@ function Invoke-UiWorktree([string]$RequestedAction) {
             if (Test-NeedsCompanionDaemon $RequestedAction) {
                 Invoke-BoundedCargo @('build', '--locked', '--bin', 'crabfarmd', '--target-dir', $target)
             }
-            Invoke-BoundedCargo @($cargoAction, '--manifest-path', 'ui/Cargo.toml', '--locked', '--target-dir', $target)
+            Invoke-BoundedCargo (Get-UiCargoArguments $cargoAction $target)
             if ($RequestedAction -ne 'Start') { return }
             $process = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru `
                 -Environment @{ CRABFARM_UI_INSTANCE = "$(Split-Path $root -Leaf) [$key]" }

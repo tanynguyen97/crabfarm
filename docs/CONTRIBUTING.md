@@ -99,6 +99,12 @@ paths. It does not run a full suite for every commit:
 - Root manifest, lockfile, build script, toolchain and Cargo configuration changes
   select all workspace packages instead of also running narrow tests (the UI
   retains its unit-only commit exception).
+- Workspace formatting is batched with explicit package selections and runs
+  before compilation, avoiding repeated cargo-fmt startup and metadata work and
+  failing early on formatting errors in any selected package. Compiler commands
+  remain package-scoped: combining them could unify dependency features differently
+  and change test coverage. UI compilation retains its isolated worktree output.
+  No selected checks are skipped or previous successes reused.
 - UI code/build inputs select only its binary unit-test harness at commit time
   (`cargo test --manifest-path ui/Cargo.toml --locked --bin crabfarm-ui`). This
   does not rebuild the normal `crabfarm-ui.exe`, which Windows locks while the
@@ -152,6 +158,10 @@ gate still links the normal executable. The hook does not stop the UI or overrid
 the worktree-specific target directory. UI Cargo checks append `--target-dir`
 using the same absolute-worktree-path identity as `scripts/ui-worktree.ps1`;
 other worktrees' running UIs and the self-hosted root wrapper are not overwritten.
+UI compiler commands in both the gate and lifecycle helper use `--jobs 2` to
+leave memory headroom for GPUI's large crates and concurrent worktrees instead
+of inheriting high machine-wide backend parallelism. This is per invocation;
+it changes no persistent configuration, wrapper routing or test selection.
 CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
 selected by these scripts.
 
