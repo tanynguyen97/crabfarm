@@ -456,6 +456,10 @@ impl Dashboard {
                         .w_full()
                         .min_w_0()
                         .overflow_x_scroll()
+                        // Keep the wheel vertical: without this, gpui maps a
+                        // wheel-down delta onto this horizontal scroller, so
+                        // reading the table also slips it sideways.
+                        .restrict_scroll_to_axis()
                         .rounded_md()
                         .border_1()
                         .border_color(cx.theme().border)
