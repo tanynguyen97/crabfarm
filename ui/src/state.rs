@@ -13,6 +13,8 @@ use zeroize::{Zeroize, Zeroizing};
 pub enum Dialog {
     RouteEnable(bool),
     Setup,
+    JoinFarm,
+    JoinFarmConfirm,
     Invite,
     Confirm(Confirmation),
 }
@@ -201,6 +203,12 @@ impl State {
                     }
                     self.message =
                         "Operation failed. Run crabfarm doctor for setup details.".into();
+                    if matches!(failure, Failure::JoinFarm) {
+                        self.snapshot = None;
+                        self.job_history.clear();
+                        self.message = "Joining failed. Check the code and that the inviting node is running. If the old farm was left, its identity is backed up under left-farms. Refresh status before retrying.".into();
+                        self.send(Request::Snapshot);
+                    }
                 }
             }
         }
@@ -300,6 +308,22 @@ impl Confirmation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_join_refreshes_membership_without_exposing_backend_errors() {
+        let (mut state, requests, replies) = State::for_test();
+        state.send(Request::JoinFarm {
+            name: "fixture".into(),
+            code: "secret".to_string().into(),
+        });
+        assert!(matches!(requests.try_recv(), Ok(Request::JoinFarm { .. })));
+        replies.send(Err(Failure::JoinFarm)).unwrap();
+        state.tick(false);
+        assert!(state.snapshot.is_none());
+        assert!(state.message.contains("left-farms"));
+        assert!(!state.message.contains("secret"));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    }
 
     #[test]
     fn background_poll_keeps_controls_available_and_preserves_queued_action() {

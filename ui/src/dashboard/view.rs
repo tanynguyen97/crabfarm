@@ -821,6 +821,15 @@ impl Dashboard {
                 cx,
             ));
         }
+        if in_farm {
+            actions = actions.child(self.button(
+                "join-farm",
+                "Join another farm…",
+                Action::JoinFarm,
+                !s.busy,
+                cx,
+            ));
+        }
         if in_farm && !running {
             actions = actions.child(self.button("start", "Start node", Action::Start, !s.busy, cx));
         }

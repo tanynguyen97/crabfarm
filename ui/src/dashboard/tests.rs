@@ -499,6 +499,84 @@ fn disconnected_worker_keeps_setup_open_for_retry(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn existing_farm_has_an_explicit_join_entry(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 640., 520.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("join-farm").visible());
+        window.click("join-farm", cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "opening join must not leave a farm"
+        );
+        window.render_frame(cx);
+        assert!(window.find("dialog-cancel").visible());
+        window.click("dialog-cancel", cx);
+        assert!(view.read(cx).join_code.is_none());
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn joining_requires_code_stopped_node_and_confirmation(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 1080., 760.);
+    let code = crabfarm::farm::JoinCode {
+        token: [7; 16],
+        cert_fp: [8; 16],
+        addr: "127.0.0.1:12345".into(),
+    }
+    .encode();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.snapshot = Some(snapshot(true));
+            dashboard.state.snapshot.as_mut().unwrap().running = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("join-farm", cx);
+        view.update(cx, |dashboard, cx| {
+            assert!(!dashboard.submit_dialog(window, cx));
+            dashboard.state.snapshot.as_mut().unwrap().running = false;
+            dashboard
+                .name
+                .update(cx, |input, cx| input.set_value("fixture", window, cx));
+            assert!(
+                !dashboard.submit_dialog(window, cx),
+                "empty code cannot leave a farm"
+            );
+            dashboard
+                .join_code
+                .as_ref()
+                .unwrap()
+                .update(cx, |input, cx| input.set_value(&code, window, cx));
+            assert!(dashboard.submit_dialog(window, cx));
+            assert!(matches!(
+                dashboard.state.dialog,
+                Some(Dialog::JoinFarmConfirm)
+            ));
+            dashboard.state.snapshot.as_mut().unwrap().running = true;
+            assert!(!dashboard.submit_dialog(window, cx));
+            dashboard.state.snapshot.as_mut().unwrap().running = false;
+        });
+        assert!(requests.try_recv().is_err());
+        window.render_frame(cx);
+        window.click("join-confirm", cx);
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::JoinFarm { name, code: submitted })
+            if name == "fixture" && *submitted == code)
+        );
+        assert!(view.read(cx).join_code.is_none());
+        assert!(view.read(cx).state.dialog.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn invitation_reply_from_cancelled_dialog_is_not_shown_in_reopened_dialog(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
