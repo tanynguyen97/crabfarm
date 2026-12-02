@@ -6,6 +6,9 @@ function Assert-True($condition, $message) {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
+Assert-True (Test-NeedsCompanionDaemon 'Build') 'Build must include the daemon needed by node and startup controls.'
+Assert-True (Test-NeedsCompanionDaemon 'Start') 'Start must include the companion daemon.'
+Assert-True (-not (Test-NeedsCompanionDaemon 'Test')) 'Isolated UI tests must not require a daemon.'
 Assert-True ((Get-WorktreeKey $root) -ne (Get-WorktreeKey "$root/other")) 'Worktrees must have distinct identities.'
 if ($IsWindows) {
     Assert-True ((Get-WorktreeKey $root.ToUpperInvariant()) -eq (Get-WorktreeKey $root)) 'Windows path case must not change identity.'

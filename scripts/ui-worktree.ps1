@@ -75,6 +75,10 @@ function Invoke-BoundedCapture([string]$Executable, [string[]]$Arguments) {
     }
 }
 
+function Test-NeedsCompanionDaemon([string]$RequestedAction) {
+    return $RequestedAction -in @('Start', 'Build')
+}
+
 function Invoke-UiWorktree([string]$RequestedAction) {
     if (-not $IsWindows) { throw 'This lifecycle helper currently requires PowerShell 7 on Windows.' }
     $root = (Invoke-BoundedCapture (Get-Command git -CommandType Application).Source @('-C', $PSScriptRoot, 'rev-parse', '--show-toplevel')).Trim()
@@ -113,7 +117,7 @@ function Invoke-UiWorktree([string]$RequestedAction) {
             }
             $cargoAction = if ($RequestedAction -eq 'Test') { 'test' } else { 'build' }
             # Build daemon beside the UI without touching the self-hosted wrapper.
-            if ($RequestedAction -eq 'Start') {
+            if (Test-NeedsCompanionDaemon $RequestedAction) {
                 Invoke-BoundedCargo @('build', '--locked', '--bin', 'crabfarmd', '--target-dir', $target)
             }
             Invoke-BoundedCargo @($cargoAction, '--manifest-path', 'ui/Cargo.toml', '--locked', '--target-dir', $target)

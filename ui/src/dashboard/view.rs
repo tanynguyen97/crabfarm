@@ -347,7 +347,6 @@ impl Dashboard {
 
     fn settings_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
         let s = &self.state;
-        let startup_available = s.snapshot.as_ref().is_some_and(|s| s.autostart.is_some());
         let mut themes = div().flex().flex_wrap().gap_2();
         for (id, label, theme) in [
             ("system", "System", ThemeChoice::System),
@@ -404,26 +403,20 @@ impl Dashboard {
             "Read-only. Edit config.toml and restart the node to change capacity.",
             cx,
         ));
-        startup = startup.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(self.button(
-                    "startup-enable",
-                    "Enable startup…",
-                    Action::Confirm(Confirmation::Startup(true)),
-                    enabled && startup_available,
-                    cx,
-                ))
-                .child(self.button(
-                    "startup-disable",
-                    "Disable startup…",
-                    Action::Confirm(Confirmation::Startup(false)),
-                    enabled && startup_available,
-                    cx,
-                )),
-        );
+        if let Some(autostart) = s.snapshot.as_ref().and_then(|s| s.autostart) {
+            let (id, label) = if autostart {
+                ("startup-disable", "Disable startup…")
+            } else {
+                ("startup-enable", "Enable startup…")
+            };
+            startup = startup.child(self.button(
+                id,
+                label,
+                Action::Confirm(Confirmation::Startup(!autostart)),
+                enabled,
+                cx,
+            ));
+        }
         page = page.child(config).child(startup);
         page.child(
             self.section("Cargo integration", cx)

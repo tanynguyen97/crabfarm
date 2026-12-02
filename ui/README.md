@@ -49,7 +49,7 @@ use the worktree lifecycle helper (PowerShell 7.4+ on Windows):
 
 Run the script belonging to the desired worktree. It derives a stable directory
 from that worktree's absolute path, under `crabfarm-ui-worktrees/<hash>` beside
-the configured Cargo target directory. Start builds the UI and companion daemon
+the configured Cargo target directory. Start and Build build the UI and companion daemon
 there; two worktrees can run different builds concurrently. Window titles and
 tray tooltips identify each worktree. Stop targets only the recorded PID, with
 matching start time and executable path, and leaves nodes/other UIs running.
@@ -65,7 +65,7 @@ and inner cache configuration: use the existing crabfarm wrapper outside these
 worktree outputs, not a replacement direct cache wrapper. Tests themselves run
 locally; crabfarm distributes only eligible compiler work with normal fallbacks.
 Farm data remains shared unless you explicitly set a process-local `CRABFARM_HOME`
-before Start; custom homes keep startup controls disabled. UI isolation does not
+before Start; custom homes do not offer startup controls. UI isolation does not
 automatically create or join a farm.
 
 The shared, unmanaged executable is:
