@@ -19,10 +19,15 @@ impl Dashboard {
     ) {
         match dialog {
             Dialog::RouteEnable(_) => window.blur(cx),
-            Dialog::Setup => {
+            Dialog::Setup | Dialog::JoinFarm => {
+                let joining = matches!(dialog, Dialog::JoinFarm);
                 self.join_code = Some(cx.new(|cx| {
                     InputState::new(window, cx)
-                        .placeholder("Leave empty to create a farm")
+                        .placeholder(if joining {
+                            "Paste a single-use join code"
+                        } else {
+                            "Leave empty to create a farm"
+                        })
                         .masked(true)
                 }));
                 self.name.update(cx, |input, cx| input.focus(window, cx));
@@ -30,7 +35,7 @@ impl Dashboard {
             Dialog::Invite => {
                 self.address.update(cx, |input, cx| input.focus(window, cx));
             }
-            Dialog::Confirm(_) => window.blur(cx),
+            Dialog::Confirm(_) | Dialog::JoinFarmConfirm => window.blur(cx),
         }
         self.state.dialog = Some(dialog);
     }
@@ -49,6 +54,23 @@ impl Dashboard {
         if self.state.busy {
             return false;
         }
+        if matches!(self.state.dialog, Some(Dialog::JoinFarm)) {
+            let name = self.name.read(cx).value();
+            let code = self.join_code.as_ref().map(|input| input.read(cx).value());
+            if crabfarm::farm::validate_node_name(name.trim()).is_err()
+                || code
+                    .as_ref()
+                    .is_none_or(|code| crabfarm::farm::JoinCode::parse(code.trim()).is_err())
+            {
+                self.state.message = "Enter a valid machine name and join code.".into();
+                return false;
+            }
+            if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
+                return false;
+            }
+            self.open_dialog(Dialog::JoinFarmConfirm, window, cx);
+            return true;
+        }
         let request = match self.state.dialog {
             Some(Dialog::RouteEnable(enabled)) => Request::RouteEnable {
                 path: self.project.read(cx).value().trim().into(),
@@ -63,6 +85,19 @@ impl Dashboard {
                         .unwrap_or_default(),
                 ),
             },
+            Some(Dialog::JoinFarmConfirm)
+                if self.state.snapshot.as_ref().is_some_and(|s| !s.running) =>
+            {
+                Request::JoinFarm {
+                    name: self.name.read(cx).value().trim().to_string(),
+                    code: Zeroizing::new(
+                        self.join_code
+                            .as_ref()
+                            .map(|input| input.read(cx).value().to_string())
+                            .unwrap_or_default(),
+                    ),
+                }
+            }
             Some(Dialog::Confirm(confirmation)) => confirmation.request(),
             _ => return false,
         };
@@ -75,6 +110,15 @@ impl Dashboard {
 
     pub(super) fn dialog(&self, dialog: Dialog, cx: &Context<Self>) -> AnyElement {
         let enabled = !self.state.busy;
+        let stopped = self.state.snapshot.as_ref().is_some_and(|s| !s.running);
+        let submit = match dialog {
+            Dialog::Setup => Some(("setup-submit", "Create / join", enabled)),
+            Dialog::JoinFarm => Some(("join-submit", "Continue…", enabled && stopped)),
+            Dialog::JoinFarmConfirm => Some(("join-confirm", "Leave and join", enabled && stopped)),
+            Dialog::RouteEnable(_) => Some(("route-confirm", "Confirm", enabled)),
+            Dialog::Confirm(_) => Some(("confirm", "Confirm", enabled)),
+            Dialog::Invite => None,
+        };
         let body = self
             .card(cx)
             .id("dialog-body")
@@ -82,23 +126,41 @@ impl Dashboard {
             .w(px(460.))
             .max_w_full()
             .max_h_full()
-            .overflow_y_scroll()
             .p_6()
             .gap_4()
             .shadow_lg();
-        let body = match dialog {
-            Dialog::RouteEnable(route_enabled) => body
+        let content = div()
+            .id("dialog-content")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_4();
+        let content = match dialog {
+            Dialog::RouteEnable(route_enabled) => content
                 .child(div().text_xl().child(if route_enabled { "Enable repository routing?" } else { "Disable repository routing?" }))
                 .child(self.project.read(cx).value().to_string())
-                .child("Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; test execution and linking stay local. Only enable repositories you trust.")
-                .child(self.button("route-confirm", "Confirm", Action::Submit, enabled, cx).primary()),
-            Dialog::Setup => self.setup_content(body, enabled, cx),
-            Dialog::Invite => self.invite_content(body, enabled, cx),
-            Dialog::Confirm(confirmation) => body
+                .child("Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; test execution and linking stay local. Only enable repositories you trust."),
+            Dialog::Setup => self.setup_content(content, enabled, cx),
+            Dialog::JoinFarm => self.join_content(content, enabled),
+            Dialog::JoinFarmConfirm => content
+                .child(div().text_xl().child("Leave current farm and join?"))
+                .child("The current identity and known peers will be moved to left-farms. If joining fails, this machine will remain outside a farm; the backup is kept, not restored automatically.")
+                .child("If this machine created the current farm, leaving removes its ability to invite more members. Other members are not changed.")
+                .child("The node must be stopped. Joining does not start it or change startup settings."),
+            Dialog::Invite => self.invite_content(content, enabled, cx),
+            Dialog::Confirm(confirmation) => content
                 .child(div().text_xl().child(confirmation.title()))
-                .child(confirmation.message())
-                .child(self.button("confirm", "Confirm", Action::Submit, enabled, cx).primary()),
+                .child(confirmation.message()),
         };
+        let mut body = body.child(content);
+        if let Some((id, label, enabled)) = submit {
+            body = body.child(
+                self.button(id, label, Action::Submit, enabled, cx)
+                    .primary()
+                    .flex_shrink_0(),
+            );
+        }
         div()
             .id("dialog-overlay")
             .test_support()
@@ -111,13 +173,12 @@ impl Dashboard {
             .p_6()
             .bg(rgba(0x00000066))
             .occlude()
-            .child(body.child(self.button(
-                "dialog-cancel",
-                "Cancel",
-                Action::CloseDialog,
-                true,
-                cx,
-            )))
+            .child(
+                body.child(
+                    self.button("dialog-cancel", "Cancel", Action::CloseDialog, true, cx)
+                        .flex_shrink_0(),
+                ),
+            )
             .into_any_element()
     }
 
@@ -136,7 +197,6 @@ impl Dashboard {
             );
         }
         body.child(self.note("Setup does not start the node or enable startup. Windows may ask for a private-network firewall exception when you start it.", cx))
-            .child(self.button("setup-submit", "Create / join", Action::Submit, enabled, cx).primary())
     }
 
     fn invite_content<B: ParentElement>(&self, body: B, enabled: bool, cx: &Context<Self>) -> B {
@@ -197,5 +257,27 @@ impl Dashboard {
                 "Single use · expires in 10 minutes. Copying places it on your system clipboard.",
                 cx,
             ))
+    }
+
+    fn join_content<B: ParentElement>(&self, body: B, enabled: bool) -> B {
+        let stopped = self.state.snapshot.as_ref().is_some_and(|s| !s.running);
+        let mut body = body.child(div().text_xl().child("Join another farm"))
+            .child("Get a single-use code from Invite a trusted machine on the machine that created the destination farm. Its node must be running.")
+            .child("Only join machines you own and trust. Members can execute build-time code on each other.")
+            .child("Machine name")
+            .child(Input::new(&self.name).id("machine-name").aria_label("Machine name").disabled(!enabled))
+            .child("Join code (required)");
+        if let Some(input) = &self.join_code {
+            body = body.child(
+                Input::new(input)
+                    .id("join-code")
+                    .aria_label("Join code")
+                    .disabled(!enabled),
+            );
+        }
+        if !stopped {
+            body = body.child("Stop this node using Stop node in the sidebar before switching farms. Cancel this dialog to access that control.");
+        }
+        body
     }
 }

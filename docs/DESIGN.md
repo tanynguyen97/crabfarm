@@ -80,6 +80,10 @@ CLI and UI share management operations for locked farm creation, join with a
 30-second overall deadline and sanitized peer persistence, and address-validated
 invitation issuance. Presentation and post-setup startup remain caller policy:
 CLI starts the node automatically; UI lets the user start when ready.
+Management also owns explicit farm switching: validate the name, acquire the
+node lock, move the old identity aside with `farm::leave`, then join under the
+same lock and deadline. Invalid codes are parsed by the caller before switching.
+A failed network join retains the backup without automatically restoring it.
 
 | Package / location | Owns | Internal dependencies |
 | --- | --- | --- |
@@ -196,6 +200,13 @@ remote machine administration is introduced. Presentation-policy tests are Rust.
 
 Explicit controls create/join a farm, start/stop the local node, enable/disable
 per-user node startup, and clear the local compile cache after confirmation.
+When already in a farm, the sidebar offers Join another farm. Its masked,
+required join-code input leads to a separate leave-and-join confirmation; a
+running node must be explicitly stopped first. Confirmation explains the
+`left-farms` backup, failure leaving the machine outside a farm, and loss of
+invitation authority if the machine held the old CA key. Switching runs on the
+worker without starting the node or modifying startup. A failed switch clears
+stale membership and requests a fresh snapshot; raw errors/codes are not shown.
 The invitation button is available in Machines; Overview additionally emphasizes
 it when no remote machines are connected (offline known peers do not count).
 Opening it explains missing farm setup or CA-holder authority instead of leaving
@@ -236,7 +247,9 @@ and uses the Windows GUI subsystem in both debug and release builds, so opening
 it does not create a console window.
 Setup, invitation and confirmation dialogs are anchored at the window center.
 Dialog height is bounded by the padded window; oversized contents scroll rather
-than extending outside the minimum-size window.
+than extending outside the minimum-size window. Submit/confirmation and Cancel
+stay outside the scrolling content so they remain reachable at the minimum
+window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
 The sidebar keeps refresh and setup/node controls pinned above the status bar.
 The bottom-left of the status bar displays the companion's build version from

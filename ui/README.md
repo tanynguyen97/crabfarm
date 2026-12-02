@@ -132,6 +132,12 @@ also defaults to `dev`. The channel is captured at build time.
 - Settings: read-only capacity/configuration, explicit startup enable/disable,
   light/dark/system theme controls.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
+  Already configured machines have **Join another farm…** in the sidebar. Stop
+  the node first, enter a code from the destination farm's creator, then confirm
+  **Leave and join**. The old identity is backed up under `left-farms`; if joining
+  fails it is not restored automatically. Leaving the creator also removes its
+  ability to issue invitations for the old farm. Startup settings are unchanged,
+  and the node is not started automatically.
   Invitations are available in Machines and emphasized in Overview while no remote
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the
