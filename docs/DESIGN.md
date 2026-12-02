@@ -250,10 +250,11 @@ invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
-UI. Settings exposes `build_mode` as a three-option Build mode radio group:
+UI. Settings exposes `build_mode` as a four-option Build mode radio group:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot
 first and spills eligible jobs to the best peer when local capacity is full.
+Adaptive prefers eligible peers and gates local compiler starts on CPU/RAM headroom.
 A management operation edits `build_mode` and synchronizes the legacy
 `prefer_remote` switch in the current data home's `config.toml`, preserving comments and other
 settings and refusing invalid configuration. Saving runs on the background worker,
@@ -372,7 +373,7 @@ cargo ──spawn──> crabfarm (wrapper) ──IPC──> local node ──mT
    └── stdout/stderr ┘ <────────── stderr lines, artifacts, outputs ─┘
 ```
 
-- The wrapper is short-lived and stateless. It classifies the invocation (section 5). If it is not remote-eligible, or the local node is not running, it executes rustc directly with inherited stdio and exits with its code.
+- The wrapper is short-lived and stateless. It classifies the invocation (section 5). If it is not remote-eligible, it executes rustc directly except in Adaptive mode, which requests local admission as described below. Without a responsive local node, it runs directly.
 - Otherwise it sends a `Submit` to the local node over IPC. The node either answers `RunLocal { permit }` (the wrapper runs rustc itself, holding a local slot until it disconnects) or runs the job on a peer and streams the result back.
 
 ### Repository-scoped Cargo routing
@@ -462,7 +463,8 @@ Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm
      `build_mode = "prefer_local"` chooses local whenever a local slot is free,
      regardless of peer scores; when local is full it selects the best eligible
      peer with a free slot. `build_mode = "prefer_remote"` selects the best
-     eligible peer whenever one is free. `"automatic"` uses the scoring below.
+      eligible peer whenever one is free. `"adaptive"` also prefers the best free
+      eligible peer and resource-gates local fallback. `"automatic"` uses the scoring below.
      The optional `build_mode` overrides legacy `prefer_remote`; when absent,
      `prefer_remote = true` means Prefer remote and false means Automatic.
   3. Score = `free_slots * speed - link_penalty(upload_bytes)`, where `link_penalty` is one reference slot (100 points) per second of upload at the measured peer bandwidth (EWMA over uploads of at least 2 MiB; default 100 Mbit/s until measured). `upload_bytes` counts the inputs not yet sent to that peer (the submitter remembers what it sent; peers keep blobs). `free_slots` of a peer is its reported free slots minus the reservations this node is about to make; a reservation stops counting once the peer confirmed it. Pick the max; ties go local. Peers without a free slot are never chosen. Local has `free local slots * 100` and link cost 0. Config `prefer_remote = true` picks the best peer with a free slot even when local slots are free.
@@ -471,6 +473,44 @@ Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
 
 - **An existing rustc wrapper (CF-19)**: `crabfarm cargo` looks for the wrapper that cargo would use without it, in cargo's order: the `RUSTC_WRAPPER` variable (set but empty switches a configured wrapper off), `--config build.rustc-wrapper=...` (repeated `--config` options apply in order and the last one that sets the key wins, as in cargo; a `--config <file>` path counts like a setting, CF-25), the `CARGO_BUILD_RUSTC_WRAPPER` variable, then `build.rustc-wrapper` in the `.cargo/config.toml` (or `config`) files from the working directory up to the root (the nearest wins) and in `<CARGO_HOME>/config.toml`; a relative value with a directory part is relative to the folder that holds `.cargo`. (`cargo config get` is nightly-only, so the files are read directly.) It stores the result in `CRABFARM_INNER_WRAPPER` for the cargo it starts, and the wrapper process runs every LOCAL rustc invocation (passthrough, `RunLocal`, `RetryLocal`, fallbacks) as `<inner> <rustc> <args>`, so sccache and the like keep working for what is built on this machine. Remote runs are not affected, and a result that came from a peer is not compiled here at all. crabfarm itself (file stem `crabfarm`, or the running executable) is never used as the inner wrapper.
+
+### Adaptive local admission
+
+`build_mode = "adaptive"` is opt-in and requires a node restart after saving.
+Wrappers sharing a data home share its FIFO local compiler admission queue,
+including incremental builds, linking and Clippy. Version and `--print` probes
+and build-script probes bypass admission to avoid circular waits. Build-script
+execution, external C/C++ tools and unrelated processes are not queued.
+Local-only invocations use the appended authenticated-IPC-only `QueueLocal`
+message (job ID and crate name only); they never collect inputs, enter the
+compile cache, or become eligible for remote execution. Existing frame encodings
+and peer protocol version 7 remain unchanged; an older node closes an unknown
+request and the wrapper uses normal direct local fallback.
+
+A single node-owned blocking sampler reads machine-wide CPU usage and available
+physical RAM every second, without enumerating processes. The FIFO head must
+have a `local_slots` permit, CPU below `adaptive_cpu_percent` (85 by default),
+and available RAM >= max(`adaptive_memory_reserve_mb`, 10% of total RAM) plus
+`adaptive_job_memory_mb` (both default 1024 MiB). Estimated concurrent local
+compiler budgets (including this node's serving reservations) must also fit
+total RAM minus the reserve. Starts are paced at
+least one second apart to prevent simultaneous decisions against one sample.
+These are admission estimates, not hard memory limits: a large compiler or
+unrelated application can still consume more RAM after admission. No running
+compiler is killed merely because pressure rises. Missing, invalid or telemetry
+older than five seconds degrades to one local compiler at a time.
+
+Remote-eligible submissions prefer eligible free peers regardless of upload
+penalty. While no peer is free and local slots are full or resources are pressured, they recheck
+remote capacity once per second before planning; ordinary safety, toolchain,
+path and fallback checks still apply. Once a local-only/fallback job joins the
+local queue, it is not re-delegated. Resource waits send existing wrapper
+keepalives, do not consume compiler execution timeout, and cancel on wrapper
+disconnect or node shutdown. Queue length uses the existing `Status.queue_len`;
+queued/running activity remains visible. The sampler is tracked and joined
+during shutdown. A dead/missing node retains ordinary direct fallback rather
+than preventing compilation entirely. Separate data homes have separate queues;
+use one home for shared admission.
 
 ## 5. Classifying a rustc invocation (wrapper)
 
@@ -602,7 +642,10 @@ accept_build_env = true         # accept names a submitter's build script declar
 local_slots = 16                # concurrent local rustc runs; default: logical CPUs
 mdns = true                     # tests and fixed setups set false
 prefer_remote = false           # true: eligible jobs go to a peer with a free slot even if local slots are free
-# build_mode = "automatic"      # optional: automatic | prefer_remote | prefer_local; overrides prefer_remote
+# build_mode = "automatic"      # optional: automatic | prefer_remote | prefer_local | adaptive; overrides prefer_remote
+adaptive_cpu_percent = 85       # Adaptive: admit only below this machine-wide CPU %
+adaptive_memory_reserve_mb = 1024 # Adaptive: reserve this or 10% of RAM, whichever is greater
+adaptive_job_memory_mb = 1024    # Adaptive: estimated RAM budget per local compiler
 ```
 
 ## 13. Observability

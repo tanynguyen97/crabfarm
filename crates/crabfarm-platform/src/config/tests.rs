@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn adaptive_mode_is_opt_in() {
+    let cfg: Config = toml::from_str("build_mode = 'adaptive'").unwrap();
+    assert_eq!(cfg.build_mode(), BuildMode::Adaptive);
+    assert_eq!(cfg.adaptive_memory_reserve_mb, 1024);
+    assert_eq!(cfg.adaptive_job_memory_mb, 1024);
+    assert_eq!(Config::default().build_mode(), BuildMode::Automatic);
+}
+
+#[test]
+fn adaptive_limits_reject_zero_budgets_and_invalid_cpu_thresholds() {
+    for text in [
+        "adaptive_cpu_percent = 0",
+        "adaptive_cpu_percent = 101",
+        "adaptive_job_memory_mb = 0",
+    ] {
+        let cfg: Config = toml::from_str(text).unwrap();
+        assert!(cfg.validate().is_err());
+    }
+    assert!(Config::default().validate().is_ok());
+}
+
+#[test]
 fn explicit_build_mode_overrides_legacy_preference_and_legacy_files_still_work() {
     for (text, expected) in [
         ("", BuildMode::Automatic),
