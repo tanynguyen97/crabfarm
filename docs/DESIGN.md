@@ -31,10 +31,23 @@ because joining and certificate verification use each other.
 `crabfarm-node` owns the tightly coupled scheduler, submitter, executor, sandbox
 execution and activity persistence. Shared artifact helpers live in the compiler
 layer, and the Cargo/IPC concurrency invariant lives below both in protocol.
+Submission implementation is split by responsibility under
+`crates/crabfarm-node/src/submitter/`: `preparation` collects and hashes inputs,
+`planning` selects peers and accounts for pending reservations, `connection`
+opens authenticated links and tracks reachability, `cache` owns cache policy,
+lookup and storage, `outputs` validates and stages artifacts, and `remote`
+drives the job/replay protocol and bounded transfers. `submitter.rs` retains
+wrapper IPC, submission/local-fallback orchestration and job-lifetime accounting.
+These are private implementation modules with adjacent unit tests; existing
+public submitter paths remain re-exports, with no wire or behavior changes.
 `crabfarm-management` owns authenticated status/activity clients, diagnostics,
 configuration editing, routing, updates and explicit startup operations. It and
 the node runtime have no dependency on each other. Data-directory locking lives
 in platform and reported reachability in protocol; daemon execution stays in node.
+Within management, `doctor.rs` retains normal diagnosis and explicit repairs;
+`doctor/dump.rs` owns diagnostic dump data and command orchestration, with
+bounded read-only collection in `dump/collect.rs` and pure presentation in
+`dump/render.rs`. Existing `doctor` API paths are preserved through re-exports.
 The UI is a non-default workspace member and depends only on management (using
 the existing `crabfarm` import alias). Its presentation-specific peer model stays
 in the UI. The root lockfile governs all nine packages.

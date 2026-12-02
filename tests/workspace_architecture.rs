@@ -47,6 +47,53 @@ fn unit_tests_are_external_modules_and_library_integration_tests_have_owners() {
     }
 }
 
+#[test]
+fn submission_responsibilities_have_focused_module_owners() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let directory = root.join("crates/crabfarm-node/src/submitter");
+    for (module, responsibility) in [
+        ("cache", "async fn try_cache("),
+        ("connection", "async fn open_job_link("),
+        ("preparation", "fn build_inputs("),
+        ("planning", "async fn plan("),
+        ("outputs", "struct Relay"),
+        ("remote", "async fn drive_remote("),
+    ] {
+        let path = directory.join(format!("{module}.rs"));
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("missing submission module {}: {error}", path.display())
+        });
+        assert!(
+            source.contains(responsibility),
+            "{module} owns {responsibility}"
+        );
+    }
+    let orchestration = std::fs::read_to_string(directory.with_extension("rs")).unwrap();
+    for responsibility in [
+        "fn build_inputs(",
+        "async fn open_job_link(",
+        "struct Relay",
+    ] {
+        assert!(
+            !orchestration.contains(responsibility),
+            "submission orchestration must delegate {responsibility}"
+        );
+    }
+}
+
+#[test]
+fn diagnostic_dump_separates_collection_from_presentation() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let directory = root.join("crates/crabfarm-management/src/doctor/dump");
+    for (module, responsibility) in [
+        ("collect", "pub fn gather_dump("),
+        ("render", "pub fn render_dump("),
+    ] {
+        let source = std::fs::read_to_string(directory.join(format!("{module}.rs"))).unwrap();
+        assert!(source.contains(responsibility));
+    }
+}
+
 const PACKAGES: &[(&str, &str, &[&str])] = &[
     (
         "crabfarm",
