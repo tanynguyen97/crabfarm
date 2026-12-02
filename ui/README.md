@@ -57,6 +57,13 @@ Stop is forced process termination; use the tray's Quit for a graceful exit.
 Stale records never authorize stopping an unrelated process. Lifecycle commands
 are serialized per worktree and refuse to rebuild its recorded running UI.
 
+When deleting an agent-owned worktree, record its exact helper-derived build
+directory first and stop only its recorded UI/own builds. After worktree removal
+succeeds, delete that worktree's exclusively owned external build directory too.
+Do not delete shared caches, other worktree outputs, farm data or main's release
+binaries. Retain output if ownership or active-process checks are uncertain. See
+[worktree cleanup](../docs/CONTRIBUTING.md#cleaning-up-an-agent-worktree).
+
 The hook's UI checks use the same worktree-specific output directory. Ordinary
 `cargo run` still uses the shared directory and is not managed by this helper.
 No persistent environment, Cargo configuration, service or startup entry changes.
@@ -68,15 +75,21 @@ Farm data remains shared unless you explicitly set a process-local `CRABFARM_HOM
 before Start; custom homes keep startup controls disabled. UI isolation does not
 automatically create or join a farm.
 
-The shared, unmanaged executable is:
+The shared, unmanaged **debug** executable is:
 
 ```text
 O:\CodingCache\cargo-target\crabfarm-selfhost\debug\crabfarm-ui.exe
 ```
 
-The separate `cargo-target\crabfarm` directory contains farm runtime and compiler
-wrapper binaries; it is not the companion's development build location. Other
-machines should use their own machine-local Cargo configuration.
+The current local **release** destination is
+`O:\CodingRepos\crabfarm\release\crabfarm-ui.exe`, beside `crabfarm.exe`,
+`crabfarmd.exe` and `cargo-crabfarm.exe`. The root `/release/` directory is
+gitignored. Build in the external worktree-isolated target directory and copy the
+executables there; retain the external build cache. See
+[local release build instructions](../docs/RELEASING.md#local-release-builds-on-the-owner-windows-pc).
+Older `cargo-target\crabfarm\release` paths are historical, not the current
+release destination. Other machines should use their own machine-local Cargo
+configuration.
 
 ## Scope
 

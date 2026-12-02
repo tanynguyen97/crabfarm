@@ -74,6 +74,46 @@ versions. Run `cargo fetch --locked` before cutting a release if this checkout h
 not cached all lockfile dependencies yet. Failure restores the exact pre-release
 contents of every edited manifest, the lockfile and changelog.
 
+## Local release builds on the owner Windows PC
+
+The current local release destination is **`O:\CodingRepos\crabfarm\release\`**
+in the `main` checkout. `/release/` is gitignored. Keep these four executables
+side by side: `crabfarm.exe`, `crabfarmd.exe`, `cargo-crabfarm.exe` and
+`crabfarm-ui.exe`. This replaces the previous local release destinations under
+`O:\CodingCache\cargo-target`; those paths in older field notes are historical,
+not the destination for future release binaries. Debug builds and the configured
+self-host compiler wrapper retain their separate machine-local paths.
+
+Build in the worktree-isolated external Cargo target directory, preserving the
+existing Crabfarm outer wrapper and inner cache wrapper, then refresh the four
+executables in the destination above. Keep the external build cache for subsequent
+builds; do not move it into the repository again. For the main checkout on this PC:
+
+```powershell
+./scripts/ui-worktree.ps1 Status # Must be stopped before building.
+$target = 'O:/CodingCache/cargo-target/crabfarm-ui-worktrees/b406ac9600ac2f06'
+cargo build --release --locked -p crabfarm -p crabfarm-ui --bins --jobs 8 --target-dir $target
+$destination = 'O:/CodingRepos/crabfarm/release'
+New-Item -ItemType Directory -Force -Path $destination | Out-Null
+foreach ($name in 'crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm-ui.exe') {
+    Copy-Item -LiteralPath (Join-Path "$target/release" $name) -Destination $destination -Force
+}
+```
+
+Run Cargo with a bounded timeout. The lifecycle helper normally allows 30 minutes;
+the first cold GUI release build exceeded that limit on this 16 GB PC. A one-off
+60-minute limit and `--jobs 8` can be used without changing persistent settings.
+Windows UI release builds need the SDK's `fxc.exe`; if discovery fails, use a
+process-local `GPUI_FXC_PATH` (see [../ui/README.md](../ui/README.md)).
+Do not overwrite running executables: arrange for the destination binaries to be
+closed first, and never stop another worktree's UI or node automatically.
+
+A successful `--release` build is optimized, not necessarily a stable release.
+The UI reports `stable` only from a clean checkout tagged exactly `v<version>`
+with no prerelease suffix; untagged `main` builds still report `dev`. Building or
+copying these files does not install, publish, change autostart, or update the
+configured compiler wrapper.
+
 ## Local test package
 
 `./scripts/package.ps1 -Version 1.0.0-rc.1` compiles and runs `makensis` only (it needs `-MakeNsis <makensis.exe>` or the environment variable `CRABFARM_MAKENSIS`; without either it fetches the pinned NSIS into the git-ignored `artifacts/tools` cache); it installs nothing and changes no PATH, registry or autostart. `-Version` names the packages and the version the installer shows; `Cargo.toml` is untouched and the binaries keep reporting its version. Output: `artifacts/installer/` (git-ignored): the setup, the zip and `SHA256SUMS.txt`. Installing it is the tester's decision on the tester's machine.

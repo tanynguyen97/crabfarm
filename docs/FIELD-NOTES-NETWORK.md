@@ -120,6 +120,11 @@ Reading `netcheck`:
 
 ## 7. Building crabfarm with crabfarm
 
+**Historical paths:** the release paths below describe the measured setup, not
+the current destination. Future local release binaries belong in
+`O:\CodingRepos\crabfarm\release\`; build caches and the self-host wrapper remain
+external. See [RELEASING.md](RELEASING.md#local-release-builds-on-the-owner-windows-pc).
+
 `crabfarm enable` in this repo writes one file, `.cargo/config.toml`, which is
 gitignored here, so no tracked file changes:
 
