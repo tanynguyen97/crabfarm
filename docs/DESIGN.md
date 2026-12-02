@@ -151,7 +151,11 @@ bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScrip
 extensions; window initialization uses Kit's automatically mounted root.
 
 The companion uses compact, theme-aware cards with muted secondary metadata,
-a narrow navigation rail and distinct sections for each page's task. Overview
+a narrow navigation rail and distinct sections for each page's task. Every rail
+entry and page header pairs the tab label with its own theme-tinted icon, so the
+navigation stays scannable without relying on text alone. The two icons outside
+Kit's default component bundle are embedded by the companion; a test loads every
+tab's icon to keep a missing glyph from rendering as blank space. Overview
 keeps its readiness summary and running-jobs chart above the fold at the minimum
 640×520 window size; Cargo routing is a header shortcut when peers are connected,
 while empty farms prioritize invitations. Machine cards show identity, capacity

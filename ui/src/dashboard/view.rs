@@ -7,10 +7,25 @@ use crate::{
     state::Confirmation,
 };
 use crabfarm::config::BuildMode;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::component::{ActiveTheme, Disableable, button::*};
 use gpui_kit::{prelude::*, *};
+
+/// The icon shown beside each navigation rail entry and in the page header.
+/// Every name resolves to an SVG the application's asset source embeds, so a
+/// tab can never render a blank icon.
+pub(crate) fn tab_icon(tab: Tab) -> IconName {
+    match tab {
+        Tab::Overview => IconName::LayoutDashboard,
+        Tab::Machines => IconName::Network,
+        Tab::Projects => IconName::Route,
+        Tab::Activity => IconName::Activity,
+        Tab::Cache => IconName::HardDrive,
+        Tab::Settings => IconName::Settings2,
+    }
+}
 
 impl Dashboard {
     fn routing_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
@@ -1108,6 +1123,7 @@ impl Dashboard {
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             navigation = navigation.child(
                 self.button(format!("tab-{i}"), tab.title(), Action::Tab(tab), true, cx)
+                    .icon(tab_icon(tab))
                     .h(px(32.))
                     .w_full()
                     .ghost()
@@ -1203,8 +1219,12 @@ impl Dashboard {
             .mb_4()
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .child(tab_icon(s.tab))
                     .child(self.text(s.tab.title())),
             );
         let empty_farm = s.overview().connected == 0;

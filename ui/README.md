@@ -217,6 +217,10 @@ the app does not clear or overwrite the user's clipboard afterwards.
 ## Code organization
 
 - `main.rs` only boots Kit and opens the application window.
+- `assets.rs` composes the application asset source: the two tab icons Kit's
+  default component bundle omits (`activity`, `route`) plus that bundle. A unit
+  test loads every tab's icon, so a mapping to an unembedded SVG fails the
+  suite instead of drawing blank.
 - `dashboard/mod.rs` owns input entities, action dispatch, the update timer and
   native tray integration. `dashboard/view.rs` owns dashboard composition and
   focused tab rendering methods.

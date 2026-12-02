@@ -6,6 +6,9 @@ mod headless_tests;
 mod text;
 mod view;
 
+#[cfg(test)]
+pub(crate) use view::tab_icon;
+
 #[cfg(windows)]
 use crate::tray;
 use crate::{
