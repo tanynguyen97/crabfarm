@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.2
+
 - Add opt-in `crabfarm route install|uninstall|enable|disable|status`: a native Cargo
   dispatcher routes build/check/test/clippy for registered Git repositories and all
   their worktrees, without changing project files or replacing Rustup. Windows
