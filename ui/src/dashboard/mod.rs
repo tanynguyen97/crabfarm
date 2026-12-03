@@ -29,6 +29,7 @@ use std::time::Duration;
 enum Action {
     PeerDetails(crabfarm::proto::NodeId),
     RouteCheck,
+    BrowseProject,
     RouteEnable(bool),
     Tab(Tab),
     ActivityPage(usize),
@@ -194,6 +195,7 @@ impl Dashboard {
                     self.project.read(cx).value().trim().into(),
                 ));
             }
+            Action::BrowseProject => self.browse_project(window, cx),
             Action::RouteEnable(enabled) => {
                 self.open_dialog(Dialog::RouteEnable(enabled), window, cx)
             }
@@ -238,5 +240,30 @@ impl Dashboard {
         }
         self.tick(window, cx);
         cx.notify();
+    }
+
+    fn browse_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select repository or worktree folder".into()),
+        });
+        let project = self.project.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let Ok(Ok(Some(mut paths))) = selection.await else {
+                    return;
+                };
+                let Some(path) = paths.pop() else {
+                    return;
+                };
+                project
+                    .update_in(cx, |input, window, cx| {
+                        input.set_value(path.display().to_string(), window, cx)
+                    })
+                    .ok();
+            })
+            .detach();
     }
 }

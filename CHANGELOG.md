@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let the Cargo routing page pick a repository or worktree directory with the
+  native folder picker; typing an absolute path still works.
 - Remove the companion's sidebar Refresh status button; status still refreshes
   automatically while focused and on demand from the tray menu. Move Join another
   farm from the sidebar to the Machines page.
