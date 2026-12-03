@@ -194,7 +194,11 @@ impl Node {
                     self.shutdown.cancel();
                     break;
                 }
-                Message::QueueLocal { job_id, crate_name } => {
+                Message::QueueLocal {
+                    job_id,
+                    crate_name,
+                    reason,
+                } => {
                     // Admission only: never collect inputs, cache this job, or
                     // make a locally classified invocation eligible for peers.
                     let live = Liveness::new();
@@ -209,7 +213,7 @@ impl Node {
                         elapsed_ms: 0,
                         destination: None,
                         state: crate::proto::JobState::Queued,
-                        local_reason: None,
+                        local_reason: Some(reason),
                     });
                     let gate = live.clone();
                     let _ticker = link
@@ -224,7 +228,7 @@ impl Node {
                         search_dirs: Vec::new(),
                         link_libs: Vec::new(),
                     };
-                    self.local_phase(&mut link, LocalReason::NotEligible, &info, &live, None)
+                    self.local_phase(&mut link, reason, &info, &live, None)
                         .await;
                     self.note_activity(&live, |job| {
                         if matches!(

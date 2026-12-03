@@ -511,10 +511,20 @@ including incremental builds, linking and Clippy. Version and `--print` probes
 and build-script probes bypass admission to avoid circular waits. Build-script
 execution, external C/C++ tools and unrelated processes are not queued.
 Local-only invocations use the appended authenticated-IPC-only `QueueLocal`
-message (job ID and crate name only); they never collect inputs, enter the
-compile cache, or become eligible for remote execution. Existing frame encodings
-and peer protocol version 7 remain unchanged; an older node closes an unknown
-request and the wrapper uses normal direct local fallback.
+message (job ID, crate name and structured local reason only); they never collect
+inputs, enter the compile cache, or become eligible for remote execution. Reasons
+distinguish `Incremental`, `TestHarness`, `Linking`, `NonRustcDriver`, `NativeCpu`,
+`CustomTarget` and other `UnsupportedInvocation` cases. The reason is visible
+while queued, retained while running and after completion, and used in the
+`RunLocal` response and `local.<Reason>` counters. No arguments, paths, environment
+values or raw classifier diagnostics are sent. The classifier's first rejection
+is preserved (a binary with incremental enabled may report `Incremental`).
+Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
+variants; existing message discriminants and existing reason encodings stay
+stable. Wrappers, UI/management clients and nodes must use matching protocol
+versions; a mismatched node rejects IPC and the wrapper retains direct local
+fallback. Old activity records remain readable but their lost reasons cannot
+be recovered.
 
 A single node-owned blocking sampler reads machine-wide CPU usage and available
 physical RAM every second, without enumerating processes. The FIFO head must
@@ -540,6 +550,9 @@ queued/running activity remains visible. The sampler is tracked and joined
 during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
+
+The current `PROTO_VERSION` is 8; references to protocol 7 in the historical
+dial-back and join descriptions above describe when those features were added.
 
 ## 5. Classifying a rustc invocation (wrapper)
 
