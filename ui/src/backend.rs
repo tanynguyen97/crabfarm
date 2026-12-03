@@ -50,6 +50,7 @@ pub enum Request {
     RouteInstall(bool),
     Snapshot,
     Cache,
+    OpenCache,
     Diagnostics,
     ClearCache,
     Start,
@@ -72,8 +73,10 @@ pub enum Reply {
     RouteMessage(String),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
+    Cleared(ccache::DiskUsage),
     Diagnostics(Vec<doctor::Finding>),
     Invite(Zeroizing<String>),
+    Message(&'static str),
     Done(&'static str),
 }
 
@@ -101,6 +104,12 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         }
         Request::Snapshot => snapshot(&dir),
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),
+        Request::OpenCache => {
+            let root = ccache::root_dir(&dir);
+            std::fs::create_dir_all(&root)?;
+            crabfarm::shell::open_directory(&root)?;
+            Ok(Reply::Message("Opened the local cache folder."))
+        }
         Request::Diagnostics => diagnostics(&dir),
         Request::ClearCache => clear_cache(&dir),
         Request::Start => start(&dir),
@@ -152,7 +161,7 @@ fn diagnostics(dir: &std::path::Path) -> anyhow::Result<Reply> {
 }
 fn clear_cache(dir: &std::path::Path) -> anyhow::Result<Reply> {
     ccache::clear(dir)?;
-    Ok(Reply::Done("Local compile cache cleared."))
+    Ok(Reply::Cleared(ccache::disk_usage(dir)))
 }
 fn start(dir: &std::path::Path) -> anyhow::Result<Reply> {
     anyhow::ensure!(farm::has_identity(dir), "no farm");

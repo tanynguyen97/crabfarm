@@ -532,14 +532,22 @@ impl Dashboard {
                         card.child(self.note(format!("{} cached results", usage.entries), cx))
                     })
                     .child(
-                        self.button(
-                            "cache-refresh",
-                            "Refresh disk usage",
-                            Action::Cache,
-                            enabled,
-                            cx,
-                        )
-                        .primary(),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(self.button(
+                                "cache-open",
+                                "Open cache folder",
+                                Action::OpenCache,
+                                enabled,
+                                cx,
+                            ))
+                            .child(self.note(
+                                "Usage refreshes automatically while this page is open.",
+                                cx,
+                            )),
                     ),
             )
             .child(

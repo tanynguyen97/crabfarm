@@ -38,7 +38,7 @@ enum Action {
     Start,
     Confirm(Confirmation),
     Invite,
-    Cache,
+    OpenCache,
     Diagnostics,
     Theme(ThemeChoice),
     BuildMode(crabfarm::config::BuildMode),
@@ -151,7 +151,8 @@ impl Dashboard {
         if cx.theme().mode != mode {
             Theme::change(mode, Some(window), cx);
         }
-        if self.state.tick(window.is_window_active()) {
+        let cache_visible = self.state.tab == Tab::Cache && self.state.dialog.is_none();
+        if self.state.tick(window.is_window_active(), cache_visible) {
             cx.notify();
         }
     }
@@ -222,7 +223,7 @@ impl Dashboard {
             }
             Action::RequestSnapshot => self.state.send(Request::Snapshot),
             Action::Start => self.state.send(Request::Start),
-            Action::Cache => self.state.send(Request::Cache),
+            Action::OpenCache => self.state.send(Request::OpenCache),
             Action::Diagnostics => self.state.send(Request::Diagnostics),
             Action::GenerateInvite => self
                 .state

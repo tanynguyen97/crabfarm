@@ -9,6 +9,11 @@ use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
+/// How often the Cache page rescans the local cache while it is focused. The
+/// scan walks the cache directory, so it stays off the three-second status
+/// polling loop and runs silently instead of disabling controls.
+const CACHE_REFRESH: Duration = Duration::from_secs(15);
+
 #[derive(Clone, Copy)]
 pub enum Dialog {
     RouteEnable(bool),
@@ -33,6 +38,9 @@ pub struct State {
     pub theme: ThemeChoice,
     pub snapshot: Option<Box<Snapshot>>,
     pub cache: Option<crabfarm::ccache::DiskUsage>,
+    /// When the cache was last scanned; `None` means never, so opening the
+    /// page measures it at once instead of waiting for the next interval.
+    cache_sampled_at: Option<Instant>,
     pub findings: Vec<crabfarm::doctor::Finding>,
     pub busy: bool,
     pub message: String,
@@ -44,6 +52,7 @@ pub struct State {
     worker: Worker,
     worker_available: bool,
     background_poll: bool,
+    cache_poll: bool,
     accept_invite: bool,
     last_poll: Instant,
     invite_expires: Option<Instant>,
@@ -63,6 +72,7 @@ impl State {
             theme: ThemeChoice::System,
             snapshot: None,
             cache: None,
+            cache_sampled_at: None,
             findings: vec![],
             busy: false,
             message: String::new(),
@@ -74,6 +84,7 @@ impl State {
             worker,
             worker_available: true,
             background_poll: false,
+            cache_poll: false,
             accept_invite: false,
             last_poll: Instant::now(),
             invite_expires: None,
@@ -103,6 +114,9 @@ impl State {
         if self.background_poll && matches!(request, Request::Snapshot) {
             return true;
         }
+        if self.cache_poll && matches!(request, Request::Cache) {
+            return true;
+        }
         let invite = matches!(request, Request::Invite(_));
         match self.worker.try_send(request) {
             Ok(()) => {
@@ -125,6 +139,7 @@ impl State {
         self.worker_available = false;
         self.busy = false;
         self.background_poll = false;
+        self.cache_poll = false;
         self.accept_invite = false;
         self.snapshot = None;
         self.job_history.clear();
@@ -132,18 +147,20 @@ impl State {
     }
 
     /// Returns whether visible state changed; also polls when the window is active.
-    pub fn tick(&mut self, active: bool) -> bool {
-        self.tick_at(active, Instant::now())
+    /// `cache_visible` is true while the Cache page is shown, which enables the
+    /// fixed-cadence cache scan.
+    pub fn tick(&mut self, active: bool, cache_visible: bool) -> bool {
+        self.tick_at(active, cache_visible, Instant::now())
     }
 
-    fn tick_at(&mut self, active: bool, now: Instant) -> bool {
+    fn tick_at(&mut self, active: bool, cache_visible: bool, now: Instant) -> bool {
         let mut changed = false;
         loop {
             let reply = match self.worker.try_recv() {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy || self.background_poll {
+                    if self.busy || self.background_poll || self.cache_poll {
                         self.worker_disconnected();
                         changed = true;
                     }
@@ -152,10 +169,14 @@ impl State {
             };
             changed = true;
             let background = std::mem::take(&mut self.background_poll);
-            if !background {
+            let cache_poll = std::mem::take(&mut self.cache_poll);
+            if !background && !cache_poll {
                 self.busy = false;
             }
-            self.last_poll = now;
+            if !cache_poll {
+                // A cache scan is not a status poll and must not delay the next one.
+                self.last_poll = now;
+            }
             let accept_invite = !background && std::mem::take(&mut self.accept_invite);
             match reply {
                 Ok(Reply::Route(status)) => {
@@ -182,7 +203,16 @@ impl State {
                     self.sampled_at = now;
                     self.snapshot = Some(s);
                 }
-                Ok(Reply::Cache(usage)) => self.cache = Some(usage),
+                Ok(Reply::Cache(usage)) => {
+                    self.cache = Some(usage);
+                    self.cache_sampled_at = Some(now);
+                }
+                Ok(Reply::Cleared(usage)) => {
+                    self.cache = Some(usage);
+                    self.cache_sampled_at = Some(now);
+                    self.message = "Local compile cache cleared.".into();
+                }
+                Ok(Reply::Message(message)) => self.message = message.into(),
                 Ok(Reply::Diagnostics(findings)) => self.findings = findings,
                 Ok(Reply::Invite(code)) => {
                     if accept_invite && matches!(self.dialog, Some(Dialog::Invite)) {
@@ -194,9 +224,16 @@ impl State {
                 Ok(Reply::Done(message)) => {
                     self.message = message.into();
                     self.cache = None;
+                    self.cache_sampled_at = None;
                     self.send(Request::Snapshot);
                 }
                 Err(failure) => {
+                    if cache_poll {
+                        // A silent background scan must not replace the status
+                        // message; retry after the normal interval.
+                        self.cache_sampled_at = Some(now);
+                        continue;
+                    }
                     if matches!(failure, Failure::Snapshot) {
                         self.snapshot = None;
                         self.job_history.clear();
@@ -227,6 +264,21 @@ impl State {
                 self.background_poll = true;
             } else {
                 changed = true;
+            }
+        }
+        if self.worker_available
+            && !self.busy
+            && !self.background_poll
+            && !self.cache_poll
+            && active
+            && cache_visible
+            && self
+                .cache_sampled_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= CACHE_REFRESH)
+        {
+            // Silent like a status poll: a full queue is skipped, never reported.
+            if self.worker.try_send(Request::Cache).is_ok() {
+                self.cache_poll = true;
             }
         }
         changed

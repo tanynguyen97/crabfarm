@@ -158,7 +158,8 @@ also defaults to `dev`. The channel is captured at build time.
    matching page; Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
-- Cache: on-demand local usage, live hits, confirmed local cache clearing.
+- Cache: local usage measured automatically while the page is open, an
+  **Open cache folder** action, live hits, confirmed local cache clearing.
 - Cargo routing: three steps (install dispatcher, enable a repository, check
   routing). Enter a repository/worktree directory explicitly. Install/remove and
   repository enable/disable require confirmation and run on the background worker.
