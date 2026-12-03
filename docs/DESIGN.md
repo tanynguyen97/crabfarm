@@ -262,7 +262,8 @@ The UI states this requirement alongside the controls and after saving. Selectin
 the already saved mode does not write configuration again.
 Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
 The Cargo routing page adds an explicit three-step flow: install the dispatcher,
-enter a repository/worktree directory and enable it, then check routing on demand.
+choose a repository/worktree directory with the native folder picker (a typed
+absolute path remains accepted) and enable it, then check routing on demand.
 The same page includes explicit setup/connection checks and their findings and repair
 hints; running these diagnostics makes no repairs.
 Installation/removal and repository opt-ins require confirmation and run on the

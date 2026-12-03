@@ -160,8 +160,9 @@ also defaults to `dev`. The channel is captured at build time.
   Jobs bypassing the node are not recorded.
 - Cache: on-demand local usage, live hits, confirmed local cache clearing.
 - Cargo routing: three steps (install dispatcher, enable a repository, check
-  routing). Enter a repository/worktree directory explicitly. Install/remove and
-  repository enable/disable require confirmation and run on the background worker.
+  routing). Choose a repository/worktree directory with the native folder picker,
+  or type an absolute path. Install/remove and repository enable/disable require
+  confirmation and run on the background worker.
   Windows install prepends user PATH; Unix prints a setup line without editing
   profiles. Checks use this app's PATH and never imply shell aliases or absolute
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in

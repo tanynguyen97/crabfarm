@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let the Cargo routing page pick a repository or worktree directory with the
+  native folder picker; typing an absolute path still works.
+
 ## 1.0.2
 
 - Add opt-in `crabfarm route install|uninstall|enable|disable|status`: a native Cargo

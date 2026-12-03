@@ -438,6 +438,41 @@ fn routing_setup_is_explicit_and_check_is_worker_backed(cx: &mut TestAppContext)
     .unwrap();
 }
 
+#[gpui_kit::test]
+fn repository_browse_uses_native_folder_picker(cx: &mut TestAppContext) {
+    let (handle, view, requests, _) = fixture(cx, 900., 1000.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.act(Action::Tab(Tab::Projects), window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("route-browse").visible());
+        window.click("route-browse", cx);
+        assert!(
+            requests.try_recv().is_err(),
+            "browsing must not enable or check a repository"
+        );
+    })
+    .unwrap();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(!options.files);
+        assert!(options.directories);
+        assert!(!options.multiple);
+        Some(vec![std::path::PathBuf::from("C:/fixture/repo")])
+    });
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            view.read(cx).project.read(cx).value().as_str(),
+            "C:/fixture/repo"
+        );
+        assert!(requests.try_recv().is_err());
+    })
+    .unwrap();
+}
+
 #[cfg(windows)]
 #[gpui_kit::test]
 fn tray_shortcuts_preserve_dialogs_and_refresh_through_worker(cx: &mut TestAppContext) {
