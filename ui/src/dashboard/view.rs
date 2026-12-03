@@ -599,8 +599,22 @@ impl Dashboard {
     }
 
     fn render_blocks<'a>(&'a self, blocks: &'a [Block], dialog: bool) -> Element<'a, Message> {
-        let mut content = column![].spacing(10).width(Length::Fill);
+        let mut content = column![].spacing(16).width(Length::Fill);
+        let mut section = column![].spacing(12).width(Length::Fill);
+        let mut section_len = 0;
         for (index, block) in blocks.iter().enumerate() {
+            let heading = matches!(block, Block::Text { size, .. } if *size == 20.);
+            if !dialog && index > 0 && (heading || matches!(block, Block::Chart)) && section_len > 0
+            {
+                content = content.push(
+                    container(section)
+                        .padding(20)
+                        .width(Length::Fill)
+                        .style(style::card),
+                );
+                section = column![].spacing(12).width(Length::Fill);
+                section_len = 0;
+            }
             let interactive = dialog || self.state.dialog.is_none();
             let element: Element<'a, Message> = match block {
                 Block::Text {
@@ -609,18 +623,33 @@ impl Dashboard {
                     height,
                 } => {
                     let mut editor = text_editor(content)
-                        .size(*size)
+                        .size(if index == 0 {
+                            28.
+                        } else if heading {
+                            17.
+                        } else {
+                            *size
+                        })
+                        .font(if heading {
+                            iced::Font {
+                                weight: iced::font::Weight::Semibold,
+                                ..Default::default()
+                            }
+                        } else {
+                            iced::Font::default()
+                        })
                         .height(if *height == 0. {
                             Length::Shrink
                         } else {
                             Length::Fixed(*height)
                         })
-                        .style(|theme: &Theme, _| text_editor::Style {
-                            background: Color::TRANSPARENT.into(),
-                            border: iced::Border::default(),
-                            value: theme.palette().text,
-                            placeholder: theme.palette().text,
-                            selection: theme.extended_palette().primary.weak.color,
+                        .style(move |theme: &Theme, status| text_editor::Style {
+                            value: if heading {
+                                style::colors(theme).text
+                            } else {
+                                style::colors(theme).muted
+                            },
+                            ..style::metadata(theme, status)
                         });
                     if interactive {
                         editor = editor.on_action(move |action| Message::Text(index, action));
@@ -630,7 +659,7 @@ impl Dashboard {
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (label, action, enabled) in actions {
-                        let mut control = button(text(*label).size(13));
+                        let mut control = button(text(*label).size(13)).padding([8, 12]);
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::BuildMode(mode) => self
@@ -642,9 +671,24 @@ impl Dashboard {
                             Action::Status(filter) => *filter == self.filters.status,
                             _ => false,
                         };
-                        if !selected {
-                            control = control.style(button::secondary);
-                        }
+                        let role = match action {
+                            Action::Theme(_)
+                            | Action::BuildMode(_)
+                            | Action::Destination(_)
+                            | Action::Status(_) => style::Role::Choice(selected),
+                            Action::Confirm(
+                                Confirmation::RouteInstall(true) | Confirmation::Startup(true),
+                            ) => style::Role::Primary,
+                            Action::Confirm(_) | Action::RouteEnable(false) | Action::JoinFarm => {
+                                style::Role::Danger
+                            }
+                            Action::GenerateInvite | Action::RouteEnable(true) => {
+                                style::Role::Primary
+                            }
+                            _ => style::Role::Secondary,
+                        };
+                        control =
+                            control.style(move |theme, status| style::control(theme, status, role));
                         if *enabled && (dialog || self.state.dialog.is_none()) {
                             control = control.on_press(Message::Act(*action));
                         }
@@ -664,6 +708,9 @@ impl Dashboard {
                         ),
                     };
                     let mut editor = text_input(placeholder, value)
+                        .size(14)
+                        .padding([10, 12])
+                        .style(style::input)
                         .id(iced::widget::Id::from(id))
                         .secure(matches!(input, Input::Code));
                     let input = *input;
@@ -673,9 +720,16 @@ impl Dashboard {
                             editor = editor.on_submit(Message::Act(Action::Submit));
                         }
                     }
-                    column![text(*placeholder).size(13), editor]
-                        .spacing(4)
-                        .into()
+                    column![
+                        text(*placeholder)
+                            .size(12)
+                            .style(|theme| widget::text::Style {
+                                color: Some(style::colors(theme).muted)
+                            }),
+                        editor
+                    ]
+                    .spacing(6)
+                    .into()
                 }
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
@@ -689,7 +743,7 @@ impl Dashboard {
                             )
                         ))
                         .size(14),
-                        widget::canvas(Chart(bins)).width(Length::Fill).height(88),
+                        widget::canvas(Chart(bins)).width(Length::Fill).height(110),
                         row![
                             text("3 min ago").size(12),
                             Space::new().width(Length::Fill),
@@ -714,7 +768,11 @@ impl Dashboard {
                         .zip([180., 150., 110., 176., 72., 200.])
                         .enumerate()
                     {
-                        let mut editor = text_editor(value).size(12).width(width).height(32);
+                        let mut editor = text_editor(value)
+                            .size(12)
+                            .width(width)
+                            .height(32)
+                            .style(style::metadata);
                         if interactive {
                             editor = editor.on_action(move |a| Message::Cell(index, cell, a));
                         }
@@ -727,29 +785,94 @@ impl Dashboard {
                         .into()
                 }
             };
-            content = content.push(element);
+            if index == 0 {
+                content = content.push(element);
+                if !dialog {
+                    content = content.push(text(page_description(self.state.tab)).size(13).style(
+                        |theme| widget::text::Style {
+                            color: Some(style::colors(theme).muted),
+                        },
+                    ));
+                }
+            } else {
+                section = section.push(element);
+                section_len += 1;
+            }
+        }
+        if section_len > 0 {
+            let section: Element<'a, Message> = if dialog {
+                section.into()
+            } else {
+                container(section)
+                    .padding(20)
+                    .width(Length::Fill)
+                    .style(style::card)
+                    .into()
+            };
+            content = content.push(section);
         }
         content.into()
     }
 
     pub(crate) fn view(&self, _: window::Id) -> Element<'_, Message> {
         let s = &self.state;
-        let mut nav = column![text("crabfarm").size(24)].spacing(8);
+        let brand = row![
+            container(text("c").size(22).font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..Default::default()
+            }))
+            .width(34)
+            .height(34)
+            .center_x(34)
+            .center_y(34)
+            .style(|theme| container::Style {
+                background: Some(style::colors(theme).accent.into()),
+                text_color: Some(style::colors(theme).surface),
+                border: iced::Border {
+                    radius: 10.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            text("crabfarm").size(21).font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..Default::default()
+            })
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        let mut nav = column![container(brand).padding([8, 4]), Space::new().height(12)].spacing(6);
         for tab in Tab::ALL {
-            let mut control = button(text(tab.title()).size(14)).width(Length::Fill);
+            let selected = s.tab == tab;
+            let mut control = button(
+                row![
+                    widget::canvas(NavIcon(tab, selected)).width(18).height(18),
+                    text(tab.title()).size(14)
+                ]
+                .spacing(12)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding([11, 12])
+            .width(Length::Fill)
+            .style(move |theme, status| {
+                style::control(theme, status, style::Role::Navigation(selected))
+            });
             if s.dialog.is_none() {
                 control = control.on_press(Message::Act(Action::Tab(tab)));
-            }
-            if s.tab == tab {
-                control = control.style(button::primary);
-            } else {
-                control = control.style(button::secondary);
             }
             nav = nav.push(control);
         }
         let mut actions = column![].spacing(8);
         let mut add = |label, action| {
-            let mut control = button(text(label).size(13)).width(Length::Fill);
+            let role = if matches!(action, Action::Confirm(_)) {
+                style::Role::Secondary
+            } else {
+                style::Role::Primary
+            };
+            let mut control = button(text(label).size(13))
+                .padding([9, 12])
+                .width(Length::Fill)
+                .style(move |theme, status| style::control(theme, status, role));
             if !s.busy && s.dialog.is_none() {
                 control = control.on_press(Message::Act(action));
             }
@@ -768,6 +891,21 @@ impl Dashboard {
         let sidebar = container(
             column![
                 scrollable(nav).height(Length::Fill),
+                container(
+                    text(if s.busy {
+                        "Working…"
+                    } else if s.snapshot.as_ref().is_some_and(|s| s.running) {
+                        "●  Node running"
+                    } else {
+                        "○  Node stopped"
+                    })
+                    .size(12)
+                )
+                .padding([8, 4])
+                .style(|theme| container::Style {
+                    text_color: Some(style::colors(theme).muted),
+                    ..Default::default()
+                }),
                 actions,
                 text(concat!(
                     "v",
@@ -775,27 +913,40 @@ impl Dashboard {
                     " · ",
                     env!("CRABFARM_BUILD_CHANNEL")
                 ))
-                .size(12)
+                .size(11)
+                .style(|theme| widget::text::Style {
+                    color: Some(style::colors(theme).muted)
+                })
             ]
             .spacing(12),
         )
-        .width(180)
+        .width(200)
         .height(Length::Fill)
         .padding(14)
-        .style(container::bordered_box);
+        .style(|theme| container::Style {
+            background: Some(style::colors(theme).sidebar.into()),
+            text_color: Some(style::colors(theme).text),
+            ..Default::default()
+        });
         let page = container(
             scrollable(
                 container(self.render_blocks(&self.blocks, false))
-                    .max_width(880)
-                    .padding(16)
+                    .max_width(940)
+                    .padding(24)
                     .center_x(Length::Fill),
             )
             .height(Length::Fill),
         )
         .width(Length::Fill)
-        .height(Length::Fill);
+        .height(Length::Fill)
+        .style(|theme| container::Style {
+            background: Some(style::colors(theme).background.into()),
+            text_color: Some(style::colors(theme).text),
+            ..Default::default()
+        });
         let mut status = text_editor(&self.status)
-            .size(13)
+            .size(12)
+            .style(style::metadata)
             .height(Length::Shrink)
             .max_height(64);
         if s.dialog.is_none() {
@@ -803,7 +954,18 @@ impl Dashboard {
         }
         let base: Element<'_, Message> = column![
             row![sidebar, page].height(Length::Fill),
-            container(status).padding(8)
+            container(status)
+                .padding([4, 14])
+                .width(Length::Fill)
+                .style(|theme| container::Style {
+                    background: Some(style::colors(theme).surface.into()),
+                    border: iced::Border {
+                        color: style::colors(theme).line,
+                        width: 1.,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
         ]
         .height(Length::Fill)
         .into();
@@ -817,7 +979,28 @@ impl Dashboard {
             };
             let mut controls = row![].spacing(10);
             if !matches!(dialog, Dialog::Invite) {
-                let mut submit = button(label);
+                let destructive = matches!(
+                    dialog,
+                    Dialog::JoinFarmConfirm
+                        | Dialog::RouteEnable(false)
+                        | Dialog::Confirm(
+                            Confirmation::Stop
+                                | Confirmation::ClearCache
+                                | Confirmation::RouteInstall(false)
+                                | Confirmation::Startup(false)
+                        )
+                );
+                let mut submit = button(label).padding([10, 16]).style(move |theme, status| {
+                    style::control(
+                        theme,
+                        status,
+                        if destructive {
+                            style::Role::Danger
+                        } else {
+                            style::Role::Primary
+                        },
+                    )
+                });
                 if !s.busy
                     && (!matches!(dialog, Dialog::JoinFarm | Dialog::JoinFarmConfirm) || stopped)
                 {
@@ -825,19 +1008,28 @@ impl Dashboard {
                 }
                 controls = controls.push(submit);
             }
-            controls = controls.push(button("Cancel").on_press(Message::Act(Action::CloseDialog)));
+            controls = controls.push(
+                button(if matches!(dialog, Dialog::Invite) {
+                    "Done"
+                } else {
+                    "Cancel"
+                })
+                .padding([10, 16])
+                .style(|theme, status| style::control(theme, status, style::Role::Secondary))
+                .on_press(Message::Act(Action::CloseDialog)),
+            );
             let modal = container(
                 column![
                     scrollable(self.render_blocks(&self.dialog_blocks, true)).height(Length::Fill),
-                    controls
+                    row![Space::new().width(Length::Fill), controls]
                 ]
                 .spacing(12),
             )
-            .padding(20)
+            .padding(24)
             .width(480)
             .height(Length::Fill)
             .max_height(480)
-            .style(container::bordered_box);
+            .style(style::modal);
             let overlay = container(modal)
                 .padding(20)
                 .center_x(Length::Fill)
@@ -850,6 +1042,85 @@ impl Dashboard {
         } else {
             base
         }
+    }
+}
+
+fn page_description(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Overview => "Your build farm, at a glance.",
+        Tab::Machines => "Trusted machines and the capacity they share.",
+        Tab::Projects => "Set up once. Keep building with your usual Cargo commands.",
+        Tab::Activity => "Follow builds, destinations and recent results.",
+        Tab::Cache => "Local storage and reusable compilation results.",
+        Tab::Settings => "Appearance, build preferences and startup controls.",
+    }
+}
+
+struct NavIcon(Tab, bool);
+impl widget::canvas::Program<Message> for NavIcon {
+    type State = ();
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        theme: &Theme,
+        bounds: iced::Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<widget::canvas::Geometry> {
+        use widget::canvas::{Path, Stroke};
+        let mut frame = widget::canvas::Frame::new(renderer, bounds.size());
+        let c = style::colors(theme);
+        let stroke = Stroke::default()
+            .with_color(if self.1 { c.accent } else { c.muted })
+            .with_width(1.5);
+        let rectangle = |x, y, w, h| Path::rectangle(iced::Point::new(x, y), iced::Size::new(w, h));
+        match self.0 {
+            Tab::Overview => {
+                for (x, y) in [(2., 2.), (10., 2.), (2., 10.), (10., 10.)] {
+                    frame.stroke(&rectangle(x, y, 5., 5.), stroke);
+                }
+            }
+            Tab::Machines => {
+                frame.stroke(&rectangle(1., 2., 16., 10.), stroke);
+                frame.stroke(
+                    &Path::line(iced::Point::new(9., 12.), iced::Point::new(9., 16.)),
+                    stroke,
+                );
+                frame.stroke(
+                    &Path::line(iced::Point::new(5., 16.), iced::Point::new(13., 16.)),
+                    stroke,
+                );
+            }
+            Tab::Activity => {
+                let path = Path::new(|p| {
+                    p.move_to(iced::Point::new(1., 10.));
+                    for (x, y) in [(5., 10.), (7., 3.), (10., 15.), (13., 8.), (17., 8.)] {
+                        p.line_to(iced::Point::new(x, y));
+                    }
+                });
+                frame.stroke(&path, stroke);
+            }
+            Tab::Cache => {
+                for y in [2., 7., 12.] {
+                    frame.stroke(&rectangle(2., y, 14., 4.), stroke);
+                }
+            }
+            Tab::Projects => {
+                frame.stroke(&rectangle(2., 5., 14., 11.), stroke);
+                frame.stroke(&rectangle(2., 2., 6., 3.), stroke);
+            }
+            Tab::Settings => {
+                for (y, x) in [(4., 6.), (9., 12.), (14., 7.)] {
+                    frame.stroke(
+                        &Path::line(iced::Point::new(2., y), iced::Point::new(16., y)),
+                        stroke,
+                    );
+                    frame.fill(&Path::circle(iced::Point::new(x, y), 2.5), c.sidebar);
+                    frame.stroke(&Path::circle(iced::Point::new(x, y), 2.5), stroke);
+                }
+            }
+        }
+        vec![frame.into_geometry()]
     }
 }
 
@@ -895,11 +1166,24 @@ impl widget::canvas::Program<Message> for Chart {
         &self,
         _: &(),
         renderer: &iced::Renderer,
-        _: &Theme,
+        theme: &Theme,
         bounds: iced::Rectangle,
         _: iced::mouse::Cursor,
     ) -> Vec<widget::canvas::Geometry> {
         let mut frame = widget::canvas::Frame::new(renderer, bounds.size());
+        let c = style::colors(theme);
+        for fraction in [0.25, 0.5, 0.75, 1.] {
+            let y = (bounds.height - 2.) * fraction;
+            frame.stroke(
+                &widget::canvas::Path::line(
+                    iced::Point::new(0., y),
+                    iced::Point::new(bounds.width, y),
+                ),
+                widget::canvas::Stroke::default()
+                    .with_color(c.line)
+                    .with_width(1.),
+            );
+        }
         let peak = self
             .0
             .iter()
@@ -914,7 +1198,7 @@ impl widget::canvas::Program<Message> for Chart {
                 let mut y = bounds.height;
                 for (count, color) in [
                     (c.local, Color::from_rgb8(59, 130, 246)),
-                    (c.remote, Color::from_rgb8(20, 184, 166)),
+                    (c.remote, style::colors(theme).accent),
                     (c.serving, Color::from_rgb8(245, 158, 11)),
                 ] {
                     let height = (bounds.height - 2.) * count as f32 / peak;

@@ -94,6 +94,71 @@ fn metadata_selection_survives_refresh_and_rejects_all_edits() {
 }
 
 #[test]
+fn styled_pages_render_in_light_and_dark_without_a_window() {
+    use iced::advanced::{Layout, renderer::Headless};
+    let mut ui = fixture();
+    let size = iced::Size::new(1080., 760.);
+    for theme in [Theme::Light, Theme::Dark] {
+        for tab in Tab::ALL {
+            ui.state.tab = tab;
+            ui.rebuild();
+            let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+            let mut element = ui.view(ui.window);
+            let mut tree = Tree::new(element.as_widget());
+            let node = element.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(size, size),
+            );
+            element.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now())),
+                Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut iced::advanced::Shell::new(&mut Vec::new()),
+                &iced::Rectangle::with_size(size),
+            );
+            element.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &theme,
+                &iced::advanced::renderer::Style {
+                    text_color: style::colors(&theme).text,
+                },
+                Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &iced::Rectangle::with_size(size),
+            );
+            let pixels = renderer.screenshot(
+                iced::Size::new(1080, 760),
+                1.,
+                style::colors(&theme).background,
+            );
+            assert_eq!(pixels.len(), 1080 * 760 * 4);
+            assert!(
+                pixels.chunks_exact(4).any(|p| p != &pixels[..4]),
+                "page must not be a blank surface"
+            );
+            // Optional review output contains synthetic fixtures only, never farm data.
+            if let Some(directory) = std::env::var_os("CRABFARM_UI_PREVIEW_DIR") {
+                let path = std::path::PathBuf::from(directory).join(format!(
+                    "{}-{}.rgba",
+                    tab.title().replace(' ', "-"),
+                    if theme == Theme::Dark {
+                        "dark"
+                    } else {
+                        "light"
+                    }
+                ));
+                std::fs::write(path, pixels).expect("write requested software-rendered preview");
+            }
+        }
+    }
+}
+
+#[test]
 fn real_pointer_events_navigate_and_modal_blocks_the_same_background_control() {
     use iced::advanced::{Layout, Shell};
     use iced::{Event, Point, Rectangle, mouse};

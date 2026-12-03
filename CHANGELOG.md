@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Restyle the companion with coordinated light/dark surfaces, section cards,
+  outlined navigation icons, clearer typography and action hierarchy, polished
+  inputs/dialogs and contrast-tested presentation tokens.
+
 - Migrate the optional desktop companion from GPUI Kit to exact-pinned iced 0.14.0
   with tiny-skia software rendering. Preserve all six pages, management actions,
   native folder picking, read-only metadata selection, secure join-code input,

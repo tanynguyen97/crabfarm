@@ -1,0 +1,158 @@
+//! Presentation tokens shared by every page, control and dialog.
+use iced::{
+    Border, Color, Theme, Vector,
+    widget::{button, container, text_editor, text_input},
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct Colors {
+    pub background: Color,
+    pub surface: Color,
+    pub sidebar: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub line: Color,
+    pub accent: Color,
+    pub accent_soft: Color,
+    pub danger: Color,
+}
+
+pub(super) fn colors(theme: &Theme) -> Colors {
+    let dark = theme.palette().background.r < 0.5;
+    if dark {
+        Colors {
+            background: Color::from_rgb8(20, 24, 30),
+            surface: Color::from_rgb8(29, 34, 42),
+            sidebar: Color::from_rgb8(24, 28, 35),
+            text: Color::from_rgb8(232, 237, 243),
+            muted: Color::from_rgb8(159, 171, 187),
+            line: Color::from_rgb8(49, 58, 70),
+            accent: Color::from_rgb8(109, 216, 190),
+            accent_soft: Color::from_rgb8(35, 64, 60),
+            danger: Color::from_rgb8(245, 151, 151),
+        }
+    } else {
+        Colors {
+            background: Color::from_rgb8(245, 247, 250),
+            surface: Color::WHITE,
+            sidebar: Color::from_rgb8(239, 243, 247),
+            text: Color::from_rgb8(30, 41, 55),
+            muted: Color::from_rgb8(94, 110, 129),
+            line: Color::from_rgb8(220, 227, 235),
+            accent: Color::from_rgb8(18, 111, 93),
+            accent_soft: Color::from_rgb8(221, 241, 235),
+            danger: Color::from_rgb8(175, 49, 58),
+        }
+    }
+}
+
+fn border(color: Color, radius: f32) -> Border {
+    Border {
+        color,
+        width: 1.,
+        radius: radius.into(),
+    }
+}
+
+pub(super) fn card(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        background: Some(c.surface.into()),
+        text_color: Some(c.text),
+        border: border(c.line, 12.),
+        ..Default::default()
+    }
+}
+
+pub(super) fn modal(theme: &Theme) -> container::Style {
+    container::Style {
+        shadow: iced::Shadow {
+            color: Color::from_rgba(0., 0., 0., 0.18),
+            offset: Vector::new(0., 12.),
+            blur_radius: 32.,
+        },
+        border: border(colors(theme).line, 16.),
+        ..card(theme)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Role {
+    Primary,
+    Secondary,
+    Danger,
+    Choice(bool),
+    Navigation(bool),
+}
+
+pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> button::Style {
+    let c = colors(theme);
+    let (background, foreground, outline) = match role {
+        Role::Primary => (c.accent, c.surface, c.accent),
+        Role::Danger => (c.surface, c.danger, c.line),
+        Role::Secondary => (c.surface, c.text, c.line),
+        Role::Choice(true) | Role::Navigation(true) => {
+            (c.accent_soft, c.accent, Color::TRANSPARENT)
+        }
+        Role::Choice(false) => (c.surface, c.muted, c.line),
+        Role::Navigation(false) => (Color::TRANSPARENT, c.muted, Color::TRANSPARENT),
+    };
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let mut style = button::Style {
+        background: Some(
+            if hovered {
+                Color {
+                    r: background.r * 0.8 + c.accent_soft.r * 0.2,
+                    g: background.g * 0.8 + c.accent_soft.g * 0.2,
+                    b: background.b * 0.8 + c.accent_soft.b * 0.2,
+                    a: background.a,
+                }
+            } else {
+                background
+            }
+            .into(),
+        ),
+        text_color: foreground,
+        border: border(if hovered { c.accent } else { outline }, 7.),
+        ..Default::default()
+    };
+    if matches!(status, button::Status::Disabled) {
+        style.text_color = c.muted.scale_alpha(0.65);
+        style.background = Some(c.sidebar.into());
+        style.border.color = c.line;
+    }
+    style
+}
+
+pub(super) fn metadata(theme: &Theme, _: text_editor::Status) -> text_editor::Style {
+    let c = colors(theme);
+    text_editor::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Border::default(),
+        value: c.muted,
+        placeholder: c.muted,
+        selection: c.accent_soft,
+    }
+}
+
+pub(super) fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let c = colors(theme);
+    text_input::Style {
+        background: c.surface.into(),
+        border: border(
+            if matches!(status, text_input::Status::Focused { .. }) {
+                c.accent
+            } else {
+                c.line
+            },
+            7.,
+        ),
+        icon: c.muted,
+        placeholder: c.muted,
+        value: c.text,
+        selection: c.accent_soft,
+    }
+}
+
+#[cfg(test)]
+mod tests;

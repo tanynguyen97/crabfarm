@@ -1,0 +1,43 @@
+use super::*;
+
+fn contrast(a: Color, b: Color) -> f32 {
+    fn luminance(c: Color) -> f32 {
+        let channel = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    }
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn text_and_controls_have_readable_contrast_in_both_themes() {
+    for theme in [Theme::Light, Theme::Dark] {
+        let c = colors(&theme);
+        for background in [c.surface, c.background, c.sidebar] {
+            assert!(contrast(c.text, background) >= 4.5);
+            assert!(contrast(c.muted, background) >= 4.5);
+        }
+        for role in [
+            Role::Primary,
+            Role::Secondary,
+            Role::Danger,
+            Role::Choice(true),
+            Role::Navigation(true),
+        ] {
+            let style = control(&theme, button::Status::Active, role);
+            let iced::Background::Color(background) = style.background.unwrap() else {
+                panic!()
+            };
+            assert!(
+                contrast(style.text_color, background) >= 4.5,
+                "control contrast must meet WCAG AA"
+            );
+        }
+    }
+}

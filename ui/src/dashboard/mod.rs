@@ -2,6 +2,7 @@
 mod dialogs;
 #[cfg(test)]
 mod layout_tests;
+mod style;
 #[cfg(test)]
 mod tests;
 mod view;
