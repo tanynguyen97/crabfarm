@@ -18,6 +18,33 @@ fn fixture() -> Dashboard {
 }
 
 #[test]
+fn activity_rows_share_one_horizontal_scroll_region() {
+    let ui = fixture();
+    let mut blocks = vec![];
+    dialogs::heading(&mut blocks, "Activity");
+    for _ in 0..3 {
+        blocks.push(Block::JobRow(
+            ["crate", "Local", "Succeeded", "UTC", "1s", "—"].map(text_editor::Content::with_text),
+        ));
+    }
+    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let mut element = ui.render_blocks(&blocks, false);
+    let mut tree = Tree::new(element.as_widget());
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, iced::Size::new(392., 1000.)),
+    );
+    let card = node.children().last().unwrap();
+    let section = &card.children()[0];
+    assert_eq!(
+        section.children().len(),
+        1,
+        "all table rows must be inside one shared scroller"
+    );
+}
+
+#[test]
 fn all_pages_and_dialogs_layout_with_software_renderer_at_supported_sizes() {
     let mut ui = fixture();
     let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(16.));

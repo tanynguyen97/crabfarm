@@ -20,6 +20,15 @@ process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 1080×760 and 640×520 RGBA previews (four bytes per pixel), including compact
 dialogs; filenames include dimensions and theme. No live farm data is included.
 
+The feature-parity audit against the final GPUI implementation (`ee69576^`)
+restores a shared horizontal Activity table scroller (not one per row), contextual
+Overview setup guidance and an invitation above the chart, diagnostic attention
+counts and human-readable severity labels, search while background work is busy,
+and tray page shortcuts that preserve an open dialog and its inputs. Activity
+headers and failed/disconnected states are visually distinguished without losing
+read-only cell selection. Native accessibility, OS clipboard/IME and tray/window
+acceptance remain separate checks; headless tests do not establish full native parity.
+
 ## Run
 
 The companion has migrated to **iced with software-only rendering (tiny-skia)**.

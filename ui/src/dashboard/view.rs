@@ -51,19 +51,27 @@ impl Dashboard {
                 );
                 note(
                     &mut b,
-                    format!(
-                        "{} connected · {} remote slots available",
-                        overview.connected, overview.slots
-                    ),
+                    if live {
+                        format!(
+                            "{} connected · {} remote slots available",
+                            overview.connected, overview.slots
+                        )
+                    } else if s.snapshot.is_none() {
+                        "Farm status is unavailable. Check Cargo routing or reopen this app.".into()
+                    } else if s.snapshot.as_ref().is_some_and(|s| !s.in_farm) {
+                        "Set up a farm before starting the node.".into()
+                    } else {
+                        "Start the node or check Cargo routing.".into()
+                    },
                 );
                 buttons(
                     &mut b,
                     vec![("View machines", Action::Tab(Tab::Machines), true)],
                 );
-                b.push(Block::Chart);
                 if overview.connected == 0 {
                     buttons(&mut b, vec![("Invite machines…", Action::Invite, enabled)]);
                 }
+                b.push(Block::Chart);
                 if overview.attention {
                     buttons(
                         &mut b,
@@ -298,6 +306,22 @@ impl Dashboard {
                     "Checks this app's PATH, not shell aliases or absolute IDE Cargo paths. Restart after PATH setup; also run crabfarm route status in your terminal.",
                 );
                 heading(&mut b, "Diagnostics");
+                let issues = s
+                    .findings
+                    .iter()
+                    .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
+                    .count();
+                note(
+                    &mut b,
+                    if s.findings.is_empty() {
+                        "No setup checks run yet. No repairs are made.".into()
+                    } else {
+                        format!(
+                            "Last checks: {} findings · {issues} need attention",
+                            s.findings.len()
+                        )
+                    },
+                );
                 buttons(
                     &mut b,
                     vec![("Run checks again", Action::Diagnostics, enabled)],
@@ -308,7 +332,13 @@ impl Dashboard {
                 let mut findings: Vec<_> = s.findings.iter().collect();
                 findings.sort_by_key(|f| std::cmp::Reverse(f.level));
                 for f in findings {
-                    note(&mut b, format!("{:?}: {}", f.level, f.text));
+                    let label = match f.level {
+                        crabfarm::doctor::Level::Problem => "Problem",
+                        crabfarm::doctor::Level::Warn => "Warning",
+                        crabfarm::doctor::Level::Note => "Note",
+                        crabfarm::doctor::Level::Ok => "OK",
+                    };
+                    note(&mut b, format!("{label}: {}", f.text));
                     if let Some(hint) = &f.hint {
                         note(&mut b, hint);
                     }
@@ -606,7 +636,13 @@ impl Dashboard {
         let mut content = column![].spacing(16).width(Length::Fill);
         let mut section = column![].spacing(12).width(Length::Fill);
         let mut section_len = 0;
+        let mut table = None;
         for (index, block) in blocks.iter().enumerate() {
+            if !matches!(block, Block::JobRow(_))
+                && let Some(rows) = table.take()
+            {
+                section = section.push(activity_scroller(rows));
+            }
             let heading = matches!(block, Block::Text { size, .. } if *size == 20.);
             if !dialog && index > 0 && (heading || matches!(block, Block::Chart)) && section_len > 0
             {
@@ -686,7 +722,7 @@ impl Dashboard {
                             Action::Confirm(_) | Action::RouteEnable(false) | Action::JoinFarm => {
                                 style::Role::Danger
                             }
-                            Action::GenerateInvite | Action::RouteEnable(true) => {
+                            Action::GenerateInvite | Action::RouteEnable(true) | Action::Invite => {
                                 style::Role::Primary
                             }
                             _ => style::Role::Secondary,
@@ -718,7 +754,9 @@ impl Dashboard {
                         .id(iced::widget::Id::from(id))
                         .secure(matches!(input, Input::Code));
                     let input = *input;
-                    if !self.state.busy && (dialog || self.state.dialog.is_none()) {
+                    if (!self.state.busy || matches!(input, Input::Search))
+                        && (dialog || self.state.dialog.is_none())
+                    {
                         editor = editor.on_input(move |s| Message::Input(input, Zeroizing::new(s)));
                         if matches!(input, Input::Name | Input::Code) {
                             editor = editor.on_submit(Message::Act(Action::Submit));
@@ -814,6 +852,7 @@ impl Dashboard {
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
                 Block::JobRow(cells) => {
+                    let header = table.is_none();
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
                         .iter()
@@ -822,20 +861,48 @@ impl Dashboard {
                     {
                         let mut editor = text_editor(value)
                             .size(12)
+                            .font(iced::Font {
+                                weight: if header {
+                                    iced::font::Weight::Semibold
+                                } else {
+                                    iced::font::Weight::Normal
+                                },
+                                ..Default::default()
+                            })
                             .width(width)
                             .height(32)
-                            .style(style::metadata);
+                            .style(move |theme, status| text_editor::Style {
+                                value: if !header
+                                    && cell == 2
+                                    && matches!(value.text().as_str(), "Failed" | "Disconnected")
+                                {
+                                    style::colors(theme).danger
+                                } else {
+                                    style::colors(theme).text
+                                },
+                                ..style::metadata(theme, status)
+                            });
                         if interactive {
                             editor = editor.on_action(move |a| Message::Cell(index, cell, a));
                         }
                         cells_row = cells_row.push(editor);
                     }
-                    scrollable(cells_row)
-                        .style(style::scroll)
-                        .direction(scrollable::Direction::Horizontal(
-                            scrollable::Scrollbar::new().width(6).scroller_width(6),
-                        ))
-                        .into()
+                    let row = container(cells_row).style(move |theme| container::Style {
+                        background: header.then(|| style::colors(theme).sidebar.into()),
+                        border: iced::Border {
+                            radius: 4.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    });
+                    table = Some(
+                        table
+                            .take()
+                            .unwrap_or_else(|| column![].spacing(4))
+                            .push(row),
+                    );
+                    section_len += 1;
+                    continue;
                 }
             };
             if index == 0 {
@@ -851,6 +918,9 @@ impl Dashboard {
                 section = section.push(element);
                 section_len += 1;
             }
+        }
+        if let Some(rows) = table {
+            section = section.push(activity_scroller(rows));
         }
         if section_len > 0 {
             let section: Element<'a, Message> = if dialog {
@@ -1115,6 +1185,16 @@ impl Dashboard {
             base
         }
     }
+}
+
+fn activity_scroller<'a>(rows: widget::Column<'a, Message>) -> Element<'a, Message> {
+    scrollable(rows)
+        .width(Length::Fill)
+        .style(style::scroll)
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new().width(6).scroller_width(6),
+        ))
+        .into()
 }
 
 fn page_description(tab: Tab) -> &'static str {

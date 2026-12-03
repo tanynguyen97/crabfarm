@@ -173,8 +173,10 @@ the running-jobs chart pairs its series colors with labeled counts (a dash when
 live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
 an empty full-height dialog for a short warning.
-Overview shows its readiness summary and running-jobs chart, and offers an invitation while no peers are
-connected. Machine cards show identity, capacity
+Overview shows its readiness summary and running-jobs chart, with contextual
+guidance for unavailable status, a missing farm or a stopped/disconnected node.
+It offers a prominent invitation above the chart while no peers are connected.
+Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
 local usage is measured automatically while the page is open and can be opened
@@ -188,7 +190,8 @@ The routing page starts with a last-check readiness summary and a setup-check
 action. Numbered setup sections distinguish primary
 actions from quiet inverse actions; routing results live beside verification rather
 than in a detached card. Diagnostic findings show problems before healthy checks,
-with explicit severity labels and repair hints. Unchecked routing is never shown as ready.
+with explicit severity labels and repair hints, plus a last-check finding count
+and an attention count (warnings and problems). Unchecked routing is never shown as ready.
 Safety warnings and explicit mutation confirmations remain visible.
 Read-only page, dialog and status text supports pointer selection and the
 platform copy shortcut through read-only iced text editors. All edit actions are
@@ -216,11 +219,16 @@ in owner-only `activity.json` in the node data directory, retaining the last sev
 days capped at 10,000 jobs. A dedicated writer coalesces updates and atomically
 replaces the file off the job-handling thread. Unfinished jobs are marked
 disconnected on restart. Retention is applied on load, updates and reads;
-the UI presents compact, column-aligned rows with horizontal scrolling in narrow
-windows. Case-insensitive crate-name search and destination/status filters apply
+the UI presents compact, column-aligned rows with one shared horizontal scroller
+for the header and all rows in narrow windows. Headers are distinguished from
+data, and failed/disconnected states use the danger color as well as explicit text.
+Case-insensitive crate-name search and destination/status filters apply
 to all retained history before pagination (100 rows per page); changing a filter
 returns to the newest matching page. Filters are presentation-only and do not
-affect retention or node-wide summary counters. Write failures emit a
+affect retention or node-wide summary counters. Search remains editable during
+background operations, but an open dialog blocks background search and controls.
+Tray page shortcuts change the underlying page without dismissing an open dialog
+or clearing its inputs. Write failures emit a
 metadata-free warning and are retried; an unreadable/corrupt history prevents
 startup rather than silently overwriting it. Pending writes are flushed when
 the history is dropped; an abrupt termination may lose the latest updates.

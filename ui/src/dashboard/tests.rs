@@ -5,6 +5,127 @@ fn fixture() -> (Dashboard, std::sync::mpsc::Receiver<Request>) {
     (Dashboard::with_state(state, window::Id::unique()), requests)
 }
 
+fn snapshot() -> backend::Snapshot {
+    backend::Snapshot {
+        in_farm: false,
+        can_invite: false,
+        running: false,
+        autostart: None,
+        local: None,
+        peers: vec![],
+        counters: vec![],
+        jobs: Some(vec![]),
+        settings: Default::default(),
+    }
+}
+
+fn page_text(ui: &Dashboard) -> String {
+    ui.blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text { content, .. } => Some(content.text()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn overview_restores_contextual_guidance_and_prominent_invitation() {
+    let (mut ui, requests) = fixture();
+    assert!(page_text(&ui).contains("Farm status is unavailable"));
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Set up a farm before starting the node"));
+    let invite = ui.blocks.iter().position(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, a, _)| matches!(a, Action::Invite)))).unwrap();
+    let chart = ui
+        .blocks
+        .iter()
+        .position(|b| matches!(b, Block::Chart))
+        .unwrap();
+    assert!(
+        invite < chart,
+        "invitation must precede the chart at compact sizes"
+    );
+    ui.state.snapshot.as_mut().unwrap().in_farm = true;
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Start the node or check Cargo routing"));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn diagnostics_restore_attention_summary_and_human_severity_labels() {
+    use crabfarm::doctor::{Finding, Level};
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Projects;
+    ui.state.findings = vec![
+        Finding {
+            level: Level::Ok,
+            text: "Healthy".into(),
+            hint: None,
+            fix: None,
+        },
+        Finding {
+            level: Level::Warn,
+            text: "Needs setup".into(),
+            hint: Some("Repair hint".into()),
+            fix: None,
+        },
+        Finding {
+            level: Level::Problem,
+            text: "Unavailable".into(),
+            hint: None,
+            fix: None,
+        },
+    ];
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("3 findings · 2 need attention"));
+    assert!(text.contains("Warning: Needs setup") && text.contains("OK: Healthy"));
+    assert!(
+        text.find("Problem: Unavailable").unwrap() < text.find("Warning: Needs setup").unwrap()
+    );
+    assert!(text.contains("Repair hint"));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn activity_search_remains_available_during_background_work() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Activity;
+    ui.state.busy = true;
+    ui.activity_page = 2;
+    let _ = ui.update(Message::Input(
+        Input::Search,
+        Zeroizing::new("crate".into()),
+    ));
+    assert_eq!(ui.search, "crate");
+    assert_eq!(ui.activity_page, 0);
+    ui.state.dialog = Some(Dialog::Setup);
+    let _ = ui.update(Message::Input(
+        Input::Search,
+        Zeroizing::new("blocked".into()),
+    ));
+    assert_eq!(ui.search, "crate");
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+#[cfg(windows)]
+fn tray_page_shortcuts_preserve_open_dialog_and_inputs() {
+    let (mut ui, requests) = fixture();
+    let _ = ui.update(Message::Act(Action::Setup));
+    ui.code = Zeroizing::new("secret".into());
+    let generation = ui.code_generation;
+    ui.tray_page(Tab::Cache);
+    ui.rebuild();
+    assert!(ui.state.tab == Tab::Cache);
+    assert!(matches!(ui.state.dialog, Some(Dialog::Setup)));
+    assert_eq!(ui.code.as_str(), "secret");
+    assert_eq!(ui.code_generation, generation);
+    assert!(requests.try_recv().is_err());
+}
+
 #[test]
 fn every_page_composes_without_farm_operations() {
     let (mut ui, requests) = fixture();

@@ -213,9 +213,7 @@ impl Dashboard {
                         }
                         crate::tray::TrayAction::Refresh => self.state.send(Request::Snapshot),
                         crate::tray::TrayAction::Page(tab) => {
-                            if self.state.dialog.is_none() {
-                                self.state.tab = tab;
-                            }
+                            self.tray_page(tab);
                             tasks.push(self.restore());
                         }
                         crate::tray::TrayAction::Open => tasks.push(self.restore()),
@@ -238,7 +236,7 @@ impl Dashboard {
             }
             Message::Act(action) => self.act(action),
             Message::Input(input, value) => {
-                if !self.state.busy {
+                if !self.state.busy || matches!(input, Input::Search) {
                     match input {
                         Input::Code
                             if matches!(
@@ -323,6 +321,12 @@ impl Dashboard {
         };
         self.rebuild();
         task
+    }
+
+    #[cfg(windows)]
+    fn tray_page(&mut self, tab: Tab) {
+        // A tray shortcut changes only the underlying page, never dialog state.
+        self.state.tab = tab;
     }
 
     #[cfg(windows)]
