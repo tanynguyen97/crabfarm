@@ -2,13 +2,23 @@
 
 use crate::proto::ToolchainId;
 use anyhow::{Context, bail};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
+
+mod auto;
+mod process;
+mod scan;
+mod validation;
+
+use auto::{AUTO_FILE, load_auto, newly_added, write_auto};
+use process::{kill_pid, run_capture, wait_with_timeout};
+use scan::scan_installed;
+pub use validation::{
+    valid_commit_date, valid_commit_hash, valid_release, valid_target, validate_request,
+};
 
 /// Timeout of the cheap queries (`rustc -vV`, `rustup toolchain list`, ...).
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -16,14 +26,10 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Timeout of one `rustup toolchain uninstall` child.
 const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// Timeout of the kill helper (`taskkill` / `kill`).
-const KILL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default of the `max_auto_toolchains` config value.
 pub use crate::config::DEFAULT_MAX_AUTO_TOOLCHAINS;
 /// Remembered failed (spec, target) pairs; the least recently used is dropped.
 const FAILED_CAP: usize = 64;
-/// File in the data dir listing the toolchains this node installed itself.
-const AUTO_FILE: &str = "auto-toolchains.toml";
 
 /// Parse `rustc -vV` output.
 pub fn parse_version_verbose(out: &str) -> anyhow::Result<ToolchainId> {
@@ -509,121 +515,6 @@ impl Toolchains {
     }
 }
 
-/// Names present in `after` but not in `before`: what one install added.
-fn newly_added(before: &[String], after: &[Installed]) -> Vec<String> {
-    after
-        .iter()
-        .filter(|t| !before.contains(&t.name))
-        .map(|t| t.name.clone())
-        .collect()
-}
-
-fn load_auto(data_dir: &Path, installed: &[Installed]) -> Vec<String> {
-    #[derive(Deserialize, Default)]
-    struct F {
-        #[serde(default)]
-        names: Vec<String>,
-    }
-    let f: F = std::fs::read_to_string(data_dir.join(AUTO_FILE))
-        .ok()
-        .and_then(|s| toml::from_str(&s).ok())
-        .unwrap_or_default();
-    f.names
-        .into_iter()
-        .filter(|n| installed.iter().any(|t| t.name == *n))
-        .collect()
-}
-
-fn write_auto(data_dir: &Path, names: &[String]) -> anyhow::Result<()> {
-    #[derive(Serialize)]
-    struct F<'a> {
-        names: &'a [String],
-    }
-    let text = toml::to_string(&F { names }).context("encode auto toolchains")?;
-    std::fs::create_dir_all(data_dir).context("create data dir")?;
-    let tmp = data_dir.join(format!("{AUTO_FILE}.tmp"));
-    std::fs::write(&tmp, text).context("write auto toolchains")?;
-    std::fs::rename(&tmp, data_dir.join(AUTO_FILE)).context("replace auto toolchains")
-}
-
-// ---- validation of peer-controlled specs ----
-
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// `^\d+\.\d+\.\d+(-beta\.\d+|-nightly)?$`
-pub fn valid_release(s: &str) -> bool {
-    let (core, suffix) = match s.split_once('-') {
-        Some((c, rest)) => (c, Some(rest)),
-        None => (s, None),
-    };
-    let parts: Vec<&str> = core.split('.').collect();
-    if parts.len() != 3 || !parts.iter().all(|p| digits(p)) {
-        return false;
-    }
-    match suffix {
-        None | Some("nightly") => true,
-        Some(r) => r.strip_prefix("beta.").is_some_and(digits),
-    }
-}
-
-/// `YYYY-MM-DD` and a date that exists.
-pub fn valid_commit_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return false;
-    }
-    let (ys, ms, ds) = (&s[0..4], &s[5..7], &s[8..10]);
-    if !(digits(ys) && digits(ms) && digits(ds)) {
-        return false;
-    }
-    let (Ok(y), Ok(m), Ok(d)) = (ys.parse::<u32>(), ms.parse::<u32>(), ds.parse::<u32>()) else {
-        return false;
-    };
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let dim = match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    y >= 2000 && (1..=dim).contains(&d)
-}
-
-/// 40 lowercase hex characters.
-pub fn valid_commit_hash(s: &str) -> bool {
-    s.len() == 40
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// `^[A-Za-z0-9_.-]{1,64}$`, not starting with `-` (it becomes a rustup argument).
-pub fn valid_target(s: &str) -> bool {
-    (1..=64).contains(&s.len())
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-}
-
-/// Check everything a peer-supplied id and target contribute to a rustup call.
-pub fn validate_request(id: &ToolchainId, target: &str) -> Result<(), &'static str> {
-    if !valid_release(&id.release) {
-        return Err("invalid release");
-    }
-    if !valid_commit_date(&id.commit_date) {
-        return Err("invalid commit date");
-    }
-    if !valid_commit_hash(&id.commit_hash) {
-        return Err("invalid commit hash");
-    }
-    if !valid_target(target) {
-        return Err("invalid target");
-    }
-    Ok(())
-}
-
 fn short(hash: &str) -> &str {
     &hash[..hash.len().min(10)]
 }
@@ -655,227 +546,6 @@ fn next_day(date: &str) -> Option<String> {
     let nm = if mp < 10 { mp + 3 } else { mp - 9 };
     let ny = yoe + era * 400 + i64::from(nm <= 2);
     Some(format!("{ny:04}-{nm:02}-{nd:02}"))
-}
-
-// ---- process helpers ----
-
-/// Wait for `child` up to `timeout`; on timeout kill exactly this child.
-fn wait_with_timeout(
-    child: &mut std::process::Child,
-    timeout: Duration,
-) -> anyhow::Result<std::process::ExitStatus> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(s) = child.try_wait().context("wait for child")? {
-            return Ok(s);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("child timed out after {} s", timeout.as_secs());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// Run a command, return stdout as text; stderr is discarded.
-fn run_capture(mut cmd: Command, timeout: Duration) -> anyhow::Result<String> {
-    crate::proctree::no_window(&mut cmd);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd.spawn().context("spawn")?;
-    let mut stdout = child.stdout.take().context("no stdout pipe")?;
-    // Reader thread so a full pipe cannot stall the child while we poll.
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let status = wait_with_timeout(&mut child, timeout)?;
-    let buf = reader.join().unwrap_or_default();
-    if !status.success() {
-        bail!("exited with {status}");
-    }
-    Ok(String::from_utf8_lossy(&buf).into_owned())
-}
-
-/// Run the kill helper with a timeout (the helper itself can hang).
-fn run_kill_helper(mut cmd: Command) {
-    crate::proctree::no_window(&mut cmd);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    match cmd.spawn() {
-        Ok(mut child) => {
-            if let Err(e) = wait_with_timeout(&mut child, KILL_TIMEOUT) {
-                tracing::warn!("kill helper: {e:#}");
-            }
-        }
-        Err(e) => tracing::warn!("kill helper did not start: {e}"),
-    }
-}
-
-#[cfg(windows)]
-fn kill_pid(pid: u32) {
-    // Only called with a PID this module spawned and recorded.
-    let mut cmd = Command::new("taskkill");
-    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
-    run_kill_helper(cmd);
-}
-
-#[cfg(not(windows))]
-fn kill_pid(pid: u32) {
-    let mut cmd = Command::new("kill");
-    cmd.args(["-KILL", &pid.to_string()]);
-    run_kill_helper(cmd);
-}
-
-// ---- scanning and the on-disk cache ----
-
-#[derive(Serialize, Deserialize, Default)]
-struct CacheFile {
-    #[serde(default)]
-    toolchain: Vec<CacheEntry>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct CacheEntry {
-    name: String,
-    /// Stamp of the toolchain directory (see `stamp`).
-    stamp: String,
-    release: String,
-    commit_hash: String,
-    commit_date: String,
-    host: String,
-    targets: Vec<String>,
-}
-
-fn rustup_home() -> anyhow::Result<PathBuf> {
-    if let Some(p) = std::env::var_os("RUSTUP_HOME")
-        && !p.is_empty()
-    {
-        return Ok(PathBuf::from(p));
-    }
-    let base = directories::BaseDirs::new().context("no home directory")?;
-    Ok(base.home_dir().join(".rustup"))
-}
-
-fn mtime_nanos(p: &Path) -> u128 {
-    std::fs::metadata(p)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0)
-}
-
-/// Cache key of a toolchain. The brief keys on the toolchain dir mtime; that
-/// does not change when `rustup target add` creates `lib/rustlib/<triple>`, so
-/// the mtime of `lib/rustlib` is part of the stamp too (otherwise the cached
-/// target list would go stale).
-fn stamp(dir: &Path) -> String {
-    format!(
-        "{}:{}",
-        mtime_nanos(dir),
-        mtime_nanos(&dir.join("lib").join("rustlib"))
-    )
-}
-
-fn parse_toolchain_list(out: &str) -> Vec<String> {
-    out.lines()
-        .filter_map(|l| l.split_whitespace().next())
-        // `rustup toolchain list` prints a sentence when nothing is installed.
-        .filter(|n| !n.eq_ignore_ascii_case("no") && !n.contains(':'))
-        .map(str::to_string)
-        .collect()
-}
-
-fn scan_installed(data_dir: &Path) -> anyhow::Result<Vec<Installed>> {
-    let mut cmd = Command::new("rustup");
-    cmd.args(["toolchain", "list"]);
-    let list = run_capture(cmd, QUERY_TIMEOUT).context("rustup toolchain list")?;
-    let names = parse_toolchain_list(&list);
-    let home = rustup_home()?;
-
-    let cache_path = data_dir.join("toolchains.toml");
-    let old: CacheFile = std::fs::read_to_string(&cache_path)
-        .ok()
-        .and_then(|s| toml::from_str(&s).ok())
-        .unwrap_or_default();
-
-    let exe = if cfg!(windows) { "rustc.exe" } else { "rustc" };
-    let mut out = Vec::new();
-    let mut entries = Vec::new();
-    for name in names {
-        let dir = home.join("toolchains").join(&name);
-        let rustc = dir.join("bin").join(exe);
-        if !rustc.is_file() {
-            continue;
-        }
-        let st = stamp(&dir);
-        let cached = old
-            .toolchain
-            .iter()
-            .find(|e| e.name == name && e.stamp == st)
-            .cloned();
-        let entry = match cached {
-            Some(e) => e,
-            None => match fresh_entry(&name, &rustc, st) {
-                Ok(e) => e,
-                Err(e) => {
-                    tracing::warn!("toolchain {name} skipped: {e:#}");
-                    continue;
-                }
-            },
-        };
-        out.push(Installed {
-            id: ToolchainId {
-                release: entry.release.clone(),
-                commit_hash: entry.commit_hash.clone(),
-                commit_date: entry.commit_date.clone(),
-                host: entry.host.clone(),
-            },
-            name: name.clone(),
-            rustc,
-            targets: entry.targets.clone(),
-        });
-        entries.push(entry);
-    }
-
-    // Best effort: a cache that cannot be written only costs time next start.
-    if let Ok(text) = toml::to_string(&CacheFile { toolchain: entries }) {
-        let tmp = data_dir.join("toolchains.toml.tmp");
-        if std::fs::create_dir_all(data_dir).is_ok()
-            && std::fs::write(&tmp, text).is_ok()
-            && std::fs::rename(&tmp, &cache_path).is_err()
-        {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    }
-    Ok(out)
-}
-
-fn fresh_entry(name: &str, rustc: &Path, stamp: String) -> anyhow::Result<CacheEntry> {
-    let id = query(rustc)?;
-    let mut cmd = Command::new("rustup");
-    cmd.args(["target", "list", "--installed", "--toolchain", name]);
-    let list = run_capture(cmd, QUERY_TIMEOUT).context("rustup target list")?;
-    let targets = list
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| l.split_whitespace().next().unwrap_or(l).to_string())
-        .collect();
-    Ok(CacheEntry {
-        name: name.to_string(),
-        stamp,
-        release: id.release,
-        commit_hash: id.commit_hash,
-        commit_date: id.commit_date,
-        host: id.host,
-        targets,
-    })
 }
 
 #[cfg(test)]

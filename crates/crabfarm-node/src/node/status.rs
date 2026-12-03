@@ -1,0 +1,110 @@
+//! Node counters, status snapshots and serving-slot accounting.
+
+use super::{Node, lock};
+use crate::proto::{LocalReason, PeerInfo, Status};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+impl Node {
+    // ------------------------------------------------------------ counters
+
+    pub fn count(&self, name: &str, by: u64) {
+        *lock(&self.counters).entry(name.to_string()).or_insert(0) += by;
+    }
+
+    pub fn count_local(&self, reason: LocalReason) {
+        self.count(&format!("local.{reason:?}"), 1);
+    }
+
+    pub fn counters_snapshot(&self) -> Vec<(String, u64)> {
+        let mut v: Vec<(String, u64)> = lock(&self.counters)
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        v.push(("local_slots".into(), self.cfg.local_slots as u64));
+        v.push(("cache_enabled".into(), u64::from(self.cache_enabled())));
+        v.push((
+            "running_local".into(),
+            self.running_local.load(Ordering::Relaxed) as u64,
+        ));
+        v.push((
+            "running_remote".into(),
+            self.running_remote.load(Ordering::Relaxed) as u64,
+        ));
+        for (id, p) in lock(&self.peers).iter() {
+            v.push((format!("reach.{}", id.to_hex()), p.reach.code()));
+        }
+        v
+    }
+
+    // -------------------------------------------------------------- status
+
+    pub fn own_status(&self) -> Status {
+        let list = self.toolchains.list();
+        Status {
+            node_id: self.id.node_id,
+            node_name: self.id.node_name.clone(),
+            host_triple: self.host_triple.clone(),
+            slots_total: self.cfg.slots,
+            slots_busy: self.serving.load(Ordering::Relaxed),
+            queue_len: self.queued_local.load(Ordering::Relaxed),
+            speed: crate::scheduler::REFERENCE_SPEED,
+            toolchains: list.iter().map(|t| t.id.clone()).collect(),
+            targets: list.iter().map(|t| t.targets.clone()).collect(),
+            accepting: self.cfg.accept_remote_jobs,
+        }
+    }
+
+    /// Tell every control connection to push a fresh status now.
+    pub fn status_changed(&self) {
+        self.status_tx.send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.serving.load(Ordering::Relaxed) > 0
+            || self.running_local.load(Ordering::Relaxed) > 0
+            || self.running_remote.load(Ordering::Relaxed) > 0
+    }
+
+    /// Take one serving slot, or `None` when full. The guard frees it.
+    pub fn reserve_slot(self: &Arc<Self>) -> Option<SlotGuard> {
+        loop {
+            let cur = self.serving.load(Ordering::SeqCst);
+            if cur >= self.cfg.slots {
+                return None;
+            }
+            if self
+                .serving
+                .compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                self.status_changed();
+                return Some(SlotGuard(self.clone()));
+            }
+        }
+    }
+
+    pub fn peer_infos_for_status(&self) -> Vec<(PeerInfo, Option<Status>)> {
+        let mut v: Vec<(PeerInfo, Option<Status>)> = lock(&self.peers)
+            .values()
+            .map(|p| {
+                (
+                    p.info.clone(),
+                    if p.conns > 0 { p.status.clone() } else { None },
+                )
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.node_name.cmp(&b.0.node_name));
+        v
+    }
+}
+
+/// Frees one serving slot when dropped.
+pub struct SlotGuard(pub(super) Arc<Node>);
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.0.serving.fetch_sub(1, Ordering::SeqCst);
+        self.0.status_changed();
+    }
+}

@@ -94,6 +94,61 @@ fn diagnostic_dump_separates_collection_from_presentation() {
     }
 }
 
+#[test]
+fn daemon_and_toolchain_responsibilities_have_focused_module_owners() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (package, parent, modules) in [
+        (
+            "node",
+            "node",
+            &[
+                ("admission", "pub struct InboundLimits"),
+                ("peers", "pub struct PeerState"),
+                ("cache", "async fn ask_over_control("),
+                ("status", "pub fn own_status("),
+                ("dialing", "async fn dial_peer_loop("),
+                ("control", "async fn control_loop("),
+                ("listeners", "async fn handle_inbound("),
+                ("maintenance", "pub fn persist("),
+                ("runtime", "pub async fn run("),
+                ("logging", "pub fn init_logging("),
+            ][..],
+        ),
+        (
+            "compiler",
+            "toolchain",
+            &[
+                ("validation", "pub fn validate_request("),
+                ("process", "fn wait_with_timeout("),
+                ("scan", "fn scan_installed("),
+                ("auto", "fn write_auto("),
+            ][..],
+        ),
+    ] {
+        let directory = root.join(format!("crates/crabfarm-{package}/src/{parent}"));
+        let orchestration = std::fs::read_to_string(directory.with_extension("rs")).unwrap();
+        for (module, responsibility) in modules {
+            let path = directory.join(format!("{module}.rs"));
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("missing module {}: {error}", path.display()));
+            assert!(
+                source.contains(responsibility),
+                "{module} owns {responsibility}"
+            );
+            assert!(
+                !orchestration.contains(responsibility),
+                "{parent} must delegate {responsibility}"
+            );
+            if matches!(*module, "validation" | "auto" | "scan" | "process") {
+                assert!(
+                    !source.contains("use super::*"),
+                    "{module} uses explicit dependencies"
+                );
+            }
+        }
+    }
+}
+
 const PACKAGES: &[(&str, &str, &[&str])] = &[
     (
         "crabfarm",

@@ -41,6 +41,22 @@ drives the job/replay protocol and bounded transfers. `submitter.rs` retains
 wrapper IPC, submission/local-fallback orchestration and job-lifetime accounting.
 These are private implementation modules with adjacent unit tests; existing
 public submitter paths remain re-exports, with no wire or behavior changes.
+Daemon implementation is likewise divided under `crabfarm-node/src/node/`:
+`admission` owns connection caps and flood-log suppression, `peers` owns peer
+state and reachability transitions, `cache` owns bounded control-channel cache
+queries, and `status` owns snapshots, counters and serving-slot accounting.
+`dialing`, `control` and `listeners` separate outbound connection attempts,
+authenticated gossip sessions and inbound authentication/request dispatch.
+`maintenance` owns persistence and housekeeping, `logging` owns tracing sinks,
+and `runtime` owns startup and orderly shutdown. `node.rs` retains shared node
+state and compatibility re-exports; private cross-module methods are scoped to
+the node module, with unchanged admission, cancellation and shutdown behavior.
+The compiler's `toolchain.rs` retains registry and install orchestration;
+`toolchain/validation.rs` owns peer-request validation, `process.rs` owns bounded
+child helpers, `scan.rs` owns installed-toolchain discovery and its query cache,
+and `auto.rs` owns auto-install persistence and removable-toolchain ownership.
+Existing public toolchain API paths remain unchanged. These splits introduce
+no new dependencies, wire messages, persistent formats or compilation policy.
 `crabfarm-management` owns authenticated status/activity clients, diagnostics,
 configuration editing, routing, updates and explicit startup operations. It and
 the node runtime have no dependency on each other. Data-directory locking lives
