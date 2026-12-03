@@ -5,5 +5,6 @@ pub mod node_lock;
 pub mod pathenv;
 pub mod proctree;
 pub mod secfile;
+pub mod shell;
 #[cfg(windows)]
 pub mod winreg;

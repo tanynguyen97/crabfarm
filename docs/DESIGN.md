@@ -19,7 +19,8 @@ inherent methods must belong to the same crate. The root library re-exports its
 existing `proto` and `paths` modules, preserving type identity and existing users.
 Protocol version remains 7. Default workspace members include the root
 application and all seven backend libraries. `crabfarm-platform` owns
-configuration, secure files, process trees, registry and explicit PATH operations.
+configuration, secure files, process trees, registry and explicit PATH operations,
+and explicit file-manager actions for a user-chosen directory.
 The automatic-toolchain default is owned by configuration, avoiding a dependency
 from configuration into toolchain execution. Root module imports remain available.
 `crabfarm-compiler` owns classification, guards, rewriting, input collection,
@@ -101,7 +102,7 @@ A failed network join retains the backup without automatically restoring it.
 | Package / location | Owns | Internal dependencies |
 | --- | --- | --- |
 | `crabfarm-protocol` / `crates/crabfarm-protocol` | Wire types, paths, reachability, concurrency limits | None |
-| `crabfarm-platform` / `crates/crabfarm-platform` | Configuration, secure files, process trees, registry/PATH, data-directory lock | Protocol |
+| `crabfarm-platform` / `crates/crabfarm-platform` | Configuration, secure files, process trees, registry/PATH, file-manager launch, data-directory lock | Protocol |
 | `crabfarm-compiler` / `crates/crabfarm-compiler` | rustc classification, guards, inputs, rewriting, toolchains, environment tracking, artifact helpers | Protocol, platform |
 | `crabfarm-storage` / `crates/crabfarm-storage` | Encrypted blobs, compile cache, dependency graph | Protocol |
 | `crabfarm-net` / `crates/crabfarm-net` | Farm identity, discovery, mutual TLS, framing, authenticated IPC | Protocol, platform |
@@ -169,7 +170,9 @@ keeps its readiness summary and running-jobs chart above the fold at the minimum
 connected. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
-unavailable live hit counts show a dash rather than a fabricated zero. Settings
+local usage is measured automatically while the page is open and can be opened
+in the file manager; unavailable live hit counts show a dash rather than a
+fabricated zero. Settings
  groups appearance, read-only capacity, build scheduling, startup and Cargo integration. Cargo routing
 appears immediately below Machines in the navigation and combines installation/removal,
 repository opt-in/out and routing verification with on-demand Doctor diagnostics.
@@ -219,7 +222,12 @@ job contents are never retained in history. Jobs bypassing the node are not show
 existing wire encodings and peer protocol version remain unchanged. Older nodes
 show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
 and capacity. Status is refreshed serially every three seconds while focused;
-cache disk scans and Doctor checks run on demand, not in the polling loop.
+Doctor checks run on demand, not in the polling loop. The Cache page scans local
+cache usage silently on a fixed fifteen-second cadence while it is focused and
+visible (and immediately on first show), outside the status polling loop and
+without disabling controls; a queued status poll takes precedence. The page also
+offers an explicit "Open cache folder" action that launches the platform file
+manager on the cache directory.
 Automatic refreshes are silent: they do not replace the status message or disable
 controls. Refresh requests coalesce while a poll is pending; a user operation may
 queue behind that poll and remains busy until its own reply arrives. The status

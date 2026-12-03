@@ -1267,28 +1267,21 @@ fn confirmations_route_only_after_submit_and_never_while_busy(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn cache_refresh_disables_cache_actions_until_reply(cx: &mut TestAppContext) {
+fn cache_page_opens_the_folder_and_auto_measures_without_controls(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 760.);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("tab-4", cx);
-        window.click("cache-refresh", cx);
-        assert!(matches!(requests.try_recv(), Ok(Request::Cache)));
-        assert_eq!(window.find("cache-refresh").disabled(), Some(true));
-        assert_eq!(window.find("cache-clear").disabled(), Some(true));
-        window.click("cache-clear", cx);
-        assert!(view.read(cx).state.dialog.is_none());
-
-        replies.send(Err(Failure::Operation)).unwrap();
+        // The page measures usage on its own; there is no refresh button.
+        assert!(window.try_find("cache-refresh").is_none());
+        assert_ne!(window.find("cache-open").disabled(), Some(true));
+        window.click("cache-open", cx);
+        assert!(matches!(requests.try_recv(), Ok(Request::OpenCache)));
+        replies
+            .send(Ok(Reply::Message("Opened the local cache folder.")))
+            .unwrap();
         view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
-        window.render_frame(cx);
-        assert_ne!(window.find("cache-refresh").disabled(), Some(true));
-        window.click("cache-clear", cx);
-        assert!(matches!(
-            view.read(cx).state.dialog,
-            Some(Dialog::Confirm(Confirmation::ClearCache))
-        ));
-        assert!(requests.try_recv().is_err());
+        assert!(view.read(cx).state.message.contains("Opened"));
     })
     .unwrap();
 }

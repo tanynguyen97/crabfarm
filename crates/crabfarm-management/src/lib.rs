@@ -3,7 +3,7 @@ pub use crabfarm_compiler::{envlearn, toolchain};
 pub use crabfarm_net::{discovery, farm, ipc, transport};
 #[cfg(windows)]
 pub use crabfarm_platform::winreg;
-pub use crabfarm_platform::{config, pathenv, proctree, secfile};
+pub use crabfarm_platform::{config, pathenv, proctree, secfile, shell};
 pub use crabfarm_protocol::proto;
 pub use crabfarm_storage::{ccache, depgraph};
 pub mod cargo_cmd;
