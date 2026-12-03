@@ -53,7 +53,7 @@ function Get-DevTargetDirectory([string]$Root, [string]$MetadataTargetDirectory)
     return Join-Path (Split-Path $MetadataTargetDirectory -Parent) "crabfarm-dev-watch/$key"
 }
 
-# A dev process is one this checkout's watcher produced: a snapshot generation
+# A dev process is one this checkout's watcher produced: bin or a legacy snapshot
 # under .dev/build-watch, or an artifact of its keyed isolated target directory.
 # Stable installs, release/ output, self-host debug builds and other checkouts
 # never match, so Stop never touches them by name or by broad path prefix.
@@ -63,6 +63,8 @@ function Test-DevProcessPath([string]$ExecutablePath, [string]$Root) {
     $separator = [IO.Path]::DirectorySeparatorChar
     $snapshot = [IO.Path]::GetFullPath((Join-Path $Root '.dev/build-watch/snapshots')).TrimEnd('\', '/') + $separator
     if ($path.StartsWith($snapshot, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $bin = [IO.Path]::GetFullPath((Join-Path $Root '.dev/build-watch/bin')).TrimEnd('\', '/') + $separator
+    if ($path.StartsWith($bin, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     $key = Get-DevCheckoutKey ([IO.Path]::GetFullPath($Root))
     $devTarget = [regex]::Escape("$separator") + 'crabfarm-dev-watch' + [regex]::Escape("$separator") + $key + [regex]::Escape("$separator")
     return [regex]::IsMatch($path, $devTarget, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -94,20 +96,118 @@ function Stop-DevProcesses([string]$Root) {
     }
 }
 
-function Publish-DevSnapshot([string]$State, [string]$Commit, [string]$BuiltDirectory) {
-    $generation = Join-Path $State "snapshots/$Commit-$([guid]::NewGuid().ToString('N'))"
-    $null = New-Item -ItemType Directory -Force -Path $generation
-    foreach ($name in @('crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm-ui.exe')) {
-        $built = Join-Path $BuiltDirectory $name
-        $copied = Join-Path $generation $name
-        Copy-Item -LiteralPath $built -Destination $copied
-        if ((Get-FileHash -LiteralPath $built).Hash -ne (Get-FileHash -LiteralPath $copied).Hash) { throw 'Snapshot hash mismatch.' }
+function Clear-DevSnapshots([string]$State, [string]$Root) {
+    $latest = Join-Path $State 'latest.json'
+    $keep = if (Test-Path -LiteralPath $latest) {
+        [IO.Path]::GetFullPath((Get-Content -LiteralPath $latest -Raw | ConvertFrom-Json).directory)
+    } else { '' }
+    # Retain live generations without terminating anything. If process inspection
+    # fails, leave snapshots alone rather than guess whether they are in use.
+    $processes = @(Get-DevProcesses $Root)
+    $snapshots = Join-Path $State 'snapshots'
+    if (-not (Test-Path -LiteralPath $snapshots)) { return }
+    foreach ($directory in Get-ChildItem -LiteralPath $snapshots -Directory) {
+        if ($directory.Name -notmatch '^[0-9a-f]{40}-[0-9a-f]{32}$' -or
+            $directory.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+            $directory.FullName -eq $keep) { continue }
+        $prefix = $directory.FullName.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        if (@($processes | Where-Object { $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        try { Remove-Item -LiteralPath $directory.FullName -Recurse -Force }
+        catch { Write-Warning "Retained dev snapshot $($directory.FullName): $($_.Exception.Message)" }
     }
-    $record = Get-DevSnapshotRecord $Commit $generation
+    if (-not @(Get-ChildItem -LiteralPath $snapshots -Force).Count) {
+        Remove-Item -LiteralPath $snapshots
+    }
+}
+
+function Clear-DevWatchHistory([string]$State, [string]$Root) {
+    Clear-DevSnapshots $State $Root
+    # Only watcher-owned names are candidates; unrelated files are untouched.
+    $logs = @(Get-ChildItem -LiteralPath $State -File | Where-Object { $_.Name -match '^[0-9a-f]{40}\.build\.log$' })
+    $log = Join-Path $State 'latest.build.log'
+    if (-not (Test-Path -LiteralPath $log) -and $logs.Count) {
+        $latest = Join-Path $State 'latest.json'
+        $commit = if (Test-Path -LiteralPath $latest) { (Get-Content -LiteralPath $latest -Raw | ConvertFrom-Json).commit } else { '' }
+        $previous = $logs | Where-Object { $_.Name -eq "$commit.build.log" } | Select-Object -First 1
+        if (-not $previous) { $previous = $logs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 }
+        Move-Item -LiteralPath $previous.FullName -Destination $log
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $State -File) {
+        if ($file.Name -match '^[0-9a-f]{40}\.(tar|build\.log)$') {
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+    $sources = Join-Path $State 'sources'
+    if (Test-Path -LiteralPath $sources) {
+        foreach ($directory in Get-ChildItem -LiteralPath $sources -Directory) {
+            if ($directory.Name -match '^[0-9a-f]{40}(-[0-9a-f]{32})?$' -and
+                -not ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $directory.FullName -Recurse -Force
+            }
+        }
+    }
+}
+
+function Publish-DevSnapshot([string]$State, [string]$Commit, [string]$BuiltDirectory, [string]$BuiltUtc = '') {
+    $bin = Join-Path $State 'bin'
+    $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $prefix = [IO.Path]::GetFullPath($bin).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if (@(Get-DevProcesses $root | Where-Object { $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count) {
+        throw 'Dev bin is in use; publication deferred until its executables exit.'
+    }
+    $generation = Join-Path $State "bin.next-$([guid]::NewGuid().ToString('N'))"
+    $backup = Join-Path $State "bin.previous-$([guid]::NewGuid().ToString('N'))"
     $temporary = Join-Path $State 'latest.next.json'
-    $record | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding utf8
-    [IO.File]::Move($temporary, (Join-Path $State 'latest.json'), $true)
-    return $generation
+    $replaced = $false
+    $null = New-Item -ItemType Directory -Force -Path $generation
+    try {
+        foreach ($name in @('crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm-ui.exe')) {
+            $built = Join-Path $BuiltDirectory $name
+            $copied = Join-Path $generation $name
+            Copy-Item -LiteralPath $built -Destination $copied
+            if ((Get-FileHash -LiteralPath $built).Hash -ne (Get-FileHash -LiteralPath $copied).Hash) { throw 'Snapshot hash mismatch.' }
+        }
+        $record = Get-DevSnapshotRecord $Commit $bin
+        if ($BuiltUtc) { $record.builtUtc = $BuiltUtc }
+        $record | ConvertTo-Json | Set-Content -LiteralPath $temporary -Encoding utf8
+        # Swap whole directories, not individual executables. Windows refuses a
+        # rename when a newly started process locks bin; leave the old build intact.
+        if (Test-Path -LiteralPath $bin) { [IO.Directory]::Move($bin, $backup) }
+        [IO.Directory]::Move($generation, $bin)
+        $replaced = $true
+        [IO.File]::Move($temporary, (Join-Path $State 'latest.json'), $true)
+    }
+    catch {
+        if ($replaced) { Remove-Item -LiteralPath $bin -Recurse -Force }
+        if (Test-Path -LiteralPath $backup) { [IO.Directory]::Move($backup, $bin) }
+        throw
+    }
+    finally {
+        if (Test-Path -LiteralPath $generation) { Remove-Item -LiteralPath $generation -Recurse -Force }
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    try { Clear-DevSnapshots $State $root }
+    catch { Write-Warning "Dev snapshot cleanup deferred: $($_.Exception.Message)" }
+    return $bin
+}
+
+function Convert-DevBinLayout([string]$State) {
+    $latest = Join-Path $State 'latest.json'
+    if (-not (Test-Path -LiteralPath $latest)) { return }
+    $json = Get-Content -LiteralPath $latest -Raw
+    $record = $json | ConvertFrom-Json
+    $directory = [IO.Path]::GetFullPath($record.directory)
+    $snapshots = [IO.Path]::GetFullPath((Join-Path $State 'snapshots'))
+    if ((Split-Path $directory -Parent) -eq $snapshots -and
+        (Split-Path $directory -Leaf) -match '^[0-9a-f]{40}-[0-9a-f]{32}$') {
+        # Newer PowerShell versions deserialize ISO strings as DateTime. Read the
+        # original JSON string so migration preserves provenance verbatim.
+        $document = [Text.Json.JsonDocument]::Parse($json)
+        try { $builtUtc = $document.RootElement.GetProperty('builtUtc').GetString() }
+        finally { $document.Dispose() }
+        $null = Publish-DevSnapshot $State $record.commit $directory $builtUtc
+    }
 }
 
 function Invoke-DevCommand([string]$Executable, [string[]]$Arguments, [string]$Directory,
@@ -222,6 +322,8 @@ function Invoke-DevWatch {
         }
         $null = New-Item -ItemType Directory -Force -Path $state
         if (Test-DevStopRequested $state) { Remove-Item -LiteralPath (Get-DevStopRequestPath $state) -Force }
+        Convert-DevBinLayout $state
+        Clear-DevWatchHistory $state $root
         $lastSuccess = if (Test-Path -LiteralPath $latest) { (Get-Content -LiteralPath $latest -Raw | ConvertFrom-Json).commit } else { '' }
         $lastAttempt = ''
         $retryAt = [datetime]::MinValue
@@ -233,7 +335,8 @@ function Invoke-DevWatch {
                     $lastAttempt = $commit
                     $retryAt = [datetime]::UtcNow.AddSeconds($RetrySeconds)
                     $source = Join-Path $state "sources/$commit"
-                    $log = Join-Path $state "$commit.build.log"
+                    $log = Join-Path $state 'latest.build.log'
+                    Set-Content -LiteralPath $log -Value "Building main $commit" -Encoding utf8
                     Write-Host "Building main $($commit.Substring(0, 12)); log: $log"
                     $ready = Join-Path $source '.dev-source-ready'
                     if (-not (Test-Path -LiteralPath $ready)) {
@@ -252,7 +355,7 @@ function Invoke-DevWatch {
                     $null = New-Item -ItemType Directory -Force -Path (Join-Path $source '.cargo')
                     Copy-Item -LiteralPath $config -Destination (Join-Path $source '.cargo/config.toml') -Force
                     $null = Invoke-DevCommand $cargo (Get-DevBuildArguments $target) $source 3600 $log (Get-DevStopRequestPath $state)
-                    # Stage a unique immutable generation. Never replace live executables.
+                    # Stage and verify the whole bin directory. Never replace live executables.
                     $generation = Publish-DevSnapshot $state $commit "$target/release"
                     $lastSuccess = $commit
                     Write-Host "Dev snapshot ready: $generation"
@@ -262,6 +365,12 @@ function Invoke-DevWatch {
                 if ($Action -eq 'Once') { throw }
                 $retryAt = [datetime]::UtcNow.AddSeconds($RetrySeconds)
                 Write-Warning $_.Exception.Message
+            }
+            finally {
+                # The compiler has exited (or was killed by Invoke-DevCommand),
+                # so no archived build inputs need to remain between attempts.
+                try { Clear-DevWatchHistory $state $root }
+                catch { Write-Warning "Dev history cleanup deferred: $($_.Exception.Message)" }
             }
             if ($Action -eq 'Watch') { Start-Sleep -Seconds $PollSeconds }
         } while ($Action -eq 'Watch')

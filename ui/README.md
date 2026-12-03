@@ -50,7 +50,7 @@ For build-only updates from committed **local `main`**, run in PowerShell 7.4+:
 The watcher does not fetch/pull, include uncommitted edits, launch applications,
 restart nodes, install anything, or touch `release/`. Stop the foreground watcher
 with Ctrl+C, or run `Stop` from another terminal: it stops only executables this
-checkout's watcher produced (snapshot generations and its keyed isolated target)
+checkout's watcher produced (`bin/`, legacy snapshots and its keyed isolated target)
 and leaves stable installs, `release/` and self-host debug builds running. One
 watcher per checkout is enforced by a mutex. Failed builds retain the last
 successful snapshot and retry after 60 seconds; a new main commit is picked up
@@ -63,13 +63,15 @@ verbatim into the snapshot: an existing absolute Crabfarm outer wrapper is requi
 and environment wrapper overrides are refused rather than silently bypassed.
 Inner cache settings are preserved. Cargo output is isolated outside the repository
 in `crabfarm-dev-watch/<checkout-hash>` beside the configured target directory.
-All four optimized executables are copied to a unique immutable generation under
-`.dev/build-watch/snapshots/`; `latest.json` is atomically updated only after all
-copies pass SHA-256 checks. It contains the commit, directory and UTC build time.
-Build logs are local `<commit>.build.log` files; watcher messages do not print
+All four optimized executables live directly in `.dev/build-watch/bin/`. Copies
+are staged and SHA-256 checked before swapping the complete directory and updating
+`latest.json`, which contains the commit, directory and UTC build time. Publication
+waits for executables using `bin/` to exit, retrying with backoff without stopping
+them. Legacy snapshots are migrated on startup; any still in use are retained
+until their processes exit. Build diagnostics overwrite `latest.build.log`; watcher messages do not print
 compiler diagnostics. Archived sources have no Git identity and report UI channel
-`dev`, even when main is tagged. Old sources, snapshots and logs are retained;
-there is no automatic pruning or process termination by executable name.
+`dev`, even when main is tagged. Archived sources and old logs are cleaned after
+each attempt. Cleanup never terminates processes or touches unrelated files.
 
 The machine-local `.cargo/config.toml` selects
 `O:\CodingCache\cargo-target\crabfarm-selfhost` for this checkout and its

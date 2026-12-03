@@ -343,9 +343,21 @@ under gitignored `.dev/build-watch/`; an atomic `latest.json` pointer advances o
 after successful compilation and hash-verified copies. Failures retain the previous
 snapshot and retry with backoff; only one watcher runs per checkout. Release output
 is never touched. Archived UI builds report `dev`. See `ui/README.md` for commands.
+The four executables live directly in `.dev/build-watch/bin/`, alongside provenance
+in `latest.json` and diagnostics in `latest.build.log`. Publication hash-verifies a
+temporary directory, swaps the complete `bin` directory, then updates provenance;
+ordinary publication failures restore the previous directory. If `bin` is in use,
+publication fails safely and retries with backoff without stopping processes.
+Legacy `snapshots/<id>/` output is migrated on startup, preserving build time;
+legacy generations still used by running executables remain until those processes
+exit. Cleanup never terminates them. Failed staging copies are discarded. Source archives
+and extracted inputs are removed after each attempt, including failed builds. On
+startup, historical watcher-owned files are cleaned up without touching unrelated
+files or the isolated Cargo target/cache.
 
 `Stop` is the only terminating action: it stops executables this checkout's
-watcher produced, recognised by path under `.dev/build-watch/snapshots/` or its
+watcher produced, recognised by path under `.dev/build-watch/bin/`, legacy
+`.dev/build-watch/snapshots/`, or its
 keyed `crabfarm-dev-watch/<checkout-hash>` target, and asks the watcher to exit
 after the current step. It never matches by process name alone and never touches
 stable installs, `release/`, the self-host debug output or another checkout's dev
