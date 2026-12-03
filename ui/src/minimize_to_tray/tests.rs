@@ -49,7 +49,7 @@ fn direct_minimize_requests_close_to_tray() {
                 0
             );
         }
-        // GPUI's caption button calls ShowWindowAsync instead of sending SC_MINIMIZE.
+        // Direct native minimize calls may not send SC_MINIMIZE.
         SendMessageW(window.0, WM_SIZE, SIZE_MINIMIZED as usize, 0);
         assert_ne!(
             PeekMessageW(&mut message, window.0, WM_CLOSE, WM_CLOSE, PM_REMOVE),

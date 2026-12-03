@@ -12,7 +12,7 @@ use windows_sys::Win32::{
 
 const SUBCLASS_ID: usize = 1;
 
-pub fn install(window: &impl HasWindowHandle) {
+pub fn install(window: &(impl HasWindowHandle + ?Sized)) {
     let Ok(window) = window.window_handle() else {
         return;
     };
@@ -45,8 +45,8 @@ unsafe extern "system" fn window_proc(
             RemoveWindowSubclass(hwnd, Some(window_proc), id);
         }
         let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-        // GPUI's caption button minimizes directly, bypassing WM_SYSCOMMAND.
-        // Let GPUI record the minimized state before requesting its close-to-tray path.
+        // Direct native minimize calls can bypass WM_SYSCOMMAND.
+        // Let the window runtime record minimization before requesting close-to-tray.
         if msg == WM_SIZE && wparam == SIZE_MINIMIZED as usize {
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }

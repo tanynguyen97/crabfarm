@@ -1,16 +1,11 @@
-//! Window controller: owns input entities, dispatches actions and drives updates.
+//! iced controller. Backend work remains in the bounded, injected worker.
 mod dialogs;
 #[cfg(test)]
-#[path = "tests.rs"]
-mod headless_tests;
-mod text;
+mod layout_tests;
+#[cfg(test)]
+mod tests;
 mod view;
 
-#[cfg(test)]
-pub(crate) use view::tab_icon;
-
-#[cfg(windows)]
-use crate::tray;
 use crate::{
     activity::{DestinationFilter, JobFilters, StatusFilter},
     backend::{self, Request},
@@ -18,29 +13,26 @@ use crate::{
     state::{Confirmation, Dialog, State},
     worker::Worker,
 };
-use gpui_kit::component::{
-    ActiveTheme, Theme, ThemeMode,
-    input::{InputEvent, InputState},
-};
-use gpui_kit::*;
-use std::time::Duration;
+use iced::widget::text_editor;
+use iced::{Subscription, Task, Theme, window};
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy)]
-enum Action {
-    PeerDetails(crabfarm::proto::NodeId),
-    RouteCheck,
-    BrowseProject,
-    RouteEnable(bool),
+pub(super) enum Action {
     Tab(Tab),
+    PeerDetails(crabfarm::proto::NodeId),
     ActivityPage(usize),
-    JobDestination(DestinationFilter),
-    JobStatus(StatusFilter),
-    ClearJobFilters,
+    Destination(DestinationFilter),
+    Status(StatusFilter),
+    ClearFilters,
     Setup,
     JoinFarm,
+    Invite,
     Start,
     Confirm(Confirmation),
-    Invite,
+    RouteEnable(bool),
+    RouteCheck,
+    Browse,
     OpenCache,
     Diagnostics,
     Theme(ThemeChoice),
@@ -52,219 +44,406 @@ enum Action {
     CopyInvite,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Input {
+    Project,
+    Search,
+    Name,
+    Code,
+    Address,
+}
+
+// Do not derive Debug: input messages may contain a join code.
+#[derive(Clone)]
+pub(crate) enum Message {
+    Tick,
+    Opened(window::Id),
+    Window(window::Id, window::Event),
+    Act(Action),
+    Input(Input, Zeroizing<String>),
+    Folder(Option<String>),
+    Text(usize, text_editor::Action),
+    Cell(usize, usize, text_editor::Action),
+    Keyboard(iced::keyboard::Event),
+    Noop,
+}
+
+pub(super) enum Block {
+    Text {
+        content: text_editor::Content,
+        size: f32,
+        height: f32,
+    },
+    Buttons(Vec<(&'static str, Action, bool)>),
+    Input(Input, &'static str),
+    Chart,
+    Secret,
+    JobRow([text_editor::Content; 6]),
+}
+
 pub(crate) struct Dashboard {
-    text_focus: FocusHandle,
-    text_index: std::cell::Cell<usize>,
-    expanded_peers: std::collections::HashSet<crabfarm::proto::NodeId>,
-    project: Entity<InputState>,
     state: State,
+    window: window::Id,
+    active: bool,
+    project: String,
+    search: String,
+    name: String,
+    address: String,
+    code: Zeroizing<String>,
+    code_generation: usize,
     activity_page: usize,
-    job_filters: JobFilters,
-    job_search: Entity<InputState>,
-    name: Entity<InputState>,
-    join_code: Option<Entity<InputState>>,
-    address: Entity<InputState>,
-    _task: Option<Task<()>>,
+    filters: JobFilters,
+    expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
+    blocks: Vec<Block>,
+    dialog_blocks: Vec<Block>,
+    status: text_editor::Content,
     #[cfg(windows)]
-    tray: Option<tray::Tray>,
+    tray: Option<crate::tray::Tray>,
 }
 
 impl Dashboard {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Machine name"));
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("desktop.tailnet:47070"));
-        let project = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Absolute path to a repository or worktree")
+    fn with_state(state: State, window: window::Id) -> Self {
+        let mut this = Self {
+            state,
+            window,
+            active: true,
+            project: String::new(),
+            search: String::new(),
+            name: String::new(),
+            address: String::new(),
+            code: Zeroizing::new(String::new()),
+            code_generation: 0,
+            activity_page: 0,
+            filters: JobFilters::default(),
+            expanded: Default::default(),
+            blocks: vec![],
+            dialog_blocks: vec![],
+            status: text_editor::Content::new(),
+            #[cfg(windows)]
+            tray: None,
+        };
+        this.rebuild();
+        this
+    }
+
+    pub(crate) fn boot() -> (Self, Task<Message>) {
+        let (id, open) = window::open(window::Settings {
+            size: iced::Size::new(1080., 760.),
+            min_size: Some(iced::Size::new(640., 520.)),
+            position: window::Position::Centered,
+            exit_on_close_request: false,
+            icon: window::icon::from_rgba(include_bytes!("../../icons/tray.rgba").to_vec(), 32, 32)
+                .ok(),
+            ..Default::default()
         });
-        let job_search = Self::job_search(window, cx);
-        let handle = window.window_handle();
-        let executor = cx.background_executor().clone();
-        let task = cx.spawn(async move |this, cx| {
-            loop {
-                executor.timer(Duration::from_millis(100)).await;
-                if handle
-                    .update(cx, |_, window, cx| {
-                        this.update(cx, |this, cx| this.tick(window, cx))
-                    })
-                    .is_err()
+        (
+            Self::with_state(State::new(Worker::spawn(backend::execute)), id),
+            open.map(Message::Opened),
+        )
+    }
+
+    pub(crate) fn title(&self, _: window::Id) -> String {
+        std::env::var("CRABFARM_UI_INSTANCE")
+            .map(|s| format!("crabfarm — {s}"))
+            .unwrap_or_else(|_| "crabfarm".into())
+    }
+    pub(crate) fn theme(&self, _: window::Id) -> Option<Theme> {
+        match self.state.theme {
+            ThemeChoice::System => None,
+            choice => Some(if choice.is_dark(false) {
+                Theme::Dark
+            } else {
+                Theme::Light
+            }),
+        }
+    }
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            iced::time::every(std::time::Duration::from_millis(100)).map(|_| Message::Tick),
+            window::events().map(|(id, event)| Message::Window(id, event)),
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Keyboard(event) => Some(Message::Keyboard(event)),
+                _ => None,
+            }),
+        ])
+    }
+
+    pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
+        let task = match message {
+            Message::Opened(id) => {
+                self.window = id;
+                #[cfg(windows)]
                 {
-                    break;
+                    self.tray = crate::tray::Tray::new();
+                    if self.tray.is_some() {
+                        return window::run(id, |w| {
+                            crate::minimize_to_tray::install(w);
+                        })
+                        .map(|_| Message::Noop);
+                    }
+                }
+                Task::none()
+            }
+            Message::Window(id, event) if id == self.window => {
+                match event {
+                    window::Event::Focused => self.active = true,
+                    window::Event::Unfocused => self.active = false,
+                    window::Event::CloseRequested => {
+                        #[cfg(windows)]
+                        if crate::model::hide_to_tray(self.tray.is_some(), false) {
+                            self.active = false;
+                            return window::set_mode(id, window::Mode::Hidden);
+                        }
+                        return iced::exit();
+                    }
+                    _ => {}
+                }
+                Task::none()
+            }
+            Message::Tick => {
+                #[allow(unused_mut)] // Only the Windows tray adds window tasks.
+                let mut tasks = Vec::new();
+                #[cfg(windows)]
+                while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
+                    match action {
+                        crate::tray::TrayAction::Quit => {
+                            self.tray = None;
+                            return iced::exit();
+                        }
+                        crate::tray::TrayAction::Refresh => self.state.send(Request::Snapshot),
+                        crate::tray::TrayAction::Page(tab) => {
+                            if self.state.dialog.is_none() {
+                                self.state.tab = tab;
+                            }
+                            tasks.push(self.restore());
+                        }
+                        crate::tray::TrayAction::Open => tasks.push(self.restore()),
+                    }
+                }
+                let changed = self.state.tick(
+                    self.active,
+                    self.state.tab == Tab::Cache && self.state.dialog.is_none(),
+                );
+                if changed || !tasks.is_empty() {
+                    if self.name.is_empty()
+                        && self.state.dialog.is_none()
+                        && let Some(s) = &self.state.snapshot
+                    {
+                        self.name = s.settings.node_name.clone();
+                    }
+                    self.rebuild();
+                }
+                return Task::batch(tasks);
+            }
+            Message::Act(action) => self.act(action),
+            Message::Input(input, value) => {
+                if !self.state.busy {
+                    match input {
+                        Input::Code
+                            if matches!(
+                                self.state.dialog,
+                                Some(Dialog::Setup | Dialog::JoinFarm)
+                            ) =>
+                        {
+                            self.code.zeroize();
+                            self.code = value;
+                        }
+                        Input::Name if self.state.dialog.is_some() => self.name = value.to_string(),
+                        Input::Address if matches!(self.state.dialog, Some(Dialog::Invite)) => {
+                            self.address = value.to_string()
+                        }
+                        Input::Project if self.state.dialog.is_none() => {
+                            self.project = value.to_string()
+                        }
+                        Input::Search if self.state.dialog.is_none() => {
+                            self.search = value.to_string();
+                            self.activity_page = 0;
+                        }
+                        _ => {}
+                    }
+                }
+                Task::none()
+            }
+            Message::Folder(path) => {
+                if self.state.dialog.is_none()
+                    && let Some(path) = path
+                {
+                    self.project = path;
+                }
+                Task::none()
+            }
+            Message::Text(index, action) => {
+                if index == usize::MAX {
+                    if self.state.dialog.is_none() && !action.is_edit() {
+                        self.status.perform(action);
+                    }
+                    return Task::none();
+                }
+                let blocks = if self.state.dialog.is_some() {
+                    &mut self.dialog_blocks
+                } else {
+                    &mut self.blocks
+                };
+                if let Some(Block::Text { content, .. }) = blocks.get_mut(index)
+                    && !action.is_edit()
+                {
+                    content.perform(action);
+                }
+                return Task::none();
+            }
+            Message::Cell(index, cell, action) => {
+                if self.state.dialog.is_none()
+                    && !action.is_edit()
+                    && let Some(Block::JobRow(cells)) = self.blocks.get_mut(index)
+                    && let Some(content) = cells.get_mut(cell)
+                {
+                    content.perform(action);
+                }
+                return Task::none();
+            }
+            Message::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                use iced::keyboard::key::Named;
+                match key {
+                    iced::keyboard::Key::Named(Named::Tab) => {
+                        return if modifiers.shift() {
+                            iced::widget::operation::focus_previous()
+                        } else {
+                            iced::widget::operation::focus_next()
+                        };
+                    }
+                    iced::keyboard::Key::Named(Named::Escape) if self.state.dialog.is_some() => {
+                        self.close_dialog();
+                        Task::none()
+                    }
+                    _ => return Task::none(),
                 }
             }
-        });
-        #[cfg(windows)]
-        let tray = tray::Tray::new(window, cx);
-        Self {
-            text_focus: cx.focus_handle(),
-            text_index: Default::default(),
-            expanded_peers: Default::default(),
-            project,
-            state: State::new(Worker::spawn(backend::execute)),
-            activity_page: 0,
-            job_filters: Default::default(),
-            job_search,
-            name,
-            join_code: None,
-            address,
-            _task: Some(task),
-            #[cfg(windows)]
-            tray,
-        }
-    }
-
-    fn job_search(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search crate name…"));
-        cx.subscribe_in(&input, window, |this, _, event, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.activity_page = 0;
-                cx.notify();
-            }
-        })
-        .detach();
-        input
-    }
-
-    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(windows)]
-        while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
-            if matches!(action, tray::TrayAction::Quit) {
-                self.tray = None;
-                cx.quit();
-                return;
-            }
-            self.tray_action(action, window, cx);
-        }
-        if self.state.dialog.is_none()
-            && self.name.read(cx).value().is_empty()
-            && let Some(snapshot) = &self.state.snapshot
-        {
-            let name = snapshot.settings.node_name.clone();
-            self.name
-                .update(cx, |input, cx| input.set_value(name, window, cx));
-        }
-        let system_dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
-        let mode = if self.state.theme.is_dark(system_dark) {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
+            _ => return Task::none(),
         };
-        if cx.theme().mode != mode {
-            Theme::change(mode, Some(window), cx);
-        }
-        let cache_visible = self.state.tab == Tab::Cache && self.state.dialog.is_none();
-        if self.state.tick(window.is_window_active(), cache_visible) {
-            cx.notify();
-        }
+        self.rebuild();
+        task
     }
 
     #[cfg(windows)]
-    fn tray_action(
-        &mut self,
-        action: tray::TrayAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match action {
-            tray::TrayAction::Page(tab) => {
-                self.state.tab = tab;
-                tray::restore(window);
-                cx.notify();
-            }
-            tray::TrayAction::Refresh => {
-                self.state.send(Request::Snapshot);
-                cx.notify();
-            }
-            tray::TrayAction::Open => tray::restore(window),
-            // Quit is handled by tick before dispatching any UI actions.
-            tray::TrayAction::Quit => {}
-        }
+    fn restore(&mut self) -> Task<Message> {
+        self.active = true;
+        Task::batch([
+            window::set_mode(self.window, window::Mode::Windowed),
+            window::minimize(self.window, false),
+            window::gain_focus(self.window),
+        ])
     }
 
-    fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    fn act(&mut self, action: Action) -> Task<Message> {
+        let dialog_action = matches!(
+            action,
+            Action::CloseDialog
+                | Action::Submit
+                | Action::GenerateInvite
+                | Action::RevealInvite
+                | Action::CopyInvite
+        );
+        if self.state.dialog.is_some() && !dialog_action {
+            return Task::none();
+        }
+        if self.state.busy
+            && !matches!(
+                action,
+                Action::Tab(_)
+                    | Action::CloseDialog
+                    | Action::RevealInvite
+                    | Action::CopyInvite
+                    | Action::Theme(_)
+                    | Action::PeerDetails(_)
+                    | Action::ActivityPage(_)
+                    | Action::Destination(_)
+                    | Action::Status(_)
+                    | Action::ClearFilters
+            )
+        {
+            return Task::none();
+        }
         match action {
+            Action::Tab(tab) => self.state.tab = tab,
             Action::PeerDetails(id) => {
-                if !self.expanded_peers.remove(&id) {
-                    self.expanded_peers.insert(id);
+                if !self.expanded.remove(&id) {
+                    self.expanded.insert(id);
                 }
             }
-            Action::RouteCheck => {
-                self.state.routing = None;
-                self.state.send(Request::RouteCheck(
-                    self.project.read(cx).value().trim().into(),
-                ));
-            }
-            Action::BrowseProject => self.browse_project(window, cx),
-            Action::RouteEnable(enabled) => {
-                self.open_dialog(Dialog::RouteEnable(enabled), window, cx)
-            }
             Action::ActivityPage(page) => self.activity_page = page,
-            Action::JobDestination(destination) => {
-                self.job_filters.destination = destination;
+            Action::Destination(filter) => {
+                self.filters.destination = filter;
                 self.activity_page = 0;
             }
-            Action::JobStatus(status) => {
-                self.job_filters.status = status;
+            Action::Status(filter) => {
+                self.filters.status = filter;
                 self.activity_page = 0;
             }
-            Action::ClearJobFilters => {
-                self.job_filters = Default::default();
+            Action::ClearFilters => {
+                self.filters = Default::default();
+                self.search.clear();
                 self.activity_page = 0;
-                self.job_search
-                    .update(cx, |input, cx| input.set_value("", window, cx));
             }
-            Action::Tab(tab) => self.state.tab = tab,
             Action::Theme(theme) => self.state.theme = theme,
-            Action::BuildMode(mode) => self.state.send(Request::BuildMode(mode)),
-            Action::CloseDialog => self.close_dialog(window, cx),
-            Action::Setup => self.open_dialog(Dialog::Setup, window, cx),
-            Action::JoinFarm => self.open_dialog(Dialog::JoinFarm, window, cx),
-            Action::Invite => self.open_dialog(Dialog::Invite, window, cx),
-            Action::Confirm(confirmation) => {
-                self.open_dialog(Dialog::Confirm(confirmation), window, cx)
+            Action::BuildMode(mode) => {
+                if self
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.settings.build_mode() != mode)
+                {
+                    self.state.send(Request::BuildMode(mode));
+                }
+            }
+            Action::Setup => return self.open_dialog(Dialog::Setup),
+            Action::JoinFarm => return self.open_dialog(Dialog::JoinFarm),
+            Action::Invite => return self.open_dialog(Dialog::Invite),
+            Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
+            Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
+            Action::CloseDialog => self.close_dialog(),
+            Action::Submit => {
+                self.submit_dialog();
             }
             Action::Start => self.state.send(Request::Start),
+            Action::RouteCheck => {
+                self.state.routing = None;
+                self.state
+                    .send(Request::RouteCheck(self.project.trim().into()));
+            }
+            Action::Browse => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Select repository or worktree folder")
+                            .pick_folder()
+                            .await
+                            .map(|f| f.path().display().to_string())
+                    },
+                    Message::Folder,
+                );
+            }
             Action::OpenCache => self.state.send(Request::OpenCache),
             Action::Diagnostics => self.state.send(Request::Diagnostics),
-            Action::GenerateInvite => self
-                .state
-                .send(Request::Invite(self.address.read(cx).value().to_string())),
+            Action::GenerateInvite => {
+                if matches!(self.state.dialog, Some(Dialog::Invite))
+                    && self
+                        .state
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.in_farm && s.can_invite)
+                {
+                    self.state.send(Request::Invite(self.address.clone()));
+                }
+            }
             Action::RevealInvite => self.state.reveal = !self.state.reveal,
             Action::CopyInvite => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.state.invite.to_string()))
-            }
-            Action::Submit => {
-                self.submit_dialog(window, cx);
+                if !self.state.invite.is_empty()
+                    && matches!(self.state.dialog, Some(Dialog::Invite))
+                {
+                    return iced::clipboard::write(self.state.invite.to_string());
+                }
             }
         }
-        self.tick(window, cx);
-        cx.notify();
-    }
-
-    fn browse_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Select repository or worktree folder".into()),
-        });
-        let project = self.project.clone();
-        window
-            .spawn(cx, async move |cx| {
-                let Ok(Ok(Some(mut paths))) = selection.await else {
-                    return;
-                };
-                let Some(path) = paths.pop() else {
-                    return;
-                };
-                project
-                    .update_in(cx, |input, window, cx| {
-                        input.set_value(path.display().to_string(), window, cx)
-                    })
-                    .ok();
-            })
-            .detach();
+        Task::none()
     }
 }

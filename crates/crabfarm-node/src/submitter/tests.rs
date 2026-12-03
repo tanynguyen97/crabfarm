@@ -26,6 +26,7 @@ async fn adaptive_queue_waits_for_memory_and_drops_disconnected_waiters() {
         .send(&Message::QueueLocal {
             job_id: crate::proto::JobId([9; 16]),
             crate_name: "link_job".into(),
+            reason: LocalReason::Linking,
         })
         .await
         .unwrap();
@@ -36,6 +37,10 @@ async fn adaptive_queue_waits_for_memory_and_drops_disconnected_waiters() {
     );
     assert_eq!(node.own_status().queue_len, 1);
     assert_eq!(node.running_local.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        lock(&node.activity).snapshot()[0].local_reason,
+        Some(LocalReason::Linking)
+    );
     drop(client);
     tokio::time::timeout(Duration::from_secs(2), handler)
         .await
@@ -70,6 +75,7 @@ async fn adaptive_local_only_admission_releases_slot_after_local_done() {
         .send(&Message::QueueLocal {
             job_id: crate::proto::JobId([8; 16]),
             crate_name: "clippy_job".into(),
+            reason: LocalReason::NonRustcDriver,
         })
         .await
         .unwrap();
@@ -81,10 +87,18 @@ async fn adaptive_local_only_admission_releases_slot_after_local_done() {
     assert!(matches!(
         reply,
         Message::RunLocal {
-            reason: LocalReason::NotEligible
+            reason: LocalReason::NonRustcDriver
         }
     ));
     assert_eq!(node.running_local.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        lock(&node.activity).snapshot()[0].local_reason,
+        Some(LocalReason::NonRustcDriver)
+    );
+    assert!(
+        node.counters_snapshot()
+            .contains(&("local.NonRustcDriver".into(), 1))
+    );
     client
         .send(&Message::LocalDone {
             code: 0,
@@ -100,6 +114,9 @@ async fn adaptive_local_only_admission_releases_slot_after_local_done() {
         .unwrap();
     assert_eq!(node.running_local.load(Ordering::Relaxed), 0);
     assert_eq!(node.local_sem.available_permits(), 1);
+    let jobs = lock(&node.activity).snapshot();
+    assert_eq!(jobs[0].local_reason, Some(LocalReason::NonRustcDriver));
+    assert_eq!(jobs[0].state, crate::proto::JobState::Succeeded);
 }
 
 fn win(s: &str) -> ClientPath {
@@ -131,6 +148,7 @@ async fn adaptive_wait_observes_shutdown_without_leaking_queue_or_permit() {
         .send(&Message::QueueLocal {
             job_id: crate::proto::JobId([7; 16]),
             crate_name: "waiting_job".into(),
+            reason: LocalReason::Incremental,
         })
         .await
         .unwrap();

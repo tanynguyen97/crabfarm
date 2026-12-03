@@ -174,16 +174,16 @@ the worktree-specific target directory. UI Cargo checks append `--target-dir`
 using the same absolute-worktree-path identity as `scripts/ui-worktree.ps1`;
 other worktrees' running UIs and the self-hosted root wrapper are not overwritten.
 UI compiler commands in both the gate and lifecycle helper use `--jobs 2` to
-leave memory headroom for GPUI's large crates and concurrent worktrees instead
+leave memory headroom for UI dependencies and concurrent worktrees instead
 of inheriting high machine-wide backend parallelism. This is per invocation;
 it changes no persistent configuration, wrapper routing or test selection.
 CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
 selected by these scripts.
 
 CI audits licenses, advisories and sources for the whole workspace, including UI.
-`deny.toml` allows the UI's permissive license expressions and two unmodified,
-file-level MPL dependencies explicitly. Known GPUI maintenance-only advisories
-have individually documented exceptions; new advisories and vulnerabilities still
+`deny.toml` allows the UI's permissive license expressions, including narrowly
+scoped Boost-license exceptions for the Windows clipboard adapter. Remaining
+cross-platform UI maintenance-only advisories have documented exceptions; new advisories and vulnerabilities still
 fail the gate. Revisit those exceptions whenever the UI stack is updated.
 
 ## Workspace package selection

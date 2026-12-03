@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Migrate the optional desktop companion from GPUI Kit to exact-pinned iced 0.14.0
+  with tiny-skia software rendering. Preserve all six pages, management actions,
+  native folder picking, read-only metadata selection, secure join-code input,
+  worker polling and Windows tray/minimize behavior. No GPU, WebView or shader
+  compiler is required. Native cross-platform acceptance remains outstanding.
+
 ## 1.0.3
 
 - Refresh local cache usage automatically while the companion's Cache page is

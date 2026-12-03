@@ -1,17 +1,10 @@
-//! Windows-only tray and window adapter. Called exclusively on GPUI's UI thread.
+//! Windows-only tray adapter. Created and drained on iced's event thread.
 use crate::model::Tab;
-use gpui_kit::Window;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver},
-};
+use std::sync::mpsc::{self, Receiver};
 use tray_icon::{
     MouseButton, MouseButtonState, TrayIcon, TrayIconEvent,
     menu::{Menu, MenuId, MenuItem, PredefinedMenuItem},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_RESTORE, ShowWindow};
 
 #[derive(Clone, Copy)]
 pub enum TrayAction {
@@ -59,7 +52,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn new(window: &mut Window, cx: &mut gpui_kit::App) -> Option<Self> {
+    pub fn new() -> Option<Self> {
         let (menu, menu_actions) = create_menu().ok()?;
         let icon =
             tray_icon::Icon::from_rgba(include_bytes!("../icons/tray.rgba").to_vec(), 32, 32)
@@ -76,15 +69,10 @@ impl Tray {
             .build()
             .ok()?;
         let (requested, actions) = mpsc::channel();
-        let quit_requested = Arc::new(AtomicBool::new(false));
-        let quitting = quit_requested.clone();
         let menu_requested = requested.clone();
         tray_icon::menu::MenuEvent::set_event_handler(Some(
             move |event: tray_icon::menu::MenuEvent| {
                 if let Some((_, action)) = menu_actions.iter().find(|(id, _)| *id == event.id) {
-                    if matches!(action, TrayAction::Quit) {
-                        quitting.store(true, Ordering::Relaxed);
-                    }
                     let _ = menu_requested.send(*action);
                 }
             },
@@ -97,15 +85,6 @@ impl Tray {
                 let _ = requested.send(action);
             }
         }));
-        crate::minimize_to_tray::install(window);
-        window.on_window_should_close(cx, move |window, _| {
-            if crate::model::hide_to_tray(true, quit_requested.load(Ordering::Relaxed)) {
-                hide(window);
-                false
-            } else {
-                true
-            }
-        });
         Some(Self {
             _icon: icon,
             actions,
@@ -121,32 +100,6 @@ impl Drop for Tray {
     fn drop(&mut self) {
         tray_icon::menu::MenuEvent::set_event_handler(None::<fn(tray_icon::menu::MenuEvent)>);
         TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
-    }
-}
-
-pub fn hide(window: &Window) {
-    if let Some(hwnd) = hwnd(window) {
-        // SAFETY: the window's live HWND is used synchronously on its owning thread.
-        unsafe {
-            ShowWindow(hwnd, SW_HIDE);
-        }
-    }
-}
-
-pub fn restore(window: &mut Window) {
-    if let Some(hwnd) = hwnd(window) {
-        // SAFETY: the window's live HWND is used synchronously on its owning thread.
-        unsafe {
-            ShowWindow(hwnd, SW_RESTORE);
-        }
-    }
-    window.activate_window();
-}
-
-fn hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as _),
-        _ => None,
     }
 }
 

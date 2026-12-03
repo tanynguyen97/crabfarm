@@ -1,9 +1,10 @@
 # Desktop toolkit decision: iced software rendering
 
-Date: 2026-12-03. Status: **iced selected for a future UI migration; implementation
-not authorized by this decision**. The production desktop companion remains on
-GPUI Kit. This documentation-only change adds no toolkit dependency, prototype,
-helper behavior, wire change, or release artifact.
+Date: 2026-12-03. Status: **iced migration implemented following owner authorization**.
+The desktop companion now uses exact-pinned iced 0.14.0 with tiny-skia and no
+wgpu renderer. The measurements below remain historical framework-only results,
+not measurements of the migrated production application. Native desktop and
+cross-platform acceptance must not be inferred from compilation or unit tests.
 
 ## Decision and rationale
 
@@ -114,7 +115,31 @@ The fixtures were not identical production applications. A prior full repository
 verification attempt failed with an unexplained `BuildMode::Adaptive` diagnostic
 in management; it was not a valid GPUI baseline and is not included here.
 
-## Requirements for a separately authorized migration
+## Migration implementation and acceptance
+
+The owner authorized implementation on 2026-12-03. The UI uses iced's
+State/Message/View/Update model and daemon lifecycle to keep the independent
+100 ms worker/tray timer alive when the window is hidden. Tokio supplies timers
+instead of the fixture's thread-pool executor; the existing backend already uses
+Tokio. `advanced` enables renderer-backed layout regression checks. Native folder
+selection uses rfd (Windows/macOS native picker, Linux XDG portal). Neither change
+enables wgpu, naga, a web frontend, or new management transport.
+
+The management backend, state/worker tests, farm APIs, protocol, compiler wrappers,
+version/channel metadata and executable artwork are retained. Read-only metadata
+uses styled text editors that accept selection/navigation but reject every edit
+action. Invitation display stays outside editable/selectable content. Entered
+codes use secure text input and zeroizing application/message buffers; iced's
+internal transient widget buffers do not guarantee zeroization. Close/submit
+clears the application buffer and removes the editor from the view.
+
+Automated tests cover controller actions, dialog blocking, secret clearing,
+read-only editing rejection, layout and existing state/worker policies. These
+replace GPUI-specific tests, not an assertion that the old pointer/accessibility
+suite has identical coverage. Windows desktop interaction, OS clipboard/IME,
+screen readers, Linux/macOS runtime and fleet CPU/DPI quality remain separate
+acceptance checks. Do not label the migration production-validated until those
+checks are performed.
 
 Keep the nine-package architecture, management-only UI dependency, authenticated
 IPC, backend behavior, compiler-wrapper policy and persistent-setting opt-ins.

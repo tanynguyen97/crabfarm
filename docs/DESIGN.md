@@ -148,15 +148,12 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 
 ## Desktop companion (development)
 
-The selected future desktop toolkit is **iced with software-only rendering
-(tiny-skia)**, following local comparisons with GPUI Kit and egui + Glow.
-This is a direction decision, not an implemented migration: the current UI,
-workspace dependencies and helper remain GPUI-based. Preserve the management-only
-UI boundary and existing security/lifecycle behavior in any separately authorized
-migration. See [UI-TOOLKIT-DECISION.md](UI-TOOLKIT-DECISION.md) for measurements,
-limitations and future acceptance requirements.
+The desktop toolkit is **iced 0.14.0 with software-only rendering (tiny-skia)**,
+following local comparisons with GPUI Kit and egui + Glow and owner authorization
+to migrate. See [UI-TOOLKIT-DECISION.md](UI-TOOLKIT-DECISION.md) for historical
+measurements, implementation choices and outstanding native acceptance checks.
 
-The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
+The optional `ui/` crate builds `crabfarm-ui`, a Rust-only iced desktop
 companion. Layout, interactions, presentation policy and background operations
 are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
 GUI dependencies to the CLI or node. Release installers do not yet ship it.
@@ -164,25 +161,22 @@ Development UI instances may run independently per worktree. The Windows
 PowerShell lifecycle helper builds each UI and companion daemon in an external
 directory keyed by the canonical worktree path; UI hook checks use that same
 directory. UI compiler commands in the helper and affected gates use two Cargo
-jobs per invocation to bound memory pressure from large GPUI crates; compiler
+jobs per invocation to bound memory pressure across concurrent UI builds; compiler
 wrappers and test coverage are unchanged. Each window/tray identifies its worktree. Start/status/stop are
 serialized per worktree; stop targets only a recorded PID with matching start
 time and executable, never process-name-wide termination, and leaves the node
 running. Farm data is shared by default; an explicit process-local CRABFARM_HOME
 selects a separate home. No automatic farm setup or persistent configuration
 changes are introduced. Other worktrees' builds do not replace a running UI.
-GPUI Kit is exact-pinned and owns matching framework/component versions and
-bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScript
-extensions; window initialization uses Kit's automatically mounted root.
+Iced is exact-pinned with default features disabled, tiny-skia, canvas, embedded
+Fira Sans, Tokio timers, advanced layout APIs and X11/Wayland support. Wgpu is not
+enabled. A daemon opens one native window and continues draining worker/tray
+events on a 100 ms subscription even while hidden. Closing without a tray and
+explicit Quit return iced's exit task. Native folder selection uses rfd.
 
-The companion uses compact, theme-aware cards with muted secondary metadata,
-a narrow navigation rail and distinct sections for each page's task. Every rail
-entry and page header pairs the tab label with its own theme-tinted icon, so the
-navigation stays scannable without relying on text alone. The two icons outside
-Kit's default component bundle are embedded by the companion; a test loads every
-tab's icon to keep a missing glyph from rendering as blank space. Overview
-keeps its readiness summary and running-jobs chart above the fold at the minimum
-640×520 window size, and its header offers an invitation while no peers are
+The companion uses theme-aware read-only metadata and controls,
+a narrow labeled navigation rail and distinct sections for each page's task. Overview
+shows its readiness summary and running-jobs chart, and offers an invitation while no peers are
 connected. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
@@ -193,14 +187,15 @@ fabricated zero. Settings
 appears immediately below Machines in the navigation and combines installation/removal,
 repository opt-in/out and routing verification with on-demand Doctor diagnostics.
 Diagnostics is a section of this setup page, not a separate navigation or tray tab.
-The routing page starts with a compact last-check readiness summary and a setup-check
-action visible at the minimum window size. Numbered setup cards distinguish primary
+The routing page starts with a last-check readiness summary and a setup-check
+action. Numbered setup sections distinguish primary
 actions from quiet inverse actions; routing results live beside verification rather
 than in a detached card. Diagnostic findings show problems before healthy checks,
 with explicit severity labels and repair hints. Unchecked routing is never shown as ready.
 Safety warnings and explicit mutation confirmations remain visible.
 Read-only page, dialog and status text supports pointer selection and the
-platform copy shortcut through Kit's window-scoped text selection. Buttons
+platform copy shortcut through read-only iced text editors. All edit actions are
+rejected, while pointer selection and keyboard navigation remain enabled. Buttons
 remain controls, not selectable labels. Generated invitation codes retain their
 explicit Copy code action and do not participate in general text selection.
 
@@ -277,7 +272,7 @@ the user supplies a reachable host:port. Codes may be generated while the node i
 stopped, as in the CLI; the dialog reminds the user to start it before joining.
 Codes are concealed, never logged and cleared from the view when
 closed or after their ten-minute validity; code buffers are zeroized on clear
-and drop. User-entered join codes use a masked GPUI Component input that is
+and drop. User-entered join codes use a secure iced text input that is
 cleared and destroyed on submission or dismissal; the framework's internal text
 and undo buffers do not guarantee zeroization. Generated invitation codes remain
 in zeroizing application state, outside editable input history. Invitation
@@ -286,7 +281,7 @@ invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
-UI. Settings exposes `build_mode` as a four-option Build mode radio group:
+UI. Settings exposes `build_mode` as four mutually exclusive, selected-state buttons:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot
 first and spills eligible jobs to the best peer when local capacity is full.
@@ -532,10 +527,20 @@ including incremental builds, linking and Clippy. Version and `--print` probes
 and build-script probes bypass admission to avoid circular waits. Build-script
 execution, external C/C++ tools and unrelated processes are not queued.
 Local-only invocations use the appended authenticated-IPC-only `QueueLocal`
-message (job ID and crate name only); they never collect inputs, enter the
-compile cache, or become eligible for remote execution. Existing frame encodings
-and peer protocol version 7 remain unchanged; an older node closes an unknown
-request and the wrapper uses normal direct local fallback.
+message (job ID, crate name and structured local reason only); they never collect
+inputs, enter the compile cache, or become eligible for remote execution. Reasons
+distinguish `Incremental`, `TestHarness`, `Linking`, `NonRustcDriver`, `NativeCpu`,
+`CustomTarget` and other `UnsupportedInvocation` cases. The reason is visible
+while queued, retained while running and after completion, and used in the
+`RunLocal` response and `local.<Reason>` counters. No arguments, paths, environment
+values or raw classifier diagnostics are sent. The classifier's first rejection
+is preserved (a binary with incremental enabled may report `Incremental`).
+Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
+variants; existing message discriminants and existing reason encodings stay
+stable. Wrappers, UI/management clients and nodes must use matching protocol
+versions; a mismatched node rejects IPC and the wrapper retains direct local
+fallback. Old activity records remain readable but their lost reasons cannot
+be recovered.
 
 A single node-owned blocking sampler reads machine-wide CPU usage and available
 physical RAM every second, without enumerating processes. The FIFO head must
@@ -561,6 +566,9 @@ queued/running activity remains visible. The sampler is tracked and joined
 during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
+
+The current `PROTO_VERSION` is 8; references to protocol 7 in the historical
+dial-back and join descriptions above describe when those features were added.
 
 ## 5. Classifying a rustc invocation (wrapper)
 
