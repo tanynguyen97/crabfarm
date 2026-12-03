@@ -16,7 +16,8 @@ pub fn set_build_mode(dir: &Path, mode: crate::config::BuildMode) -> anyhow::Res
         Err(error) => return Err(error.into()),
     };
     // Validate known fields too: syntactically valid TOML may not be a Config.
-    let _: crate::config::Config = toml::from_str(&text)?;
+    let config: crate::config::Config = toml::from_str(&text)?;
+    config.validate()?;
     let mut document: toml_edit::DocumentMut = text.parse()?;
     let mut value = toml_edit::Value::from(mode == crate::config::BuildMode::PreferRemote);
     if let Some(previous) = document
@@ -30,6 +31,7 @@ pub fn set_build_mode(dir: &Path, mode: crate::config::BuildMode) -> anyhow::Res
         crate::config::BuildMode::Automatic => "automatic",
         crate::config::BuildMode::PreferRemote => "prefer_remote",
         crate::config::BuildMode::PreferLocal => "prefer_local",
+        crate::config::BuildMode::Adaptive => "adaptive",
     });
     if let Some(previous) = document.get("build_mode").and_then(|item| item.as_value()) {
         *value.decor_mut() = previous.decor().clone();

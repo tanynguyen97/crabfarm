@@ -170,6 +170,25 @@ fn prefer_local_radio_saves_and_displays_third_mode(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn adaptive_mode_can_be_selected_from_settings(cx: &mut TestAppContext) {
+    let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
+    replies.send(Ok(Reply::Snapshot(snapshot(false)))).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.tick(window, cx);
+            dashboard.act(Action::Tab(Tab::Settings), window, cx);
+        });
+        window.render_frame(cx);
+        window.within("build-mode").click(3usize, cx);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::BuildMode(BuildMode::Adaptive))
+        ));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn scheduling_controls_require_snapshot_and_failed_save_keeps_saved_value(cx: &mut TestAppContext) {
     let (handle, view, requests, replies) = fixture(cx, 1080., 1200.);
     cx.update_window(handle, |_, window, cx| {
@@ -582,6 +601,7 @@ fn running_farm_reports_capacity_and_keeps_controls_reachable(cx: &mut TestAppCo
         assert!(window.find("running-jobs-chart").bounds().size.width > px(0.));
         assert!(window.find("stop").visible());
         assert!(window.try_find("invite").is_none());
+        assert!(window.try_find("routing-overview").is_none());
         window.click("machines", cx);
         assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("invite").visible());
@@ -731,6 +751,68 @@ fn recent_jobs_use_compact_aligned_columns(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).activity_page, 0);
         assert!(window.try_find(("job-row", 1usize)).is_none());
         assert!(window.try_find(("job-row", 0usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn wheel_over_activity_table_scrolls_page_without_sliding_columns(cx: &mut TestAppContext) {
+    use crabfarm::proto::{JobActivity, JobDestination, JobId, JobState, NodeId, Status};
+    let (handle, view, _, _) = fixture(cx, 900., 760.);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |dashboard, cx| {
+            dashboard.state.tab = Tab::Activity;
+            let farm = dashboard.state.snapshot.as_mut().unwrap();
+            farm.local = Some(Status {
+                node_id: NodeId([1; 16]),
+                node_name: "Local".into(),
+                host_triple: String::new(),
+                slots_total: 8,
+                slots_busy: 0,
+                queue_len: 0,
+                speed: 100,
+                toolchains: vec![],
+                targets: vec![],
+                accepting: true,
+            });
+            farm.jobs = Some(
+                (0..100)
+                    .map(|i| JobActivity {
+                        job_id: JobId([i as u8; 16]),
+                        crate_name: format!("crate_{i}"),
+                        started_unix_ms: 1_700_000_000_000,
+                        elapsed_ms: 1234,
+                        destination: Some(JobDestination::Local),
+                        state: JobState::Succeeded,
+                        local_reason: None,
+                    })
+                    .collect(),
+            );
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let header = window.find("jobs-table-header").bounds();
+        let first = window.find(("job-row", 0usize)).bounds();
+        window.scroll(
+            ("job-row", 0usize),
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-240.))),
+            cx,
+        );
+        let scrolled = window.find(("job-row", 0usize)).bounds();
+        assert!(
+            scrolled.top() < first.top(),
+            "wheel over the table must scroll the page: {first:?} -> {scrolled:?}"
+        );
+        assert_eq!(
+            scrolled.left(),
+            first.left(),
+            "wheel-down must not slide the table sideways"
+        );
+        assert_eq!(
+            window.find("jobs-table-header").bounds().left(),
+            header.left(),
+            "header must stay aligned with the rows"
+        );
     })
     .unwrap();
 }
@@ -896,6 +978,14 @@ fn startup_shows_only_current_action_and_requires_confirmation(cx: &mut TestAppC
             };
             assert!(window.try_find(hidden).is_none());
             assert_ne!(window.find(shown).disabled(), Some(true));
+            // Settings is scrollable; the additional scheduling mode can put
+            // startup controls below the viewport at this window size.
+            window.scroll(
+                "page-scroll",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1200.))),
+                cx,
+            );
+            window.render_frame(cx);
             window.click(shown, cx);
             assert!(requests.try_recv().is_err(), "startup needs confirmation");
             window.render_frame(cx);
@@ -940,14 +1030,6 @@ fn configured_farm_without_startup_support_shows_start_but_hides_startup(cx: &mu
         assert!(!view.read(cx).state.busy);
         assert!(window.try_find("setup").is_none());
         assert!(window.find("start").visible());
-        window.click("refresh", cx);
-        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
-        replies.send(Err(Failure::Snapshot)).unwrap();
-        view.update(cx, |dashboard, cx| dashboard.tick(window, cx));
-        window.render_frame(cx);
-        assert!(view.read(cx).state.snapshot.is_none());
-        assert!(window.try_find("start").is_none());
-        assert!(window.try_find("setup").is_none());
     })
     .unwrap();
 }
@@ -1009,6 +1091,10 @@ fn existing_farm_has_an_explicit_join_entry(cx: &mut TestAppContext) {
             cx.notify();
         });
         window.render_frame(cx);
+        assert!(window.try_find("join-farm").is_none());
+        assert!(window.try_find("refresh").is_none());
+        window.click("tab-1", cx);
+        assert!(view.read(cx).state.tab == Tab::Machines);
         assert!(window.find("join-farm").visible());
         window.click("join-farm", cx);
         assert!(
@@ -1040,6 +1126,7 @@ fn joining_requires_code_stopped_node_and_confirmation(cx: &mut TestAppContext) 
             cx.notify();
         });
         window.render_frame(cx);
+        window.click("tab-1", cx);
         window.click("join-farm", cx);
         view.update(cx, |dashboard, cx| {
             assert!(!dashboard.submit_dialog(window, cx));

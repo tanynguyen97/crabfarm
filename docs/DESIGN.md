@@ -151,10 +151,14 @@ bundled icons. Its standard GPUI backend is used, without GPUI Fast or JavaScrip
 extensions; window initialization uses Kit's automatically mounted root.
 
 The companion uses compact, theme-aware cards with muted secondary metadata,
-a narrow navigation rail and distinct sections for each page's task. Overview
+a narrow navigation rail and distinct sections for each page's task. Every rail
+entry and page header pairs the tab label with its own theme-tinted icon, so the
+navigation stays scannable without relying on text alone. The two icons outside
+Kit's default component bundle are embedded by the companion; a test loads every
+tab's icon to keep a missing glyph from rendering as blank space. Overview
 keeps its readiness summary and running-jobs chart above the fold at the minimum
-640×520 window size; Cargo routing is a header shortcut when peers are connected,
-while empty farms prioritize invitations. Machine cards show identity, capacity
+640×520 window size, and its header offers an invitation while no peers are
+connected. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
 unavailable live hit counts show a dash rather than a fabricated zero. Settings
@@ -226,7 +230,7 @@ remote machine administration is introduced. Presentation-policy tests are Rust.
 
 Explicit controls create/join a farm, start/stop the local node, enable/disable
 per-user node startup, and clear the local compile cache after confirmation.
-When already in a farm, the sidebar offers Join another farm. Its masked,
+When already in a farm, the Machines page offers Join another farm. Its masked,
 required join-code input leads to a separate leave-and-join confirmation; a
 running node must be explicitly stopped first. Confirmation explains the
 `left-farms` backup, failure leaving the machine outside a farm, and loss of
@@ -250,10 +254,11 @@ invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
 the node or install a service. Advanced capacity settings are read-only in the
-UI. Settings exposes `build_mode` as a three-option Build mode radio group:
+UI. Settings exposes `build_mode` as a four-option Build mode radio group:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot
 first and spills eligible jobs to the best peer when local capacity is full.
+Adaptive prefers eligible peers and gates local compiler starts on CPU/RAM headroom.
 A management operation edits `build_mode` and synchronizes the legacy
 `prefer_remote` switch in the current data home's `config.toml`, preserving comments and other
 settings and refusing invalid configuration. Saving runs on the background worker,
@@ -267,7 +272,8 @@ absolute path remains accepted) and enable it, then check routing on demand.
 The same page includes explicit setup/connection checks and their findings and repair
 hints; running these diagnostics makes no repairs.
 Installation/removal and repository opt-ins require confirmation and run on the
-background worker. Overview and Settings link to this flow. Checks use the app's
+background worker. Settings links to this flow, and Overview surfaces it only when
+a job connection needs attention. Checks use the app's
 inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
 the app after PATH setup and check the agent's terminal too. Opening a page or
 polling farm status never installs a dispatcher or enables a repository.
@@ -288,7 +294,8 @@ than extending outside the minimum-size window. Submit/confirmation and Cancel
 stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
-The sidebar keeps refresh and setup/node controls pinned above the status bar.
+The sidebar keeps setup/node controls pinned above the status bar; status
+refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from
 its Cargo package metadata, independently of the selected page or node status.
 It also shows `stable` only for a clean Git checkout whose HEAD has a tag exactly
@@ -314,12 +321,19 @@ the last snapshot and display an error.
 `scripts/dev-watch.ps1` watches committed local `main` without fetching or changing
 the checkout. It builds immutable Git-archive inputs with the existing machine-local
 Crabfarm outer/inner wrappers, an isolated external target directory, two Cargo
-jobs and a 60-minute build timeout. It does not start/stop runtime processes or
-change persistent settings. Complete four-executable snapshots and provenance live
+jobs and a 60-minute build timeout. It never launches runtime processes and never
+changes persistent settings. Complete four-executable snapshots and provenance live
 under gitignored `.dev/build-watch/`; an atomic `latest.json` pointer advances only
 after successful compilation and hash-verified copies. Failures retain the previous
 snapshot and retry with backoff; only one watcher runs per checkout. Release output
 is never touched. Archived UI builds report `dev`. See `ui/README.md` for commands.
+
+`Stop` is the only terminating action: it stops executables this checkout's
+watcher produced, recognised by path under `.dev/build-watch/snapshots/` or its
+keyed `crabfarm-dev-watch/<checkout-hash>` target, and asks the watcher to exit
+after the current step. It never matches by process name alone and never touches
+stable installs, `release/`, the self-host debug output or another checkout's dev
+build.
 
 ## 1. Goals and non-goals
 
@@ -345,7 +359,7 @@ Two programs from one crate: `crabfarm` (CLI, below) and `crabfarmd` (CF-22), th
 | `crabfarm node` | The daemon. Serves jobs to peers (TCP, mTLS) and to local wrappers (loopback IPC). Foreground; background use is `crabfarmd` and `service install`. |
 | `crabfarm node --stop` | Ask the running node over authenticated IPC (`Message::Shutdown`, appended in CF-22, no `PROTO_VERSION` change: peers never act on it) to shut down cleanly, then wait until it has released `node.lock` (20 s; exit code 1 when it did not, which is how the installer notices). No process is killed by name. "Is a node running" is a side-effect-free probe (CF-27): `node.lock` is opened read-only only when it exists and a shared lock is tried; a missing directory or file means no node, and nothing is ever created. |
 | `crabfarm service install\|uninstall\|status` | Explicit opt-in autostart of `crabfarmd`, per user, no admin rights. Windows: HKCU `Software\Microsoft\Windows\CurrentVersion\Run` value `crabfarm` = the quoted path of `crabfarmd.exe` (and the node is started now when it is not running). macOS: `~/Library/LaunchAgents/dev.renner.crabfarm.plist` (`RunAtLoad`, `KeepAlive` only after a crash), `launchctl bootstrap gui/<uid>`. Linux: `~/.config/systemd/user/crabfarm.service` (`Restart=on-failure`), `systemctl --user enable --now`. Every child process has a 20 s timeout. After `farm create`/`join` the Windows node that autostart launched before the farm existed is started again (only when the Run key points at this install). |
-| `crabfarm path add\|remove` | Windows: adds or removes the install folder in the user `Path` (HKCU `Environment`), keeping REG_EXPAND_SZ, idempotent, removing only that exact entry, then broadcasting `WM_SETTINGCHANGE` (3 s timeout per top-level window; hung windows are skipped, so the total can be longer). An entry already present once `%VAR%` references are expanded counts as present (it is compared expanded, written unexpanded); a PATH value with an embedded NUL character is refused (an error, never truncated). Elsewhere: prints the `export PATH=...` line; no shell profile is edited. |
+| `crabfarm path add\|remove` | Windows: adds or removes the install folder in the user `Path` (HKCU `Environment`), keeping REG_EXPAND_SZ, idempotent, removing only that exact entry, then broadcasting `WM_SETTINGCHANGE` (3 s timeout per top-level window; hung windows are skipped, so the total can be longer). An entry already present once `%VAR%` references are expanded counts as present (it is compared expanded, written unexpanded) and stays where it is, unless an earlier entry in the same PATH holds a `crabfarm` executable: then it moves to the front so a newer install wins over an older one. A folder not yet present is appended, and likewise put at the front when an earlier entry holds a `crabfarm`; `path add` reports that reorder (machine PATH can still take precedence). A PATH value with an embedded NUL character is refused (an error, never truncated). Elsewhere: prints the `export PATH=...` line; no shell profile is edited. |
 | `crabfarm enable [--global] [--jobs N]` / `disable [--global]` | Write (and remove) `[build] rustc-wrapper = "<crabfarm exe>"` and `jobs` in `<root>/.cargo/config.toml`, where `<root>` is the WORKSPACE root (`cargo locate-project --workspace` with a 10 s timeout; without cargo, the topmost `Cargo.toml` with a `[workspace]` above the nearest one; refused outside a project; the chosen directory is printed, CF-27) or `$CARGO_HOME/config.toml`, with `toml_edit` so comments and layout stay. `jobs` defaults to local slots plus the free remote slots of the running node, else twice the local slots (cap 128); a `jobs` the user had is kept unless `--jobs` is given and is restored by `disable` (the line carries a `# crabfarm enable` comment, with `(was N)` when it replaced one). A different `rustc-wrapper` already there becomes `[env] CRABFARM_INNER_WRAPPER` (cargo applies `[env]` to the wrapper process too, verified with cargo 1.99.1; a relative path is stored as `{ value = ..., relative = true }`) and `disable` puts it back exactly. A wrapper that comes from OUTSIDE the file (a parent directory's config, `$CARGO_HOME/config.toml`; found with the same precedence cargo uses) is recorded the same way, with an `# crabfarm enable (inherited)` comment, so that the project-level wrapper does not silently replace it; `disable` then only removes the entry. `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` in the environment override every config file: `enable` warns (naming the variable, never its value) that crabfarm is not used until it is unset. An original `rustc-wrapper = ""` is restored and never used as an inner wrapper. The file is written through a uniquely named temporary file, a symlinked `config.toml` is followed (the target changes, the link stays), and CRLF line endings stay. A user's trailing comment on `jobs` is kept and restored. `disable --global --this-install-only` (used by the uninstaller) acts only when the entry points at this very executable. Wrapper mode then behaves like `crabfarm cargo` except for `-j`: local runs chain the inner wrapper. |
 | `cargo-crabfarm` (third binary) | `cargo crabfarm <args>` runs `cargo-crabfarm crabfarm <args>`; the inserted `crabfarm` is dropped and the rest runs exactly as `crabfarm cargo <args>` (the wrapper cargo gets is the `crabfarm` binary next to it). |
 | `crabfarm farm create [--name N]` | Create a new farm on this machine (farm CA). |
@@ -365,7 +379,7 @@ cargo ──spawn──> crabfarm (wrapper) ──IPC──> local node ──mT
    └── stdout/stderr ┘ <────────── stderr lines, artifacts, outputs ─┘
 ```
 
-- The wrapper is short-lived and stateless. It classifies the invocation (section 5). If it is not remote-eligible, or the local node is not running, it executes rustc directly with inherited stdio and exits with its code.
+- The wrapper is short-lived and stateless. It classifies the invocation (section 5). If it is not remote-eligible, it executes rustc directly except in Adaptive mode, which requests local admission as described below. Without a responsive local node, it runs directly.
 - Otherwise it sends a `Submit` to the local node over IPC. The node either answers `RunLocal { permit }` (the wrapper runs rustc itself, holding a local slot until it disconnects) or runs the job on a peer and streams the result back.
 
 ### Repository-scoped Cargo routing
@@ -455,7 +469,8 @@ Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm
      `build_mode = "prefer_local"` chooses local whenever a local slot is free,
      regardless of peer scores; when local is full it selects the best eligible
      peer with a free slot. `build_mode = "prefer_remote"` selects the best
-     eligible peer whenever one is free. `"automatic"` uses the scoring below.
+      eligible peer whenever one is free. `"adaptive"` also prefers the best free
+      eligible peer and resource-gates local fallback. `"automatic"` uses the scoring below.
      The optional `build_mode` overrides legacy `prefer_remote`; when absent,
      `prefer_remote = true` means Prefer remote and false means Automatic.
   3. Score = `free_slots * speed - link_penalty(upload_bytes)`, where `link_penalty` is one reference slot (100 points) per second of upload at the measured peer bandwidth (EWMA over uploads of at least 2 MiB; default 100 Mbit/s until measured). `upload_bytes` counts the inputs not yet sent to that peer (the submitter remembers what it sent; peers keep blobs). `free_slots` of a peer is its reported free slots minus the reservations this node is about to make; a reservation stops counting once the peer confirmed it. Pick the max; ties go local. Peers without a free slot are never chosen. Local has `free local slots * 100` and link cost 0. Config `prefer_remote = true` picks the best peer with a free slot even when local slots are free.
@@ -464,6 +479,44 @@ Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
 
 - **An existing rustc wrapper (CF-19)**: `crabfarm cargo` looks for the wrapper that cargo would use without it, in cargo's order: the `RUSTC_WRAPPER` variable (set but empty switches a configured wrapper off), `--config build.rustc-wrapper=...` (repeated `--config` options apply in order and the last one that sets the key wins, as in cargo; a `--config <file>` path counts like a setting, CF-25), the `CARGO_BUILD_RUSTC_WRAPPER` variable, then `build.rustc-wrapper` in the `.cargo/config.toml` (or `config`) files from the working directory up to the root (the nearest wins) and in `<CARGO_HOME>/config.toml`; a relative value with a directory part is relative to the folder that holds `.cargo`. (`cargo config get` is nightly-only, so the files are read directly.) It stores the result in `CRABFARM_INNER_WRAPPER` for the cargo it starts, and the wrapper process runs every LOCAL rustc invocation (passthrough, `RunLocal`, `RetryLocal`, fallbacks) as `<inner> <rustc> <args>`, so sccache and the like keep working for what is built on this machine. Remote runs are not affected, and a result that came from a peer is not compiled here at all. crabfarm itself (file stem `crabfarm`, or the running executable) is never used as the inner wrapper.
+
+### Adaptive local admission
+
+`build_mode = "adaptive"` is opt-in and requires a node restart after saving.
+Wrappers sharing a data home share its FIFO local compiler admission queue,
+including incremental builds, linking and Clippy. Version and `--print` probes
+and build-script probes bypass admission to avoid circular waits. Build-script
+execution, external C/C++ tools and unrelated processes are not queued.
+Local-only invocations use the appended authenticated-IPC-only `QueueLocal`
+message (job ID and crate name only); they never collect inputs, enter the
+compile cache, or become eligible for remote execution. Existing frame encodings
+and peer protocol version 7 remain unchanged; an older node closes an unknown
+request and the wrapper uses normal direct local fallback.
+
+A single node-owned blocking sampler reads machine-wide CPU usage and available
+physical RAM every second, without enumerating processes. The FIFO head must
+have a `local_slots` permit, CPU below `adaptive_cpu_percent` (85 by default),
+and available RAM >= max(`adaptive_memory_reserve_mb`, 10% of total RAM) plus
+`adaptive_job_memory_mb` (both default 1024 MiB). Estimated concurrent local
+compiler budgets (including this node's serving reservations) must also fit
+total RAM minus the reserve. Starts are paced at
+least one second apart to prevent simultaneous decisions against one sample.
+These are admission estimates, not hard memory limits: a large compiler or
+unrelated application can still consume more RAM after admission. No running
+compiler is killed merely because pressure rises. Missing, invalid or telemetry
+older than five seconds degrades to one local compiler at a time.
+
+Remote-eligible submissions prefer eligible free peers regardless of upload
+penalty. While no peer is free and local slots are full or resources are pressured, they recheck
+remote capacity once per second before planning; ordinary safety, toolchain,
+path and fallback checks still apply. Once a local-only/fallback job joins the
+local queue, it is not re-delegated. Resource waits send existing wrapper
+keepalives, do not consume compiler execution timeout, and cancel on wrapper
+disconnect or node shutdown. Queue length uses the existing `Status.queue_len`;
+queued/running activity remains visible. The sampler is tracked and joined
+during shutdown. A dead/missing node retains ordinary direct fallback rather
+than preventing compilation entirely. Separate data homes have separate queues;
+use one home for shared admission.
 
 ## 5. Classifying a rustc invocation (wrapper)
 
@@ -595,7 +648,10 @@ accept_build_env = true         # accept names a submitter's build script declar
 local_slots = 16                # concurrent local rustc runs; default: logical CPUs
 mdns = true                     # tests and fixed setups set false
 prefer_remote = false           # true: eligible jobs go to a peer with a free slot even if local slots are free
-# build_mode = "automatic"      # optional: automatic | prefer_remote | prefer_local; overrides prefer_remote
+# build_mode = "automatic"      # optional: automatic | prefer_remote | prefer_local | adaptive; overrides prefer_remote
+adaptive_cpu_percent = 85       # Adaptive: admit only below this machine-wide CPU %
+adaptive_memory_reserve_mb = 1024 # Adaptive: reserve this or 10% of RAM, whichever is greater
+adaptive_job_memory_mb = 1024    # Adaptive: estimated RAM budget per local compiler
 ```
 
 ## 13. Observability

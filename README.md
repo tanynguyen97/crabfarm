@@ -2,6 +2,20 @@
 
 # crabfarm
 
+### Adaptive scheduling for concurrent builds
+
+Select **Adaptive** in the UI's Settings → Build mode, or set
+`build_mode = "adaptive"` in the Crabfarm data home's `config.toml`, then
+restart the node. Eligible jobs prefer remote workers. Local compiler starts
+(including linking, incremental builds and Clippy) share a FIFO queue across
+Cargo invocations using the same data home, and wait for CPU/RAM headroom.
+Defaults: CPU below 85%, at least 1 GiB or 10% RAM reserved, and a 1 GiB
+estimated budget per compiler. Tune `adaptive_cpu_percent`,
+`adaptive_memory_reserve_mb` and `adaptive_job_memory_mb` in that config.
+Queued jobs keep their IPC connection alive instead of timing out. This is
+admission control, not a hard memory limit; build scripts and unrelated tools
+are not queued, and a missing node retains ordinary local fallback.
+
 [![ci](https://github.com/rennerdo30/crabfarm/actions/workflows/ci.yml/badge.svg)](https://github.com/rennerdo30/crabfarm/actions/workflows/ci.yml)
 
 Distributed `rustc` over a peer-to-peer farm of your own machines. Your notebook builds with your desktop's cores. The binaries run on Windows, macOS and Linux; a farm of Windows machines is what 1.0 distributes (see Status).

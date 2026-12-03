@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod activity;
+mod assets;
 mod backend;
 #[cfg(test)]
 mod build_channel;
@@ -17,7 +18,7 @@ use gpui_kit::{component::Theme, *};
 
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::AppAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             cx.on_window_closed(|cx, _| {

@@ -9,6 +9,7 @@ toml_edit = "0.25.19"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 jobserver = "0.1.35"
 if-addrs = "0.15"
+sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 tokio-util = "0.7.20"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 rcgen = { version = "0.14.10", features = ["x509-parser"] }

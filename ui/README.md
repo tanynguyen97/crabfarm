@@ -40,14 +40,18 @@ For build-only updates from committed **local `main`**, run in PowerShell 7.4+:
 ./scripts/dev-watch.ps1          # initial build, then poll main every 10 seconds
 ./scripts/dev-watch.ps1 Once     # build current main once, unless already published
 ./scripts/dev-watch.ps1 Status   # print the last successful snapshot's JSON
+./scripts/dev-watch.ps1 Stop     # stop this checkout's dev processes and watcher
 ```
 
 The watcher does not fetch/pull, include uncommitted edits, launch applications,
 restart nodes, install anything, or touch `release/`. Stop the foreground watcher
-with Ctrl+C. One watcher per checkout is enforced by a mutex. Failed builds retain
-the last successful snapshot and retry after 60 seconds; a new main commit is
-picked up after the current build finishes. `-PollSeconds` and `-RetrySeconds`
-override those intervals. Each Cargo build has a 60-minute timeout and `--jobs 2`.
+with Ctrl+C, or run `Stop` from another terminal: it stops only executables this
+checkout's watcher produced (snapshot generations and its keyed isolated target)
+and leaves stable installs, `release/` and self-host debug builds running. One
+watcher per checkout is enforced by a mutex. Failed builds retain the last
+successful snapshot and retry after 60 seconds; a new main commit is picked up
+after the current build finishes. `-PollSeconds` and `-RetrySeconds` override
+those intervals. Each Cargo build has a 60-minute timeout and `--jobs 2`.
 
 Git archives provide immutable source inputs, under gitignored
 `.dev/build-watch/sources/`. The machine-local `.cargo/config.toml` is copied
@@ -164,7 +168,8 @@ also defaults to `dev`. The channel is captured at build time.
   or type an absolute path. Install/remove and repository enable/disable require
   confirmation and run on the background worker.
   Windows install prepends user PATH; Unix prints a setup line without editing
-  profiles. Checks use this app's PATH and never imply shell aliases or absolute
+  profiles. The dispatcher is `cargo` only; the `crabfarm` command is added to
+  PATH separately with `crabfarm path add`. Checks use this app's PATH and never imply shell aliases or absolute
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
   the agent's terminal with `crabfarm route status` too. The Diagnostics section
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
@@ -180,7 +185,7 @@ also defaults to `dev`. The channel is captured at build time.
   or automatically start/stop the node. Remote eligibility and local fallbacks
   are unchanged.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
-  Already configured machines have **Join another farm…** in the sidebar. Stop
+  Already configured machines have **Join another farm…** on the Machines page. Stop
   the node first, enter a code from the destination farm's creator, then confirm
   **Leave and join**. The old identity is backed up under `left-farms`; if joining
   fails it is not restored automatically. Leaving the creator also removes its
@@ -218,6 +223,10 @@ the app does not clear or overwrite the user's clipboard afterwards.
 ## Code organization
 
 - `main.rs` only boots Kit and opens the application window.
+- `assets.rs` composes the application asset source: the two tab icons Kit's
+  default component bundle omits (`activity`, `route`) plus that bundle. A unit
+  test loads every tab's icon, so a mapping to an unembedded SVG fails the
+  suite instead of drawing blank.
 - `dashboard/mod.rs` owns input entities, action dispatch, the update timer and
   native tray integration. `dashboard/view.rs` owns dashboard composition and
   focused tab rendering methods.
@@ -260,8 +269,9 @@ rejected submissions retaining input state, worker disconnection, rate-limited
 focus-only polling, and invitation expiry while inactive. Time-policy tests use
 explicit timestamps instead of sleeping. State and transport regressions run
 as part of the full UI test command, alongside the headless window tests.
-The sidebar pins refresh and setup/node controls above the status bar, with
-independently scrolling navigation. Regression coverage keeps setup reachable
+The sidebar pins setup/node controls above the status bar, with
+independently scrolling navigation. Status refreshes automatically while focused,
+and on demand from the tray menu. Regression coverage keeps setup reachable
 without scrolling or overlapping a populated status bar at the minimum size.
 Settings scrolling is exercised in both directions at the minimum size while
 sidebar actions stay fixed. The check caught a stretched content wrapper that

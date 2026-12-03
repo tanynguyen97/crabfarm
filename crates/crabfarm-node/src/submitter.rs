@@ -45,6 +45,23 @@ struct RunningGuard {
     remote: bool,
 }
 
+struct QueuedGuard(Arc<Node>);
+
+impl QueuedGuard {
+    fn new(node: &Arc<Node>) -> Self {
+        node.queued_local.fetch_add(1, Ordering::Relaxed);
+        node.status_changed();
+        Self(node.clone())
+    }
+}
+
+impl Drop for QueuedGuard {
+    fn drop(&mut self) {
+        self.0.queued_local.fetch_sub(1, Ordering::Relaxed);
+        self.0.status_changed();
+    }
+}
+
 impl RunningGuard {
     fn new(node: &Arc<Node>, remote: bool) -> RunningGuard {
         let c = if remote {
@@ -177,6 +194,48 @@ impl Node {
                     self.shutdown.cancel();
                     break;
                 }
+                Message::QueueLocal { job_id, crate_name } => {
+                    // Admission only: never collect inputs, cache this job, or
+                    // make a locally classified invocation eligible for peers.
+                    let live = Liveness::new();
+                    *lock(&live.job) = Some(job_id);
+                    lock(&self.activity).push(crate::proto::JobActivity {
+                        job_id,
+                        crate_name: crate::proto::log_safe(&crate_name),
+                        started_unix_ms: std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64,
+                        elapsed_ms: 0,
+                        destination: None,
+                        state: crate::proto::JobState::Queued,
+                        local_reason: None,
+                    });
+                    let gate = live.clone();
+                    let _ticker = link
+                        .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || {
+                            gate.keepalive_due()
+                        });
+                    let info = SubmitInfo {
+                        produces: Vec::new(),
+                        externs: Vec::new(),
+                        input: ClientPath::parse(crate::proto::PathStyle::Posix, "/")
+                            .expect("valid root"),
+                        search_dirs: Vec::new(),
+                        link_libs: Vec::new(),
+                    };
+                    self.local_phase(&mut link, LocalReason::NotEligible, &info, &live, None)
+                        .await;
+                    self.note_activity(&live, |job| {
+                        if matches!(
+                            job.state,
+                            crate::proto::JobState::Queued | crate::proto::JobState::Running
+                        ) {
+                            job.state = crate::proto::JobState::Disconnected;
+                        }
+                    });
+                    break;
+                }
                 Message::Submit {
                     spec,
                     rustc: _,
@@ -297,6 +356,31 @@ impl Node {
             && self.try_cache(wrapper, &info, c, live).await
         {
             return;
+        }
+        // Under pressure keep looking for newly available remote capacity,
+        // rather than committing a remote-eligible job to a blocked local run.
+        if self.cfg.build_mode() == crate::config::BuildMode::Adaptive {
+            let _queued = QueuedGuard::new(self);
+            while self.peer_views(&spec).0.is_empty()
+                && (self.local_sem.available_permits() == 0
+                    || !crate::resources::allows(
+                        *lock(&self.resources.sample),
+                        self.running_local
+                            .load(Ordering::Relaxed)
+                            .saturating_add(self.serving.load(Ordering::Relaxed)),
+                        &self.cfg,
+                        Instant::now(),
+                    ))
+            {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                    _ = wrapper.recv() => {
+                        lock(&self.depgraph).finish(&info.produces, false);
+                        return;
+                    },
+                    _ = self.shutdown.cancelled() => return,
+                }
+            }
         }
         let plan = match self.plan(spec, &info, prepared).await {
             Ok(p) => p,
@@ -430,10 +514,25 @@ impl Node {
             job.state = crate::proto::JobState::Queued;
         });
         lock(&self.depgraph).begin(&info.produces, &info.externs);
-        let Ok(permit) = self.local_sem.clone().acquire_owned().await else {
+        let queued = QueuedGuard::new(self);
+        let admission = async {
+            // A separate FIFO head lock keeps resource waits from admitting a
+            // burst when several Cargo invocations share this node.
+            let _head = self.resources.admission.lock().await;
+            let permit = self.local_sem.clone().acquire_owned().await.ok()?;
+            self.wait_for_resources().await;
+            Some((permit, RunningGuard::new(self, false)))
+        };
+        let permit = tokio::select! {
+            permit = admission => permit,
+            _ = wrapper.recv() => None,
+            _ = self.shutdown.cancelled() => None,
+        };
+        drop(queued);
+        let Some((permit, running)) = permit else {
+            lock(&self.depgraph).finish(&info.produces, false);
             return;
         };
-        let _running = RunningGuard::new(self, false);
         self.note_activity(live, |job| job.state = crate::proto::JobState::Running);
         // Stop keepalives BEFORE sending `RunLocal` so no keepalive frame can
         // race onto the socket behind `RunLocal` and cause a Windows TCP reset
@@ -467,6 +566,7 @@ impl Node {
         };
         lock(&self.depgraph).finish(&info.produces, ok);
         drop(permit);
+        drop(running);
         if ok && let (Some(c), Some(cap)) = (ctx, capture) {
             if c.local_ok && stores_local_result(reason) {
                 self.store_local(c, info, cap, started).await;

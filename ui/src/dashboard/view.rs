@@ -7,10 +7,25 @@ use crate::{
     state::Confirmation,
 };
 use crabfarm::config::BuildMode;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::component::{ActiveTheme, Disableable, button::*};
 use gpui_kit::{prelude::*, *};
+
+/// The icon shown beside each navigation rail entry and in the page header.
+/// Every name resolves to an SVG the application's asset source embeds, so a
+/// tab can never render a blank icon.
+pub(crate) fn tab_icon(tab: Tab) -> IconName {
+    match tab {
+        Tab::Overview => IconName::LayoutDashboard,
+        Tab::Machines => IconName::Network,
+        Tab::Projects => IconName::Route,
+        Tab::Activity => IconName::Activity,
+        Tab::Cache => IconName::HardDrive,
+        Tab::Settings => IconName::Settings2,
+    }
+}
 
 impl Dashboard {
     fn routing_page(&self, enabled: bool, cx: &Context<Self>) -> Div {
@@ -132,6 +147,7 @@ impl Dashboard {
             .child(summary)
             .child(self.section("1 · Install on this machine", cx)
                 .child(self.note("Install the Cargo dispatcher once. Rustup's Cargo stays intact.", cx))
+                .child(self.note("This adds only cargo, not the crabfarm command. Run crabfarm path add to put the command itself on PATH.", cx))
                 .child(div().flex().flex_wrap().items_center().gap_2()
                     .child(self.button("route-install", "Install dispatcher…", Action::Confirm(Confirmation::RouteInstall(true)), enabled, cx).primary())
                     .child(self.button("route-uninstall", "Remove…", Action::Confirm(Confirmation::RouteInstall(false)), enabled, cx).ghost()))
@@ -442,6 +458,10 @@ impl Dashboard {
                         .w_full()
                         .min_w_0()
                         .overflow_x_scroll()
+                        // Keep the wheel vertical: without this, gpui maps a
+                        // wheel-down delta onto this horizontal scroller, so
+                        // reading the table also slips it sideways.
+                        .restrict_scroll_to_axis()
                         .rounded_md()
                         .border_1()
                         .border_color(cx.theme().border)
@@ -684,6 +704,7 @@ impl Dashboard {
                         BuildMode::Automatic => "Automatic",
                         BuildMode::PreferRemote => "Prefer remote",
                         BuildMode::PreferLocal => "Prefer local",
+                        BuildMode::Adaptive => "Adaptive",
                     },
                     cx,
                 ))
@@ -693,15 +714,18 @@ impl Dashboard {
                             BuildMode::Automatic => 0,
                             BuildMode::PreferRemote => 1,
                             BuildMode::PreferLocal => 2,
+                            BuildMode::Adaptive => 3,
                         }))
                         .disabled(!enabled)
                         .child("Automatic")
                         .child("Prefer remote")
                         .child("Prefer local")
+                        .child("Adaptive")
                         .on_change(cx.listener(|this, index, window, cx| {
                             let mode = match *index {
                                 1 => BuildMode::PreferRemote,
                                 2 => BuildMode::PreferLocal,
+                                3 => BuildMode::Adaptive,
                                 _ => BuildMode::Automatic,
                             };
                             if this
@@ -723,9 +747,12 @@ impl Dashboard {
                 cx,
             ));
         } else {
-            config = config.child(self.note("Refresh status to inspect capacity.", cx));
-            scheduling =
-                scheduling.child(self.note("Refresh status to configure build scheduling.", cx));
+            config =
+                config.child(self.note("Farm status is unavailable; capacity is not shown.", cx));
+            scheduling = scheduling.child(self.note(
+                "Farm status is unavailable; build scheduling is not shown.",
+                cx,
+            ));
             startup = startup.child(self.note("Startup status unavailable.", cx));
         }
         config = config.child(self.note(
@@ -747,7 +774,7 @@ impl Dashboard {
             ));
         }
         scheduling = scheduling
-            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full.", cx))
+            .child(self.note("Automatic: compare free slots and upload cost; ties go local. Prefer remote: eligible jobs use the best peer with a free slot. Prefer local: use a free local slot first, then spill to peers when local capacity is full. Adaptive: prefer eligible peers; queue local compilers until CPU and memory headroom are available.", cx))
             .child(self.note("Saved to config.toml. Restart the node to apply changes; saving does not stop active builds.", cx));
         page = page.child(config).child(scheduling).child(startup);
         page.child(
@@ -803,7 +830,7 @@ impl Dashboard {
                             state.connected, state.slots
                         )
                     } else if self.state.snapshot.is_none() {
-                        "Refresh status or check Cargo routing.".into()
+                        "Farm status is unavailable. Check Cargo routing or reopen this app.".into()
                     } else if !in_farm {
                         "Set up a farm before starting the node.".into()
                     } else {
@@ -978,6 +1005,22 @@ impl Dashboard {
         } else {
             page = page.child(self.text("No live machine status available."));
         }
+        if s.snapshot.as_ref().is_some_and(|snapshot| snapshot.in_farm) {
+            page = page.child(
+                self.section("Change farm", cx)
+                    .child(self.button(
+                        "join-farm",
+                        "Join another farm…",
+                        Action::JoinFarm,
+                        !s.busy,
+                        cx,
+                    ))
+                    .child(self.note(
+                        "Stops being part of this farm and joins the one the code names. The node must be stopped first.",
+                        cx,
+                    )),
+            );
+        }
         page.child(self.note("Only connect machines you own and trust. Members execute each other's build-time code.", cx))
     }
 
@@ -1110,6 +1153,7 @@ impl Dashboard {
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             navigation = navigation.child(
                 self.button(format!("tab-{i}"), tab.title(), Action::Tab(tab), true, cx)
+                    .icon(tab_icon(tab))
                     .h(px(32.))
                     .w_full()
                     .ghost()
@@ -1126,14 +1170,7 @@ impl Dashboard {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_2()
-            .child(self.button(
-                "refresh",
-                "Refresh status",
-                Action::RequestSnapshot,
-                !s.busy,
-                cx,
-            ));
+            .gap_2();
         let in_farm = s.snapshot.as_ref().is_some_and(|s| s.in_farm);
         let running = s.snapshot.as_ref().is_some_and(|s| s.running);
         if s.snapshot.is_some() && !in_farm {
@@ -1141,15 +1178,6 @@ impl Dashboard {
                 "setup",
                 "Create / join farm…",
                 Action::Setup,
-                !s.busy,
-                cx,
-            ));
-        }
-        if in_farm {
-            actions = actions.child(self.button(
-                "join-farm",
-                "Join another farm…",
-                Action::JoinFarm,
                 !s.busy,
                 cx,
             ));
@@ -1205,8 +1233,12 @@ impl Dashboard {
             .mb_4()
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .child(tab_icon(s.tab))
                     .child(self.text(s.tab.title())),
             );
         let empty_farm = s.overview().connected == 0;
@@ -1215,15 +1247,6 @@ impl Dashboard {
                 self.button("invite", "Invite machines…", Action::Invite, true, cx)
                     .when(s.tab == Tab::Overview, |button| button.primary()),
             );
-        }
-        if s.tab == Tab::Overview && !empty_farm {
-            header = header.child(self.button(
-                "routing-overview",
-                "Cargo routing",
-                Action::Tab(Tab::Projects),
-                true,
-                cx,
-            ));
         }
         header
     }

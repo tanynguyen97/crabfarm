@@ -6,6 +6,9 @@ mod headless_tests;
 mod text;
 mod view;
 
+#[cfg(test)]
+pub(crate) use view::tab_icon;
+
 #[cfg(windows)]
 use crate::tray;
 use crate::{
@@ -29,7 +32,6 @@ enum Action {
     BrowseProject,
     RouteEnable(bool),
     Tab(Tab),
-    RequestSnapshot,
     ActivityPage(usize),
     JobDestination(DestinationFilter),
     JobStatus(StatusFilter),
@@ -222,7 +224,6 @@ impl Dashboard {
             Action::Confirm(confirmation) => {
                 self.open_dialog(Dialog::Confirm(confirmation), window, cx)
             }
-            Action::RequestSnapshot => self.state.send(Request::Snapshot),
             Action::Start => self.state.send(Request::Start),
             Action::Cache => self.state.send(Request::Cache),
             Action::Diagnostics => self.state.send(Request::Diagnostics),

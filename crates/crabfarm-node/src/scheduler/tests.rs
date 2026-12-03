@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn adaptive_prefers_remote_even_with_free_local_slots_and_expensive_upload() {
+    assert_eq!(
+        choose(
+            8,
+            crate::config::BuildMode::Adaptive,
+            &[cand(1, 50_000_000)]
+        ),
+        Choice::Peer(0)
+    );
+    assert_eq!(
+        choose(8, crate::config::BuildMode::Adaptive, &[]),
+        Choice::Local
+    );
+}
+
+#[test]
 fn prefer_local_uses_local_capacity_then_spills_to_peers() {
     use crate::config::BuildMode;
     assert_eq!(
