@@ -9,6 +9,10 @@ and daemon do not depend on the GUI toolkit.
 
 ## Run
 
+The selected future toolkit is **iced with software-only rendering (tiny-skia)**.
+The current companion still uses GPUI Kit; no migration has been implemented.
+See [the decision and local build measurements](../docs/UI-TOOLKIT-DECISION.md).
+
 From the repository root, with the pinned Rust toolchain:
 
 ```sh
