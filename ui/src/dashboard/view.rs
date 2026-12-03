@@ -738,23 +738,71 @@ impl Dashboard {
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();
+                    let mut legend = row![].spacing(12);
+                    for (label, count, color) in [
+                        (
+                            "Local",
+                            current.map(|c| c.local),
+                            Some(Color::from_rgb8(59, 130, 246)),
+                        ),
+                        ("Delegated", current.map(|c| c.remote), None),
+                        (
+                            "Serving",
+                            current.map(|c| c.serving),
+                            Some(Color::from_rgb8(245, 158, 11)),
+                        ),
+                    ] {
+                        legend = legend.push(
+                            row![
+                                container(Space::new().width(7).height(7)).style(move |theme| {
+                                    container::Style {
+                                        background: Some(
+                                            color
+                                                .unwrap_or_else(|| style::colors(theme).accent)
+                                                .into(),
+                                        ),
+                                        border: iced::Border {
+                                            radius: 2.into(),
+                                            ..Default::default()
+                                        },
+                                        ..Default::default()
+                                    }
+                                }),
+                                text(format!(
+                                    "{label}: {}",
+                                    count.map_or_else(|| "—".into(), |n| n.to_string())
+                                ))
+                                .size(12)
+                                .style(|theme| {
+                                    widget::text::Style {
+                                        color: Some(style::colors(theme).muted),
+                                    }
+                                })
+                            ]
+                            .spacing(5)
+                            .align_y(iced::Alignment::Center),
+                        );
+                    }
                     column![
-                        text(current.map_or_else(
-                            || "Running jobs · no live status".into(),
-                            |c| format!(
-                                "Running jobs · Local: {} · Delegated: {} · Serving: {}",
-                                c.local, c.remote, c.serving
-                            )
-                        ))
-                        .size(14),
-                        widget::canvas(Chart(bins)).width(Length::Fill).height(110),
+                        text(if current.is_some() {
+                            "Running jobs"
+                        } else {
+                            "Running jobs · no live status"
+                        })
+                        .size(17)
+                        .font(iced::Font {
+                            weight: iced::font::Weight::Semibold,
+                            ..Default::default()
+                        }),
+                        legend.wrap().vertical_spacing(6),
+                        widget::canvas(Chart(bins)).width(Length::Fill).height(96),
                         row![
                             text("3 min ago").size(12),
                             Space::new().width(Length::Fill),
                             text("Now").size(12)
                         ]
                     ]
-                    .spacing(4)
+                    .spacing(8)
                     .into()
                 }
                 Block::Secret => text(if self.state.reveal {
@@ -783,8 +831,9 @@ impl Dashboard {
                         cells_row = cells_row.push(editor);
                     }
                     scrollable(cells_row)
+                        .style(style::scroll)
                         .direction(scrollable::Direction::Horizontal(
-                            scrollable::Scrollbar::new(),
+                            scrollable::Scrollbar::new().width(6).scroller_width(6),
                         ))
                         .into()
                 }
@@ -845,7 +894,7 @@ impl Dashboard {
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
-        let mut nav = column![container(brand).padding([8, 4]), Space::new().height(12)].spacing(6);
+        let mut nav = column![container(brand).padding([8, 4]), Space::new().height(4)].spacing(6);
         for tab in Tab::ALL {
             let selected = s.tab == tab;
             let mut control = button(
@@ -856,7 +905,7 @@ impl Dashboard {
                 .spacing(12)
                 .align_y(iced::Alignment::Center),
             )
-            .padding([11, 12])
+            .padding([9, 12])
             .width(Length::Fill)
             .style(move |theme, status| {
                 style::control(theme, status, style::Role::Navigation(selected))
@@ -894,7 +943,12 @@ impl Dashboard {
         }
         let sidebar = container(
             column![
-                scrollable(nav).height(Length::Fill),
+                scrollable(nav)
+                    .height(Length::Fill)
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::new().width(6).scroller_width(6)
+                    ))
+                    .style(style::scroll),
                 container(
                     text(if s.busy {
                         "Working…"
@@ -939,7 +993,11 @@ impl Dashboard {
                     .padding(24)
                     .center_x(Length::Fill),
             )
-            .height(Length::Fill),
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(6).scroller_width(6),
+            ))
+            .style(style::scroll),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -1024,7 +1082,12 @@ impl Dashboard {
             );
             let modal = container(
                 column![
-                    scrollable(self.render_blocks(&self.dialog_blocks, true)).height(Length::Fill),
+                    scrollable(self.render_blocks(&self.dialog_blocks, true))
+                        .height(Length::Fill)
+                        .direction(scrollable::Direction::Vertical(
+                            scrollable::Scrollbar::new().width(6).scroller_width(6)
+                        ))
+                        .style(style::scroll),
                     row![Space::new().width(Length::Fill), controls]
                 ]
                 .spacing(12),

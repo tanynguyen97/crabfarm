@@ -1,7 +1,7 @@
 //! Presentation tokens shared by every page, control and dialog.
 use iced::{
     Border, Color, Theme, Vector,
-    widget::{button, container, text_editor, text_input},
+    widget::{button, container, scrollable, text_editor, text_input},
 };
 
 #[derive(Clone, Copy)]
@@ -158,6 +158,52 @@ pub(super) fn input(theme: &Theme, status: text_input::Status) -> text_input::St
         placeholder: c.muted,
         value: c.text,
         selection: c.accent_soft,
+    }
+}
+
+pub(super) fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let c = colors(theme);
+    let (horizontal_disabled, vertical_disabled, horizontal_active, vertical_active) = match status
+    {
+        scrollable::Status::Active {
+            is_horizontal_scrollbar_disabled: h,
+            is_vertical_scrollbar_disabled: v,
+        } => (h, v, false, false),
+        scrollable::Status::Hovered {
+            is_horizontal_scrollbar_disabled: h,
+            is_vertical_scrollbar_disabled: v,
+            is_horizontal_scrollbar_hovered: ha,
+            is_vertical_scrollbar_hovered: va,
+        } => (h, v, ha, va),
+        scrollable::Status::Dragged {
+            is_horizontal_scrollbar_disabled: h,
+            is_vertical_scrollbar_disabled: v,
+            is_horizontal_scrollbar_dragged: ha,
+            is_vertical_scrollbar_dragged: va,
+        } => (h, v, ha, va),
+    };
+    let rail = |disabled, active| scrollable::Rail {
+        background: None,
+        border: Border::default(),
+        scroller: scrollable::Scroller {
+            background: if disabled {
+                Color::TRANSPARENT
+            } else if active {
+                c.accent
+            } else {
+                c.muted.scale_alpha(0.55)
+            }
+            .into(),
+            border: Border {
+                radius: 4.into(),
+                ..Default::default()
+            },
+        },
+    };
+    scrollable::Style {
+        vertical_rail: rail(vertical_disabled, vertical_active),
+        horizontal_rail: rail(horizontal_disabled, horizontal_active),
+        ..scrollable::default(theme, status)
     }
 }
 

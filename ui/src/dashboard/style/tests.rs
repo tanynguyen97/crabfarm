@@ -1,5 +1,25 @@
 use super::*;
 
+#[test]
+fn non_overflowing_scrollbars_are_invisible_in_both_themes() {
+    for theme in [Theme::Light, Theme::Dark] {
+        let style = scroll(
+            &theme,
+            scrollable::Status::Active {
+                is_horizontal_scrollbar_disabled: true,
+                is_vertical_scrollbar_disabled: true,
+            },
+        );
+        for rail in [style.vertical_rail, style.horizontal_rail] {
+            assert!(
+                rail.background.is_none(),
+                "non-overflowing rails must not draw a track"
+            );
+            assert_eq!(rail.scroller.background, Color::TRANSPARENT.into());
+        }
+    }
+}
+
 fn contrast(a: Color, b: Color) -> f32 {
     fn luminance(c: Color) -> f32 {
         let channel = |v: f32| {

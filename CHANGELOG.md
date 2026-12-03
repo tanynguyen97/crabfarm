@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Polish compact navigation, add a labeled running-jobs color legend and replace
+  default scrollbar rails with slim, theme-aware handles and transparent tracks.
+
 - Preserve primary-action label contrast on hover/press in both themes and give
   wrapped action groups consistent spacing, with compact-card layout regressions.
 

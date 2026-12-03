@@ -11,6 +11,9 @@ a green accent, section cards, outlined navigation icons and shared control/inpu
 styles. Contrast tests cover enabled text and controls in both light and dark,
 including hovered and pressed actions. Action groups wrap with consistent row
 spacing so routing, scheduling and filtering controls fit compact cards.
+Slim theme-aware scrollbars have transparent tracks and disappear when content
+fits. Compact navigation keeps all six links visible; the chart's labeled color
+legend shows a dash rather than inventing counts when live status is unavailable.
 The headless software-rendering test draws all six pages in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture

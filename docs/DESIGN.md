@@ -167,6 +167,10 @@ actions are quieter outlined controls with explicit confirmation. Inputs,
 dialogs and the status strip share presentation tokens; enabled text/control
 colors meet 4.5:1 contrast, including hovered and pressed actions. Action groups
 wrap within compact cards with consistent spacing between rows.
+Slim, rounded scrollbars use the same theme tokens, leave tracks transparent
+and hide non-overflowing rails. Compact navigation keeps all six links visible;
+the running-jobs chart pairs its series colors with labeled counts (a dash when
+live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
 an empty full-height dialog for a short warning.
 Overview shows its readiness summary and running-jobs chart, and offers an invitation while no peers are
