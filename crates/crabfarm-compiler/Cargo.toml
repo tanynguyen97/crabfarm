@@ -1,6 +1,6 @@
 [package]
 name = "crabfarm-compiler"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.100"
 description = "Compiler classification and execution policy for crabfarm"
@@ -8,8 +8,8 @@ license = "MIT"
 repository = "https://github.com/rennerdo30/crabfarm"
 
 [dependencies]
-crabfarm-protocol = { version = "=1.0.2", path = "../crabfarm-protocol" }
-crabfarm-platform = { version = "=1.0.2", path = "../crabfarm-platform" }
+crabfarm-protocol = { version = "=1.0.3", path = "../crabfarm-protocol" }
+crabfarm-platform = { version = "=1.0.3", path = "../crabfarm-platform" }
 anyhow.workspace = true
 blake3.workspace = true
 data-encoding.workspace = true

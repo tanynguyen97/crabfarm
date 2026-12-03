@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.0.3
+
+- Refresh local cache usage automatically while the companion's Cache page is
+  focused and visible, and add an Open cache folder action.
+- Keep the companion's asset tests in an adjacent test module to satisfy the
+  workspace architecture checks.
 - Let the Cargo routing page pick a repository or worktree directory with the
   native folder picker; typing an absolute path still works.
 - Remove the companion's sidebar Refresh status button; status still refreshes

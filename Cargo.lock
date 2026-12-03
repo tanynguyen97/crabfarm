@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-compiler"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-management"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-net"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "crabfarm-platform",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-node"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-platform"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "crabfarm-protocol",
@@ -1628,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-protocol"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "blake3",
  "postcard",
@@ -1637,7 +1637,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-storage"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "crabfarm-ui"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "crabfarm-management",
