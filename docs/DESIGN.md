@@ -202,6 +202,11 @@ platform copy shortcut through read-only iced text editors. All edit actions are
 rejected, while pointer selection and keyboard navigation remain enabled. Buttons
 remain controls, not selectable labels. Generated invitation codes retain their
 explicit Copy code action and do not participate in general text selection.
+Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
+outline and activate with Enter or Space (not key-repeat or command shortcuts).
+Disabled buttons are excluded from traversal. While a dialog is open, the entire
+background subtree, including selectable metadata, is excluded from keyboard
+focus and keyboard input; only the dialog's controls and text participate.
 
 Overview contains readiness, available remote capacity and one attention
 indicator, plus a rolling three-minute stacked running-jobs chart. The chart

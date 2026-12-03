@@ -30,6 +30,11 @@ read-only cell selection. Native accessibility, OS clipboard/IME and tray/window
 acceptance remain separate checks; headless tests do not establish full native parity.
 The second audit restores repository/address placeholder examples and explicit
 cancel-to-stop guidance in the farm-switch dialog while its Continue action is blocked.
+The third audit restores button Tab/Shift+Tab focus, a themed focus outline and
+Enter/Space activation. Disabled actions and the entire modal background are
+excluded from keyboard traversal/input. Synthetic widget-event tests cover
+activation and focus-tree isolation; native keyboard/accessibility acceptance
+still requires desktop testing.
 
 ## Run
 

@@ -698,7 +698,7 @@ impl Dashboard {
                 }
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
-                    for (label, action, enabled) in actions {
+                    for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
                         let mut control = button(text(*label).size(13)).padding([8, 12]);
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
@@ -729,10 +729,19 @@ impl Dashboard {
                         };
                         control =
                             control.style(move |theme, status| style::control(theme, status, role));
-                        if *enabled && (dialog || self.state.dialog.is_none()) {
-                            control = control.on_press(Message::Act(*action));
+                        let message = (*enabled && (dialog || self.state.dialog.is_none()))
+                            .then_some(Message::Act(*action));
+                        if let Some(message) = &message {
+                            control = control.on_press(message.clone());
                         }
-                        items = items.push(control);
+                        items = items.push(super::keyboard_button::wrap(
+                            control,
+                            format!(
+                                "{dialog}-{}-{index}-{button_index}-{label}",
+                                self.state.tab.title()
+                            ),
+                            message,
+                        ));
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
@@ -980,10 +989,15 @@ impl Dashboard {
             .style(move |theme, status| {
                 style::control(theme, status, style::Role::Navigation(selected))
             });
-            if s.dialog.is_none() {
-                control = control.on_press(Message::Act(Action::Tab(tab)));
+            let message = s.dialog.is_none().then_some(Message::Act(Action::Tab(tab)));
+            if let Some(message) = &message {
+                control = control.on_press(message.clone());
             }
-            nav = nav.push(control);
+            nav = nav.push(super::keyboard_button::wrap(
+                control,
+                format!("nav-{}", tab.title()),
+                message,
+            ));
         }
         let mut actions = column![].spacing(8);
         let mut add = |label, action| {
@@ -996,10 +1010,13 @@ impl Dashboard {
                 .padding([9, 12])
                 .width(Length::Fill)
                 .style(move |theme, status| style::control(theme, status, role));
-            if !s.busy && s.dialog.is_none() {
-                control = control.on_press(Message::Act(action));
+            let message = (!s.busy && s.dialog.is_none()).then_some(Message::Act(action));
+            if let Some(message) = &message {
+                control = control.on_press(message.clone());
             }
-            actions = std::mem::replace(&mut actions, column![]).push(control);
+            actions = std::mem::replace(&mut actions, column![]).push(
+                super::keyboard_button::wrap(control, format!("sidebar-{label}"), message),
+            );
         };
         if let Some(snapshot) = &s.snapshot {
             if !snapshot.in_farm {
@@ -1133,14 +1150,19 @@ impl Dashboard {
                         },
                     )
                 });
-                if !s.busy
-                    && (!matches!(dialog, Dialog::JoinFarm | Dialog::JoinFarmConfirm) || stopped)
-                {
-                    submit = submit.on_press(Message::Act(Action::Submit));
+                let message = (!s.busy
+                    && (!matches!(dialog, Dialog::JoinFarm | Dialog::JoinFarmConfirm) || stopped))
+                    .then_some(Message::Act(Action::Submit));
+                if let Some(message) = &message {
+                    submit = submit.on_press(message.clone());
                 }
-                controls = controls.push(submit);
+                controls = controls.push(super::keyboard_button::wrap(
+                    submit,
+                    format!("submit-{label}"),
+                    message,
+                ));
             }
-            controls = controls.push(
+            controls = controls.push(super::keyboard_button::wrap(
                 button(if matches!(dialog, Dialog::Invite) {
                     "Done"
                 } else {
@@ -1149,7 +1171,9 @@ impl Dashboard {
                 .padding([10, 16])
                 .style(|theme, status| style::control(theme, status, style::Role::Secondary))
                 .on_press(Message::Act(Action::CloseDialog)),
-            );
+                "close-dialog".into(),
+                Some(Message::Act(Action::CloseDialog)),
+            ));
             let modal = container(
                 column![
                     scrollable(self.render_blocks(&self.dialog_blocks, true))
@@ -1180,7 +1204,11 @@ impl Dashboard {
                     background: Some(Color::from_rgba(0., 0., 0., 0.45).into()),
                     ..Default::default()
                 });
-            widget::stack![base, widget::opaque(overlay)].into()
+            widget::stack![
+                super::keyboard_button::wrap(base, "modal-background".into(), None),
+                widget::opaque(overlay)
+            ]
+            .into()
         } else {
             base
         }

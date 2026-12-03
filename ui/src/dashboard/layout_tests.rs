@@ -18,6 +18,68 @@ fn fixture() -> Dashboard {
 }
 
 #[test]
+fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
+    use iced::advanced::{
+        Layout,
+        widget::{Id, Operation, operation::Focusable},
+    };
+    #[derive(Default)]
+    struct Stops(Vec<Option<Id>>);
+    impl Operation for Stops {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, _: iced::Rectangle, _: &mut dyn Focusable) {
+            self.0.push(id.cloned());
+        }
+    }
+    let mut ui = fixture();
+    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    for modal in [false, true] {
+        ui.state.dialog = modal.then_some(Dialog::Confirm(Confirmation::Stop));
+        ui.rebuild();
+        let mut element = ui.view(ui.window);
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(1080., 760.)),
+        );
+        let mut stops = Stops::default();
+        element
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), &renderer, &mut stops);
+        for tab in Tab::ALL {
+            assert_eq!(
+                stops
+                    .0
+                    .contains(&Some(Id::from(format!("nav-{}", tab.title())))),
+                !modal
+            );
+        }
+        if modal {
+            assert!(stops.0.contains(&Some(Id::new("close-dialog"))));
+            // The page's selectable metadata editors must be excluded too.
+            let mut dialog = ui.render_blocks(&ui.dialog_blocks, true);
+            let mut dialog_tree = Tree::new(dialog.as_widget());
+            let dialog_node = dialog.as_widget_mut().layout(
+                &mut dialog_tree,
+                &renderer,
+                &layout::Limits::new(iced::Size::ZERO, iced::Size::new(432., 200.)),
+            );
+            let mut dialog_stops = Stops::default();
+            dialog.as_widget_mut().operate(
+                &mut dialog_tree,
+                Layout::new(&dialog_node),
+                &renderer,
+                &mut dialog_stops,
+            );
+            assert_eq!(stops.0.len(), dialog_stops.0.len() + 2);
+        }
+    }
+}
+
+#[test]
 fn activity_rows_share_one_horizontal_scroll_region() {
     let ui = fixture();
     let mut blocks = vec![];

@@ -1,5 +1,6 @@
 //! iced controller. Backend work remains in the bounded, injected worker.
 mod dialogs;
+mod keyboard_button;
 #[cfg(test)]
 mod layout_tests;
 mod style;
