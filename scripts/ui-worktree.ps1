@@ -61,7 +61,7 @@ function Invoke-BoundedCargo([string[]]$CargoArguments) {
 }
 
 function Get-UiCargoArguments([string]$Action, [string]$Target) {
-    # GPUI's large crates need memory headroom; do not inherit machine-wide
+    # UI dependencies need memory headroom; do not inherit machine-wide
     # parallelism intended for small backend crates into each isolated UI build.
     return @($Action, '--manifest-path', 'ui/Cargo.toml', '--locked', '--target-dir', $Target, '--jobs', '2')
 }

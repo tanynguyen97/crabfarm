@@ -221,6 +221,27 @@ fn ui_depends_on_management_not_the_application_or_node() {
 }
 
 #[test]
+fn ui_uses_the_selected_software_only_iced_stack() {
+    let ui = manifest("ui/Cargo.toml");
+    let dependencies = ui["dependencies"].as_table().unwrap();
+    assert!(!dependencies.contains_key("gpui-kit"));
+    let iced = &dependencies["iced"];
+    assert_eq!(iced["version"].as_str(), Some("=0.14.0"));
+    assert_eq!(iced["default-features"].as_bool(), Some(false));
+    let features = iced["features"].as_array().unwrap();
+    assert!(
+        features
+            .iter()
+            .any(|feature| feature.as_str() == Some("tiny-skia"))
+    );
+    assert!(!features.iter().any(|feature| {
+        feature
+            .as_str()
+            .is_some_and(|name| name.starts_with("wgpu"))
+    }));
+}
+
+#[test]
 fn backend_libraries_never_depend_on_the_application() {
     for package in [
         "protocol",

@@ -1,16 +1,14 @@
 # crabfarm native desktop companion
 
-An optional **Rust-only UI** using exact-pinned GPUI Kit 0.11.0, which selects
-matching GPUI snapshot, component and asset dependencies. The standard GPUI
-backend is used; GPUI Fast and JavaScript extensions are not enabled.
+An optional **Rust-only UI** using exact-pinned iced 0.14.0 with default features
+disabled and the tiny-skia software renderer. Wgpu is not enabled.
 There is no HTML, CSS, JavaScript,
 Tauri, browser engine, WebView2, npm dependency, or frontend build step. The CLI
 and daemon do not depend on the GUI toolkit.
 
 ## Run
 
-The selected future toolkit is **iced with software-only rendering (tiny-skia)**.
-The current companion still uses GPUI Kit; no migration has been implemented.
+The companion has migrated to **iced with software-only rendering (tiny-skia)**.
 See [the decision and local build measurements](../docs/UI-TOOLKIT-DECISION.md).
 
 From the repository root, with the pinned Rust toolchain:
@@ -24,12 +22,11 @@ The UI is a non-default member of the root workspace and uses the root
 `Cargo.lock`. Its backend dependency is `crabfarm-management`, not the application
 facade or node runtime. Ordinary root builds do not compile GUI dependencies.
 
-The app draws a native GPU-rendered desktop window. Windows uses GPUI's DirectX
-backend and does not require WebView2. Linux builds need GPUI's native
-X11/Wayland, graphics and font dependencies, not WebKitGTK. Windows release
-builds additionally need the Windows SDK HLSL compiler (`fxc.exe`); GPUI accepts
-a process-local `GPUI_FXC_PATH` when SDK discovery cannot find it. No installer,
-service or persistent environment setting is changed by building the UI.
+The app draws a native software-rendered desktop window, without WebView2 or a
+GPU requirement. Linux builds need native X11/Wayland and font dependencies,
+not WebKitGTK; folder picking uses the XDG portal. Windows release builds do not
+require the HLSL compiler (`fxc.exe`). No installer, service or persistent
+environment setting is changed by building the UI.
 
 Put `crabfarm-ui` beside `crabfarm` and `crabfarmd` to use Cargo routing, node-start and sign-in startup
 controls. Both manifests inherit the same machine-local target directory when
@@ -222,23 +219,20 @@ Credentials stay in Rust;
 join codes are concealed, never logged and cleared on submission or dialog
 closure. Generated codes expire from the UI after ten minutes. Code buffers use
 zeroize on clearing/drop. The masked join-code editor is cleared and destroyed
-on submit/close, but GPUI Component's internal text/undo buffers are not
-zeroizing. Generated invitation codes are never placed in editable input history.
+on submit/close. Application and input-message buffers use zeroize, but iced's
+internal transient text buffers do not guarantee zeroization. Generated
+invitation codes are never placed in editable input history.
 Explicit copying places the code on the OS clipboard;
 the app does not clear or overwrite the user's clipboard afterwards.
 
 ## Code organization
 
-- `main.rs` only boots Kit and opens the application window.
-- `assets.rs` composes the application asset source: the two tab icons Kit's
-  default component bundle omits (`activity`, `route`) plus that bundle. A unit
-  test loads every tab's icon, so a mapping to an unembedded SVG fails the
-  suite instead of drawing blank.
-- `dashboard/mod.rs` owns input entities, action dispatch, the update timer and
-  native tray integration. `dashboard/view.rs` owns dashboard composition and
-  focused tab rendering methods.
+- `main.rs` boots the iced daemon. `dashboard/mod.rs` opens the window, owns
+  inputs, typed messages/actions, subscriptions and native tray integration.
+- `dashboard/view.rs` composes all six pages, read-only text editors and charts.
+  Presentation blocks carry typed actions, never backend calls.
 - `dashboard/dialogs.rs` owns modal layout and dialog open/submit/close handling,
-  including focus and destruction of the masked join-code editor.
+  including focus and clearing/removal of the secure join-code editor.
 - `state.rs` owns worker replies, polling, busy state, and invitation expiry.
 - `worker.rs` owns the bounded request queue and worker thread. Its handler is
   injected at the dashboard composition boundary; state does not call backend
@@ -249,45 +243,34 @@ the app does not clear or overwrite the user's clipboard afterwards.
 
 ## Checks
 
-Kit headless checks use the production dashboard and window root with a fake
-backend request queue, no polling worker, and no native tray. They never read
-the real farm or execute setup, cache deletion, node, or startup operations.
+Iced controller and layout checks use the production dashboard with a fake
+backend request queue, no polling worker and no native tray. They never read the
+real farm or execute setup, cache deletion, node or startup operations.
 Run them with:
 
 ```sh
-cargo test --locked --manifest-path ui/Cargo.toml headless_tests
+cargo test --locked --manifest-path ui/Cargo.toml dashboard::tests
 ```
 
-These checks observe layout and accessibility state and dispatch real Kit
-pointer/keyboard events. They are not pixel screenshots: Kit's Windows backend
-does not provide the offscreen renderer used by its macOS/Linux rendering suite.
-Native tray/icons, OS clipboard/IME, and GPU appearance need desktop acceptance.
-Coverage includes all six tabs at 1440×900, 1080×760 and 640×520, centered content
-and confirmation overlays, background-action blocking, setup focus/editing and
-masked submission, and theme switching after resize and display-scale changes.
-Text-selection regressions dispatch real drags and copy shortcuts for status
-and diagnostic text, check that diagnostics stay read-only, and keep revealed
-invitation codes outside general selection while exercising Copy code.
-Additional regressions check cache-action blocking while busy, setup cancellation
-and password-editor recreation, stop/startup confirmation routing, and invitation
-cleanup on cancellation (including replies received after the dialog closes).
-Coverage also includes dialog reopening before a cancelled invitation reply,
-rejected submissions retaining input state, worker disconnection, rate-limited
-focus-only polling, and invitation expiry while inactive. Time-policy tests use
-explicit timestamps instead of sleeping. State and transport regressions run
-as part of the full UI test command, alongside the headless window tests.
-The sidebar pins setup/node controls above the status bar, with
-independently scrolling navigation. Status refreshes automatically while focused,
-and on demand from the tray menu. Regression coverage keeps setup reachable
-without scrolling or overlapping a populated status bar at the minimum size.
-Settings scrolling is exercised in both directions at the minimum size while
-sidebar actions stay fixed. The check caught a stretched content wrapper that
-clipped lower settings without producing a scroll range.
-The minimum-size setup test caught a 540 px dialog overflowing a 520 px window;
-the dialog is now height-bounded and scrollable.
-A Windows adapter regression checks that direct minimization (used by GPUI's
-caption button) and the system Minimize command both request close-to-tray,
-while normal resize/maximize events do not.
+These replace the old Kit-specific tests; they are not a claim of identical
+pointer or accessibility coverage. Controller checks cover all tabs, blocking
+background actions behind dialogs, rejected submissions retaining inputs,
+secret clearing and rejecting edits to read-only metadata.
+Renderer-backed layout tests cover all pages/dialogs at 640×520, 1080×760 and
+1440×900; real pointer events exercise navigation and modal interception.
+Existing state and transport checks retain worker disconnection, focus-only polling, cache cadence
+and invitation expiry/cancellation policies. Time-policy tests use explicit
+timestamps instead of sleeping. A Windows adapter regression checks that direct
+minimization and the system Minimize command request close-to-tray, while normal
+resize/maximize events do not. Native tray/icons, OS clipboard/IME, screen readers,
+software-rendering quality, macOS/Linux runtime and fleet DPI/CPU behavior need
+desktop acceptance; automated compilation/tests alone do not validate them.
+
+The sidebar pins setup/node controls above version metadata and scrolls navigation
+independently. Status remains in a bottom read-only editor. Dialog height is
+bounded with a scrolling body and fixed submit/cancel controls. The timer drains
+worker replies and expires invitation codes even when hidden, independently of
+rendered frames.
 
 The tray/window icon has a small-size crab source at `ui/icons/tray.svg`.
 Its checked-in 32×32 RGBA bitmap is embedded directly by the Rust app. Regenerate

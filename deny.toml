@@ -27,9 +27,9 @@ allow = [
 # licence, allowed for that crate only.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
-    # Unmodified, file-level copyleft dependencies of the UI font/build stack.
-    { allow = ["MPL-2.0"], crate = "cbindgen" },
-    { allow = ["MPL-2.0"], crate = "dwrote" },
+    # Iced's Windows clipboard adapter uses the permissive Boost license.
+    { allow = ["BSL-1.0"], crate = "clipboard-win" },
+    { allow = ["BSL-1.0"], crate = "error-code" },
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
@@ -40,15 +40,10 @@ exceptions = [
 version = 2
 yanked = "warn"
 unmaintained = "all"
-# GPUI's pinned stack has maintenance-only notices, not known vulnerabilities.
+# Remaining cross-platform UI dependencies have maintenance-only notices.
 # Explicit exceptions remain visible as warnings; revisit on each UI update.
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "GPUI uses chrono; maintenance-only, pending upstream migration" },
-    { id = "RUSTSEC-2024-0384", reason = "GPUI uses instant; maintenance-only, pending upstream web-time migration" },
-    { id = "RUSTSEC-2024-0436", reason = "GPUI/image uses paste; maintenance-only, pending upstream replacement" },
     { id = "RUSTSEC-2024-0370", reason = "UI GTK macros use proc-macro-error; maintenance-only" },
-    { id = "RUSTSEC-2025-0134", reason = "GPUI asset downloader uses rustls-pemfile; maintenance-only" },
-    { id = "RUSTSEC-2026-0206", reason = "UI SVG rendering uses rustybuzz; maintenance-only" },
     { id = "RUSTSEC-2026-0192", reason = "UI font rendering uses ttf-parser; maintenance-only" },
     { id = "RUSTSEC-2026-0371", reason = "UI Linux accessibility uses zbus_names; maintenance-only, pending zbus 6" },
     { id = "RUSTSEC-2026-0370", reason = "UI Linux accessibility uses zvariant; maintenance-only, pending zbus 6" },

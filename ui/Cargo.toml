@@ -9,13 +9,11 @@ publish = false
 anyhow = "1"
 # Keep the UI's existing import spelling while depending only on management.
 crabfarm = { package = "crabfarm-management", version = "=1.0.3", path = "../crates/crabfarm-management" }
-gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets", "x11"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "canvas", "fira-sans", "tokio", "x11", "wayland", "advanced"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 tokio = { version = "1", features = ["time"] }
 zeroize = "1"
 time = "0.3"
-
-[dev-dependencies]
-gpui-kit = { version = "=0.11.0", default-features = false, features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

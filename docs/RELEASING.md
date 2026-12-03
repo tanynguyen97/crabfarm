@@ -125,8 +125,7 @@ foreach ($name in 'crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfa
 Run Cargo with a bounded timeout. The lifecycle helper normally allows 30 minutes;
 the first cold GUI release build exceeded that limit on this 16 GB PC. A one-off
 60-minute limit and `--jobs 8` can be used without changing persistent settings.
-Windows UI release builds need the SDK's `fxc.exe`; if discovery fails, use a
-process-local `GPUI_FXC_PATH` (see [../ui/README.md](../ui/README.md)).
+The iced/tiny-skia UI does not compile HLSL shaders or require `fxc.exe`.
 Do not overwrite running executables: arrange for the destination binaries to be
 closed first, and never stop another worktree's UI or node automatically.
 
