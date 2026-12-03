@@ -193,6 +193,10 @@ than in a detached card. Diagnostic findings show problems before healthy checks
 with explicit severity labels and repair hints, plus a last-check finding count
 and an attention count (warnings and problems). Unchecked routing is never shown as ready.
 Safety warnings and explicit mutation confirmations remain visible.
+Repository and invitation address inputs keep visible labels and show concrete
+path/host examples as placeholders. When farm switching is blocked by a running
+node or unknown status, the dialog explains how to cancel and reach Stop node
+in the sidebar; a known stopped node does not show that blocking guidance.
 Read-only page, dialog and status text supports pointer selection and the
 platform copy shortcut through read-only iced text editors. All edit actions are
 rejected, while pointer selection and keyboard navigation remain enabled. Buttons

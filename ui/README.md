@@ -28,6 +28,8 @@ and tray page shortcuts that preserve an open dialog and its inputs. Activity
 headers and failed/disconnected states are visually distinguished without losing
 read-only cell selection. Native accessibility, OS clipboard/IME and tray/window
 acceptance remain separate checks; headless tests do not establish full native parity.
+The second audit restores repository/address placeholder examples and explicit
+cancel-to-stop guidance in the farm-switch dialog while its Continue action is blocked.
 
 ## Run
 

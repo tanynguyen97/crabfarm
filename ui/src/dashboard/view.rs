@@ -747,7 +747,7 @@ impl Dashboard {
                             format!("join-code-{}", self.code_generation),
                         ),
                     };
-                    let mut editor = text_input(placeholder, value)
+                    let mut editor = text_input(input.placeholder(placeholder), value)
                         .size(14)
                         .padding([10, 12])
                         .style(style::input)

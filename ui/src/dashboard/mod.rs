@@ -54,6 +54,16 @@ pub(super) enum Input {
     Address,
 }
 
+impl Input {
+    fn placeholder(self, label: &'static str) -> &'static str {
+        match self {
+            Self::Address => "desktop.tailnet:47070",
+            Self::Project => "Absolute path to a repository or worktree",
+            _ => label,
+        }
+    }
+}
+
 // Do not derive Debug: input messages may contain a join code.
 #[derive(Clone)]
 pub(crate) enum Message {

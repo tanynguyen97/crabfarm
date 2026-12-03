@@ -91,6 +91,12 @@ impl Dashboard {
                         &mut b,
                         "Get a single-use code from the destination farm's creator. Its node must be running. Stop this node before switching farms.",
                     );
+                    if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
+                        note(
+                            &mut b,
+                            "Stop this node using Stop node in the sidebar before switching farms. Cancel this dialog to access that control.",
+                        );
+                    }
                 }
                 b.push(Block::Input(Input::Name, "Machine name"));
                 b.push(Block::Input(

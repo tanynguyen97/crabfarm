@@ -31,6 +31,47 @@ fn page_text(ui: &Dashboard) -> String {
 }
 
 #[test]
+fn blocked_farm_switch_explains_how_to_reach_stop_control() {
+    let (mut ui, requests) = fixture();
+    ui.state.dialog = Some(Dialog::JoinFarm);
+    for running in [None, Some(true), Some(false)] {
+        ui.state.snapshot = running.map(|running| {
+            let mut snapshot = snapshot();
+            snapshot.running = running;
+            Box::new(snapshot)
+        });
+        ui.rebuild();
+        let text = ui
+            .dialog_blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Text { content, .. } => Some(content.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            text.contains("Cancel this dialog to access that control"),
+            running != Some(false)
+        );
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn input_hints_restore_examples_without_replacing_visible_labels() {
+    assert_eq!(
+        Input::Address.placeholder("Reachable host:port"),
+        "desktop.tailnet:47070"
+    );
+    assert_eq!(
+        Input::Project.placeholder("Repository directory"),
+        "Absolute path to a repository or worktree"
+    );
+    assert_eq!(Input::Name.placeholder("Machine name"), "Machine name");
+}
+
+#[test]
 fn overview_restores_contextual_guidance_and_prominent_invitation() {
     let (mut ui, requests) = fixture();
     assert!(page_text(&ui).contains("Farm status is unavailable"));
