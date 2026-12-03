@@ -131,6 +131,14 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 
 ## Desktop companion (development)
 
+The selected future desktop toolkit is **iced with software-only rendering
+(tiny-skia)**, following local comparisons with GPUI Kit and egui + Glow.
+This is a direction decision, not an implemented migration: the current UI,
+workspace dependencies and helper remain GPUI-based. Preserve the management-only
+UI boundary and existing security/lifecycle behavior in any separately authorized
+migration. See [UI-TOOLKIT-DECISION.md](UI-TOOLKIT-DECISION.md) for measurements,
+limitations and future acceptance requirements.
+
 The optional `ui/` crate builds `crabfarm-ui`, a Rust-only GPUI Kit desktop
 companion. Layout, interactions, presentation policy and background operations
 are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
