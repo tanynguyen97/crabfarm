@@ -1032,7 +1032,12 @@ impl Dashboard {
             .padding(24)
             .width(480)
             .height(Length::Fill)
-            .max_height(480)
+            .max_height(match dialog {
+                Dialog::Confirm(_) => 260,
+                Dialog::RouteEnable(_) => 340,
+                Dialog::JoinFarmConfirm => 360,
+                _ => 480,
+            })
             .style(style::modal);
             let overlay = container(modal)
                 .padding(20)

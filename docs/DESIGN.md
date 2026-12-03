@@ -166,8 +166,10 @@ establish visual hierarchy. Primary actions use the accent; inverse/destructive
 actions are quieter outlined controls with explicit confirmation. Inputs,
 dialogs and the status strip share presentation tokens; enabled text/control
 colors meet 4.5:1 contrast, including hovered and pressed actions. Action groups
-wrap within compact cards with consistent spacing between rows. Overview
-shows its readiness summary and running-jobs chart, and offers an invitation while no peers are
+wrap within compact cards with consistent spacing between rows.
+Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
+an empty full-height dialog for a short warning.
+Overview shows its readiness summary and running-jobs chart, and offers an invitation while no peers are
 connected. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;

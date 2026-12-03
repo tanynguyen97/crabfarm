@@ -127,7 +127,7 @@ fn action_groups_keep_full_labels_inside_compact_cards() {
         let blocks = [Block::Buttons(actions)];
         let mut element = ui.render_blocks(&blocks, false);
         let mut tree = Tree::new(element.as_widget());
-        // Leave room for the sidebar, card padding and a visible scrollbar.
+        // Exercise a constrained card rather than relying on the full page width.
         let width = 280.;
         let node = element.as_widget_mut().layout(
             &mut tree,
@@ -161,6 +161,16 @@ fn action_groups_keep_full_labels_inside_compact_cards() {
                     .any(|control| control.bounds().y > 0.),
                 "long action groups should wrap onto another line"
             );
+            for pair in group.children().windows(2) {
+                let previous = pair[0].bounds();
+                let next = pair[1].bounds();
+                if next.y > previous.y {
+                    assert!(
+                        next.y - (previous.y + previous.height) >= 8.,
+                        "wrapped actions need breathing room between rows"
+                    );
+                }
+            }
         }
     }
 }
@@ -169,10 +179,21 @@ fn action_groups_keep_full_labels_inside_compact_cards() {
 fn styled_pages_render_in_light_and_dark_without_a_window() {
     use iced::advanced::{Layout, renderer::Headless};
     let mut ui = fixture();
-    let size = iced::Size::new(1080., 760.);
     for theme in [Theme::Light, Theme::Dark] {
-        for tab in Tab::ALL {
+        let pages = Tab::ALL.into_iter().map(|tab| (tab, None, 1080, 760));
+        let compact = Tab::ALL.into_iter().map(|tab| (tab, None, 640, 520));
+        let dialogs = [
+            Dialog::Setup,
+            Dialog::JoinFarm,
+            Dialog::Invite,
+            Dialog::Confirm(Confirmation::ClearCache),
+        ]
+        .into_iter()
+        .map(|dialog| (Tab::Overview, Some(dialog), 640, 520));
+        for (tab, dialog, width, height) in pages.chain(compact).chain(dialogs) {
+            let size = iced::Size::new(width as f32, height as f32);
             ui.state.tab = tab;
+            ui.state.dialog = dialog;
             ui.rebuild();
             let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
             let mut element = ui.view(ui.window);
@@ -204,11 +225,11 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                 &iced::Rectangle::with_size(size),
             );
             let pixels = renderer.screenshot(
-                iced::Size::new(1080, 760),
+                iced::Size::new(width, height),
                 1.,
                 style::colors(&theme).background,
             );
-            assert_eq!(pixels.len(), 1080 * 760 * 4);
+            assert_eq!(pixels.len(), (width * height * 4) as usize);
             assert!(
                 pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
                 "page must not be a blank surface"
@@ -216,8 +237,14 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             // Optional review output contains synthetic fixtures only, never farm data.
             if let Some(directory) = std::env::var_os("CRABFARM_UI_PREVIEW_DIR") {
                 let path = std::path::PathBuf::from(directory).join(format!(
-                    "{}-{}.rgba",
-                    tab.title().replace(' ', "-"),
+                    "{}-{width}x{height}-{}.rgba",
+                    match dialog {
+                        Some(Dialog::Setup) => "Setup".into(),
+                        Some(Dialog::JoinFarm) => "Join".into(),
+                        Some(Dialog::Invite) => "Invite".into(),
+                        Some(_) => "Confirmation".into(),
+                        None => tab.title().replace(' ', "-"),
+                    },
                     if theme == Theme::Dark {
                         "dark"
                     } else {

@@ -14,7 +14,8 @@ spacing so routing, scheduling and filtering controls fit compact cards.
 The headless software-rendering test draws all six pages in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture
-1080×760 RGBA previews (four bytes per pixel); no live farm data is included.
+1080×760 and 640×520 RGBA previews (four bytes per pixel), including compact
+dialogs; filenames include dimensions and theme. No live farm data is included.
 
 ## Run
 
