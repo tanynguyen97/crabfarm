@@ -598,7 +598,11 @@ impl Dashboard {
         }
     }
 
-    fn render_blocks<'a>(&'a self, blocks: &'a [Block], dialog: bool) -> Element<'a, Message> {
+    pub(super) fn render_blocks<'a>(
+        &'a self,
+        blocks: &'a [Block],
+        dialog: bool,
+    ) -> Element<'a, Message> {
         let mut content = column![].spacing(16).width(Length::Fill);
         let mut section = column![].spacing(12).width(Length::Fill);
         let mut section_len = 0;
@@ -694,7 +698,7 @@ impl Dashboard {
                         }
                         items = items.push(control);
                     }
-                    items.wrap().into()
+                    items.wrap().vertical_spacing(8).into()
                 }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {

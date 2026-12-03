@@ -8,7 +8,9 @@ and daemon do not depend on the GUI toolkit.
 
 Presentation tokens live in `src/dashboard/style.rs`: coordinated slate surfaces,
 a green accent, section cards, outlined navigation icons and shared control/input
-styles. Contrast tests cover enabled text and controls in both light and dark.
+styles. Contrast tests cover enabled text and controls in both light and dark,
+including hovered and pressed actions. Action groups wrap with consistent row
+spacing so routing, scheduling and filtering controls fit compact cards.
 The headless software-rendering test draws all six pages in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture

@@ -94,6 +94,78 @@ fn metadata_selection_survives_refresh_and_rejects_all_edits() {
 }
 
 #[test]
+fn action_groups_keep_full_labels_inside_compact_cards() {
+    let ui = fixture();
+    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    use crabfarm::config::BuildMode;
+    let groups = [
+        vec![
+            ("Automatic", Action::BuildMode(BuildMode::Automatic), true),
+            (
+                "Prefer remote",
+                Action::BuildMode(BuildMode::PreferRemote),
+                true,
+            ),
+            (
+                "Prefer local",
+                Action::BuildMode(BuildMode::PreferLocal),
+                true,
+            ),
+            ("Adaptive", Action::BuildMode(BuildMode::Adaptive), true),
+        ],
+        vec![
+            ("Choose folder…", Action::Browse, true),
+            ("Enable routing…", Action::RouteEnable(true), true),
+            ("Disable…", Action::RouteEnable(false), true),
+        ],
+        StatusFilter::ALL
+            .into_iter()
+            .map(|f| (f.label(), Action::Status(f), true))
+            .collect(),
+    ];
+    for actions in groups {
+        let blocks = [Block::Buttons(actions)];
+        let mut element = ui.render_blocks(&blocks, false);
+        let mut tree = Tree::new(element.as_widget());
+        // Leave room for the sidebar, card padding and a visible scrollbar.
+        let width = 280.;
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 1000.)),
+        );
+        let group = &node.children()[0];
+        for control in group.children() {
+            let bounds = control.bounds();
+            assert!(
+                bounds.x + bounds.width <= width + 0.01,
+                "action overflows the compact card: {bounds:?}"
+            );
+            let label = &control.children()[0];
+            assert!(
+                label.size().width <= bounds.width - 24. + 0.01,
+                "action label must fit without clipping"
+            );
+        }
+        let natural_width: f32 = group
+            .children()
+            .iter()
+            .map(|control| control.size().width)
+            .sum::<f32>()
+            + 6. * group.children().len().saturating_sub(1) as f32;
+        if natural_width > width {
+            assert!(
+                group
+                    .children()
+                    .iter()
+                    .any(|control| control.bounds().y > 0.),
+                "long action groups should wrap onto another line"
+            );
+        }
+    }
+}
+
+#[test]
 fn styled_pages_render_in_light_and_dark_without_a_window() {
     use iced::advanced::{Layout, renderer::Headless};
     let mut ui = fixture();
@@ -138,7 +210,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             );
             assert_eq!(pixels.len(), 1080 * 760 * 4);
             assert!(
-                pixels.chunks_exact(4).any(|p| p != &pixels[..4]),
+                pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
                 "page must not be a blank surface"
             );
             // Optional review output contains synthetic fixtures only, never farm data.

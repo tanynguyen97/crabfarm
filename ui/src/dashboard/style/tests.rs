@@ -29,15 +29,22 @@ fn text_and_controls_have_readable_contrast_in_both_themes() {
             Role::Danger,
             Role::Choice(true),
             Role::Navigation(true),
+            Role::Choice(false),
         ] {
-            let style = control(&theme, button::Status::Active, role);
-            let iced::Background::Color(background) = style.background.unwrap() else {
-                panic!()
-            };
-            assert!(
-                contrast(style.text_color, background) >= 4.5,
-                "control contrast must meet WCAG AA"
-            );
+            for status in [
+                button::Status::Active,
+                button::Status::Hovered,
+                button::Status::Pressed,
+            ] {
+                let style = control(&theme, status, role);
+                let iced::Background::Color(background) = style.background.unwrap() else {
+                    panic!()
+                };
+                assert!(
+                    contrast(style.text_color, background) >= 4.5,
+                    "control contrast must meet WCAG AA, including hover and press"
+                );
+            }
         }
     }
 }

@@ -98,13 +98,20 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
         Role::Navigation(false) => (Color::TRANSPARENT, c.muted, Color::TRANSPARENT),
     };
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    // Keep primary labels readable: tint toward text (darker in light mode,
+    // lighter in dark mode), not toward the pale selected-control surface.
+    let hover_tint = if matches!(role, Role::Primary) {
+        c.text
+    } else {
+        background
+    };
     let mut style = button::Style {
         background: Some(
             if hovered {
                 Color {
-                    r: background.r * 0.8 + c.accent_soft.r * 0.2,
-                    g: background.g * 0.8 + c.accent_soft.g * 0.2,
-                    b: background.b * 0.8 + c.accent_soft.b * 0.2,
+                    r: background.r * 0.8 + hover_tint.r * 0.2,
+                    g: background.g * 0.8 + hover_tint.g * 0.2,
+                    b: background.b * 0.8 + hover_tint.b * 0.2,
                     a: background.a,
                 }
             } else {

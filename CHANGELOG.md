@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Preserve primary-action label contrast on hover/press in both themes and give
+  wrapped action groups consistent spacing, with compact-card layout regressions.
+
 - Restyle the companion with coordinated light/dark surfaces, section cards,
   outlined navigation icons, clearer typography and action hierarchy, polished
   inputs/dialogs and contrast-tested presentation tokens.

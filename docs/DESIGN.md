@@ -165,7 +165,8 @@ navigation icons, semibold page/section headings and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
 actions are quieter outlined controls with explicit confirmation. Inputs,
 dialogs and the status strip share presentation tokens; enabled text/control
-colors meet 4.5:1 contrast. Overview
+colors meet 4.5:1 contrast, including hovered and pressed actions. Action groups
+wrap within compact cards with consistent spacing between rows. Overview
 shows its readiness summary and running-jobs chart, and offers an invitation while no peers are
 connected. Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
