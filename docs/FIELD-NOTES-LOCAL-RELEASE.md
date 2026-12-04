@@ -42,15 +42,74 @@ What the commands change:
 - The node keeps the configured data directory. On this PC that is
   `CRABFARM_HOME=O:\CodingCache\crabfarm`, so the farm identity, peers and
   counters carry over and the peer reconnects after the restart.
-- `doctor` can still warn that the checkout's `.cargo\config.toml` names the
-  self-host wrapper at
-  `O:\CodingCache\crabfarm-selfhost\debug\crabfarm.exe`. That is the
-  machine-local wrapper, not an install to promote; only the PATH warning about
-  another `crabfarm` install should disappear in a new terminal.
+- Cargo's compiler wrapper is selected separately by the machine-local
+  `.cargo\config.toml`; `path add` and `service install` do not update it.
+  The wrapper and running daemon must speak the same protocol. The current
+  owner-PC configuration below points both at `release\`.
 
 The `release\` folder must contain all four executables together:
 `crabfarm.exe`, `crabfarmd.exe`, `cargo-crabfarm.exe` and `crabfarm-ui.exe`.
 Only the node autostarts; the UI is launched separately when wanted.
+
+## Current owner-PC setup (verified 2026-12-04)
+
+The wrapper and daemon both come from `O:\CodingRepos\crabfarm\release\`:
+
+| Role | Executable or setting |
+| --- | --- |
+| Cargo outer wrapper | `O:\CodingRepos\crabfarm\release\crabfarm.exe` |
+| Running daemon and per-user autostart | `O:\CodingRepos\crabfarm\release\crabfarmd.exe` |
+| Local inner cache wrapper | `O:\CodingCache\kache\bin\kache.exe` |
+| Farm data home | `O:\CodingCache\crabfarm` |
+| Shared backend build output | `O:\CodingCache\cargo-target\crabfarm-selfhost` |
+
+The gitignored `O:\CodingRepos\crabfarm\.cargo\config.toml` contains:
+
+```toml
+[build]
+rustc-wrapper = "O:/CodingRepos/crabfarm/release/crabfarm.exe"
+target-dir = "O:/CodingCache/cargo-target/crabfarm-selfhost"
+
+[env]
+CRABFARM_INNER_WRAPPER = "O:/CodingCache/kache/bin/kache.exe"
+```
+
+This is an excerpt; existing jobs, linker and other settings are retained.
+The main checkout and its nested worktrees inherit this configuration unless
+closer Cargo configuration or environment overrides it. Keep build output
+separate from the release executables used for self-hosting, and never commit
+the machine-local config.
+
+Verify with the release CLI's `doctor` and `status`, then build an eligible crate
+with plain `cargo build`. Use `doctor --dump --log-lines 0` with each CLI to
+compare its protocol when diagnosing a mismatch. Existing terminals may still
+resolve `crabfarm` to an old PATH entry; use the release executable's full path
+until a new terminal picks up the promoted PATH.
+
+## Session record: 2026-12-04 on `acer-nitro-5`
+
+Cargo had been using
+`O:\CodingCache\cargo-target\crabfarm-selfhost\debug\crabfarm.exe`, which
+spoke protocol 8. The running release daemon and release CLI spoke protocol 7.
+Both CLIs reported package version 1.0.3: the protocol bump followed that release,
+so package version alone did not establish compatibility. The node log recorded
+`this node speaks protocol 7, the wrapper speaks protocol 8`. The debug wrapper's
+status failed and its doctor reported a held data directory with no answer,
+while the matching release CLI reached the healthy daemon and online peer.
+
+Changed only the machine-local Cargo `build.rustc-wrapper` to the release CLI.
+The daemon was already running from `release\`, and its autostart entry already
+pointed there. Preserved the inner kache wrapper, build output, farm home and
+other configuration. No daemon restart was needed.
+
+Verified a tiny dependency-free library with separate probe output using
+`cargo build --offline --release --jobs 1`: it completed remotely on
+`legion-5-pro`, and `remote ok` increased from 1 to 2. The release doctor then
+reported zero problems and confirmed that plain Cargo uses this install.
+
+These retained release binaries speak protocol 7; newer source builds may speak
+protocol 8. Any later switch to protocol 8 must align the wrappers, management
+clients and participating peer nodes as well.
 
 ## Session record: 2026-12-03 on `acer-nitro-5`
 
