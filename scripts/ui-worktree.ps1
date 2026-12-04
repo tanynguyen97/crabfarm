@@ -119,7 +119,15 @@ function Invoke-UiWorktree([string]$RequestedAction) {
             $process = Get-RecordedUi $record
             if ($RequestedAction -eq 'Status') {
                 if ($process) { "Running: PID $($process.Id), worktree $key" }
-                else { "Stopped: worktree $key" }
+                else {
+                    "Stopped: worktree $key"
+                    if ($record -and $record.exitRecord -and (Test-Path -LiteralPath $record.exitRecord)) {
+                        $exit = Get-Content -LiteralPath $record.exitRecord -Raw | ConvertFrom-Json
+                        if ($exit.pid -eq $record.pid -and $exit.started -eq $record.started) {
+                            "Last UI exit: code $($exit.exitCode), UTC $($exit.exited)"
+                        }
+                    }
+                }
                 return
             }
             if ($RequestedAction -eq 'Stop') {
@@ -144,7 +152,17 @@ function Invoke-UiWorktree([string]$RequestedAction) {
             try {
                 $null = $process.Handle
                 $record = @{ pid = $process.Id; started = $process.StartTime.ToUniversalTime().Ticks.ToString(); executable = $process.Path }
+                $record.exitRecord = Join-Path $target "ui-exit-$($record.pid)-$($record.started).json"
                 $record | ConvertTo-Json | Set-Content -LiteralPath $recordPath -Encoding utf8
+                $monitor = Join-Path $PSScriptRoot 'ui-exit-monitor.ps1'
+                $arguments = @('-NoProfile', '-File', $monitor, '-UiPid', $record.pid,
+                    '-Started', $record.started, '-Executable', $record.executable, '-OutputPath', $record.exitRecord)
+                $quoted = ($arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+                try {
+                    $observer = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $quoted -WindowStyle Hidden -PassThru
+                    $observer.Dispose()
+                }
+                catch { Write-Warning 'UI started, but its exit observer could not be launched.' }
                 "Started: PID $($process.Id), worktree $key"
             }
             catch {

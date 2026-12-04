@@ -183,10 +183,16 @@ impl Dashboard {
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
             Message::Opened(id) => {
+                crate::diagnostics::event("window_opened");
                 self.window = id;
                 #[cfg(windows)]
                 {
                     self.tray = crate::tray::Tray::new();
+                    crate::diagnostics::event(if self.tray.is_some() {
+                        "tray_ready"
+                    } else {
+                        "tray_unavailable"
+                    });
                     if self.tray.is_some() {
                         return window::run(id, |w| {
                             crate::minimize_to_tray::install(w);
@@ -203,9 +209,11 @@ impl Dashboard {
                     window::Event::CloseRequested => {
                         #[cfg(windows)]
                         if crate::model::hide_to_tray(self.tray.is_some(), false) {
+                            crate::diagnostics::event("hide_to_tray");
                             self.active = false;
                             return window::set_mode(id, window::Mode::Hidden);
                         }
+                        crate::diagnostics::event("close_without_tray");
                         return iced::exit();
                     }
                     _ => {}
@@ -219,6 +227,7 @@ impl Dashboard {
                 while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
                     match action {
                         crate::tray::TrayAction::Quit => {
+                            crate::diagnostics::event("tray_quit");
                             self.tray = None;
                             return iced::exit();
                         }
@@ -342,6 +351,7 @@ impl Dashboard {
 
     #[cfg(windows)]
     fn restore(&mut self) -> Task<Message> {
+        crate::diagnostics::event("restore_from_tray");
         self.active = true;
         Task::batch([
             window::set_mode(self.window, window::Mode::Windowed),

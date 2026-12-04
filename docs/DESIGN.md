@@ -209,6 +209,16 @@ icon, rendered at the appropriate navigation/header size.
 The desktop palette uses orange primary actions/navigation and green secondary
 actions/choices and delegated-job chart marks. Light-mode content text and orange
 button labels are black; dark-mode content text remains light for contrast.
+The UI writes best-effort per-process lifecycle diagnostics to
+`logs/ui-<pid>.log` in the node data directory, bounded to 256 KiB per file.
+Panic records include source location/backtrace but exclude arbitrary panic
+payloads, input/environment values and backend error text. Iced errors are
+classified as executor/window/graphics failures without logging their payloads.
+The Windows worktree helper uses an identity-checked, read-only, 24-hour exit
+observer to persist the actual exit code in its isolated build directory and
+show it in Status. It never restarts/kills a node or UI. Native aborts/OOM cannot
+be guaranteed to produce an in-process log; missing clean exit is not itself a
+diagnosis, and forced helper Stop is not a crash.
 Disabled buttons are excluded from traversal. While a dialog is open, the entire
 background subtree, including selectable metadata, is excluded from keyboard
 focus and keyboard input; only the dialog's controls and text participate.

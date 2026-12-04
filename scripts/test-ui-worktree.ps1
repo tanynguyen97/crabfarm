@@ -62,3 +62,24 @@ finally {
     Assert-True ($other.WaitForExit(10000)) 'Other owned test child must also clean up.'
 }
 'Worktree lifecycle identity tests passed.'
+
+# The exit observer must record a known nonzero status without touching other processes.
+$exitPath = Join-Path $env:LOCALAPPDATA "Temp/opencode/ui-exit-test-$([guid]::NewGuid().ToString('N')).json"
+$child = Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 3; exit 7' -PassThru
+try {
+    $null = $child.Handle
+    & "$PSScriptRoot/ui-exit-monitor.ps1" -UiPid $child.Id `
+        -Started $child.StartTime.ToUniversalTime().Ticks.ToString() `
+        -Executable $child.Path -OutputPath $exitPath
+    Assert-True (Test-Path -LiteralPath $exitPath) 'The observer must persist termination details.'
+    $exit = Get-Content -LiteralPath $exitPath -Raw | ConvertFrom-Json
+    Assert-True ($exit.exitCode -eq 7) 'The observer must preserve the actual exit code.'
+    Assert-True ($exit.pid -eq $child.Id) 'The exit record must identify the observed child.'
+}
+finally {
+    if (-not $child.HasExited) { $child.Kill() }
+    $null = $child.WaitForExit(10000)
+    $child.Dispose()
+    if (Test-Path -LiteralPath $exitPath) { Remove-Item -LiteralPath $exitPath }
+}
+'UI exit observer tests passed.'

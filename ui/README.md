@@ -41,6 +41,25 @@ still requires desktop testing.
 
 ## Run
 
+### Crash diagnostics
+
+Every UI process writes a bounded (256 KiB) `logs/ui-<pid>.log` under the
+crabfarm data directory. Records include UTC Unix timestamps, startup,
+window/tray lifecycle, clean exit and classified iced startup/runtime errors.
+Rust panics record their source location and backtrace, never the panic payload,
+input fields, environment values or backend error text. Logging is best-effort:
+allocation failure, native crashes or forced termination may leave only startup
+or the last lifecycle record. Absence of a clean-exit record is a clue, not proof
+of a particular crash cause.
+
+The Windows worktree launcher also starts a read-only exit observer (up to 24
+hours). `Status` reports the last exit code when captured; per-run
+`ui-exit-<pid>-<start>.json` records live in that worktree's isolated build directory.
+This observes only the recorded PID/start time/executable; it never restarts or
+terminates the UI/node. A nonzero code distinguishes process failure from hiding
+to tray; launcher Stop is forced termination, not a crash. A process that exits
+before the observer attaches, or after its timeout, may have no exit record.
+
 The companion has migrated to **iced with software-only rendering (tiny-skia)**.
 See [the decision and local build measurements](../docs/UI-TOOLKIT-DECISION.md).
 
