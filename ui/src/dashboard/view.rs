@@ -876,6 +876,11 @@ impl Dashboard {
                         .zip([180., 150., 110., 176., 72., 200.])
                         .enumerate()
                     {
+                        // iced mutably borrows Content while drawing the editor.
+                        // Style callbacks must capture metadata, never read Content.
+                        let failed = !header
+                            && cell == 2
+                            && matches!(value.text().as_str(), "Failed" | "Disconnected");
                         let mut editor = text_editor(value)
                             .size(12)
                             .font(iced::Font {
@@ -889,10 +894,7 @@ impl Dashboard {
                             .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
-                                value: if !header
-                                    && cell == 2
-                                    && matches!(value.text().as_str(), "Failed" | "Disconnected")
-                                {
+                                value: if failed {
                                     style::colors(theme).danger
                                 } else {
                                     style::colors(theme).text

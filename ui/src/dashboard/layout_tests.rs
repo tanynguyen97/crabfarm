@@ -290,6 +290,51 @@ fn action_groups_keep_full_labels_inside_compact_cards() {
 }
 
 #[test]
+fn populated_activity_rows_draw_without_reborrowing_editor_content() {
+    use iced::advanced::Layout;
+    let ui = fixture();
+    let mut blocks = vec![];
+    dialogs::heading(&mut blocks, "Activity");
+    blocks.push(Block::JobRow(
+        [
+            "Crate",
+            "Destination",
+            "Status",
+            "Submitted",
+            "Elapsed",
+            "Reason",
+        ]
+        .map(text_editor::Content::with_text),
+    ));
+    for status in ["Succeeded", "Failed", "Disconnected", "Running"] {
+        blocks.push(Block::JobRow(
+            ["fixture", "Local", status, "UTC", "1s", "—"].map(text_editor::Content::with_text),
+        ));
+    }
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+        let mut element = ui.render_blocks(&blocks, false);
+        let mut tree = Tree::new(element.as_widget());
+        let size = iced::Size::new(1080., 760.);
+        let node =
+            element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+        element.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &theme,
+            &iced::advanced::renderer::Style {
+                text_color: style::colors(&theme).text,
+            },
+            Layout::new(&node),
+            iced::mouse::Cursor::Unavailable,
+            &iced::Rectangle::with_size(size),
+        );
+    }
+}
+
+#[test]
 fn styled_pages_render_in_light_and_dark_without_a_window() {
     use iced::advanced::{Layout, renderer::Headless};
     let mut ui = fixture();
