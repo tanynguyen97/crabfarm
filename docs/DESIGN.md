@@ -127,6 +127,11 @@ A failed network join retains the backup without automatically restoring it.
 | `crabfarm` / repository root | CLI and binary orchestration, compiler wrapper, compatibility facade | All seven libraries |
 | `crabfarm-ui` / `ui` | Presentation, dialogs, polling, worker transport, tray | Management (aliased as `crabfarm`) |
 
+Architecture checks inspect Cargo's runtime `CARGO_MANIFEST_DIR`, falling back
+to the current directory when the test binary is run directly. They do not embed
+the build checkout's path, so cached test binaries inspect the active checkout
+after another worktree is removed.
+
 Root `src/` compatibility modules re-export their owning libraries; they are not
 parallel implementations. Architecture/version tests live in
 `tests/workspace_architecture.rs`, with wire golden tests in
