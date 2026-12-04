@@ -1087,7 +1087,7 @@ impl Dashboard {
         }
         let mut actions = column![].spacing(8);
         let mut add = |label, action| {
-            let role = if matches!(action, Action::Confirm(_)) {
+            let role = if matches!(action, Action::Confirm(_) | Action::NodeControl) {
                 style::Role::Secondary
             } else {
                 style::Role::Primary
@@ -1111,7 +1111,7 @@ impl Dashboard {
                 add("Start node", Action::Start);
             }
             if snapshot.running {
-                add("Stop node…", Action::Confirm(Confirmation::Stop));
+                add("Stop/Restart node…", Action::NodeControl);
             }
         }
         let sidebar = container(
@@ -1213,32 +1213,41 @@ impl Dashboard {
                 _ => "Confirm",
             };
             let mut controls = row![].spacing(10);
-            if !matches!(dialog, Dialog::Invite) {
+            let choices = if matches!(dialog, Dialog::NodeControl) {
+                vec![
+                    ("Stop", Action::Stop, style::Role::Danger),
+                    ("Restart", Action::Restart, style::Role::Primary),
+                ]
+            } else if matches!(dialog, Dialog::Invite) {
+                vec![]
+            } else {
                 let destructive = matches!(
                     dialog,
                     Dialog::JoinFarmConfirm
                         | Dialog::RouteEnable(false)
                         | Dialog::Confirm(
-                            Confirmation::Stop
-                                | Confirmation::ClearCache
+                            Confirmation::ClearCache
                                 | Confirmation::RouteInstall(false)
                                 | Confirmation::Startup(false)
                         )
                 );
-                let mut submit = button(label).padding([10, 16]).style(move |theme, status| {
-                    style::control(
-                        theme,
-                        status,
-                        if destructive {
-                            style::Role::Danger
-                        } else {
-                            style::Role::Primary
-                        },
-                    )
-                });
+                vec![(
+                    label,
+                    Action::Submit,
+                    if destructive {
+                        style::Role::Danger
+                    } else {
+                        style::Role::Primary
+                    },
+                )]
+            };
+            for (label, action, role) in choices {
+                let mut submit = button(label)
+                    .padding([10, 16])
+                    .style(move |theme, status| style::control(theme, status, role));
                 let message = (!s.busy
                     && (!matches!(dialog, Dialog::JoinFarm | Dialog::JoinFarmConfirm) || stopped))
-                    .then_some(Message::Act(Action::Submit));
+                    .then_some(Message::Act(action));
                 if let Some(message) = &message {
                     submit = submit.on_press(message.clone());
                 }
@@ -1276,7 +1285,7 @@ impl Dashboard {
             .width(480)
             .height(Length::Fill)
             .max_height(match dialog {
-                Dialog::Confirm(_) => 260,
+                Dialog::NodeControl | Dialog::Confirm(_) => 260,
                 Dialog::RouteEnable(_) => 340,
                 Dialog::JoinFarmConfirm => 360,
                 _ => 480,

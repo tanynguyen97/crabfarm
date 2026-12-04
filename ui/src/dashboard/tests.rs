@@ -197,6 +197,61 @@ fn dialogs_block_background_actions_and_clear_secrets() {
 }
 
 #[test]
+fn node_control_sends_only_the_explicit_stop_or_restart_choice() {
+    for action in [Action::Stop, Action::Restart] {
+        let (mut ui, requests) = fixture();
+        let _ = ui.update(Message::Act(Action::NodeControl));
+        assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+        let _ = ui.update(Message::Act(Action::Submit));
+        assert!(requests.try_recv().is_err());
+        assert!(ui.state.dialog.is_some());
+        let _ = ui.update(Message::Act(action));
+        match action {
+            Action::Stop => assert!(matches!(requests.try_recv(), Ok(Request::Stop))),
+            Action::Restart => assert!(matches!(requests.try_recv(), Ok(Request::Restart))),
+            _ => unreachable!(),
+        }
+        assert!(requests.try_recv().is_err());
+        assert!(ui.state.busy);
+        assert!(ui.state.dialog.is_none());
+    }
+}
+
+#[test]
+fn node_choices_require_the_dialog_and_retain_it_when_not_accepted() {
+    for action in [Action::Stop, Action::Restart] {
+        let (mut ui, requests) = fixture();
+        for dialog in [
+            None,
+            Some(Dialog::Setup),
+            Some(Dialog::Confirm(Confirmation::ClearCache)),
+        ] {
+            ui.state.dialog = dialog;
+            let _ = ui.update(Message::Act(action));
+            assert!(requests.try_recv().is_err());
+        }
+        ui.state.dialog = Some(Dialog::NodeControl);
+        ui.state.busy = true;
+        let _ = ui.update(Message::Act(action));
+        assert!(requests.try_recv().is_err());
+        assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+        let _ = ui.update(Message::Act(Action::CloseDialog));
+        assert!(ui.state.dialog.is_none());
+        ui.state.busy = false;
+        let _ = ui.update(Message::Act(action));
+        assert!(requests.try_recv().is_err());
+
+        ui.state.dialog = Some(Dialog::NodeControl);
+        ui.state.send(Request::Snapshot);
+        ui.state.busy = false; // A queued background poll does not disable controls.
+        let _ = ui.update(Message::Act(action));
+        assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(requests.try_recv().is_err());
+    }
+}
+
+#[test]
 fn busy_submission_retains_inputs_and_dialog() {
     let (mut ui, _) = fixture();
     ui.state.dialog = Some(Dialog::Setup);
