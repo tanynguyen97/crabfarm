@@ -579,24 +579,58 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
 }
 
 #[test]
+fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
+    let (mut ui, requests) = fixture();
+    assert_eq!(ui.state.accent, AccentChoice::Orange);
+    ui.state.tab = Tab::Settings;
+    ui.rebuild();
+    for accent in AccentChoice::ALL {
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
+                *enabled && matches!(action, Action::Accent(choice) if *choice == accent))
+        )));
+        ui.state.busy = true;
+        let _ = ui.update(Message::Act(Action::Accent(accent)));
+        assert_eq!(ui.state.accent, accent);
+        for (mode, dark) in [(ThemeChoice::Light, false), (ThemeChoice::Dark, true)] {
+            ui.state.theme = mode;
+            let actual = ui.theme(ui.window).unwrap();
+            assert_eq!(actual, style::theme(accent, dark));
+        }
+        ui.state.theme = ThemeChoice::System;
+        #[cfg(not(windows))]
+        for mode in [iced::theme::Mode::Light, iced::theme::Mode::Dark] {
+            let _ = ui.update(Message::SystemTheme(mode));
+            assert_eq!(
+                ui.theme(ui.window).unwrap(),
+                style::theme(accent, mode == iced::theme::Mode::Dark)
+            );
+        }
+    }
+    ui.state.dialog = Some(Dialog::Setup);
+    let _ = ui.update(Message::Act(Action::Accent(AccentChoice::Orange)));
+    assert_eq!(ui.state.accent, AccentChoice::Violet);
+    assert!(
+        requests.try_recv().is_err(),
+        "appearance changes cannot perform node operations"
+    );
+}
+
+#[test]
 #[cfg(windows)]
 fn system_appearance_uses_current_windows_app_preference() {
     let (mut ui, requests) = fixture();
-    let expected = if system_theme::is_dark() {
-        Theme::Dark
-    } else {
-        Theme::Light
-    };
+    ui.state.accent = AccentChoice::Teal;
+    let expected = style::theme(AccentChoice::Teal, system_theme::is_dark());
     assert_eq!(ui.theme(ui.window), Some(expected.clone()));
     for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
         let _ = ui.update(Message::Act(Action::Theme(choice)));
         assert_eq!(
             ui.theme(ui.window),
-            Some(if choice == ThemeChoice::Dark {
-                Theme::Dark
-            } else {
-                Theme::Light
-            })
+            Some(style::theme(
+                AccentChoice::Teal,
+                choice == ThemeChoice::Dark
+            ))
         );
         // The OS can change while a manual theme is selected.
         ui.system_dark = !system_theme::is_dark();
@@ -622,11 +656,7 @@ fn native_theme_notifications_refresh_system_while_inactive_or_busy() {
         let expected_dark = choice.is_dark(system_theme::is_dark());
         assert_eq!(
             ui.theme(ui.window),
-            Some(if expected_dark {
-                Theme::Dark
-            } else {
-                Theme::Light
-            })
+            Some(style::theme(AccentChoice::Orange, expected_dark))
         );
         assert!(ui.state.busy && !ui.active);
         assert!(matches!(ui.state.dialog, Some(Dialog::Setup)));

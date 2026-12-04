@@ -1,4 +1,5 @@
 //! Presentation tokens shared by every page, control and dialog.
+use crate::model::AccentChoice;
 use iced::{
     Border, Color, Font, Theme, Vector,
     widget::{button, container, scrollable, text_editor, text_input},
@@ -54,8 +55,54 @@ pub(super) struct Colors {
     pub danger: Color,
 }
 
+// The custom theme carries the accent through iced's widget and canvas APIs.
+pub(super) fn theme(choice: AccentChoice, dark: bool) -> Theme {
+    let (accent, _) = accent_colors(choice, dark);
+    Theme::custom(
+        format!(
+            "crabfarm {} {}",
+            choice.label(),
+            if dark { "dark" } else { "light" }
+        ),
+        iced::theme::Palette {
+            primary: accent,
+            ..if dark {
+                Theme::Dark.palette()
+            } else {
+                Theme::Light.palette()
+            }
+        },
+    )
+}
+
+pub(super) fn accent_colors(choice: AccentChoice, dark: bool) -> (Color, Color) {
+    let (accent, soft) = match (choice, dark) {
+        (AccentChoice::Orange, false) => ((180, 60, 10), (255, 247, 237)),
+        (AccentChoice::Orange, true) => ((253, 186, 116), (63, 38, 25)),
+        (AccentChoice::Blue, false) => ((29, 78, 216), (219, 234, 254)),
+        (AccentChoice::Blue, true) => ((147, 197, 253), (29, 43, 66)),
+        (AccentChoice::Teal, false) => ((15, 106, 99), (204, 251, 241)),
+        (AccentChoice::Teal, true) => ((94, 234, 212), (22, 49, 48)),
+        (AccentChoice::Violet, false) => ((109, 40, 217), (237, 233, 254)),
+        (AccentChoice::Violet, true) => ((196, 181, 253), (46, 36, 67)),
+    };
+    (
+        Color::from_rgb8(accent.0, accent.1, accent.2),
+        Color::from_rgb8(soft.0, soft.1, soft.2),
+    )
+}
+
 pub(super) fn colors(theme: &Theme) -> Colors {
     let dark = theme.palette().background.r < 0.5;
+    let choice = if matches!(theme, Theme::Custom(_)) {
+        AccentChoice::ALL
+            .into_iter()
+            .find(|choice| accent_colors(*choice, dark).0 == theme.palette().primary)
+            .unwrap_or_default()
+    } else {
+        AccentChoice::default()
+    };
+    let (accent, accent_soft) = accent_colors(choice, dark);
     if dark {
         Colors {
             background: Color::from_rgb8(17, 19, 26),
@@ -64,9 +111,9 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             text: Color::from_rgb8(238, 240, 246),
             muted: Color::from_rgb8(166, 174, 193),
             line: Color::from_rgb8(49, 55, 71),
-            accent: Color::from_rgb8(165, 180, 252),
-            accent_soft: Color::from_rgb8(42, 47, 78),
-            primary_fill: Color::from_rgb8(165, 180, 252),
+            accent,
+            accent_soft,
+            primary_fill: accent,
             on_primary: Color::from_rgb8(23, 27, 46),
             local: Color::from_rgb8(96, 165, 250),
             delegated: Color::from_rgb8(45, 212, 191),
@@ -83,9 +130,9 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             text: Color::from_rgb8(30, 35, 51),
             muted: Color::from_rgb8(96, 106, 128),
             line: Color::from_rgb8(222, 227, 238),
-            accent: Color::from_rgb8(79, 70, 229),
-            accent_soft: Color::from_rgb8(235, 237, 255),
-            primary_fill: Color::from_rgb8(79, 70, 229),
+            accent,
+            accent_soft,
+            primary_fill: accent,
             on_primary: Color::WHITE,
             local: Color::from_rgb8(37, 99, 235),
             delegated: Color::from_rgb8(13, 148, 136),
@@ -144,7 +191,7 @@ pub(super) fn modal(theme: &Theme) -> container::Style {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Role {
     Primary,
     Secondary,
@@ -181,9 +228,9 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
         c.secondary_soft
     } else {
         Color {
-            r: background.r * 0.88 + c.accent.r * 0.12,
-            g: background.g * 0.88 + c.accent.g * 0.12,
-            b: background.b * 0.88 + c.accent.b * 0.12,
+            r: background.r * 0.9 + c.accent.r * 0.1,
+            g: background.g * 0.9 + c.accent.g * 0.1,
+            b: background.b * 0.9 + c.accent.b * 0.1,
             a: 1.,
         }
     };

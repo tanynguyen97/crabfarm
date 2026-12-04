@@ -14,7 +14,7 @@ mod wake;
 use crate::{
     activity::{DestinationFilter, JobFilters, StatusFilter},
     backend::{self, Request},
-    model::{Tab, ThemeChoice},
+    model::{AccentChoice, Tab, ThemeChoice},
     state::{Confirmation, Dialog, State},
     worker::Worker,
 };
@@ -50,6 +50,7 @@ pub(super) enum Action {
     CacheMode(crabfarm::cache_admin::ChangeMode),
     Diagnostics,
     Theme(ThemeChoice),
+    Accent(AccentChoice),
     BuildMode(crabfarm::config::BuildMode),
     CloseDialog,
     Submit,
@@ -83,6 +84,8 @@ impl Input {
 #[derive(Clone)]
 pub(crate) enum Message {
     Tick,
+    #[cfg(not(windows))]
+    SystemTheme(iced::theme::Mode),
     Opened(window::Id),
     Window(window::Id, window::Event),
     Act(Action),
@@ -114,7 +117,6 @@ pub(crate) struct Dashboard {
     state: State,
     window: window::Id,
     active: bool,
-    #[cfg(windows)]
     system_dark: bool,
     project: String,
     cache_destination: String,
@@ -150,6 +152,8 @@ impl Dashboard {
             active: true,
             #[cfg(windows)]
             system_dark: system_theme::is_dark(),
+            #[cfg(not(windows))]
+            system_dark: false,
             project: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
@@ -193,9 +197,12 @@ impl Dashboard {
                 .ok(),
             ..Default::default()
         });
+        let open = open.map(Message::Opened);
+        #[cfg(not(windows))]
+        let open = Task::batch([open, iced::system::theme().map(Message::SystemTheme)]);
         (
             Self::with_state(State::new(Worker::spawn(backend::execute)), id),
-            open.map(Message::Opened),
+            open,
         )
     }
 
@@ -205,21 +212,10 @@ impl Dashboard {
             .unwrap_or_else(|_| "crabfarm".into())
     }
     pub(crate) fn theme(&self, _: window::Id) -> Option<Theme> {
-        match self.state.theme {
-            #[cfg(windows)]
-            ThemeChoice::System => Some(if self.system_dark {
-                Theme::Dark
-            } else {
-                Theme::Light
-            }),
-            #[cfg(not(windows))]
-            ThemeChoice::System => None,
-            choice => Some(if choice.is_dark(false) {
-                Theme::Dark
-            } else {
-                Theme::Light
-            }),
-        }
+        Some(style::theme(
+            self.state.accent,
+            self.state.theme.is_dark(self.system_dark),
+        ))
     }
     pub(crate) fn subscription(&self) -> Subscription<Message> {
         if let Ok(mut deadline) = self.wake.deadline.lock() {
@@ -229,6 +225,8 @@ impl Dashboard {
             );
         }
         Subscription::batch([
+            #[cfg(not(windows))]
+            iced::system::theme_changes().map(Message::SystemTheme),
             iced::time::every(std::time::Duration::from_millis(100))
                 .with(self.wake.clone())
                 .filter_map(|(gate, now)| gate.due(now).then_some(Message::Tick)),
@@ -249,6 +247,11 @@ impl Dashboard {
 
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
+            #[cfg(not(windows))]
+            Message::SystemTheme(mode) => {
+                self.system_dark = mode == iced::theme::Mode::Dark;
+                return Task::none();
+            }
             #[cfg(windows)]
             Message::SystemThemeChanged => {
                 self.system_dark = system_theme::is_dark();
@@ -503,6 +506,7 @@ impl Dashboard {
                     | Action::RevealInvite
                     | Action::CopyInvite
                     | Action::Theme(_)
+                    | Action::Accent(_)
                     | Action::DiagnosticDetails
                     | Action::AdvancedSetup
                     | Action::PeerDetails(_)
@@ -541,6 +545,11 @@ impl Dashboard {
                     self.system_dark = system_theme::is_dark();
                 }
                 self.state.theme = theme;
+                self.state.appearance_changed();
+            }
+            Action::Accent(accent) => {
+                self.state.accent = accent;
+                self.state.appearance_changed();
             }
             Action::BuildMode(mode) => {
                 if self

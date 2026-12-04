@@ -85,11 +85,38 @@ impl Dashboard {
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
-                        let mut control =
-                            button(text(*label).size(style::LABEL_SIZE).font(style::LABEL))
-                                .padding([8, 12]);
+                        let label_text = text(*label).size(style::LABEL_SIZE).font(style::LABEL);
+                        let button_content: Element<'a, Message> =
+                            if let Action::Accent(choice) = action {
+                                let choice = *choice;
+                                row![
+                                    container(Space::new().width(9).height(9)).style(
+                                        move |theme: &Theme| {
+                                            let dark = theme.palette().background.r < 0.5;
+                                            container::Style {
+                                                background: Some(
+                                                    style::accent_colors(choice, dark).0.into(),
+                                                ),
+                                                border: iced::Border {
+                                                    radius: 5.into(),
+                                                    ..Default::default()
+                                                },
+                                                ..Default::default()
+                                            }
+                                        }
+                                    ),
+                                    label_text
+                                ]
+                                .spacing(7)
+                                .align_y(iced::Alignment::Center)
+                                .into()
+                            } else {
+                                label_text.into()
+                            };
+                        let mut control = button(button_content).padding([8, 12]);
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
+                            Action::Accent(choice) => *choice == self.state.accent,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
                             Action::BuildMode(mode) => self
                                 .state
@@ -102,6 +129,7 @@ impl Dashboard {
                         };
                         let role = match action {
                             Action::Theme(_)
+                            | Action::Accent(_)
                             | Action::CacheMode(_)
                             | Action::BuildMode(_)
                             | Action::Destination(_)

@@ -7,11 +7,18 @@ Tauri, browser engine, WebView2, npm dependency, or frontend build step. The CLI
 and daemon do not depend on the GUI toolkit.
 
 Presentation tokens live in `src/dashboard/style.rs`: cool neutral surfaces,
-indigo primary actions and selected navigation, ink light-mode text, section
+orange default primary actions and selected navigation, ink light-mode text, section
 cards, outlined navigation icons and shared control/input styles. Bundled Inter
 4.1 supplies regular body text, medium control labels and semibold headings in
-both themes (28 px page titles, 18 px section headings, 14 px body text and
-12 px captions). The static font files and SIL Open Font License live in `fonts/`;
+both themes. **Settings > Appearance > Main color** offers Orange (default),
+Blue, Teal and Violet. The main color updates actions, selected navigation,
+choices, input highlights and keyboard focus. Both the main color and
+System/Light/Dark choice apply immediately and are saved for next time in the
+current data home's `ui-appearance.conf`, separately from node configuration.
+Instances sharing a data home share the saved preference; an open instance keeps
+its current selection. System follows OS theme changes. Typography remains
+28 px page titles, 18 px section headings, 14 px body text and
+12 px captions. The static font files and SIL Open Font License live in `fonts/`;
 no system installation or runtime download is needed. Blue local, teal delegated
 and amber serving chart marks share theme-aware tokens with their legend. The
 matching tab icon appears beside both the sidebar label and the selectable page
@@ -25,7 +32,7 @@ The headless software-rendering test draws all six pages in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture
 1080×760 and 640×520 RGBA previews (four bytes per pixel), including compact
-dialogs; filenames include dimensions and theme. No live farm data is included.
+dialogs; filenames include dimensions, theme and main color. Settings previews cover all four main colors. No live farm data is included.
 
 The feature-parity audit against the final GPUI implementation (`ee69576^`)
 restores a shared horizontal Activity table scroller (not one per row), contextual
@@ -276,7 +283,7 @@ also defaults to `dev`. The channel is captured at build time.
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
 - Settings: read-only capacity, a **Build mode** radio group (**Automatic**,
   **Prefer remote**, or **Prefer local**), explicit startup enable/disable, and light/dark/system theme
-  controls. Prefer remote sends eligible jobs to the best peer with a free slot;
+  controls with an Orange (default), Blue, Teal or Violet main color. Appearance is saved across restarts. Prefer remote sends eligible jobs to the best peer with a free slot;
   Automatic scores free slots and upload cost (ties go local). Prefer local uses
   a free local slot first, then spills eligible jobs to peers when local slots
   are full. Existing `prefer_remote` configuration remains supported when no

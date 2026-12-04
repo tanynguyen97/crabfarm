@@ -228,7 +228,7 @@ a narrow labeled navigation rail and distinct sections for each page's task.
 The rail displays a 64-pixel RGBA rendering of the bundled `assets/logo.svg`
 crab artwork beside the crabfarm name, preserving its colors in both light and
 dark themes.
-Cool neutral light/dark surfaces, indigo accents, outlined navigation icons,
+Cool neutral light/dark surfaces, orange default accents, outlined navigation icons,
 bundled Inter regular/medium/semibold typography and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
 actions are quieter outlined controls with explicit confirmation. Inputs,
@@ -294,8 +294,17 @@ Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
 outline and activate with Enter or Space (not key-repeat or command shortcuts).
 Each sidebar tab label and its selectable page title share a matching outlined
 icon, rendered at the appropriate navigation/header size.
-The desktop palette uses indigo primary actions and selected navigation/choices,
-with quiet neutral secondary actions. Light-mode content text is ink; dark-mode
+The desktop palette uses a selectable main color for primary actions, selected
+navigation/choices, input highlights and keyboard focus, with quiet neutral
+secondary actions. Settings > Appearance offers Orange (default), Blue, Teal and
+Violet, independently of System/Light/Dark. Each color has light/dark tokens that
+retain 4.5:1 enabled-control contrast, including hover and press. System mode
+follows OS theme changes. Appearance applies immediately and is saved by the
+background worker to `ui-appearance.conf` in the current data home, separately
+from node configuration; missing or unknown values use System and Orange.
+Saves wait for ongoing work, retain the latest choice and report failures while
+keeping the current appearance. Worktree instances using the same data home
+share the saved preference; an open instance keeps its own current selection. Light-mode content text is ink; dark-mode
 content text is near white. Primary fills pair with white labels in light mode
 and dark ink labels in dark mode. Blue local, teal delegated and amber serving
 chart marks use the same theme-aware tokens as their legend. Inter 4.1 regular,
@@ -479,9 +488,10 @@ source or Git metadata changes invalidate it on the next build.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
-Light/dark/system theme selection is available and applies to the current UI session.
-On Windows, System reads the OS app appearance preference at startup, when selected,
-and on native theme notifications or window focus; Light and Dark override it.
+Light/dark/system theme selection and orange/blue/teal/violet main colors are
+available and saved across restarts. On Windows, System reads the OS app
+appearance preference at startup, when selected, and on native theme
+notifications or window focus; Light and Dark override it.
 Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside

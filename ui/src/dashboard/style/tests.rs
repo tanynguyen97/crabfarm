@@ -2,7 +2,10 @@ use super::*;
 
 #[test]
 fn enabled_controls_respond_to_hover_in_both_themes() {
-    for theme in [Theme::Light, Theme::Dark] {
+    for theme in AccentChoice::ALL
+        .into_iter()
+        .flat_map(|choice| [theme(choice, false), theme(choice, true)])
+    {
         for role in [
             Role::Primary,
             Role::Secondary,
@@ -24,7 +27,10 @@ fn enabled_controls_respond_to_hover_in_both_themes() {
 
 #[test]
 fn non_overflowing_scrollbars_are_invisible_in_both_themes() {
-    for theme in [Theme::Light, Theme::Dark] {
+    for theme in AccentChoice::ALL
+        .into_iter()
+        .flat_map(|choice| [theme(choice, false), theme(choice, true)])
+    {
         let style = scroll(
             &theme,
             scrollable::Status::Active {
@@ -59,7 +65,10 @@ fn contrast(a: Color, b: Color) -> f32 {
 
 #[test]
 fn text_and_controls_have_readable_contrast_in_both_themes() {
-    for theme in [Theme::Light, Theme::Dark] {
+    for theme in AccentChoice::ALL
+        .into_iter()
+        .flat_map(|choice| [theme(choice, false), theme(choice, true)])
+    {
         let c = colors(&theme);
         for background in [c.surface, c.background, c.sidebar] {
             assert!(contrast(c.text, background) >= 4.5);
@@ -84,9 +93,46 @@ fn text_and_controls_have_readable_contrast_in_both_themes() {
                 };
                 assert!(
                     contrast(style.text_color, background) >= 4.5,
-                    "control contrast must meet WCAG AA, including hover and press"
+                    "{theme} {role:?} {status:?} contrast must meet WCAG AA, including hover and press"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn default_palette_keeps_orange_as_the_main_color() {
+    for (theme, expected) in [
+        (Theme::Light, Color::from_rgb8(180, 60, 10)),
+        (Theme::Dark, Color::from_rgb8(253, 186, 116)),
+    ] {
+        let c = colors(&theme);
+        assert_eq!(c.accent, expected);
+        assert_eq!(c.primary_fill, expected);
+    }
+}
+
+#[test]
+fn selected_color_reaches_controls_and_keeps_neutral_surfaces() {
+    for dark in [false, true] {
+        let baseline = colors(&theme(AccentChoice::Orange, dark));
+        for choice in AccentChoice::ALL {
+            let selected = theme(choice, dark);
+            let c = colors(&selected);
+            assert_eq!(c.accent, selected.palette().primary);
+            assert_eq!(c.primary_fill, selected.palette().primary);
+            assert_eq!(c.surface, baseline.surface);
+            assert_eq!(c.text, baseline.text);
+            assert_eq!(
+                metadata(&selected, text_editor::Status::Active).selection,
+                c.accent_soft
+            );
+            assert_eq!(
+                input(&selected, text_input::Status::Focused { is_hovered: false })
+                    .border
+                    .color,
+                c.accent
+            );
         }
     }
 }

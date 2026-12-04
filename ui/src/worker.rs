@@ -8,6 +8,8 @@ use std::sync::{
 
 pub(crate) enum Failure {
     Snapshot,
+    LoadAppearance,
+    SaveAppearance,
     Operation,
     Maintenance,
     Diagnostics,
@@ -50,6 +52,10 @@ impl Worker {
             while let Ok(request) = requests.recv() {
                 let failure = if matches!(request, Request::Snapshot) {
                     Failure::Snapshot
+                } else if matches!(request, Request::LoadAppearance) {
+                    Failure::LoadAppearance
+                } else if matches!(request, Request::SaveAppearance(_)) {
+                    Failure::SaveAppearance
                 } else if matches!(request, Request::Maintenance(_)) {
                     Failure::Maintenance
                 } else if matches!(request, Request::Diagnostics(_)) {

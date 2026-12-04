@@ -334,3 +334,33 @@ fn cache_location_failure_is_actionable_without_exposing_raw_errors() {
     assert!(state.message.contains("unchanged"));
     assert!(state.snapshot.is_some());
 }
+
+#[test]
+fn appearance_changes_wait_for_work_and_save_the_latest_selection() {
+    let (mut state, requests, replies) = State::for_test();
+    state.send(Request::Snapshot);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    state.accent = AccentChoice::Blue;
+    state.appearance_changed();
+    state.accent = AccentChoice::Teal;
+    state.appearance_changed();
+    state.tick(false, false);
+    assert!(requests.try_recv().is_err());
+    replies.send(Ok(Reply::Message("fixture"))).unwrap();
+    state.tick(false, false);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(Appearance {
+            accent: AccentChoice::Teal,
+            ..
+        }))
+    ));
+    replies.send(Err(Failure::SaveAppearance)).unwrap();
+    state.tick(false, false);
+    assert_eq!(state.accent, AccentChoice::Teal);
+    assert!(state.message.contains("could not be saved"));
+    assert!(
+        requests.try_recv().is_err(),
+        "a failed save must not retry forever"
+    );
+}
