@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.4
+
 - Polish compact navigation, add a labeled running-jobs color legend and replace
   default scrollbar rails with slim, theme-aware handles and transparent tracks.
 
