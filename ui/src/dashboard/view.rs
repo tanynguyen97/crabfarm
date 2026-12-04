@@ -694,7 +694,19 @@ impl Dashboard {
                     if interactive {
                         editor = editor.on_action(move |action| Message::Text(index, action));
                     }
-                    editor.into()
+                    if index == 0 && !dialog {
+                        row![
+                            widget::canvas(NavIcon(self.state.tab, true))
+                                .width(24)
+                                .height(24),
+                            editor
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                    } else {
+                        editor.into()
+                    }
                 }
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
@@ -1249,6 +1261,8 @@ impl widget::canvas::Program<Message> for NavIcon {
     ) -> Vec<widget::canvas::Geometry> {
         use widget::canvas::{Path, Stroke};
         let mut frame = widget::canvas::Frame::new(renderer, bounds.size());
+        // Use one icon design at both rail (18px) and page-title (24px) sizes.
+        frame.scale(bounds.width.min(bounds.height) / 18.);
         let c = style::colors(theme);
         let stroke = Stroke::default()
             .with_color(if self.1 { c.accent } else { c.muted })

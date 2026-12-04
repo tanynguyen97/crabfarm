@@ -18,6 +18,31 @@ fn fixture() -> Dashboard {
 }
 
 #[test]
+fn every_page_title_has_an_icon_beside_selectable_text() {
+    let mut ui = fixture();
+    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    for tab in Tab::ALL {
+        ui.state.tab = tab;
+        ui.rebuild();
+        let mut element = ui.render_blocks(&ui.blocks, false);
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(392., 1000.)),
+        );
+        let title = &node.children()[0];
+        assert_eq!(
+            title.children().len(),
+            2,
+            "page title must contain an icon and text"
+        );
+        assert_eq!(title.children()[0].size(), iced::Size::new(24., 24.));
+        assert!(title.children()[1].size().width > 0.);
+    }
+}
+
+#[test]
 fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
     use iced::advanced::{
         Layout,

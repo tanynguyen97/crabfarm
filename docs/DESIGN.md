@@ -204,6 +204,8 @@ remain controls, not selectable labels. Generated invitation codes retain their
 explicit Copy code action and do not participate in general text selection.
 Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
 outline and activate with Enter or Space (not key-repeat or command shortcuts).
+Each sidebar tab label and its selectable page title share a matching outlined
+icon, rendered at the appropriate navigation/header size.
 Disabled buttons are excluded from traversal. While a dialog is open, the entire
 background subtree, including selectable metadata, is excluded from keyboard
 focus and keyboard input; only the dialog's controls and text participate.

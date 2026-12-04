@@ -8,8 +8,10 @@ and daemon do not depend on the GUI toolkit.
 
 Presentation tokens live in `src/dashboard/style.rs`: coordinated slate surfaces,
 a green accent, section cards, outlined navigation icons and shared control/input
-styles. Contrast tests cover enabled text and controls in both light and dark,
-including hovered and pressed actions. Action groups wrap with consistent row
+styles. The matching tab icon appears beside both the sidebar label and the
+selectable page title, as in the legacy GPUI layout. Contrast tests cover enabled
+text and controls in both light and dark, including hovered and pressed actions.
+Action groups wrap with consistent row
 spacing so routing, scheduling and filtering controls fit compact cards.
 Slim theme-aware scrollbars have transparent tracks and disappear when content
 fits. Compact navigation keeps all six links visible; the chart's labeled color
