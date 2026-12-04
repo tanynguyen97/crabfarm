@@ -294,13 +294,34 @@ pub struct DiskUsage {
     pub bytes: u64,
 }
 
+/// Owner-only location setting written atomically by local administration.
+pub const LOCATION_FILE: &str = "cache-location";
+
+/// Resolve the active location, refusing malformed settings before any mutation.
+pub fn try_root_dir(data_dir: &Path) -> anyhow::Result<PathBuf> {
+    match std::fs::read_to_string(data_dir.join(LOCATION_FILE)) {
+        Ok(text) => {
+            let path = PathBuf::from(text);
+            anyhow::ensure!(path.is_absolute(), "cache location must be absolute");
+            Ok(path)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(std::path::absolute(data_dir.join("ccache"))?)
+        }
+        Err(error) => Err(error).context("read cache location"),
+    }
+}
+
+/// Best-effort path for legacy callers. Opening and clearing use the strict resolver.
 pub fn root_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("ccache")
+    try_root_dir(data_dir).unwrap_or_else(|_| data_dir.join("ccache"))
 }
 
 /// Count what the cache holds in `data_dir`.
 pub fn disk_usage(data_dir: &Path) -> DiskUsage {
-    let root = root_dir(data_dir);
+    let Ok(root) = try_root_dir(data_dir) else {
+        return DiskUsage::default();
+    };
     let mut u = DiskUsage::default();
     for (sub, is_entry) in [("entries", true), ("blobs", false)] {
         for f in walkdir::WalkDir::new(root.join(sub))
@@ -325,8 +346,8 @@ pub fn disk_usage(data_dir: &Path) -> DiskUsage {
 
 /// Delete everything the cache holds in `data_dir`. Returns what was removed.
 pub fn clear(data_dir: &Path) -> anyhow::Result<DiskUsage> {
+    let root = try_root_dir(data_dir)?;
     let before = disk_usage(data_dir);
-    let root = root_dir(data_dir);
     for sub in ["entries", "blobs"] {
         let d = root.join(sub);
         match std::fs::remove_dir_all(&d) {
@@ -347,7 +368,7 @@ fn unix_now() -> u64 {
 
 impl Ccache {
     pub fn open(data_dir: &Path, farm_secret: &[u8; 32], max_gb: u64) -> anyhow::Result<Ccache> {
-        let root = root_dir(data_dir);
+        let root = try_root_dir(data_dir)?;
         std::fs::create_dir_all(root.join("entries")).context("create cache entry directory")?;
         Ok(Ccache {
             blobs: BlobStore::open(&root.join("blobs"), max_gb.saturating_mul(1 << 30))?,

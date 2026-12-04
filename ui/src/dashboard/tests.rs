@@ -16,6 +16,7 @@ fn snapshot() -> backend::Snapshot {
         counters: vec![],
         jobs: Some(vec![]),
         settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
     }
 }
 
@@ -99,6 +100,8 @@ fn diagnostics_restore_attention_summary_and_human_severity_labels() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Projects;
+    ui.state.checked = true;
+    ui.diagnostic_details = true;
     ui.state.findings = vec![
         Finding {
             level: Level::Ok,
@@ -290,6 +293,7 @@ fn invitations_never_enter_general_selection_content() {
         counters: vec![],
         jobs: Some(vec![]),
         settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
     }));
     ui.state.dialog = Some(Dialog::Invite);
     ui.state.invite = Zeroizing::new("secret-invite".into());
@@ -353,6 +357,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         peers: vec![],
         counters: vec![],
         settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
         jobs: Some(
             (0..60)
                 .map(|i| crabfarm::proto::JobActivity {
@@ -385,4 +390,190 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
         assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
     }
+}
+
+#[test]
+fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
+    use crabfarm::doctor::{Finding, Level};
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Projects;
+    ui.state.findings = vec![Finding {
+        level: Level::Ok,
+        text: "Healthy internal check".into(),
+        hint: Some("Verbose internal hint".into()),
+        fix: None,
+    }];
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(!text.contains("Healthy internal check"));
+    assert!(!text.contains("1 · Install"));
+    let checks = ui
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Buttons(actions) => Some(actions),
+            _ => None,
+        })
+        .flatten()
+        .filter(|(_, a, _)| matches!(a, Action::Diagnostics))
+        .count();
+    assert_eq!(checks, 1, "checks must not be repeated on the page");
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn maintenance_queues_one_operation_and_checks_use_the_selected_repository() {
+    let (mut ui, requests) = fixture();
+    ui.project = "O:/trusted-repository".into();
+    let _ = ui.update(Message::Act(Action::Maintenance));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Maintenance(Some(path))) if path == std::path::Path::new("O:/trusted-repository"))
+    );
+    assert!(ui.state.busy);
+    let _ = ui.update(Message::Act(Action::Maintenance));
+    assert!(requests.try_recv().is_err());
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::Diagnostics));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Diagnostics(Some(path))) if path == std::path::Path::new("O:/trusted-repository"))
+    );
+}
+
+#[test]
+fn changing_repository_clears_previous_readiness_and_findings() {
+    let (mut ui, requests) = fixture();
+    ui.state.checked = true;
+    ui.state.routing = Some(Default::default());
+    ui.state.maintenance_message = "Checks passed".into();
+    let _ = ui.update(Message::Input(
+        Input::Project,
+        Zeroizing::new("O:/another-repository".into()),
+    ));
+    assert!(!ui.state.checked);
+    assert!(ui.state.routing.is_none());
+    assert!(ui.state.maintenance_message.is_empty());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn details_and_advanced_controls_expand_without_backend_operations() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Projects;
+    let _ = ui.update(Message::Act(Action::DiagnosticDetails));
+    let _ = ui.update(Message::Act(Action::AdvancedSetup));
+    assert!(ui.diagnostic_details && ui.advanced_setup);
+    assert!(page_text(&ui).contains("Diagnostic details"));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn local_storage_shows_absolute_location_and_change_action() {
+    let (mut ui, _) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    ui.state.tab = Tab::Cache;
+    ui.rebuild();
+    let location = ui.state.snapshot.as_ref().unwrap().cache_path.clone();
+    assert!(location.is_absolute());
+    assert!(page_text(&ui).contains(&format!(
+        "Storage folder: {}",
+        super::view::display_path(&location)
+    )));
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::ChangeCache) && *enabled))));
+}
+
+#[test]
+fn cache_change_requires_stopped_node_and_review_before_submission() {
+    let (mut ui, requests) = fixture();
+    let _ = ui.update(Message::Act(Action::ChangeCache));
+    assert_eq!(ui.cache_mode, crabfarm::cache_admin::ChangeMode::Migrate);
+    let destination = std::path::absolute("new-cache").unwrap();
+    let _ = ui.update(Message::Input(
+        Input::CachePath,
+        Zeroizing::new(destination.display().to_string()),
+    ));
+    assert!(!ui.submit_dialog(), "missing status must block migration");
+    let mut status = snapshot();
+    status.running = true;
+    ui.state.snapshot = Some(Box::new(status));
+    assert!(!ui.submit_dialog(), "running node must block migration");
+    assert!(requests.try_recv().is_err());
+    ui.state.snapshot.as_mut().unwrap().running = false;
+    let _ = ui.update(Message::Act(Action::CacheMode(
+        crabfarm::cache_admin::ChangeMode::Empty,
+    )));
+    assert!(ui.submit_dialog());
+    assert!(matches!(ui.state.dialog, Some(Dialog::ChangeCacheConfirm)));
+    assert!(
+        requests.try_recv().is_err(),
+        "review must not write anything"
+    );
+    assert!(ui.submit_dialog());
+    assert!(
+        matches!(requests.try_recv().unwrap(), Request::ChangeCache { path, mode: crabfarm::cache_admin::ChangeMode::Empty } if path == destination)
+    );
+    assert!(ui.state.busy && ui.state.dialog.is_none());
+    assert!(ui.state.message.contains("Keep the node stopped"));
+}
+
+#[test]
+fn cache_picker_and_rejected_submission_preserve_dialog_input() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let _ = ui.update(Message::Act(Action::ChangeCache));
+    let destination = std::path::absolute("picked-cache")
+        .unwrap()
+        .display()
+        .to_string();
+    let _ = ui.update(Message::CacheFolder(Some(destination.clone())));
+    let _ = ui.update(Message::CacheFolder(None));
+    assert_eq!(ui.cache_destination, destination);
+    let _ = ui.update(Message::Act(Action::ClearFilters));
+    assert!(matches!(ui.state.dialog, Some(Dialog::ChangeCache)));
+    assert!(ui.submit_dialog());
+    // Fill the transport without a real worker to exercise rejection.
+    ui.state.send(Request::Snapshot);
+    ui.state.busy = false;
+    assert!(!ui.submit_dialog());
+    assert!(matches!(ui.state.dialog, Some(Dialog::ChangeCacheConfirm)));
+    assert_eq!(ui.cache_destination, destination);
+    assert!(matches!(requests.try_recv().unwrap(), Request::Snapshot));
+    ui.close_dialog();
+    assert!(ui.cache_destination.is_empty());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn cache_change_rejects_relative_paths_without_leaving_edit_dialog() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let _ = ui.update(Message::Act(Action::ChangeCache));
+    let _ = ui.update(Message::Input(
+        Input::CachePath,
+        Zeroizing::new("relative/cache".into()),
+    ));
+    assert!(!ui.submit_dialog());
+    assert!(matches!(ui.state.dialog, Some(Dialog::ChangeCache)));
+    assert!(ui.state.message.contains("absolute path"));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn returning_from_cache_review_keeps_destination_and_mode() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let _ = ui.update(Message::Act(Action::ChangeCache));
+    let destination = std::path::absolute("chosen-cache")
+        .unwrap()
+        .display()
+        .to_string();
+    let _ = ui.update(Message::CacheFolder(Some(destination.clone())));
+    let _ = ui.update(Message::Act(Action::CacheMode(
+        crabfarm::cache_admin::ChangeMode::Empty,
+    )));
+    assert!(ui.submit_dialog());
+    let _ = ui.update(Message::Act(Action::EditCache));
+    assert!(matches!(ui.state.dialog, Some(Dialog::ChangeCache)));
+    assert_eq!(ui.cache_destination, destination);
+    assert_eq!(ui.cache_mode, crabfarm::cache_admin::ChangeMode::Empty);
+    assert!(requests.try_recv().is_err());
 }

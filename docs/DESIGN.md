@@ -210,16 +210,29 @@ local usage is measured automatically while the page is open and can be opened
 in the file manager; unavailable live hit counts show a dash rather than a
 fabricated zero. Settings
  groups appearance, read-only capacity, build scheduling, startup and Cargo integration. Cargo routing
-appears immediately below Machines in the navigation and combines installation/removal,
-repository opt-in/out and routing verification with on-demand Doctor diagnostics.
-Diagnostics is a section of this setup page, not a separate navigation or tray tab.
-The routing page starts with a last-check readiness summary and a setup-check
-action. Numbered setup sections distinguish primary
-actions from quiet inverse actions; routing results live beside verification rather
-than in a detached card. Diagnostic findings show problems before healthy checks,
-with explicit severity labels and repair hints, plus a last-check finding count
-and an attention count (warnings and problems). Unchecked routing is never shown as ready.
-Safety warnings and explicit mutation confirmations remain visible.
+appears immediately below Machines in the navigation and includes maintenance and
+optional repository setup. A single primary Run maintenance action gathers checks,
+starts a stopped farm node when an identity exists, clears a temporary unresponsive
+marker only when the node answers, and gathers fresh checks after repairs.
+Selecting a repository changes the action to Set up & repair: that explicit opt-in
+also installs a missing Cargo dispatcher and enables the selected Git repository
+and all its worktrees. The page explains these changes before the action, including
+Windows user PATH changes and required terminal/app restarts. Invalid repository
+input is rejected before any mutation. Opening a page and status polling are read-only.
+Maintenance never creates or joins a farm, stops an unresponsive node, changes
+startup settings, rewrites project configuration, or clears compile caches.
+Missing farm membership links to the existing create/join dialog. Startup controls
+remain under Settings, including repair of a stale startup entry.
+The page shows an unchecked state until checks complete, then a compact summary,
+repair counts and remaining problems/warnings. Healthy checks and detailed repair
+hints expand under Show details; installation/removal and repository opt-in/out
+controls expand under Advanced controls and retain their existing confirmations.
+Check only performs the same selected-project diagnosis without repairs. Diagnostics
+are part of this page, not a separate navigation or tray tab. Changing the selected
+folder invalidates prior results. Failed maintenance clears stale readiness and
+reports a classified retry message; individual repair failures remain in the fresh
+report without exposing backend error text. Backend maintenance belongs to
+`crabfarm-management::doctor`, with injectable orchestration tests.
 Repository and invitation address inputs keep visible labels and show concrete
 path/host examples as placeholders. When farm switching is blocked by a running
 node or unknown status, the dialog explains how to cancel and reach Stop/Restart node
@@ -301,7 +314,28 @@ cache usage silently on a fixed fifteen-second cadence while it is focused and
 visible (and immediately on first show), outside the status polling loop and
 without disabling controls; a queued status poll takes precedence. The page also
 offers an explicit "Open cache folder" action that launches the platform file
-manager on the cache directory.
+manager on the cache directory and shows its absolute path as selectable text.
+"Change cache folder" opens a folder picker or absolute-path input, defaults to
+migrating existing results, and offers starting with an empty cache. A separate
+review shows the destination and selected mode. The local node must be stopped;
+the operation holds its exclusive `node.lock` for its whole duration, preventing
+startup and concurrent relocation. No stop/start or startup changes are implicit.
+Destinations must be empty or new, writable, outside the node data directory
+(except its default `ccache` folder), and disjoint from the active cache. Existing
+ancestors are canonicalized to detect aliases. Migration rejects links/reparse
+points and unexpected files at the cache root. It copies encrypted entries and
+blobs into an exclusively created sibling staging directory, verifies each file
+with BLAKE3, and preserves modification times for LRU. Only after publishing the
+prepared folder does it atomically save its absolute path in the owner-only
+`cache-location` file under the node data directory. A missing setting retains
+the default `<data>/ccache`; malformed/unreadable settings refuse cache open and
+clear instead of mutating the default store. Cache open, usage scans, clear and
+folder opening all use the selected location. The original folder is retained
+for recovery and can be removed manually after verifying the new cache. A failed
+copy leaves the saved location and original untouched and cleans its own staging
+directory; if saving fails after publication, the verified destination is also
+retained. Unrelated configuration and farm data are not moved. Existing binaries
+predating this feature continue to use the default cache directory.
 Automatic refreshes are silent: they do not replace the status message or disable
 controls. Refresh requests coalesce while a poll is pending; a user operation may
 queue behind that poll and remains busy until its own reply arrives. The status
@@ -355,18 +389,14 @@ settings and refusing invalid configuration. Saving runs on the background worke
 does not start or stop a node, and requires a subsequent node restart to take effect.
 The UI states this requirement alongside the controls and after saving. Selecting
 the already saved mode does not write configuration again.
-Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
-The Cargo routing page adds an explicit three-step flow: install the dispatcher,
-choose a repository/worktree directory with the native folder picker (a typed
-absolute path remains accepted) and enable it, then check routing on demand.
-The same page includes explicit setup/connection checks and their findings and repair
-hints; running these diagnostics makes no repairs.
-Installation/removal and repository opt-ins require confirmation and run on the
-background worker. Settings links to this flow, and Overview surfaces it only when
-a job connection needs attention. Checks use the app's
-inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
-the app after PATH setup and check the agent's terminal too. Opening a page or
-polling farm status never installs a dispatcher or enables a repository.
+Cargo-config integration and diagnostic export stay in the CLI. The Cargo routing
+page combines setup and supported runtime fixes into the maintenance flow above.
+Repository selection uses a native folder picker or typed absolute path. Checks
+and repairs run on the bounded background worker. Routing checks use the app's
+inherited PATH, not terminal aliases or absolute IDE Cargo paths. On Unix, installing
+the dispatcher leaves shell profiles unchanged; details explain how to obtain the
+required PATH line. Settings links to this flow, and Overview surfaces it when a
+job connection needs attention.
 On Windows, closing or minimizing the window hides it to the tray if available.
 Left-clicking the tray icon restores and activates the UI. Only right-click
 opens its menu, which offers Open, shortcuts to all pages, Refresh status,
@@ -398,7 +428,8 @@ Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
-The worktree helper's Start and Build actions both build that companion daemon.
+The worktree helper's Start and Build actions build both the CLI and daemon beside
+the UI, so Cargo setup and maintenance have their required executables.
 Settings shows only Enable when startup is off or Disable when it is on, with
 confirmation required before changing the entry. When startup status is
 unavailable (including custom data homes), no startup action is offered. A failed
@@ -551,7 +582,7 @@ Secret files (CF-19): the identity files (`ca.key`, `node.key`, `blob.key`, `cac
 Readiness: the node publishes `ipc.port`, `ipc.token` and `listen.addr` only after toolchain scanning and runtime initialization complete, immediately before starting the IPC and peer accept loops. Discovery files must not advertise a node still blocked in compiler discovery.
 
 Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm")`):
-`config.toml`, `node.lock` (exclusive lock held by the running node, CF-19), `farm/ca.crt`, `farm/ca.key` (creator only), `node.key`, `node.crt`, `node.id`, `blob.key`, `cache.key` (the farm's compile-cache secret, section 16), `ccache/` (the compile cache: `entries/` and `blobs/`), `ipc.token`, `ipc.port`, `listen.addr` (bound peer address, written by the node), `peers.toml` (learned peers), `cache/` (blob store), `jobs/` (sandboxes; emptied at node start), `logs/node.log`, `depgraph.bin` and `hashcache.bin` (node caches), `rustc-id/` (wrapper cache of `rustc -vV` per compiler), `env_forward.toml` (variables a crate was seen to read, per crate; blocks remote builds, never forwarded, section 9). `CRABFARM_HOME` replaces the whole directory. One node per directory: `crabfarm node` takes an exclusive lock on `node.lock` first, before logging, the sweep of `jobs/` and the binding of any port; a second node on the same directory exits at once with "another crabfarm node is already running" and has touched nothing (the lock dies with the process). Use another `CRABFARM_HOME` to run a second node on one machine.
+`config.toml`, `node.lock` (exclusive lock held by the running node, CF-19), `farm/ca.crt`, `farm/ca.key` (creator only), `node.key`, `node.crt`, `node.id`, `blob.key`, `cache.key` (the farm's compile-cache secret, section 16), `ccache/` (the default compile cache: `entries/` and `blobs/`), optional `cache-location` (absolute compile-cache location selected locally), `ipc.token`, `ipc.port`, `listen.addr` (bound peer address, written by the node), `peers.toml` (learned peers), `cache/` (blob store), `jobs/` (sandboxes; emptied at node start), `logs/node.log`, `depgraph.bin` and `hashcache.bin` (node caches), `rustc-id/` (wrapper cache of `rustc -vV` per compiler), `env_forward.toml` (variables a crate was seen to read, per crate; blocks remote builds, never forwarded, section 9). `CRABFARM_HOME` replaces the whole directory. One node per directory: `crabfarm node` takes an exclusive lock on `node.lock` first, before logging, the sweep of `jobs/` and the binding of any port; a second node on the same directory exits at once with "another crabfarm node is already running" and has touched nothing (the lock dies with the process). Use another `CRABFARM_HOME` to run a second node on one machine.
 
 ## 4. Discovery, membership and load balancing
 
@@ -837,7 +868,7 @@ The cost is deliberate: a node without any peer, or a crate that always runs loc
 
 **Guards.** A cached result is used only when its entry authenticates, every one of its blobs is present, authenticates and has the hash and size the entry names, every output path lies under the job's out-dir (the same rules as a remote result, section 10) and the sizes are within the output caps. Any error means a normal run, counted (`unusable` in `crabfarm status`); a broken entry is deleted and written again by that normal run. Entries are never used across toolchain commit hashes, hosts or targets (they are in the key).
 
-**Space.** The cache keeps its own store, `<data>/ccache/blobs` (limit `cache_entries_max_gb`, default 10, least-recently-used eviction every 10 minutes, a hit refreshes the age) and its index `<data>/ccache/entries` (kept below 512 MiB the same way); an entry whose blobs were evicted is found missing and removed on its next lookup.
+**Space.** The cache keeps its own store, `<cache-root>/blobs` (limit `cache_entries_max_gb`, default 10, least-recently-used eviction every 10 minutes, a hit refreshes the age) and its index `<cache-root>/entries` (kept below 512 MiB the same way); an entry whose blobs were evicted is found missing and removed on its next lookup. The root defaults to `<data>/ccache` and is replaced by the absolute path in the local `cache-location` setting when present. The companion can change this location while the node is stopped, retaining the original folder (Desktop companion).
 
 **Commands and counters.** `crabfarm cache stats` prints the entries, files and bytes on disk and, when the node runs, its hit counters; `crabfarm cache clear` deletes everything the cache holds on this machine (safe while the node runs). `crabfarm status` has a line `compile cache: N hits (L local, F farm), M misses, X of rustc output reused, S stored, V served to peers, U unusable, P local results not cached: they may depend on more than the key covers` (the same line is in `crabfarm cache stats`). Counters (`cache_hit_local`, `cache_hit_farm`, `cache_miss`, `cache_bytes_saved`, `cache_stored`, `cache_served`, `cache_corrupt`, `cache_error`, `cache_rejected`, `cache_farm_asks`, `cache_local_skipped`, `cache_rejected_removed`) are per node start. A miss is counted only for jobs that were eligible and had a key.
 

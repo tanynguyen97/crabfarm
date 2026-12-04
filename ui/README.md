@@ -48,6 +48,16 @@ of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
 claimed without native profiling.
 
+Cargo routing includes one primary **Run maintenance** action: check setup, apply
+supported node/connection fixes, and recheck. Select a trusted repository to use
+**Set up & repair**, which also installs missing Cargo routing and enables that
+repository and its worktrees. The page states PATH changes before this opt-in.
+**Check only** is read-only. Healthy checks and repair hints live under **Show
+details**, and manual enable/disable/install/remove actions under **Advanced
+controls**. Startup remains an independent Settings choice. Farm creation/joining
+still uses its dedicated dialog. All maintenance runs on the background worker;
+changing the selected folder clears previous check results.
+
 ## Run
 
 ### Crash diagnostics
@@ -89,6 +99,7 @@ not WebKitGTK; folder picking uses the XDG portal. Windows release builds do not
 require the HLSL compiler (`fxc.exe`). No installer, service or persistent
 environment setting is changed by building the UI.
 
+The worktree helper builds the CLI and daemon beside the UI for setup and maintenance.
 Put `crabfarm-ui` beside `crabfarm` and `crabfarmd` to use Cargo routing, node-start and sign-in startup
 controls. Both manifests inherit the same machine-local target directory when
 configured, so development binaries are normally already side by side. Release
@@ -232,7 +243,17 @@ also defaults to `dev`. The channel is captured at build time.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
 - Cache: local usage measured automatically while the page is open, an
-  **Open cache folder** action, live hits, confirmed local cache clearing.
+  **Open cache folder** action, the selectable absolute storage path, live hits,
+  and confirmed local cache clearing. **Change cache folder…** lets you browse
+  for an empty folder or enter an absolute path to a new one, then review the
+  destination and choose **Migrate existing results** (default) or **Start empty**.
+  Stop the node and finish active builds first. Migration copies and verifies
+  encrypted results before saving the location; the original folder is retained.
+  Start the node when the change finishes. A failure keeps the old location;
+  saving can fail after the verified destination has been prepared. Allow enough
+  free space for the full cache, and remove the original manually only after
+  confirming the new cache works. This relocates compile results, not farm data,
+  sandboxes or other compiler caches.
 - Cargo routing: three steps (install dispatcher, enable a repository, check
   routing). Choose a repository/worktree directory with the native folder picker,
   or type an absolute path. Install/remove and repository enable/disable require

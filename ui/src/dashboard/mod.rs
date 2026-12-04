@@ -37,9 +37,15 @@ pub(super) enum Action {
     Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
-    RouteCheck,
+    Maintenance,
+    DiagnosticDetails,
+    AdvancedSetup,
     Browse,
     OpenCache,
+    ChangeCache,
+    BrowseCache,
+    EditCache,
+    CacheMode(crabfarm::cache_admin::ChangeMode),
     Diagnostics,
     Theme(ThemeChoice),
     BuildMode(crabfarm::config::BuildMode),
@@ -53,6 +59,7 @@ pub(super) enum Action {
 #[derive(Clone, Copy)]
 pub(super) enum Input {
     Project,
+    CachePath,
     Search,
     Name,
     Code,
@@ -64,6 +71,7 @@ impl Input {
         match self {
             Self::Address => "desktop.tailnet:47070",
             Self::Project => "Absolute path to a repository or worktree",
+            Self::CachePath => "Absolute path to an empty cache folder",
             _ => label,
         }
     }
@@ -78,6 +86,7 @@ pub(crate) enum Message {
     Act(Action),
     Input(Input, Zeroizing<String>),
     Folder(Option<String>),
+    CacheFolder(Option<String>),
     Text(usize, text_editor::Action),
     Cell(usize, usize, text_editor::Action),
     Keyboard(iced::keyboard::Event),
@@ -102,6 +111,10 @@ pub(crate) struct Dashboard {
     window: window::Id,
     active: bool,
     project: String,
+    cache_destination: String,
+    cache_mode: crabfarm::cache_admin::ChangeMode,
+    diagnostic_details: bool,
+    advanced_setup: bool,
     search: String,
     name: String,
     address: String,
@@ -130,6 +143,10 @@ impl Dashboard {
             window,
             active: true,
             project: String::new(),
+            cache_destination: String::new(),
+            cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
+            diagnostic_details: false,
+            advanced_setup: false,
             search: String::new(),
             name: String::new(),
             address: String::new(),
@@ -147,6 +164,11 @@ impl Dashboard {
         };
         this.rebuild();
         this
+    }
+
+    fn selected_repository(&self) -> Option<std::path::PathBuf> {
+        let path = self.project.trim();
+        (!path.is_empty()).then(|| path.into())
     }
 
     pub(crate) fn boot() -> (Self, Task<Message>) {
@@ -301,9 +323,18 @@ impl Dashboard {
                             self.address = value.to_string();
                             changed = true;
                         }
-                        Input::Project if self.state.dialog.is_none() => {
-                            self.project = value.to_string();
+                        Input::CachePath
+                            if matches!(self.state.dialog, Some(Dialog::ChangeCache)) =>
+                        {
+                            self.cache_destination = value.to_string();
                             changed = true;
+                        }
+                        Input::Project if self.state.dialog.is_none() => {
+                            if self.project != value.as_str() {
+                                self.state.reset_checks();
+                                self.project = value.to_string();
+                                changed = true;
+                            }
                         }
                         Input::Search if self.state.dialog.is_none() => {
                             self.search = value.to_string();
@@ -316,7 +347,10 @@ impl Dashboard {
                 // Text input changes are frequent. Rebuild only the subtree whose
                 // displayed value depends on this field, not both page and dialog.
                 if changed {
-                    if matches!(input, Input::Name | Input::Code | Input::Address) {
+                    if matches!(
+                        input,
+                        Input::Name | Input::Code | Input::Address | Input::CachePath
+                    ) {
                         self.rebuild_dialog();
                     } else {
                         self.rebuild_page();
@@ -324,10 +358,21 @@ impl Dashboard {
                 }
                 return Task::none();
             }
-            Message::Folder(path) => {
-                if self.state.dialog.is_none()
+            Message::CacheFolder(path) => {
+                if !self.state.busy
+                    && matches!(self.state.dialog, Some(Dialog::ChangeCache))
                     && let Some(path) = path
                 {
+                    self.cache_destination = path;
+                }
+                Task::none()
+            }
+            Message::Folder(path) => {
+                if self.state.dialog.is_none()
+                    && !self.state.busy
+                    && let Some(path) = path
+                {
+                    self.state.reset_checks();
                     self.project = path;
                 }
                 Task::none()
@@ -411,6 +456,9 @@ impl Dashboard {
                 | Action::GenerateInvite
                 | Action::RevealInvite
                 | Action::CopyInvite
+                | Action::BrowseCache
+                | Action::EditCache
+                | Action::CacheMode(_)
         );
         if self.state.dialog.is_some() && !dialog_action {
             return Task::none();
@@ -423,6 +471,8 @@ impl Dashboard {
                     | Action::RevealInvite
                     | Action::CopyInvite
                     | Action::Theme(_)
+                    | Action::DiagnosticDetails
+                    | Action::AdvancedSetup
                     | Action::PeerDetails(_)
                     | Action::ActivityPage(_)
                     | Action::Destination(_)
@@ -475,6 +525,12 @@ impl Dashboard {
                 self.submit_dialog();
             }
             Action::Start => self.state.send(Request::Start),
+            Action::Maintenance => {
+                let path = self.selected_repository();
+                if self.state.try_send(Request::Maintenance(path)) {
+                    self.state.maintenance_message = "Running maintenance…".into();
+                }
+            }
             Action::Stop | Action::Restart => {
                 if matches!(self.state.dialog, Some(Dialog::NodeControl))
                     && self.state.try_send(if matches!(action, Action::Stop) {
@@ -486,11 +542,8 @@ impl Dashboard {
                     self.close_dialog();
                 }
             }
-            Action::RouteCheck => {
-                self.state.routing = None;
-                self.state
-                    .send(Request::RouteCheck(self.project.trim().into()));
-            }
+            Action::DiagnosticDetails => self.diagnostic_details = !self.diagnostic_details,
+            Action::AdvancedSetup => self.advanced_setup = !self.advanced_setup,
             Action::Browse => {
                 return Task::perform(
                     async {
@@ -504,7 +557,39 @@ impl Dashboard {
                 );
             }
             Action::OpenCache => self.state.send(Request::OpenCache),
-            Action::Diagnostics => self.state.send(Request::Diagnostics),
+            Action::ChangeCache => return self.open_dialog(Dialog::ChangeCache),
+            Action::EditCache => {
+                if matches!(self.state.dialog, Some(Dialog::ChangeCacheConfirm)) {
+                    self.state.dialog = Some(Dialog::ChangeCache);
+                }
+            }
+            Action::CacheMode(mode) => {
+                if matches!(self.state.dialog, Some(Dialog::ChangeCache)) {
+                    self.cache_mode = mode;
+                }
+            }
+            Action::BrowseCache => {
+                if matches!(self.state.dialog, Some(Dialog::ChangeCache)) {
+                    return Task::perform(
+                        async {
+                            rfd::AsyncFileDialog::new()
+                                .set_title("Select an empty cache folder")
+                                .pick_folder()
+                                .await
+                                .map(|folder| folder.path().display().to_string())
+                        },
+                        Message::CacheFolder,
+                    );
+                }
+            }
+            Action::Diagnostics => {
+                if self
+                    .state
+                    .try_send(Request::Diagnostics(self.selected_repository()))
+                {
+                    self.state.maintenance_message = "Checking setup…".into();
+                }
+            }
             Action::GenerateInvite => {
                 if matches!(self.state.dialog, Some(Dialog::Invite))
                     && self

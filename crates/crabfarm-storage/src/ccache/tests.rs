@@ -482,3 +482,35 @@ fn removing_a_broken_entry_spares_a_fresh_one() {
     c.forget(&k, &e);
     assert!(c.lookup(&k).is_none());
 }
+
+#[test]
+fn relocated_cache_is_used_for_open_usage_and_clear() {
+    let home = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let cache = store(home.path());
+    let (key, entry) = put(&cache, &spec(), &[("foo.rlib", b"cached output")]);
+    drop(cache);
+    let target = destination.path().join("results");
+    std::fs::rename(home.path().join("ccache"), &target).unwrap();
+    std::fs::write(home.path().join("cache-location"), target.to_str().unwrap()).unwrap();
+    assert_eq!(root_dir(home.path()), target);
+    let cache = store(home.path());
+    assert_eq!(cache.lookup(&key), Some(entry.clone()));
+    assert_eq!(cache.load(&entry).unwrap(), vec![b"cached output".to_vec()]);
+    assert_eq!(disk_usage(home.path()).entries, 1);
+    clear(home.path()).unwrap();
+    assert_eq!(disk_usage(home.path()), DiskUsage::default());
+    assert!(!home.path().join("ccache").exists());
+}
+
+#[test]
+fn invalid_cache_location_refuses_open_and_clear() {
+    let home = tempfile::tempdir().unwrap();
+    let cache = store(home.path());
+    put(&cache, &spec(), &[("foo.rlib", b"cached output")]);
+    drop(cache);
+    std::fs::write(home.path().join("cache-location"), "relative/path").unwrap();
+    assert!(Ccache::open(home.path(), &[7; 32], 1).is_err());
+    assert!(clear(home.path()).is_err());
+    assert!(home.path().join("ccache/entries").exists());
+}

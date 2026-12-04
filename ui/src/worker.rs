@@ -9,7 +9,10 @@ use std::sync::{
 pub(crate) enum Failure {
     Snapshot,
     Operation,
+    Maintenance,
+    Diagnostics,
     JoinFarm,
+    CacheLocation,
 }
 
 pub(crate) type WorkerReply = Result<Reply, Failure>;
@@ -47,8 +50,14 @@ impl Worker {
             while let Ok(request) = requests.recv() {
                 let failure = if matches!(request, Request::Snapshot) {
                     Failure::Snapshot
+                } else if matches!(request, Request::Maintenance(_)) {
+                    Failure::Maintenance
+                } else if matches!(request, Request::Diagnostics(_)) {
+                    Failure::Diagnostics
                 } else if matches!(request, Request::JoinFarm { .. }) {
                     Failure::JoinFarm
+                } else if matches!(request, Request::ChangeCache { .. }) {
+                    Failure::CacheLocation
                 } else {
                     Failure::Operation
                 };

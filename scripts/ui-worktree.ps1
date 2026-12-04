@@ -141,9 +141,9 @@ function Invoke-UiWorktree([string]$RequestedAction) {
                 throw 'Stop this worktree UI before rebuilding or running its full test gate.'
             }
             $cargoAction = if ($RequestedAction -eq 'Test') { 'test' } else { 'build' }
-            # Build daemon beside the UI without touching the self-hosted wrapper.
+            # Build CLI and daemon beside the UI for setup and maintenance.
             if (Test-NeedsCompanionDaemon $RequestedAction) {
-                Invoke-BoundedCargo @('build', '--locked', '--bin', 'crabfarmd', '--target-dir', $target)
+                Invoke-BoundedCargo @('build', '--locked', '--bin', 'crabfarm', '--bin', 'crabfarmd', '--target-dir', $target)
             }
             Invoke-BoundedCargo (Get-UiCargoArguments $cargoAction $target)
             if ($RequestedAction -ne 'Start') { return }

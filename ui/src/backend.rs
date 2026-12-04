@@ -12,6 +12,7 @@ pub struct Snapshot {
     pub counters: Vec<(String, u64)>,
     pub jobs: Option<Vec<proto::JobActivity>>,
     pub settings: config::Config,
+    pub cache_path: std::path::PathBuf,
 }
 
 impl Snapshot {
@@ -42,7 +43,6 @@ impl Snapshot {
 }
 
 pub enum Request {
-    RouteCheck(std::path::PathBuf),
     RouteEnable {
         path: std::path::PathBuf,
         enabled: bool,
@@ -51,7 +51,12 @@ pub enum Request {
     Snapshot,
     Cache,
     OpenCache,
-    Diagnostics,
+    ChangeCache {
+        path: std::path::PathBuf,
+        mode: crabfarm::cache_admin::ChangeMode,
+    },
+    Diagnostics(Option<std::path::PathBuf>),
+    Maintenance(Option<std::path::PathBuf>),
     ClearCache,
     Start,
     Stop,
@@ -75,7 +80,11 @@ pub enum Reply {
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
     Cleared(ccache::DiskUsage),
-    Diagnostics(Vec<doctor::Finding>),
+    Diagnostics {
+        findings: Vec<doctor::Finding>,
+        routing: Option<crabfarm::route::Status>,
+    },
+    Maintenance(doctor::Maintenance),
     Invite(Zeroizing<String>),
     Message(&'static str),
     Done(&'static str),
@@ -84,7 +93,6 @@ pub enum Reply {
 pub fn execute(request: Request) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
-        Request::RouteCheck(path) => Ok(Reply::Route(crabfarm::route::status(&dir, &path))),
         Request::RouteEnable { path, enabled } => {
             crabfarm::route::set_enabled(&dir, &path, enabled)?;
             Ok(Reply::Route(crabfarm::route::status(&dir, &path)))
@@ -106,12 +114,31 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::Snapshot => snapshot(&dir),
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),
         Request::OpenCache => {
-            let root = ccache::root_dir(&dir);
+            let root = ccache::try_root_dir(&dir)?;
             std::fs::create_dir_all(&root)?;
             crabfarm::shell::open_directory(&root)?;
             Ok(Reply::Message("Opened the local cache folder."))
         }
-        Request::Diagnostics => diagnostics(&dir),
+        Request::ChangeCache { path, mode } => {
+            crabfarm::cache_admin::change_location(&dir, &path, mode)?;
+            Ok(Reply::Done(
+                "Cache folder changed. Start the node when ready. The original folder was retained.",
+            ))
+        }
+        Request::Diagnostics(path) => diagnostics(&dir, path.as_deref()),
+        Request::Maintenance(path) => {
+            let exe = std::env::current_exe()?;
+            let cli = exe.with_file_name(if cfg!(windows) {
+                "crabfarm.exe"
+            } else {
+                "crabfarm"
+            });
+            Ok(Reply::Maintenance(doctor::maintain(
+                &dir,
+                path.as_deref(),
+                &cli,
+            )?))
+        }
         Request::ClearCache => clear_cache(&dir),
         Request::Start => start(&dir),
         Request::Stop => stop(&dir),
@@ -155,11 +182,19 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
         counters,
         jobs,
         settings,
+        cache_path: ccache::try_root_dir(dir)?,
     })))
 }
 
-fn diagnostics(dir: &std::path::Path) -> anyhow::Result<Reply> {
-    Ok(Reply::Diagnostics(doctor::diagnose(&doctor::gather(dir)?)))
+fn diagnostics(
+    dir: &std::path::Path,
+    repository: Option<&std::path::Path>,
+) -> anyhow::Result<Reply> {
+    let facts = doctor::gather_for_project(dir, repository)?;
+    Ok(Reply::Diagnostics {
+        findings: doctor::diagnose(&facts),
+        routing: facts.routing,
+    })
 }
 fn clear_cache(dir: &std::path::Path) -> anyhow::Result<Reply> {
     ccache::clear(dir)?;
