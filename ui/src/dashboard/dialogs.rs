@@ -6,10 +6,17 @@ impl Dashboard {
             self.code.zeroize();
             self.code_generation += 1;
         }
+        if matches!(dialog, Dialog::ChangeCache) {
+            self.cache_destination.clear();
+            self.cache_mode = crabfarm::cache_admin::ChangeMode::Migrate;
+        }
         self.state.dialog = Some(dialog);
         match dialog {
             Dialog::Setup | Dialog::JoinFarm => {
                 iced::widget::operation::focus(iced::widget::Id::new("machine-name"))
+            }
+            Dialog::ChangeCache => {
+                iced::widget::operation::focus(iced::widget::Id::new("cache-path"))
             }
             Dialog::Invite => {
                 iced::widget::operation::focus(iced::widget::Id::new("invite-address"))
@@ -20,11 +27,26 @@ impl Dashboard {
     pub(super) fn close_dialog(&mut self) {
         self.code.zeroize();
         self.code_generation += 1;
+        self.cache_destination.clear();
         self.state.close_dialog();
     }
     pub(super) fn submit_dialog(&mut self) -> bool {
         if self.state.busy {
             return false;
+        }
+        if matches!(self.state.dialog, Some(Dialog::ChangeCache)) {
+            if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
+                return false;
+            }
+            let destination = std::path::Path::new(self.cache_destination.trim());
+            if !destination.is_absolute() {
+                self.state.message =
+                    "Choose an empty folder using Browse or enter its absolute path.".into();
+                return false;
+            }
+            self.cache_destination = self.cache_destination.trim().to_string();
+            self.state.dialog = Some(Dialog::ChangeCacheConfirm);
+            return true;
         }
         if matches!(self.state.dialog, Some(Dialog::JoinFarm)) {
             if crabfarm::farm::validate_node_name(self.name.trim()).is_err()
@@ -52,6 +74,14 @@ impl Dashboard {
                     code: Zeroizing::new(self.code.to_string()),
                 }
             }
+            Some(Dialog::ChangeCacheConfirm)
+                if self.state.snapshot.as_ref().is_some_and(|s| !s.running) =>
+            {
+                Request::ChangeCache {
+                    path: self.cache_destination.clone().into(),
+                    mode: self.cache_mode,
+                }
+            }
             Some(Dialog::RouteEnable(enabled)) => Request::RouteEnable {
                 path: self.project.trim().into(),
                 enabled,
@@ -59,8 +89,12 @@ impl Dashboard {
             Some(Dialog::Confirm(c)) => c.request(),
             _ => return false,
         };
+        let changing_cache = matches!(request, Request::ChangeCache { .. });
         if !self.state.try_send(request) {
             return false;
+        }
+        if changing_cache {
+            self.state.message = "Preparing the new cache folder; copying and verifying results if selected. Keep the node stopped until this finishes.".into();
         }
         self.close_dialog();
         true
@@ -121,6 +155,71 @@ impl Dashboard {
                 note(
                     &mut b,
                     "Leaving the creator removes its ability to invite members to the old farm. Other members are not changed. The node must be stopped; joining does not start it or change startup.",
+                );
+            }
+            Dialog::ChangeCache | Dialog::ChangeCacheConfirm => {
+                let review = matches!(dialog, Dialog::ChangeCacheConfirm);
+                heading(
+                    &mut b,
+                    if review {
+                        "Change cache folder?"
+                    } else {
+                        "Change cache folder"
+                    },
+                );
+                if let Some(snapshot) = &self.state.snapshot {
+                    note(
+                        &mut b,
+                        format!(
+                            "Current folder: {}",
+                            super::view::display_path(&snapshot.cache_path)
+                        ),
+                    );
+                }
+                if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
+                    note(
+                        &mut b,
+                        "Stop this node using Stop node in the sidebar before changing folders. Cancel this dialog to access that control. Wait for current builds to finish first.",
+                    );
+                }
+                if review {
+                    note(&mut b, format!("New folder: {}", self.cache_destination));
+                    b.push(Block::Buttons(vec![("Back", Action::EditCache, enabled)]));
+                    note(
+                        &mut b,
+                        if self.cache_mode == crabfarm::cache_admin::ChangeMode::Migrate {
+                            "Migrate existing results: copy and verify the encrypted cache before saving the new location. Allow enough free space for the full cache."
+                        } else {
+                            "Start with an empty cache: future builds repopulate the new folder."
+                        },
+                    );
+                } else {
+                    note(
+                        &mut b,
+                        "Choose an empty, writable folder outside the node data and current cache. An absolute path to a new folder is also accepted.",
+                    );
+                    b.push(Block::Input(Input::CachePath, "New cache folder"));
+                    b.push(Block::Buttons(vec![(
+                        "Browse…",
+                        Action::BrowseCache,
+                        enabled,
+                    )]));
+                    b.push(Block::Buttons(vec![
+                        (
+                            "Migrate existing results",
+                            Action::CacheMode(crabfarm::cache_admin::ChangeMode::Migrate),
+                            enabled,
+                        ),
+                        (
+                            "Start empty",
+                            Action::CacheMode(crabfarm::cache_admin::ChangeMode::Empty),
+                            enabled,
+                        ),
+                    ]));
+                }
+                note(
+                    &mut b,
+                    "The original folder is retained. If preparation fails, the saved location stays unchanged. Changing folders does not start the node; start it when the change finishes.",
                 );
             }
             Dialog::RouteEnable(enabled) => {

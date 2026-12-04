@@ -295,7 +295,28 @@ cache usage silently on a fixed fifteen-second cadence while it is focused and
 visible (and immediately on first show), outside the status polling loop and
 without disabling controls; a queued status poll takes precedence. The page also
 offers an explicit "Open cache folder" action that launches the platform file
-manager on the cache directory.
+manager on the cache directory and shows its absolute path as selectable text.
+"Change cache folder" opens a folder picker or absolute-path input, defaults to
+migrating existing results, and offers starting with an empty cache. A separate
+review shows the destination and selected mode. The local node must be stopped;
+the operation holds its exclusive `node.lock` for its whole duration, preventing
+startup and concurrent relocation. No stop/start or startup changes are implicit.
+Destinations must be empty or new, writable, outside the node data directory
+(except its default `ccache` folder), and disjoint from the active cache. Existing
+ancestors are canonicalized to detect aliases. Migration rejects links/reparse
+points and unexpected files at the cache root. It copies encrypted entries and
+blobs into an exclusively created sibling staging directory, verifies each file
+with BLAKE3, and preserves modification times for LRU. Only after publishing the
+prepared folder does it atomically save its absolute path in the owner-only
+`cache-location` file under the node data directory. A missing setting retains
+the default `<data>/ccache`; malformed/unreadable settings refuse cache open and
+clear instead of mutating the default store. Cache open, usage scans, clear and
+folder opening all use the selected location. The original folder is retained
+for recovery and can be removed manually after verifying the new cache. A failed
+copy leaves the saved location and original untouched and cleans its own staging
+directory; if saving fails after publication, the verified destination is also
+retained. Unrelated configuration and farm data are not moved. Existing binaries
+predating this feature continue to use the default cache directory.
 Automatic refreshes are silent: they do not replace the status message or disable
 controls. Refresh requests coalesce while a poll is pending; a user operation may
 queue behind that poll and remains busy until its own reply arrives. The status
@@ -545,7 +566,7 @@ Secret files (CF-19): the identity files (`ca.key`, `node.key`, `blob.key`, `cac
 Readiness: the node publishes `ipc.port`, `ipc.token` and `listen.addr` only after toolchain scanning and runtime initialization complete, immediately before starting the IPC and peer accept loops. Discovery files must not advertise a node still blocked in compiler discovery.
 
 Data directory (via `directories`, `ProjectDirs::from("dev", "renner", "crabfarm")`):
-`config.toml`, `node.lock` (exclusive lock held by the running node, CF-19), `farm/ca.crt`, `farm/ca.key` (creator only), `node.key`, `node.crt`, `node.id`, `blob.key`, `cache.key` (the farm's compile-cache secret, section 16), `ccache/` (the compile cache: `entries/` and `blobs/`), `ipc.token`, `ipc.port`, `listen.addr` (bound peer address, written by the node), `peers.toml` (learned peers), `cache/` (blob store), `jobs/` (sandboxes; emptied at node start), `logs/node.log`, `depgraph.bin` and `hashcache.bin` (node caches), `rustc-id/` (wrapper cache of `rustc -vV` per compiler), `env_forward.toml` (variables a crate was seen to read, per crate; blocks remote builds, never forwarded, section 9). `CRABFARM_HOME` replaces the whole directory. One node per directory: `crabfarm node` takes an exclusive lock on `node.lock` first, before logging, the sweep of `jobs/` and the binding of any port; a second node on the same directory exits at once with "another crabfarm node is already running" and has touched nothing (the lock dies with the process). Use another `CRABFARM_HOME` to run a second node on one machine.
+`config.toml`, `node.lock` (exclusive lock held by the running node, CF-19), `farm/ca.crt`, `farm/ca.key` (creator only), `node.key`, `node.crt`, `node.id`, `blob.key`, `cache.key` (the farm's compile-cache secret, section 16), `ccache/` (the default compile cache: `entries/` and `blobs/`), optional `cache-location` (absolute compile-cache location selected locally), `ipc.token`, `ipc.port`, `listen.addr` (bound peer address, written by the node), `peers.toml` (learned peers), `cache/` (blob store), `jobs/` (sandboxes; emptied at node start), `logs/node.log`, `depgraph.bin` and `hashcache.bin` (node caches), `rustc-id/` (wrapper cache of `rustc -vV` per compiler), `env_forward.toml` (variables a crate was seen to read, per crate; blocks remote builds, never forwarded, section 9). `CRABFARM_HOME` replaces the whole directory. One node per directory: `crabfarm node` takes an exclusive lock on `node.lock` first, before logging, the sweep of `jobs/` and the binding of any port; a second node on the same directory exits at once with "another crabfarm node is already running" and has touched nothing (the lock dies with the process). Use another `CRABFARM_HOME` to run a second node on one machine.
 
 ## 4. Discovery, membership and load balancing
 
@@ -825,7 +846,7 @@ The cost is deliberate: a node without any peer, or a crate that always runs loc
 
 **Guards.** A cached result is used only when its entry authenticates, every one of its blobs is present, authenticates and has the hash and size the entry names, every output path lies under the job's out-dir (the same rules as a remote result, section 10) and the sizes are within the output caps. Any error means a normal run, counted (`unusable` in `crabfarm status`); a broken entry is deleted and written again by that normal run. Entries are never used across toolchain commit hashes, hosts or targets (they are in the key).
 
-**Space.** The cache keeps its own store, `<data>/ccache/blobs` (limit `cache_entries_max_gb`, default 10, least-recently-used eviction every 10 minutes, a hit refreshes the age) and its index `<data>/ccache/entries` (kept below 512 MiB the same way); an entry whose blobs were evicted is found missing and removed on its next lookup.
+**Space.** The cache keeps its own store, `<cache-root>/blobs` (limit `cache_entries_max_gb`, default 10, least-recently-used eviction every 10 minutes, a hit refreshes the age) and its index `<cache-root>/entries` (kept below 512 MiB the same way); an entry whose blobs were evicted is found missing and removed on its next lookup. The root defaults to `<data>/ccache` and is replaced by the absolute path in the local `cache-location` setting when present. The companion can change this location while the node is stopped, retaining the original folder (Desktop companion).
 
 **Commands and counters.** `crabfarm cache stats` prints the entries, files and bytes on disk and, when the node runs, its hit counters; `crabfarm cache clear` deletes everything the cache holds on this machine (safe while the node runs). `crabfarm status` has a line `compile cache: N hits (L local, F farm), M misses, X of rustc output reused, S stored, V served to peers, U unusable, P local results not cached: they may depend on more than the key covers` (the same line is in `crabfarm cache stats`). Counters (`cache_hit_local`, `cache_hit_farm`, `cache_miss`, `cache_bytes_saved`, `cache_stored`, `cache_served`, `cache_corrupt`, `cache_error`, `cache_rejected`, `cache_farm_asks`, `cache_local_skipped`, `cache_rejected_removed`) are per node start. A miss is counted only for jobs that were eligible and had a key.
 

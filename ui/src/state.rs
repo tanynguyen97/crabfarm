@@ -20,6 +20,8 @@ pub enum Dialog {
     Setup,
     JoinFarm,
     JoinFarmConfirm,
+    ChangeCache,
+    ChangeCacheConfirm,
     Invite,
     Confirm(Confirmation),
 }
@@ -258,6 +260,9 @@ impl State {
                     }
                     self.message =
                         "Operation failed. Run crabfarm doctor for setup details.".into();
+                    if matches!(failure, Failure::CacheLocation) {
+                        self.message = "Cache folder change failed. Stop the node and choose an empty, writable folder outside the current cache and node data. The original cache and saved location are unchanged; the destination may contain a verified copy.".into();
+                    }
                     if matches!(failure, Failure::JoinFarm) {
                         self.snapshot = None;
                         self.job_history.clear();

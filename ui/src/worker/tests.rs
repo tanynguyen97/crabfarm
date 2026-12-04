@@ -49,3 +49,21 @@ fn completion_signal_wakes_idle_ui_and_draining_clears_it() {
     assert!(matches!(worker.try_recv(), Err(TryRecvError::Empty)));
     assert!(!signal.load(Ordering::Acquire));
 }
+
+#[test]
+fn cache_location_errors_are_classified_without_private_error_text() {
+    let worker = Worker::spawn(|_| anyhow::bail!("fixture private path"));
+    assert!(
+        worker
+            .try_send(Request::ChangeCache {
+                path: std::path::absolute("fixture-cache").unwrap(),
+                mode: crabfarm::cache_admin::ChangeMode::Migrate,
+            })
+            .is_ok()
+    );
+    let reply = worker
+        .receiver
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert!(matches!(reply, Err(Failure::CacheLocation)));
+}

@@ -6,6 +6,7 @@ pub use crabfarm_platform::winreg;
 pub use crabfarm_platform::{config, pathenv, proctree, secfile, shell};
 pub use crabfarm_protocol::proto;
 pub use crabfarm_storage::{ccache, depgraph};
+pub mod cache_admin;
 pub mod cargo_cmd;
 pub mod daemon;
 pub mod doctor;

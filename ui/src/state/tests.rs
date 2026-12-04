@@ -11,6 +11,7 @@ fn snapshot() -> Box<Snapshot> {
         counters: vec![],
         jobs: Some(vec![]),
         settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
     })
 }
 
@@ -269,4 +270,24 @@ fn failed_silent_cache_scan_keeps_the_status_message_and_retries_later() {
         tick_cache_page(&mut state, &requests, &replies, failed_at + CACHE_REFRESH),
         Some(Request::Cache)
     ));
+}
+
+#[test]
+fn cache_location_failure_is_actionable_without_exposing_raw_errors() {
+    let (mut state, requests, replies) = State::for_test();
+    state.snapshot = Some(snapshot());
+    assert!(state.try_send(Request::ChangeCache {
+        path: std::path::absolute("new-cache").unwrap(),
+        mode: crabfarm::cache_admin::ChangeMode::Migrate,
+    }));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::ChangeCache { .. })
+    ));
+    replies.send(Err(Failure::CacheLocation)).unwrap();
+    assert!(state.tick(false, false));
+    assert!(!state.busy);
+    assert!(state.message.contains("empty, writable folder"));
+    assert!(state.message.contains("unchanged"));
+    assert!(state.snapshot.is_some());
 }

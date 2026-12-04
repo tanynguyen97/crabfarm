@@ -10,6 +10,7 @@ pub(crate) enum Failure {
     Snapshot,
     Operation,
     JoinFarm,
+    CacheLocation,
 }
 
 pub(crate) type WorkerReply = Result<Reply, Failure>;
@@ -49,6 +50,8 @@ impl Worker {
                     Failure::Snapshot
                 } else if matches!(request, Request::JoinFarm { .. }) {
                     Failure::JoinFarm
+                } else if matches!(request, Request::ChangeCache { .. }) {
+                    Failure::CacheLocation
                 } else {
                     Failure::Operation
                 };

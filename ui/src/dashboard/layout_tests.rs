@@ -13,6 +13,7 @@ fn fixture() -> Dashboard {
         counters: vec![],
         jobs: Some(vec![]),
         settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
     }));
     Dashboard::with_state(state, window::Id::unique())
 }
@@ -344,6 +345,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
         let dialogs = [
             Dialog::Setup,
             Dialog::JoinFarm,
+            Dialog::ChangeCache,
+            Dialog::ChangeCacheConfirm,
             Dialog::Invite,
             Dialog::Confirm(Confirmation::ClearCache),
         ]

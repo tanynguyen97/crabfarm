@@ -227,7 +227,17 @@ also defaults to `dev`. The channel is captured at build time.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
 - Cache: local usage measured automatically while the page is open, an
-  **Open cache folder** action, live hits, confirmed local cache clearing.
+  **Open cache folder** action, the selectable absolute storage path, live hits,
+  and confirmed local cache clearing. **Change cache folder…** lets you browse
+  for an empty folder or enter an absolute path to a new one, then review the
+  destination and choose **Migrate existing results** (default) or **Start empty**.
+  Stop the node and finish active builds first. Migration copies and verifies
+  encrypted results before saving the location; the original folder is retained.
+  Start the node when the change finishes. A failure keeps the old location;
+  saving can fail after the verified destination has been prepared. Allow enough
+  free space for the full cache, and remove the original manually only after
+  confirming the new cache works. This relocates compile results, not farm data,
+  sandboxes or other compiler caches.
 - Cargo routing: three steps (install dispatcher, enable a repository, check
   routing). Choose a repository/worktree directory with the native folder picker,
   or type an absolute path. Install/remove and repository enable/disable require

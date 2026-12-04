@@ -365,6 +365,15 @@ impl Dashboard {
                 heading(&mut b, "Local storage");
                 note(
                     &mut b,
+                    s.snapshot.as_ref().map_or_else(
+                        || "Storage folder: unavailable".into(),
+                        |snapshot| {
+                            format!("Storage folder: {}", display_path(&snapshot.cache_path))
+                        },
+                    ),
+                );
+                note(
+                    &mut b,
                     s.cache.map_or_else(
                         || "Not measured".into(),
                         |u| {
@@ -378,7 +387,10 @@ impl Dashboard {
                 );
                 buttons(
                     &mut b,
-                    vec![("Open cache folder", Action::OpenCache, enabled)],
+                    vec![
+                        ("Open cache folder", Action::OpenCache, enabled),
+                        ("Change cache folder…", Action::ChangeCache, enabled),
+                    ],
                 );
                 note(
                     &mut b,
@@ -727,6 +739,7 @@ impl Dashboard {
                         let mut control = button(text(*label).size(13)).padding([8, 12]);
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
+                            Action::CacheMode(mode) => *mode == self.cache_mode,
                             Action::BuildMode(mode) => self
                                 .state
                                 .snapshot
@@ -738,6 +751,7 @@ impl Dashboard {
                         };
                         let role = match action {
                             Action::Theme(_)
+                            | Action::CacheMode(_)
                             | Action::BuildMode(_)
                             | Action::Destination(_)
                             | Action::Status(_) => style::Role::Choice(selected),
@@ -773,6 +787,7 @@ impl Dashboard {
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
                         Input::Project => (self.project.as_str(), "project".into()),
+                        Input::CachePath => (self.cache_destination.as_str(), "cache-path".into()),
                         Input::Search => (self.search.as_str(), "search".into()),
                         Input::Name => (self.name.as_str(), "machine-name".into()),
                         Input::Address => (self.address.as_str(), "invite-address".into()),
@@ -1151,6 +1166,8 @@ impl Dashboard {
                 Dialog::Setup => "Create / join",
                 Dialog::JoinFarm => "Continue…",
                 Dialog::JoinFarmConfirm => "Leave and join",
+                Dialog::ChangeCache => "Review change…",
+                Dialog::ChangeCacheConfirm => "Change folder",
                 _ => "Confirm",
             };
             let mut controls = row![].spacing(10);
@@ -1178,7 +1195,13 @@ impl Dashboard {
                     )
                 });
                 let message = (!s.busy
-                    && (!matches!(dialog, Dialog::JoinFarm | Dialog::JoinFarmConfirm) || stopped))
+                    && (!matches!(
+                        dialog,
+                        Dialog::JoinFarm
+                            | Dialog::JoinFarmConfirm
+                            | Dialog::ChangeCache
+                            | Dialog::ChangeCacheConfirm
+                    ) || stopped))
                     .then_some(Message::Act(Action::Submit));
                 if let Some(message) = &message {
                     submit = submit.on_press(message.clone());
@@ -1220,6 +1243,7 @@ impl Dashboard {
                 Dialog::Confirm(_) => 260,
                 Dialog::RouteEnable(_) => 340,
                 Dialog::JoinFarmConfirm => 360,
+                Dialog::ChangeCache | Dialog::ChangeCacheConfirm => 480,
                 _ => 480,
             })
             .style(style::modal);
@@ -1429,4 +1453,18 @@ impl widget::canvas::Program<Message> for Chart {
         }
         vec![frame.into_geometry()]
     }
+}
+
+/// Keep Windows canonical paths readable while retaining their absolute location.
+pub(super) fn display_path(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        if let Some(local) = text.strip_prefix(r"\\?\") {
+            return local.into();
+        }
+    }
+    text
 }

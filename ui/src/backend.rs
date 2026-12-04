@@ -12,6 +12,7 @@ pub struct Snapshot {
     pub counters: Vec<(String, u64)>,
     pub jobs: Option<Vec<proto::JobActivity>>,
     pub settings: config::Config,
+    pub cache_path: std::path::PathBuf,
 }
 
 impl Snapshot {
@@ -51,6 +52,10 @@ pub enum Request {
     Snapshot,
     Cache,
     OpenCache,
+    ChangeCache {
+        path: std::path::PathBuf,
+        mode: crabfarm::cache_admin::ChangeMode,
+    },
     Diagnostics,
     ClearCache,
     Start,
@@ -105,10 +110,16 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::Snapshot => snapshot(&dir),
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),
         Request::OpenCache => {
-            let root = ccache::root_dir(&dir);
+            let root = ccache::try_root_dir(&dir)?;
             std::fs::create_dir_all(&root)?;
             crabfarm::shell::open_directory(&root)?;
             Ok(Reply::Message("Opened the local cache folder."))
+        }
+        Request::ChangeCache { path, mode } => {
+            crabfarm::cache_admin::change_location(&dir, &path, mode)?;
+            Ok(Reply::Done(
+                "Cache folder changed. Start the node when ready. The original folder was retained.",
+            ))
         }
         Request::Diagnostics => diagnostics(&dir),
         Request::ClearCache => clear_cache(&dir),
@@ -153,6 +164,7 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
         counters,
         jobs,
         settings,
+        cache_path: ccache::try_root_dir(dir)?,
     })))
 }
 
