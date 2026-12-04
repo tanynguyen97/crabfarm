@@ -4,6 +4,8 @@ mod keyboard_button;
 #[cfg(test)]
 mod layout_tests;
 mod style;
+#[cfg(windows)]
+mod system_theme;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -82,6 +84,7 @@ impl Input {
 #[derive(Clone)]
 pub(crate) enum Message {
     Tick,
+    #[cfg(not(windows))]
     SystemTheme(iced::theme::Mode),
     Opened(window::Id),
     Window(window::Id, window::Event),
@@ -93,6 +96,8 @@ pub(crate) enum Message {
     Cell(usize, usize, text_editor::Action),
     Keyboard(iced::keyboard::Event),
     Noop,
+    #[cfg(windows)]
+    SystemThemeChanged,
 }
 
 pub(super) enum Block {
@@ -145,6 +150,9 @@ impl Dashboard {
             state,
             window,
             active: true,
+            #[cfg(windows)]
+            system_dark: system_theme::is_dark(),
+            #[cfg(not(windows))]
             system_dark: false,
             project: String::new(),
             cache_destination: String::new(),
@@ -189,12 +197,12 @@ impl Dashboard {
                 .ok(),
             ..Default::default()
         });
+        let open = open.map(Message::Opened);
+        #[cfg(not(windows))]
+        let open = Task::batch([open, iced::system::theme().map(Message::SystemTheme)]);
         (
             Self::with_state(State::new(Worker::spawn(backend::execute)), id),
-            Task::batch([
-                open.map(Message::Opened),
-                iced::system::theme().map(Message::SystemTheme),
-            ]),
+            open,
         )
     }
 
@@ -217,6 +225,7 @@ impl Dashboard {
             );
         }
         Subscription::batch([
+            #[cfg(not(windows))]
             iced::system::theme_changes().map(Message::SystemTheme),
             iced::time::every(std::time::Duration::from_millis(100))
                 .with(self.wake.clone())
@@ -231,16 +240,23 @@ impl Dashboard {
                 .then_some(Message::Window(id, event))
             }),
             iced::event::listen_with(|event, _, _| keyboard_shortcut(event)),
+            #[cfg(windows)]
+            iced::system::theme_changes().map(|_| Message::SystemThemeChanged),
         ])
     }
 
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
+            #[cfg(not(windows))]
             Message::SystemTheme(mode) => {
                 self.system_dark = mode == iced::theme::Mode::Dark;
                 return Task::none();
             }
-
+            #[cfg(windows)]
+            Message::SystemThemeChanged => {
+                self.system_dark = system_theme::is_dark();
+                return Task::none();
+            }
             Message::Opened(id) => {
                 crate::diagnostics::event("window_opened");
                 self.window = id;
@@ -263,7 +279,13 @@ impl Dashboard {
             }
             Message::Window(id, event) if id == self.window => {
                 match event {
-                    window::Event::Focused => self.active = true,
+                    window::Event::Focused => {
+                        self.active = true;
+                        #[cfg(windows)]
+                        {
+                            self.system_dark = system_theme::is_dark();
+                        }
+                    }
                     window::Event::Unfocused => self.active = false,
                     window::Event::CloseRequested => {
                         #[cfg(windows)]
@@ -518,6 +540,10 @@ impl Dashboard {
                 self.activity_page = 0;
             }
             Action::Theme(theme) => {
+                #[cfg(windows)]
+                if theme == ThemeChoice::System {
+                    self.system_dark = system_theme::is_dark();
+                }
                 self.state.theme = theme;
                 self.state.appearance_changed();
             }
