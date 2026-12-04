@@ -5,28 +5,24 @@ use super::canvas::NavIcon;
 use crate::state::{Confirmation, Dialog};
 use iced::{
     Color, Element, Length,
-    widget::{self, Space, button, column, container, row, scrollable, text, text_editor},
+    widget::{self, Space, button, column, container, image, row, scrollable, text, text_editor},
     window,
 };
+
+// Share the embedded pixels and renderer handle across dashboard refreshes.
+static BRAND_LOGO: std::sync::LazyLock<image::Handle> = std::sync::LazyLock::new(|| {
+    image::Handle::from_rgba(
+        64,
+        64,
+        include_bytes!("../../../icons/crab-logo.rgba").to_vec(),
+    )
+});
 
 impl Dashboard {
     pub(crate) fn view(&self, _: window::Id) -> Element<'_, Message> {
         let s = &self.state;
         let brand = row![
-            container(text("c").size(22).font(style::HEADING))
-                .width(34)
-                .height(34)
-                .center_x(34)
-                .center_y(34)
-                .style(|theme| container::Style {
-                    background: Some(style::colors(theme).primary_fill.into()),
-                    text_color: Some(style::colors(theme).on_primary),
-                    border: iced::Border {
-                        radius: 10.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
+            image(BRAND_LOGO.clone()).width(34).height(34),
             text("crabfarm").size(21).font(style::HEADING)
         ]
         .spacing(10)

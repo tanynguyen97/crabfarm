@@ -372,6 +372,25 @@ bounded with a scrolling body and fixed submit/cancel controls. The timer drains
 worker replies and expires invitation codes even when hidden, independently of
 rendered frames.
 
+The sidebar logo uses the project artwork from `assets/logo.svg`, rendered to
+`ui/icons/crab-logo.rgba` at 64×64 and displayed at 34×34 logical pixels. It is
+embedded and shared across dashboard refreshes. Regenerate it from the repository
+root with PowerShell and ImageMagick (the temporary SVG adds legacy `xlink:href`
+support for ImageMagick's SVG renderer):
+
+```powershell
+$logoSource = (Get-Content assets/logo.svg -Raw).
+    Replace('xmlns="http://www.w3.org/2000/svg"', 'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"').
+    Replace('href=', 'xlink:href=')
+$logoTemporary = Join-Path ([IO.Path]::GetTempPath()) "$([guid]::NewGuid()).svg"
+try {
+    Set-Content -LiteralPath $logoTemporary -Value $logoSource -Encoding utf8
+    magick -background none $logoTemporary -resize 64x64! -depth 8 rgba:ui/icons/crab-logo.rgba
+} finally {
+    Remove-Item -LiteralPath $logoTemporary
+}
+```
+
 The tray/window icon has a small-size crab source at `ui/icons/tray.svg`.
 Its checked-in 32×32 RGBA bitmap is embedded directly by the Rust app. Regenerate
 it with ImageMagick after editing the source:

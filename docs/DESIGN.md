@@ -216,14 +216,18 @@ time and executable, never process-name-wide termination, and leaves the node
 running. Farm data is shared by default; an explicit process-local CRABFARM_HOME
 selects a separate home. No automatic farm setup or persistent configuration
 changes are introduced. Other worktrees' builds do not replace a running UI.
-Iced is exact-pinned with default features disabled, tiny-skia, canvas, embedded
-Fira Sans, Tokio timers, advanced layout APIs and X11/Wayland support. Wgpu is not
-enabled. A daemon opens one native window and continues draining worker/tray
-events on a 100 ms subscription even while hidden. Closing without a tray and
-explicit Quit return iced's exit task. Native folder selection uses rfd.
+Iced is exact-pinned with default features disabled, tiny-skia, canvas, image
+rendering without codecs, embedded Fira Sans, Tokio timers, advanced layout APIs
+and X11/Wayland support. Wgpu is not enabled. A daemon opens one native window
+and continues draining worker/tray events on a 100 ms subscription even while
+hidden. Closing without a tray and explicit Quit return iced's exit task. Native
+folder selection uses rfd.
 
 The companion uses theme-aware read-only metadata and controls,
 a narrow labeled navigation rail and distinct sections for each page's task.
+The rail displays a 64-pixel RGBA rendering of the bundled `assets/logo.svg`
+crab artwork beside the crabfarm name, preserving its colors in both light and
+dark themes.
 Cool neutral light/dark surfaces, indigo accents, outlined navigation icons,
 bundled Inter regular/medium/semibold typography and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
