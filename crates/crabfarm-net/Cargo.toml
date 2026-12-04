@@ -1,6 +1,6 @@
 [package]
 name = "crabfarm-net"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 rust-version = "1.100"
 description = "Farm identity and authenticated networking for crabfarm"
@@ -8,8 +8,8 @@ license = "MIT"
 repository = "https://github.com/rennerdo30/crabfarm"
 
 [dependencies]
-crabfarm-protocol = { version = "=1.0.4", path = "../crabfarm-protocol" }
-crabfarm-platform = { version = "=1.0.4", path = "../crabfarm-platform" }
+crabfarm-protocol = { version = "=1.0.5", path = "../crabfarm-protocol" }
+crabfarm-platform = { version = "=1.0.5", path = "../crabfarm-platform" }
 anyhow.workspace = true
 data-encoding.workspace = true
 mdns-sd.workspace = true

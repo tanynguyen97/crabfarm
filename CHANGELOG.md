@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 1.0.5
+
+- Restore orange as the companion's default accent and add saved theme and
+  main-color preferences.
+- Follow the Windows app appearance preference reliably in System mode.
+- Show the crab logo in the companion navigation.
+- Simplify companion diagnostics with one-click setup and maintenance actions.
+- Add explicit Stop and Restart choices to the companion's node control dialog.
+- Show the cache storage path and add confirmed, verified cache folder migration.
+- Keep node autostart alive while network interfaces initialize, and preserve
+  background operation when console signal registration is unavailable.
+
 ## 1.0.4
 
 - Polish compact navigation, add a labeled running-jobs color legend and replace
