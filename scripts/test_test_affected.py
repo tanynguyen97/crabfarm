@@ -136,6 +136,12 @@ class PlanTests(unittest.TestCase):
             ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_test_affected.py"],
         ])
 
+    def test_dev_watcher_changes_select_recovery_tests(self):
+        for path in ("scripts/dev-watch.ps1", "scripts/dev-watch-supervisor.ps1", "scripts/test_dev_watch.py"):
+            with self.subTest(path=path), patch("test_affected.os.name", "nt"):
+                self.assertIn(["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_dev_watch.py"],
+                              self.plan(path))
+
     def test_nested_worktrees_are_not_changes_in_the_parent_checkout(self):
         nested = self.root / ".dev/worktree/other"
         nested.mkdir(parents=True)

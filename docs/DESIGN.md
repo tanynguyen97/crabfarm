@@ -451,17 +451,27 @@ is never touched. Archived UI builds report `dev`. See `ui/README.md` for comman
 The four executables live directly in `.dev/build-watch/bin/`, alongside provenance
 in `latest.json` and diagnostics in `latest.build.log`. Publication hash-verifies a
 temporary directory, swaps the complete `bin` directory, then updates provenance;
-ordinary publication failures restore the previous directory. If `bin` is in use,
-publication fails safely and retries with backoff without stopping processes.
+ordinary publication failures restore the previous directory. Before each Cargo
+build, the watcher stops every process it produced from `bin/`, legacy snapshots,
+or its keyed isolated target. If one remains, that build attempt is rejected until
+its output is no longer locked.
 Legacy `snapshots/<id>/` output is migrated on startup, preserving build time;
 legacy generations still used by running executables remain until those processes
 exit. Cleanup never terminates them. Failed staging copies are discarded. Source archives
 and extracted inputs are removed after each attempt, including failed builds. On
 startup, historical watcher-owned files are cleaned up without touching unrelated
-files or the isolated Cargo target/cache.
+files or the isolated Cargo target/cache. An explicit Startup launcher can run
+`scripts/dev-watch-supervisor.ps1` under Windows PowerShell 5.1; it starts a hidden
+PowerShell 7.4+ worker and restarts unexpected exits after 60 seconds. A separate
+checkout mutex keeps supervision single-instance even between worker attempts.
+`watch.session.log` records worker PIDs and exits; `watch.out.log` and
+`watch.err.log` capture the current worker. `Stop` cancels pending restarts as well
+as asking an active worker to exit. Installing the Startup entry is an explicit
+machine-local opt-in; neither script modifies autostart or persistent settings.
 
-`Stop` is the only terminating action: it stops executables this checkout's
-watcher produced, recognised by path under `.dev/build-watch/bin/`, legacy
+Build attempts stop this checkout's watcher-produced executables before Cargo
+starts. `Stop` also stops those executables, recognised by path under
+`.dev/build-watch/bin/`, legacy
 `.dev/build-watch/snapshots/`, or its
 keyed `crabfarm-dev-watch/<checkout-hash>` target, and asks the watcher to exit
 after the current step. It never matches by process name alone and never touches

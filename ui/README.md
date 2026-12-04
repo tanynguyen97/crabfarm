@@ -117,7 +117,9 @@ For build-only updates from committed **local `main`**, run in PowerShell 7.4+:
 ```
 
 The watcher does not fetch/pull, include uncommitted edits, launch applications,
-restart nodes, install anything, or touch `release/`. Stop the foreground watcher
+restart nodes, install anything, or touch `release/`. Before each build it stops
+this checkout's dev executables, including its dev node and UI. Stop the foreground
+watcher
 with Ctrl+C, or run `Stop` from another terminal: it stops only executables this
 checkout's watcher produced (`bin/`, legacy snapshots and its keyed isolated target)
 and leaves stable installs, `release/` and self-host debug builds running. One
@@ -134,9 +136,11 @@ Inner cache settings are preserved. Cargo output is isolated outside the reposit
 in `crabfarm-dev-watch/<checkout-hash>` beside the configured target directory.
 All four optimized executables live directly in `.dev/build-watch/bin/`. Copies
 are staged and SHA-256 checked before swapping the complete directory and updating
-`latest.json`, which contains the commit, directory and UTC build time. Publication
-waits for executables using `bin/` to exit, retrying with backoff without stopping
-them. Legacy snapshots are migrated on startup; any still in use are retained
+`latest.json`, which contains the commit, directory and UTC build time. Each build
+stops this checkout's dev executables before Cargo starts and refuses
+to proceed if any remain. Publication still rejects binaries started during a build
+and retries with backoff. Legacy snapshots are migrated on startup; any still in
+use are retained
 until their processes exit. Build diagnostics overwrite `latest.build.log`; watcher messages do not print
 compiler diagnostics. Archived sources have no Git identity and report UI channel
 `dev`, even when main is tagged. The build channel does not choose a different
@@ -144,7 +148,9 @@ farm data home. A protocol-8 dev UI can read live status and activity from a
 protocol-7 stable node through the restricted authenticated observer; compiler
 submissions and Stop/Restart still require matching protocols. Other protocol
 pairs remain incompatible. The watcher builds committed main, so fixes in a
-worktree appear in its output only after they reach main. Archived sources and old logs are cleaned after
+worktree appear in its output only after they reach main. The Startup launcher runs
+a Windows PowerShell supervisor that starts the PowerShell 7.4 worker and restarts
+it after an unexpected exit; `Stop` also prevents a pending restart. Archived sources and old logs are cleaned after
 each attempt. Cleanup never terminates processes or touches unrelated files.
 
 The machine-local `.cargo/config.toml` selects

@@ -23,7 +23,8 @@ TOOLING = {"scripts/test_affected.py", "scripts/test_test_affected.py",
             "scripts/test-affected.sh", "scripts/verify.sh",
              "scripts/install-git-hooks.sh", "scripts/ui-worktree.ps1", "scripts/test-ui-worktree.ps1",
              "scripts/release.ps1", "scripts/release-versions.ps1", "scripts/test-release-versions.ps1",
-             "scripts/publish_plan.py", "scripts/test_publish_plan.py"}
+             "scripts/publish_plan.py", "scripts/test_publish_plan.py",
+             "scripts/dev-watch.ps1", "scripts/dev-watch-supervisor.ps1", "scripts/test_dev_watch.py"}
 
 
 def ui_worktree_target(root, metadata):
@@ -61,6 +62,9 @@ def build_plan(root, files, *, verify=False, metadata=None):
         commands.append(["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_publish_plan.py"])
     if files & {"scripts/release.ps1", "scripts/release-versions.ps1", "scripts/test-release-versions.ps1"}:
         commands.append(["pwsh", "-NoProfile", "-File", "scripts/test-release-versions.ps1"])
+
+    if os.name == "nt" and files & {"scripts/dev-watch.ps1", "scripts/dev-watch-supervisor.ps1", "scripts/test_dev_watch.py"}:
+        commands.append(["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_dev_watch.py"])
 
     global_change = bool(files & GLOBAL)
     library = any(p.startswith("src/") and p.endswith(".rs")

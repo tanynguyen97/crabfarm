@@ -1,10 +1,96 @@
 """Lightweight policy tests; never build or touch the real farm."""
+import os
 import pathlib
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+class DevSupervisorTests(unittest.TestCase):
+    def run_supervisor(self, root, worker, restart_seconds):
+        # Exercise the lower-memory Windows PowerShell host used at sign-in.
+        host = pathlib.Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        command = f"""
+        $ErrorActionPreference = 'Stop'
+        . '{ROOT / 'scripts/dev-watch-supervisor.ps1'}'
+        Invoke-DevWatchSupervisor '{root}' '{worker}' {restart_seconds}
+        """
+        process = subprocess.Popen([str(host), '-NoProfile', '-NonInteractive', '-Command', command],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.cleanup_supervisor, process, root)
+        return process
+
+    @staticmethod
+    def cleanup_supervisor(process, root):
+        if process.poll() is None:
+            (root / '.dev/build-watch/stop-request.json').touch()
+            try:
+                process.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate(timeout=5)
+
+    def wait_for(self, predicate, process):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            if process.poll() is not None:
+                out, err = process.communicate()
+                self.fail(f'supervisor exited early: {out}{err}')
+            time.sleep(0.1)
+        self.fail('supervisor did not reach expected state')
+
+    def test_worker_crash_restarts_and_explicit_stop_exits(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = pathlib.Path(directory)
+        state = root / '.dev/build-watch'
+        state.mkdir(parents=True)
+        worker = root / 'worker.ps1'
+        worker.write_text(f"""
+        $attempts = '{state / 'attempts.txt'}'
+        Add-Content -LiteralPath $attempts -Value 'started'
+        if (@(Get-Content -LiteralPath $attempts).Count -eq 1) {{ exit 23 }}
+        while (-not (Test-Path -LiteralPath '{state / 'stop-request.json'}')) {{ Start-Sleep -Milliseconds 100 }}
+        """)
+        process = self.run_supervisor(root, worker, 1)
+        attempts = state / 'attempts.txt'
+        self.wait_for(lambda: attempts.exists() and len(attempts.read_text().splitlines()) >= 2, process)
+        self.assertIsNone(process.poll())
+        (state / 'stop-request.json').touch()
+        out, err = process.communicate(timeout=15)
+        self.assertEqual(process.returncode, 0, out + err)
+        self.assertEqual(len(attempts.read_text().splitlines()), 2)
+        self.assertIn('23', (state / 'watch.session.log').read_text())
+
+    def test_stop_during_backoff_prevents_restart_and_duplicate_supervisor(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        root = pathlib.Path(directory)
+        state = root / '.dev/build-watch'
+        state.mkdir(parents=True)
+        worker = root / 'worker.ps1'
+        worker.write_text(f"Add-Content -LiteralPath '{state / 'attempts.txt'}' -Value started; exit 17")
+        process = self.run_supervisor(root, worker, 30)
+        log = state / 'watch.session.log'
+        self.wait_for(lambda: log.exists() and 'Watcher exited with code 17;' in log.read_text(), process)
+        duplicate = self.run_supervisor(root, worker, 30)
+        out, err = duplicate.communicate(timeout=10)
+        self.assertNotEqual(duplicate.returncode, 0, out + err)
+        self.assertEqual(len((state / 'attempts.txt').read_text().splitlines()), 1)
+        scripts = root / 'scripts'
+        scripts.mkdir()
+        script = scripts / 'dev-watch.ps1'
+        script.write_text((ROOT / 'scripts/dev-watch.ps1').read_text(encoding='utf-8-sig'))
+        stop = subprocess.run(['pwsh', '-NoProfile', '-Command', f". '{script}' -Action Stop; function Stop-DevProcesses {{}}; Invoke-DevWatch"],
+                              capture_output=True, text=True, timeout=10)
+        self.assertEqual(stop.returncode, 0, stop.stdout + stop.stderr)
+        self.assertIn('Requested watcher stop', stop.stdout)
+        out, err = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0, out + err)
+        self.assertEqual(len((state / 'attempts.txt').read_text().splitlines()), 1)
 
 
 class DevWatchTests(unittest.TestCase):
@@ -96,6 +182,53 @@ class DevWatchTests(unittest.TestCase):
             result = subprocess.run(['pwsh', '-NoProfile', '-Command', command],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_build_shutdown_stops_owned_processes_before_start(self):
+        script = ROOT / 'scripts/dev-watch.ps1'
+        command = f"""
+        $ErrorActionPreference = 'Stop'
+        . '{script}'
+        $root = '{ROOT}'
+        $script:alive = $true
+        $path = Join-Path $root '.dev/build-watch/bin/crabfarmd.exe'
+        $started = Get-Date
+        function Get-DevProcesses {{
+            if ($script:alive) {{ return [pscustomobject]@{{ Id = 417; Path = $path; Started = $started }} }}
+            return @()
+        }}
+        $fake = [pscustomobject]@{{ Id = 417; Path = $path; StartTime = $started.AddTicks(7); Handle = $true }}
+        $fake | Add-Member -MemberType ScriptMethod -Name Kill -Value {{ $script:alive = $false }}
+        $fake | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {{ param([int]$Timeout); return $true }}
+        function Get-Process {{ return $fake }}
+        Stop-DevProcessesForBuild $root
+        if ($script:alive) {{ throw 'owned dev process was not stopped before build' }}
+        """
+        result = subprocess.run(['pwsh', '-NoProfile', '-Command', command],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_build_shutdown_refuses_remaining_processes_and_pid_reuse(self):
+        script = ROOT / 'scripts/dev-watch.ps1'
+        command = f"""
+        $ErrorActionPreference = 'Stop'
+        . '{script}'
+        $root = '{ROOT}'
+        $path = Join-Path $root '.dev/build-watch/bin/crabfarmd.exe'
+        $started = Get-Date
+        function Get-DevProcesses {{ [pscustomobject]@{{ Id = 417; Path = $path; Started = $started }} }}
+        $fake = [pscustomobject]@{{ Path = $path; StartTime = $started.AddSeconds(1); Handle = $true }}
+        $fake | Add-Member -MemberType ScriptMethod -Name Kill -Value {{ throw 'reused PID must not be killed' }}
+        function Get-Process {{ return $fake }}
+        $failed = $false
+        try {{ Stop-DevProcessesForBuild $root }} catch {{
+            if ($_.Exception.Message -notlike 'Cannot start build*') {{ throw }}
+            $failed = $true
+        }}
+        if (-not $failed) {{ throw 'build allowed while output was in use' }}
+        """
+        result = subprocess.run(['pwsh', '-NoProfile', '-Command', command],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_live_bin_defers_publication(self):
         with tempfile.TemporaryDirectory() as directory:

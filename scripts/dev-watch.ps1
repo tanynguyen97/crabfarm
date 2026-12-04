@@ -84,8 +84,10 @@ function Stop-DevProcesses([string]$Root) {
         try {
             $live = Get-Process -Id $process.Id -ErrorAction Stop
             $null = $live.Handle
-            # PID reuse must never let Stop target a different executable.
-            if ($live.Path -ne $process.Path) { continue }
+            # Validate the recorded executable and creation time against PID reuse.
+            # CIM creation times lose sub-microsecond precision compared with Get-Process.
+            $startedDifference = [math]::Abs($live.StartTime.ToUniversalTime().Ticks - $process.Started.ToUniversalTime().Ticks)
+            if ($live.Path -ne $process.Path -or $startedDifference -ge 10) { continue }
             $live.Kill()
             $null = $live.WaitForExit(10000)
             "Stopped dev process: PID $($process.Id) $($process.Path)"
@@ -93,6 +95,16 @@ function Stop-DevProcesses([string]$Root) {
         catch {
             "Skipped dev process PID $($process.Id): $($_.Exception.Message)"
         }
+    }
+}
+
+function Stop-DevProcessesForBuild([string]$Root) {
+    $stopped = @(Stop-DevProcesses $Root)
+    foreach ($message in $stopped) { Write-Host $message }
+    $remaining = @(Get-DevProcesses $Root)
+    if ($remaining.Count) {
+        $paths = ($remaining | ForEach-Object { $_.Path }) -join '; '
+        throw "Cannot start build while watcher-owned binaries are running: $paths"
     }
 }
 
@@ -278,20 +290,31 @@ function Invoke-DevWatch {
     $mutex = [Threading.Mutex]::new($false, "Local\crabfarm-build-watch-$key")
     if ($Action -eq 'Stop') {
         # A watcher holds this mutex; Stop must never wait on it. Only an active
-        # watcher gets a stop request, so no stale marker can abort a later run.
+        # watcher or supervisor gets a stop request; stale markers are cleared at startup.
         $active = $false
         try { $active = -not $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $active = $false }
+        if (-not $active) { $mutex.ReleaseMutex() }
+        # The worker may be absent while a supervisor waits to restart it.
+        $supervisorMutex = [Threading.Mutex]::new($false, "Local\crabfarm-build-watch-supervisor-$key")
+        $supervisorHeld = $false
+        try {
+            try { $supervisorHeld = $supervisorMutex.WaitOne(0) }
+            catch [Threading.AbandonedMutexException] { $supervisorHeld = $true }
+            $active = $active -or -not $supervisorHeld
+        }
+        finally {
+            if ($supervisorHeld) { $supervisorMutex.ReleaseMutex() }
+            $supervisorMutex.Dispose()
+        }
         if ($active) {
             $null = New-Item -ItemType Directory -Force -Path $state
             Set-Content -LiteralPath (Get-DevStopRequestPath $state) -Value ([datetime]::UtcNow.ToString('o')) -Encoding utf8
         }
-        else {
-            $mutex.ReleaseMutex()
-        }
         Stop-DevProcesses $root
         if ($active) { "Requested watcher stop for this checkout; it exits after the current step." }
         else { 'No active watcher for this checkout.' }
+        $mutex.Dispose()
         return
     }
     $held = $false
@@ -354,8 +377,11 @@ function Invoke-DevWatch {
                     if (-not (Test-Path -LiteralPath $config)) { throw 'Machine-local self-host Cargo config is required.' }
                     $null = New-Item -ItemType Directory -Force -Path (Join-Path $source '.cargo')
                     Copy-Item -LiteralPath $config -Destination (Join-Path $source '.cargo/config.toml') -Force
+                    # Stop every executable this watcher produced before Cargo starts.
+                    # This prevents the current bin directory from locking publication.
+                    Stop-DevProcessesForBuild $root
                     $null = Invoke-DevCommand $cargo (Get-DevBuildArguments $target) $source 3600 $log (Get-DevStopRequestPath $state)
-                    # Stage and verify the whole bin directory. Never replace live executables.
+                    # Stage and verify the whole bin directory.
                     $generation = Publish-DevSnapshot $state $commit "$target/release"
                     $lastSuccess = $commit
                     Write-Host "Dev snapshot ready: $generation"
