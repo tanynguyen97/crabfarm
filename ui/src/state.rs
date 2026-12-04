@@ -1,6 +1,6 @@
 //! Framework-independent companion state. Blocking operations never run in rendering.
 use crate::backend::{Reply, Request, Snapshot};
-use crate::model::{Tab, ThemeChoice};
+use crate::model::{AccentChoice, Appearance, Tab, ThemeChoice};
 pub(crate) use crate::worker::Failure;
 use crate::worker::Worker;
 #[cfg(test)]
@@ -38,6 +38,9 @@ pub struct State {
     pub routing: Option<crabfarm::route::Status>,
     pub tab: Tab,
     pub theme: ThemeChoice,
+    pub accent: AccentChoice,
+    pending_appearance: Option<Appearance>,
+    appearance_loaded: bool,
     pub snapshot: Option<Box<Snapshot>>,
     pub cache: Option<crabfarm::ccache::DiskUsage>,
     /// When the cache was last scanned; `None` means never, so opening the
@@ -69,6 +72,15 @@ impl State {
 
     pub(crate) fn next_wake(&self, active: bool, cache_visible: bool) -> Option<Instant> {
         let mut deadline = self.invite_expires;
+        if self.worker_available
+            && self.appearance_loaded
+            && self.pending_appearance.is_some()
+            && !self.busy
+            && !self.background_poll
+            && !self.cache_poll
+        {
+            deadline = Some(Instant::now());
+        }
         if active && self.worker_available && !self.busy && !self.background_poll {
             let poll = self.last_poll + Duration::from_secs(3);
             deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
@@ -83,7 +95,8 @@ impl State {
     }
     pub fn new(worker: Worker) -> Self {
         let mut state = Self::with_worker(worker);
-        state.send(Request::Snapshot);
+        state.appearance_loaded = false;
+        state.send(Request::LoadAppearance);
         state
     }
 
@@ -92,6 +105,9 @@ impl State {
             routing: None,
             tab: Tab::Overview,
             theme: ThemeChoice::System,
+            accent: AccentChoice::default(),
+            pending_appearance: None,
+            appearance_loaded: true,
             snapshot: None,
             cache: None,
             cache_sampled_at: None,
@@ -124,6 +140,13 @@ impl State {
     ) {
         let (worker, requests, replies) = Worker::for_test();
         (Self::with_worker(worker), requests, replies)
+    }
+
+    pub fn appearance_changed(&mut self) {
+        self.pending_appearance = Some(Appearance {
+            theme: self.theme,
+            accent: self.accent,
+        });
     }
 
     pub fn reset_checks(&mut self) {
@@ -210,6 +233,15 @@ impl State {
             }
             let accept_invite = !background && std::mem::take(&mut self.accept_invite);
             match reply {
+                Ok(Reply::Appearance(value)) => {
+                    if self.pending_appearance.is_none() {
+                        self.theme = value.theme;
+                        self.accent = value.accent;
+                    }
+                    self.appearance_loaded = true;
+                    self.send(Request::Snapshot);
+                }
+                Ok(Reply::AppearanceSaved) => {}
                 Ok(Reply::Route(status)) => {
                     self.reset_checks();
                     self.message = status.summary().into();
@@ -276,6 +308,15 @@ impl State {
                     self.cache_sampled_at = None;
                     self.send(Request::Snapshot);
                 }
+                Err(Failure::LoadAppearance) => {
+                    self.appearance_loaded = true;
+                    self.send(Request::Snapshot);
+                }
+                Err(Failure::SaveAppearance) => {
+                    self.message =
+                        "Appearance applies now, but could not be saved. Choose it again to retry."
+                            .into();
+                }
                 Err(failure) => {
                     if cache_poll {
                         // A silent background scan must not replace the status
@@ -305,6 +346,15 @@ impl State {
                     }
                 }
             }
+        }
+        if self.appearance_loaded
+            && !self.busy
+            && !self.background_poll
+            && !self.cache_poll
+            && let Some(value) = self.pending_appearance
+            && self.try_send(Request::SaveAppearance(value))
+        {
+            self.pending_appearance = None;
         }
         if self.invite_expires.is_some_and(|deadline| now >= deadline) {
             self.clear_invite();

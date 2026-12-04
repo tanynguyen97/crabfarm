@@ -409,9 +409,26 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
 fn styled_pages_render_in_light_and_dark_without_a_window() {
     use iced::advanced::{Layout, renderer::Headless};
     let mut ui = fixture();
-    for theme in [Theme::Light, Theme::Dark] {
-        let pages = Tab::ALL.into_iter().map(|tab| (tab, None, 1080, 760));
-        let compact = Tab::ALL.into_iter().map(|tab| (tab, None, 640, 520));
+    for (accent, dark) in AccentChoice::ALL
+        .into_iter()
+        .flat_map(|accent| [(accent, false), (accent, true)])
+    {
+        ui.state.accent = accent;
+        ui.state.theme = if dark {
+            ThemeChoice::Dark
+        } else {
+            ThemeChoice::Light
+        };
+        let theme = ui.theme(ui.window).unwrap();
+        let include = |tab: &Tab| accent == AccentChoice::Orange || *tab == Tab::Settings;
+        let pages = Tab::ALL
+            .into_iter()
+            .filter(include)
+            .map(|tab| (tab, None, 1080, 760));
+        let compact = Tab::ALL
+            .into_iter()
+            .filter(include)
+            .map(|tab| (tab, None, 640, 520));
         let dialogs = [
             Dialog::Setup,
             Dialog::JoinFarm,
@@ -422,6 +439,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             Dialog::Confirm(Confirmation::ClearCache),
         ]
         .into_iter()
+        .filter(|_| accent == AccentChoice::Orange)
         .map(|dialog| (Tab::Overview, Some(dialog), 640, 520));
         for (tab, dialog, width, height) in pages.chain(compact).chain(dialogs) {
             let size = iced::Size::new(width as f32, height as f32);
@@ -470,7 +488,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             // Optional review output contains synthetic fixtures only, never farm data.
             if let Some(directory) = std::env::var_os("CRABFARM_UI_PREVIEW_DIR") {
                 let path = std::path::PathBuf::from(directory).join(format!(
-                    "{}-{width}x{height}-{}.rgba",
+                    "{}-{width}x{height}-{}-{}.rgba",
                     match dialog {
                         Some(Dialog::Setup) => "Setup".into(),
                         Some(Dialog::JoinFarm) => "Join".into(),
@@ -478,11 +496,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(_) => "Confirmation".into(),
                         None => tab.title().replace(' ', "-"),
                     },
-                    if theme == Theme::Dark {
-                        "dark"
-                    } else {
-                        "light"
-                    }
+                    if dark { "dark" } else { "light" },
+                    accent.label().to_lowercase(),
                 ));
                 std::fs::write(path, pixels).expect("write requested software-rendered preview");
             }

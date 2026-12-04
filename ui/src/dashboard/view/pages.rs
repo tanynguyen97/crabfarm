@@ -1,7 +1,7 @@
 //! Page metadata composition and selectable-text preservation.
 
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Block, Dashboard, Tab, ThemeChoice};
+use super::super::{AccentChoice, Action, Block, Dashboard, Tab, ThemeChoice};
 use crate::state::Confirmation;
 use iced::widget::text_editor;
 
@@ -271,6 +271,7 @@ impl Dashboard {
             }
             Tab::Settings => {
                 heading(&mut b, "Appearance");
+                note(&mut b, "Theme");
                 buttons(
                     &mut b,
                     vec![
@@ -281,8 +282,17 @@ impl Dashboard {
                 );
                 note(
                     &mut b,
-                    "System follows your OS. Theme applies to this session.",
+                    "System follows your OS. Appearance changes apply immediately and are saved for next time.",
                 );
+                note(&mut b, "Main color");
+                buttons(
+                    &mut b,
+                    AccentChoice::ALL
+                        .into_iter()
+                        .map(|choice| (choice.label(), Action::Accent(choice), true))
+                        .collect(),
+                );
+                note(&mut b, "Orange is the default.");
                 heading(&mut b, "Node capacity");
                 if let Some(snapshot) = &s.snapshot {
                     note(

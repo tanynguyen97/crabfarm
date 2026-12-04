@@ -12,7 +12,7 @@ mod wake;
 use crate::{
     activity::{DestinationFilter, JobFilters, StatusFilter},
     backend::{self, Request},
-    model::{Tab, ThemeChoice},
+    model::{AccentChoice, Tab, ThemeChoice},
     state::{Confirmation, Dialog, State},
     worker::Worker,
 };
@@ -48,6 +48,7 @@ pub(super) enum Action {
     CacheMode(crabfarm::cache_admin::ChangeMode),
     Diagnostics,
     Theme(ThemeChoice),
+    Accent(AccentChoice),
     BuildMode(crabfarm::config::BuildMode),
     CloseDialog,
     Submit,
@@ -81,6 +82,7 @@ impl Input {
 #[derive(Clone)]
 pub(crate) enum Message {
     Tick,
+    SystemTheme(iced::theme::Mode),
     Opened(window::Id),
     Window(window::Id, window::Event),
     Act(Action),
@@ -110,6 +112,7 @@ pub(crate) struct Dashboard {
     state: State,
     window: window::Id,
     active: bool,
+    system_dark: bool,
     project: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
@@ -142,6 +145,7 @@ impl Dashboard {
             state,
             window,
             active: true,
+            system_dark: false,
             project: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
@@ -187,7 +191,10 @@ impl Dashboard {
         });
         (
             Self::with_state(State::new(Worker::spawn(backend::execute)), id),
-            open.map(Message::Opened),
+            Task::batch([
+                open.map(Message::Opened),
+                iced::system::theme().map(Message::SystemTheme),
+            ]),
         )
     }
 
@@ -197,14 +204,10 @@ impl Dashboard {
             .unwrap_or_else(|_| "crabfarm".into())
     }
     pub(crate) fn theme(&self, _: window::Id) -> Option<Theme> {
-        match self.state.theme {
-            ThemeChoice::System => None,
-            choice => Some(if choice.is_dark(false) {
-                Theme::Dark
-            } else {
-                Theme::Light
-            }),
-        }
+        Some(style::theme(
+            self.state.accent,
+            self.state.theme.is_dark(self.system_dark),
+        ))
     }
     pub(crate) fn subscription(&self) -> Subscription<Message> {
         if let Ok(mut deadline) = self.wake.deadline.lock() {
@@ -214,6 +217,7 @@ impl Dashboard {
             );
         }
         Subscription::batch([
+            iced::system::theme_changes().map(Message::SystemTheme),
             iced::time::every(std::time::Duration::from_millis(100))
                 .with(self.wake.clone())
                 .filter_map(|(gate, now)| gate.due(now).then_some(Message::Tick)),
@@ -232,6 +236,11 @@ impl Dashboard {
 
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
+            Message::SystemTheme(mode) => {
+                self.system_dark = mode == iced::theme::Mode::Dark;
+                return Task::none();
+            }
+
             Message::Opened(id) => {
                 crate::diagnostics::event("window_opened");
                 self.window = id;
@@ -475,6 +484,7 @@ impl Dashboard {
                     | Action::RevealInvite
                     | Action::CopyInvite
                     | Action::Theme(_)
+                    | Action::Accent(_)
                     | Action::DiagnosticDetails
                     | Action::AdvancedSetup
                     | Action::PeerDetails(_)
@@ -507,7 +517,14 @@ impl Dashboard {
                 self.search.clear();
                 self.activity_page = 0;
             }
-            Action::Theme(theme) => self.state.theme = theme,
+            Action::Theme(theme) => {
+                self.state.theme = theme;
+                self.state.appearance_changed();
+            }
+            Action::Accent(accent) => {
+                self.state.accent = accent;
+                self.state.appearance_changed();
+            }
             Action::BuildMode(mode) => {
                 if self
                     .state

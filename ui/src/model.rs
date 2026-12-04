@@ -66,7 +66,7 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeChoice {
     #[default]
     System,
@@ -82,6 +82,34 @@ impl ThemeChoice {
             Self::Dark => true,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccentChoice {
+    #[default]
+    Orange,
+    Blue,
+    Teal,
+    Violet,
+}
+
+impl AccentChoice {
+    pub const ALL: [Self; 4] = [Self::Orange, Self::Blue, Self::Teal, Self::Violet];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Orange => "Orange",
+            Self::Blue => "Blue",
+            Self::Teal => "Teal",
+            Self::Violet => "Violet",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Appearance {
+    pub theme: ThemeChoice,
+    pub accent: AccentChoice,
 }
 
 /// A tray is optional; explicit Quit must never be intercepted as hide-to-tray.

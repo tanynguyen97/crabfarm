@@ -2,6 +2,8 @@
 use crabfarm::{cargo_cmd, ccache, config, daemon, doctor, farm, node, proto, service};
 use zeroize::Zeroizing;
 
+mod appearance;
+
 pub struct Snapshot {
     pub in_farm: bool,
     pub can_invite: bool,
@@ -49,6 +51,8 @@ pub enum Request {
     },
     RouteInstall(bool),
     Snapshot,
+    LoadAppearance,
+    SaveAppearance(crate::model::Appearance),
     Cache,
     OpenCache,
     ChangeCache {
@@ -75,6 +79,8 @@ pub enum Request {
 }
 
 pub enum Reply {
+    Appearance(crate::model::Appearance),
+    AppearanceSaved,
     Route(crabfarm::route::Status),
     RouteMessage(String),
     Snapshot(Box<Snapshot>),
@@ -110,6 +116,11 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
                 crabfarm::route::uninstall(&dir)?
             };
             Ok(Reply::RouteMessage(message))
+        }
+        Request::LoadAppearance => Ok(Reply::Appearance(appearance::load(&dir))),
+        Request::SaveAppearance(value) => {
+            appearance::save(&dir, value)?;
+            Ok(Reply::AppearanceSaved)
         }
         Request::Snapshot => snapshot(&dir),
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),

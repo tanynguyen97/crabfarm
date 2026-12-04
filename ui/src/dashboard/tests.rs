@@ -577,3 +577,40 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
     assert_eq!(ui.cache_mode, crabfarm::cache_admin::ChangeMode::Empty);
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
+    let (mut ui, requests) = fixture();
+    assert_eq!(ui.state.accent, AccentChoice::Orange);
+    ui.state.tab = Tab::Settings;
+    ui.rebuild();
+    for accent in AccentChoice::ALL {
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
+                *enabled && matches!(action, Action::Accent(choice) if *choice == accent))
+        )));
+        ui.state.busy = true;
+        let _ = ui.update(Message::Act(Action::Accent(accent)));
+        assert_eq!(ui.state.accent, accent);
+        for (mode, dark) in [(ThemeChoice::Light, false), (ThemeChoice::Dark, true)] {
+            ui.state.theme = mode;
+            let actual = ui.theme(ui.window).unwrap();
+            assert_eq!(actual, style::theme(accent, dark));
+        }
+        ui.state.theme = ThemeChoice::System;
+        for mode in [iced::theme::Mode::Light, iced::theme::Mode::Dark] {
+            let _ = ui.update(Message::SystemTheme(mode));
+            assert_eq!(
+                ui.theme(ui.window).unwrap(),
+                style::theme(accent, mode == iced::theme::Mode::Dark)
+            );
+        }
+    }
+    ui.state.dialog = Some(Dialog::Setup);
+    let _ = ui.update(Message::Act(Action::Accent(AccentChoice::Orange)));
+    assert_eq!(ui.state.accent, AccentChoice::Violet);
+    assert!(
+        requests.try_recv().is_err(),
+        "appearance changes cannot perform node operations"
+    );
+}
