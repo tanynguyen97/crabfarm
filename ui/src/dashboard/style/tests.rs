@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn light_palette_uses_orange_primary_green_secondary_and_black_text() {
+fn light_palette_uses_orange_primary_neutral_secondary_and_black_text() {
     let c = colors(&Theme::Light);
     assert_eq!(c.text, Color::BLACK);
     let primary = control(&Theme::Light, button::Status::Active, Role::Primary);
@@ -11,7 +11,7 @@ fn light_palette_uses_orange_primary_green_secondary_and_black_text() {
     );
     assert_eq!(primary.text_color, Color::BLACK);
     let secondary = control(&Theme::Light, button::Status::Active, Role::Secondary);
-    assert_eq!(secondary.border.color, Color::from_rgb8(20, 107, 69));
+    assert_eq!(secondary.border.color, Color::from_rgb8(91, 105, 122));
 }
 
 #[test]

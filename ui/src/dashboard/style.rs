@@ -33,8 +33,9 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             accent: Color::from_rgb8(255, 169, 83),
             accent_soft: Color::from_rgb8(68, 43, 24),
             primary_fill: Color::from_rgb8(255, 155, 66),
-            secondary: Color::from_rgb8(116, 216, 161),
-            secondary_soft: Color::from_rgb8(27, 58, 41),
+            // Neutral secondary controls keep orange as the only accent.
+            secondary: Color::from_rgb8(174, 185, 198),
+            secondary_soft: Color::from_rgb8(57, 67, 79),
             danger: Color::from_rgb8(245, 151, 151),
         }
     } else {
@@ -48,8 +49,8 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             accent: Color::from_rgb8(156, 65, 0),
             accent_soft: Color::from_rgb8(255, 232, 209),
             primary_fill: Color::from_rgb8(255, 155, 66),
-            secondary: Color::from_rgb8(20, 107, 69),
-            secondary_soft: Color::from_rgb8(222, 243, 229),
+            secondary: Color::from_rgb8(91, 105, 122),
+            secondary_soft: Color::from_rgb8(232, 237, 242),
             danger: Color::from_rgb8(175, 49, 58),
         }
     }

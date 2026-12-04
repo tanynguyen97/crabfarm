@@ -160,7 +160,7 @@ explicit Quit return iced's exit task. Native folder selection uses rfd.
 
 The companion uses theme-aware read-only metadata and controls,
 a narrow labeled navigation rail and distinct sections for each page's task.
-Coordinated slate light/dark surfaces, a restrained green accent, outlined
+Coordinated slate light/dark surfaces, a restrained neutral secondary accent, outlined
 navigation icons, semibold page/section headings and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
 actions are quieter outlined controls with explicit confirmation. Inputs,
@@ -206,7 +206,7 @@ Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
 outline and activate with Enter or Space (not key-repeat or command shortcuts).
 Each sidebar tab label and its selectable page title share a matching outlined
 icon, rendered at the appropriate navigation/header size.
-The desktop palette uses orange primary actions/navigation and green secondary
+The desktop palette uses orange primary actions/navigation and neutral secondary
 actions/choices and delegated-job chart marks. Light-mode content text and orange
 button labels are black; dark-mode content text remains light for contrast.
 The UI writes best-effort per-process lifecycle diagnostics to
