@@ -1,5 +1,58 @@
 use super::*;
 
+#[test]
+fn adaptive_admission_preserves_classifier_reasons_without_arguments() {
+    for (why, expected) in [
+        ("-C incremental", "Incremental"),
+        ("test harness build", "TestHarness"),
+        ("crate type bin links", "Linking"),
+        ("-C target-cpu=native", "NativeCpu"),
+        ("custom target specification file", "CustomTarget"),
+        ("-Z flag (allow list is empty)", "UnsupportedInvocation"),
+    ] {
+        assert_eq!(format!("{:?}", adaptive_local_reason(why)), expected);
+    }
+}
+
+#[test]
+fn adaptive_reason_tracks_real_classifier_rejections() {
+    let opts = ClassifyOptions {
+        host_triple: "x86_64-pc-windows-msvc",
+        cwd: Path::new(r"C:\project"),
+        style: crate::proto::PathStyle::Windows,
+        strip_incremental: false,
+    };
+    for (flags, expected) in [
+        (
+            "--crate-type lib -C incremental=C:/target/inc",
+            LocalReason::Incremental,
+        ),
+        ("--crate-type lib --test", LocalReason::TestHarness),
+        ("--crate-type bin", LocalReason::Linking),
+        (
+            "--crate-type lib -C target-cpu=native",
+            LocalReason::NativeCpu,
+        ),
+        (
+            "--crate-type lib --target=C:/custom.json",
+            LocalReason::CustomTarget,
+        ),
+        (
+            "--crate-type lib -Z unstable-options",
+            LocalReason::UnsupportedInvocation,
+        ),
+    ] {
+        let args = format!("--crate-name test src/lib.rs --out-dir C:/target {flags}")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let Classified::Local { why } = rustc_args::classify(&args, &opts) else {
+            panic!("expected local classification");
+        };
+        assert_eq!(adaptive_local_reason(&why), expected);
+    }
+}
+
 fn v(s: &str) -> String {
     s.to_string()
 }

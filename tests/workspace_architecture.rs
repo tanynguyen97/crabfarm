@@ -1,8 +1,58 @@
 //! Dependency boundaries are part of the nine-crate architecture contract.
 
+fn workspace_root() -> std::path::PathBuf {
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().expect("architecture check working directory"))
+}
+
 fn manifest(relative: &str) -> toml::Value {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let path = workspace_root().join(relative);
     toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn architecture_checks_use_the_runtime_checkout() {
+    // Reused test binaries must inspect the checkout Cargo runs them in, even
+    // when the checkout they were compiled in has since been removed.
+    let checkout = tempfile::tempdir().unwrap();
+    std::fs::create_dir(checkout.path().join("ui")).unwrap();
+    std::fs::write(
+        checkout.path().join("ui/Cargo.toml"),
+        "[dependencies]\ncrabfarm = { package = 'crabfarm-node', path = '../crates/crabfarm-node' }\n",
+    )
+    .unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "ui_depends_on_management_not_the_application_or_node",
+            "--nocapture",
+        ])
+        .current_dir(checkout.path())
+        .env("CARGO_MANIFEST_DIR", checkout.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("architecture check exceeded its 10-second timeout");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("crabfarm-node"),
+        "the check must reject the runtime checkout's forbidden dependency: {stderr}"
+    );
 }
 
 #[test]
@@ -29,7 +79,7 @@ fn unit_tests_are_external_modules_and_library_integration_tests_have_owners() {
         }
     }
 
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = workspace_root();
     for directory in ["src", "crates", "ui/src"] {
         check_sources(&root.join(directory));
     }
@@ -49,7 +99,7 @@ fn unit_tests_are_external_modules_and_library_integration_tests_have_owners() {
 
 #[test]
 fn submission_responsibilities_have_focused_module_owners() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = workspace_root();
     let directory = root.join("crates/crabfarm-node/src/submitter");
     for (module, responsibility) in [
         ("cache", "async fn try_cache("),
@@ -83,7 +133,7 @@ fn submission_responsibilities_have_focused_module_owners() {
 
 #[test]
 fn diagnostic_dump_separates_collection_from_presentation() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = workspace_root();
     let directory = root.join("crates/crabfarm-management/src/doctor/dump");
     for (module, responsibility) in [
         ("collect", "pub fn gather_dump("),
@@ -91,6 +141,61 @@ fn diagnostic_dump_separates_collection_from_presentation() {
     ] {
         let source = std::fs::read_to_string(directory.join(format!("{module}.rs"))).unwrap();
         assert!(source.contains(responsibility));
+    }
+}
+
+#[test]
+fn daemon_and_toolchain_responsibilities_have_focused_module_owners() {
+    let root = workspace_root();
+    for (package, parent, modules) in [
+        (
+            "node",
+            "node",
+            &[
+                ("admission", "pub struct InboundLimits"),
+                ("peers", "pub struct PeerState"),
+                ("cache", "async fn ask_over_control("),
+                ("status", "pub fn own_status("),
+                ("dialing", "async fn dial_peer_loop("),
+                ("control", "async fn control_loop("),
+                ("listeners", "async fn handle_inbound("),
+                ("maintenance", "pub fn persist("),
+                ("runtime", "pub async fn run("),
+                ("logging", "pub fn init_logging("),
+            ][..],
+        ),
+        (
+            "compiler",
+            "toolchain",
+            &[
+                ("validation", "pub fn validate_request("),
+                ("process", "fn wait_with_timeout("),
+                ("scan", "fn scan_installed("),
+                ("auto", "fn write_auto("),
+            ][..],
+        ),
+    ] {
+        let directory = root.join(format!("crates/crabfarm-{package}/src/{parent}"));
+        let orchestration = std::fs::read_to_string(directory.with_extension("rs")).unwrap();
+        for (module, responsibility) in modules {
+            let path = directory.join(format!("{module}.rs"));
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("missing module {}: {error}", path.display()));
+            assert!(
+                source.contains(responsibility),
+                "{module} owns {responsibility}"
+            );
+            assert!(
+                !orchestration.contains(responsibility),
+                "{parent} must delegate {responsibility}"
+            );
+            if matches!(*module, "validation" | "auto" | "scan" | "process") {
+                assert!(
+                    !source.contains("use super::*"),
+                    "{module} uses explicit dependencies"
+                );
+            }
+        }
     }
 }
 

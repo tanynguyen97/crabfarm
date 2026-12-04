@@ -41,6 +41,22 @@ drives the job/replay protocol and bounded transfers. `submitter.rs` retains
 wrapper IPC, submission/local-fallback orchestration and job-lifetime accounting.
 These are private implementation modules with adjacent unit tests; existing
 public submitter paths remain re-exports, with no wire or behavior changes.
+Daemon implementation is likewise divided under `crabfarm-node/src/node/`:
+`admission` owns connection caps and flood-log suppression, `peers` owns peer
+state and reachability transitions, `cache` owns bounded control-channel cache
+queries, and `status` owns snapshots, counters and serving-slot accounting.
+`dialing`, `control` and `listeners` separate outbound connection attempts,
+authenticated gossip sessions and inbound authentication/request dispatch.
+`maintenance` owns persistence and housekeeping, `logging` owns tracing sinks,
+and `runtime` owns startup and orderly shutdown. `node.rs` retains shared node
+state and compatibility re-exports; private cross-module methods are scoped to
+the node module, with unchanged admission, cancellation and shutdown behavior.
+The compiler's `toolchain.rs` retains registry and install orchestration;
+`toolchain/validation.rs` owns peer-request validation, `process.rs` owns bounded
+child helpers, `scan.rs` owns installed-toolchain discovery and its query cache,
+and `auto.rs` owns auto-install persistence and removable-toolchain ownership.
+Existing public toolchain API paths remain unchanged. These splits introduce
+no new dependencies, wire messages, persistent formats or compilation policy.
 `crabfarm-management` owns authenticated status/activity clients, diagnostics,
 configuration editing, routing, updates and explicit startup operations. It and
 the node runtime have no dependency on each other. Data-directory locking lives
@@ -110,6 +126,11 @@ A failed network join retains the backup without automatically restoring it.
 | `crabfarm-management` / `crates/crabfarm-management` | Status/activity clients, diagnostics, config editing, routing, updates, startup controls | Protocol, platform, compiler, storage, net |
 | `crabfarm` / repository root | CLI and binary orchestration, compiler wrapper, compatibility facade | All seven libraries |
 | `crabfarm-ui` / `ui` | Presentation, dialogs, polling, worker transport, tray | Management (aliased as `crabfarm`) |
+
+Architecture checks inspect Cargo's runtime `CARGO_MANIFEST_DIR`, falling back
+to the current directory when the test binary is run directly. They do not embed
+the build checkout's path, so cached test binaries inspect the active checkout
+after another worktree is removed.
 
 Root `src/` compatibility modules re-export their owning libraries; they are not
 parallel implementations. Architecture/version tests live in
@@ -563,10 +584,20 @@ including incremental builds, linking and Clippy. Version and `--print` probes
 and build-script probes bypass admission to avoid circular waits. Build-script
 execution, external C/C++ tools and unrelated processes are not queued.
 Local-only invocations use the appended authenticated-IPC-only `QueueLocal`
-message (job ID and crate name only); they never collect inputs, enter the
-compile cache, or become eligible for remote execution. Existing frame encodings
-and peer protocol version 7 remain unchanged; an older node closes an unknown
-request and the wrapper uses normal direct local fallback.
+message (job ID, crate name and structured local reason only); they never collect
+inputs, enter the compile cache, or become eligible for remote execution. Reasons
+distinguish `Incremental`, `TestHarness`, `Linking`, `NonRustcDriver`, `NativeCpu`,
+`CustomTarget` and other `UnsupportedInvocation` cases. The reason is visible
+while queued, retained while running and after completion, and used in the
+`RunLocal` response and `local.<Reason>` counters. No arguments, paths, environment
+values or raw classifier diagnostics are sent. The classifier's first rejection
+is preserved (a binary with incremental enabled may report `Incremental`).
+Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
+variants; existing message discriminants and existing reason encodings stay
+stable. Wrappers, UI/management clients and nodes must use matching protocol
+versions; a mismatched node rejects IPC and the wrapper retains direct local
+fallback. Old activity records remain readable but their lost reasons cannot
+be recovered.
 
 A single node-owned blocking sampler reads machine-wide CPU usage and available
 physical RAM every second, without enumerating processes. The FIFO head must
@@ -592,6 +623,9 @@ queued/running activity remains visible. The sampler is tracked and joined
 during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
+
+The current `PROTO_VERSION` is 8; references to protocol 7 in the historical
+dial-back and join descriptions above describe when those features were added.
 
 ## 5. Classifying a rustc invocation (wrapper)
 

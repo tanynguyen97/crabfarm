@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 7;
+pub const PROTO_VERSION: u16 = 8;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -201,6 +201,16 @@ pub enum LocalReason {
     /// The peer found its sandbox path inside an output (`env!("CARGO_MANIFEST_DIR")`
     /// and the like), which a local build would not contain. Appended in CF-10.
     SandboxPathInOutput,
+    /// Local-only compiler classification, preserved by Adaptive IPC admission.
+    Incremental,
+    TestHarness,
+    Linking,
+    NonRustcDriver,
+    NativeCpu,
+    CustomTarget,
+    /// Other unsupported arguments or invalid invocation/path shape. No raw
+    /// compiler arguments or classifier diagnostics are sent in activity.
+    UnsupportedInvocation,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -415,10 +425,11 @@ pub enum Message {
         jobs: Vec<JobActivity>,
     },
     /// Authenticated local IPC only: admission for a non-distributable compiler.
-    /// Appended so all existing peer and IPC message encodings stay stable.
+    /// Protocol 8 adds the classification reason; the message tag stays stable.
     QueueLocal {
         job_id: JobId,
         crate_name: String,
+        reason: LocalReason,
     },
 }
 
@@ -658,10 +669,15 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::Dialed { .. } => f.debug_struct("Dialed").field("token", &Redacted).finish(),
             Message::QueryActivity => f.write_str("QueryActivity"),
-            Message::QueueLocal { job_id, crate_name } => f
+            Message::QueueLocal {
+                job_id,
+                crate_name,
+                reason,
+            } => f
                 .debug_struct("QueueLocal")
                 .field("job_id", job_id)
                 .field("crate_name", &log_safe(crate_name))
+                .field("reason", reason)
                 .finish(),
             Message::RecentActivity { jobs } => f
                 .debug_struct("RecentActivity")

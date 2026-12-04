@@ -26,7 +26,7 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
         if debug {
             eprintln!("crabfarm: local (not rustc)");
         }
-        return adaptive_passthrough(rustc, args);
+        return adaptive_passthrough(rustc, args, LocalReason::NonRustcDriver);
     }
     let Ok(data_dir) = config::data_dir() else {
         return passthrough(rustc, args);
@@ -72,7 +72,7 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
             if debug {
                 eprintln!("crabfarm: local ({why})");
             }
-            adaptive_passthrough(rustc, args)
+            adaptive_passthrough(rustc, args, adaptive_local_reason(&why))
         }
         Classified::Remote(cand) => {
             let out_dir_env = std::env::var("OUT_DIR").ok();
@@ -157,7 +157,21 @@ fn passthrough(rustc: &str, args: &[String]) -> i32 {
 /// environment never leave this wrapper, and the configured inner wrapper is
 /// retained. Version/probe invocations must not wait behind the compilation
 /// whose build script is asking the probe.
-fn adaptive_passthrough(rustc: &str, args: &[String]) -> i32 {
+fn adaptive_local_reason(why: &str) -> LocalReason {
+    match why {
+        "-C incremental" => LocalReason::Incremental,
+        "test harness build" => LocalReason::TestHarness,
+        "-C target-cpu=native" => LocalReason::NativeCpu,
+        "custom target specification file" => LocalReason::CustomTarget,
+        "crate type bin links"
+        | "crate type dylib links"
+        | "crate type cdylib links"
+        | "crate type staticlib links" => LocalReason::Linking,
+        _ => LocalReason::UnsupportedInvocation,
+    }
+}
+
+fn adaptive_passthrough(rustc: &str, args: &[String], reason: LocalReason) -> i32 {
     if args.iter().any(|a| {
         matches!(a.as_str(), "-vV" | "-V" | "--version" | "--print") || a.starts_with("--print=")
     }) {
@@ -191,6 +205,7 @@ fn adaptive_passthrough(rustc: &str, args: &[String]) -> i32 {
         .block_on(conn.send(&Message::QueueLocal {
             job_id: JobId(id),
             crate_name,
+            reason,
         }))
         .is_err()
     {
