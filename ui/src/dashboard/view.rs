@@ -751,20 +751,13 @@ impl Dashboard {
                 } => {
                     let mut editor = text_editor(content)
                         .size(if index == 0 {
-                            28.
+                            style::TITLE_SIZE
                         } else if heading {
-                            17.
+                            style::HEADING_SIZE
                         } else {
                             *size
                         })
-                        .font(if heading {
-                            iced::Font {
-                                weight: iced::font::Weight::Semibold,
-                                ..Default::default()
-                            }
-                        } else {
-                            iced::Font::default()
-                        })
+                        .font(if heading { style::HEADING } else { style::BODY })
                         .height(if *height == 0. {
                             Length::Shrink
                         } else {
@@ -794,7 +787,9 @@ impl Dashboard {
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
-                        let mut control = button(text(*label).size(13)).padding([8, 12]);
+                        let mut control =
+                            button(text(*label).size(style::LABEL_SIZE).font(style::LABEL))
+                                .padding([8, 12]);
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
@@ -856,7 +851,7 @@ impl Dashboard {
                         ),
                     };
                     let mut editor = text_input(input.placeholder(placeholder), value)
-                        .size(14)
+                        .size(style::BODY_SIZE)
                         .padding([10, 12])
                         .style(style::input)
                         .id(iced::widget::Id::from(id))
@@ -871,11 +866,11 @@ impl Dashboard {
                         }
                     }
                     column![
-                        text(*placeholder)
-                            .size(12)
-                            .style(|theme| widget::text::Style {
-                                color: Some(style::colors(theme).muted)
-                            }),
+                        text(*placeholder).size(style::CAPTION_SIZE).style(|theme| {
+                            widget::text::Style {
+                                color: Some(style::colors(theme).muted),
+                            }
+                        }),
                         editor
                     ]
                     .spacing(6)
@@ -885,28 +880,24 @@ impl Dashboard {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();
                     let mut legend = row![].spacing(12);
-                    for (label, count, color) in [
+                    for (label, count, series) in [
+                        ("Local", current.map(|c| c.local), style::Series::Local),
                         (
-                            "Local",
-                            current.map(|c| c.local),
-                            Some(Color::from_rgb8(59, 130, 246)),
+                            "Delegated",
+                            current.map(|c| c.remote),
+                            style::Series::Delegated,
                         ),
-                        ("Delegated", current.map(|c| c.remote), None),
                         (
                             "Serving",
                             current.map(|c| c.serving),
-                            Some(Color::from_rgb8(245, 158, 11)),
+                            style::Series::Serving,
                         ),
                     ] {
                         legend = legend.push(
                             row![
                                 container(Space::new().width(7).height(7)).style(move |theme| {
                                     container::Style {
-                                        background: Some(
-                                            color
-                                                .unwrap_or_else(|| style::colors(theme).secondary)
-                                                .into(),
-                                        ),
+                                        background: Some(series.color(style::colors(theme)).into()),
                                         border: iced::Border {
                                             radius: 2.into(),
                                             ..Default::default()
@@ -918,7 +909,7 @@ impl Dashboard {
                                     "{label}: {}",
                                     count.map_or_else(|| "—".into(), |n| n.to_string())
                                 ))
-                                .size(12)
+                                .size(style::CAPTION_SIZE)
                                 .style(|theme| {
                                     widget::text::Style {
                                         color: Some(style::colors(theme).muted),
@@ -935,17 +926,14 @@ impl Dashboard {
                         } else {
                             "Running jobs · no live status"
                         })
-                        .size(17)
-                        .font(iced::Font {
-                            weight: iced::font::Weight::Semibold,
-                            ..Default::default()
-                        }),
+                        .size(style::HEADING_SIZE)
+                        .font(style::HEADING),
                         legend.wrap().vertical_spacing(6),
                         widget::canvas(Chart(bins)).width(Length::Fill).height(96),
                         row![
-                            text("3 min ago").size(12),
+                            text("3 min ago").size(style::CAPTION_SIZE),
                             Space::new().width(Length::Fill),
-                            text("Now").size(12)
+                            text("Now").size(style::CAPTION_SIZE)
                         ]
                     ]
                     .spacing(8)
@@ -956,7 +944,7 @@ impl Dashboard {
                 } else {
                     "••••••••••••••••••••••••"
                 })
-                .size(14)
+                .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
                 Block::JobRow(cells) => {
@@ -973,15 +961,8 @@ impl Dashboard {
                             && cell == 2
                             && matches!(value.text().as_str(), "Failed" | "Disconnected");
                         let mut editor = text_editor(value)
-                            .size(12)
-                            .font(iced::Font {
-                                weight: if header {
-                                    iced::font::Weight::Semibold
-                                } else {
-                                    iced::font::Weight::Normal
-                                },
-                                ..Default::default()
-                            })
+                            .size(style::CAPTION_SIZE)
+                            .font(if header { style::HEADING } else { style::BODY })
                             .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
@@ -1018,11 +999,13 @@ impl Dashboard {
             if index == 0 {
                 content = content.push(element);
                 if !dialog {
-                    content = content.push(text(page_description(self.state.tab)).size(13).style(
-                        |theme| widget::text::Style {
-                            color: Some(style::colors(theme).muted),
-                        },
-                    ));
+                    content = content.push(
+                        text(page_description(self.state.tab))
+                            .size(style::LABEL_SIZE)
+                            .style(|theme| widget::text::Style {
+                                color: Some(style::colors(theme).muted),
+                            }),
+                    );
                 }
             } else {
                 section = section.push(element);
@@ -1050,27 +1033,21 @@ impl Dashboard {
     pub(crate) fn view(&self, _: window::Id) -> Element<'_, Message> {
         let s = &self.state;
         let brand = row![
-            container(text("c").size(22).font(iced::Font {
-                weight: iced::font::Weight::Bold,
-                ..Default::default()
-            }))
-            .width(34)
-            .height(34)
-            .center_x(34)
-            .center_y(34)
-            .style(|theme| container::Style {
-                background: Some(style::colors(theme).primary_fill.into()),
-                text_color: Some(Color::BLACK),
-                border: iced::Border {
-                    radius: 10.into(),
+            container(text("c").size(22).font(style::HEADING))
+                .width(34)
+                .height(34)
+                .center_x(34)
+                .center_y(34)
+                .style(|theme| container::Style {
+                    background: Some(style::colors(theme).primary_fill.into()),
+                    text_color: Some(style::colors(theme).on_primary),
+                    border: iced::Border {
+                        radius: 10.into(),
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            }),
-            text("crabfarm").size(21).font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..Default::default()
-            })
+                }),
+            text("crabfarm").size(21).font(style::HEADING)
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
@@ -1080,7 +1057,11 @@ impl Dashboard {
             let mut control = button(
                 row![
                     widget::canvas(NavIcon(tab, selected)).width(18).height(18),
-                    text(tab.title()).size(14)
+                    text(tab.title()).size(style::BODY_SIZE).font(if selected {
+                        style::HEADING
+                    } else {
+                        style::LABEL
+                    })
                 ]
                 .spacing(12)
                 .align_y(iced::Alignment::Center),
@@ -1107,7 +1088,7 @@ impl Dashboard {
             } else {
                 style::Role::Primary
             };
-            let mut control = button(text(label).size(13))
+            let mut control = button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
                 .padding([9, 12])
                 .width(Length::Fill)
                 .style(move |theme, status| style::control(theme, status, role));
@@ -1145,7 +1126,7 @@ impl Dashboard {
                     } else {
                         "○  Node stopped"
                     })
-                    .size(12)
+                    .size(style::CAPTION_SIZE)
                 )
                 .padding([8, 4])
                 .style(|theme| container::Style {
@@ -1195,7 +1176,7 @@ impl Dashboard {
             ..Default::default()
         });
         let mut status = text_editor(&self.status)
-            .size(12)
+            .size(style::CAPTION_SIZE)
             .style(style::metadata)
             .height(Length::Shrink)
             .max_height(64);
@@ -1259,7 +1240,7 @@ impl Dashboard {
                 )]
             };
             for (label, action, role) in choices {
-                let mut submit = button(label)
+                let mut submit = button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
                     .padding([10, 16])
                     .style(move |theme, status| style::control(theme, status, role));
                 let message = (!s.busy
@@ -1281,11 +1262,15 @@ impl Dashboard {
                 ));
             }
             controls = controls.push(super::keyboard_button::wrap(
-                button(if matches!(dialog, Dialog::Invite) {
-                    "Done"
-                } else {
-                    "Cancel"
-                })
+                button(
+                    text(if matches!(dialog, Dialog::Invite) {
+                        "Done"
+                    } else {
+                        "Cancel"
+                    })
+                    .size(style::LABEL_SIZE)
+                    .font(style::LABEL),
+                )
                 .padding([10, 16])
                 .style(|theme, status| style::control(theme, status, style::Role::Secondary))
                 .on_press(Message::Act(Action::CloseDialog)),
@@ -1472,7 +1457,7 @@ impl widget::canvas::Program<Message> for Chart {
         _: iced::mouse::Cursor,
     ) -> Vec<widget::canvas::Geometry> {
         let mut frame = widget::canvas::Frame::new(renderer, bounds.size());
-        let c = style::colors(theme);
+        let palette = style::colors(theme);
         for fraction in [0.25, 0.5, 0.75, 1.] {
             let y = (bounds.height - 2.) * fraction;
             frame.stroke(
@@ -1481,7 +1466,7 @@ impl widget::canvas::Program<Message> for Chart {
                     iced::Point::new(bounds.width, y),
                 ),
                 widget::canvas::Stroke::default()
-                    .with_color(c.line)
+                    .with_color(palette.line)
                     .with_width(1.),
             );
         }
@@ -1498,9 +1483,9 @@ impl widget::canvas::Program<Message> for Chart {
             if let Some(c) = counts {
                 let mut y = bounds.height;
                 for (count, color) in [
-                    (c.local, Color::from_rgb8(59, 130, 246)),
-                    (c.remote, style::colors(theme).secondary),
-                    (c.serving, Color::from_rgb8(245, 158, 11)),
+                    (c.local, style::Series::Local.color(palette)),
+                    (c.remote, style::Series::Delegated.color(palette)),
+                    (c.serving, style::Series::Serving.color(palette)),
                 ] {
                     let height = (bounds.height - 2.) * count as f32 / peak;
                     y -= height;
@@ -1514,7 +1499,7 @@ impl widget::canvas::Program<Message> for Chart {
                     frame.fill_rectangle(
                         iced::Point::new(i as f32 * width, bounds.height - 2.),
                         iced::Size::new((width - 1.).max(1.), 2.),
-                        Color::from_rgb8(128, 128, 128),
+                        palette.muted,
                     );
                 }
             }

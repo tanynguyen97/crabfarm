@@ -1,17 +1,25 @@
 use super::*;
 
 #[test]
-fn light_palette_uses_orange_primary_neutral_secondary_and_black_text() {
-    let c = colors(&Theme::Light);
-    assert_eq!(c.text, Color::BLACK);
-    let primary = control(&Theme::Light, button::Status::Active, Role::Primary);
-    assert_eq!(
-        primary.background,
-        Some(Color::from_rgb8(255, 155, 66).into())
-    );
-    assert_eq!(primary.text_color, Color::BLACK);
-    let secondary = control(&Theme::Light, button::Status::Active, Role::Secondary);
-    assert_eq!(secondary.border.color, Color::from_rgb8(91, 105, 122));
+fn enabled_controls_respond_to_hover_in_both_themes() {
+    for theme in [Theme::Light, Theme::Dark] {
+        for role in [
+            Role::Primary,
+            Role::Secondary,
+            Role::Danger,
+            Role::Choice(true),
+            Role::Choice(false),
+            Role::Navigation(true),
+            Role::Navigation(false),
+        ] {
+            let active = control(&theme, button::Status::Active, role);
+            let hovered = control(&theme, button::Status::Hovered, role);
+            assert_ne!(
+                active.background, hovered.background,
+                "hover must visibly respond"
+            );
+        }
+    }
 }
 
 #[test]
