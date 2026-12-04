@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn light_palette_uses_orange_primary_green_secondary_and_black_text() {
+    let c = colors(&Theme::Light);
+    assert_eq!(c.text, Color::BLACK);
+    let primary = control(&Theme::Light, button::Status::Active, Role::Primary);
+    assert_eq!(
+        primary.background,
+        Some(Color::from_rgb8(255, 155, 66).into())
+    );
+    assert_eq!(primary.text_color, Color::BLACK);
+    let secondary = control(&Theme::Light, button::Status::Active, Role::Secondary);
+    assert_eq!(secondary.border.color, Color::from_rgb8(20, 107, 69));
+}
+
+#[test]
 fn non_overflowing_scrollbars_are_invisible_in_both_themes() {
     for theme in [Theme::Light, Theme::Dark] {
         let style = scroll(

@@ -684,11 +684,7 @@ impl Dashboard {
                             Length::Fixed(*height)
                         })
                         .style(move |theme: &Theme, status| text_editor::Style {
-                            value: if heading {
-                                style::colors(theme).text
-                            } else {
-                                style::colors(theme).muted
-                            },
+                            value: style::colors(theme).text,
                             ..style::metadata(theme, status)
                         });
                     if interactive {
@@ -817,7 +813,7 @@ impl Dashboard {
                                     container::Style {
                                         background: Some(
                                             color
-                                                .unwrap_or_else(|| style::colors(theme).accent)
+                                                .unwrap_or_else(|| style::colors(theme).secondary)
                                                 .into(),
                                         ),
                                         border: iced::Border {
@@ -970,8 +966,8 @@ impl Dashboard {
             .center_x(34)
             .center_y(34)
             .style(|theme| container::Style {
-                background: Some(style::colors(theme).accent.into()),
-                text_color: Some(style::colors(theme).surface),
+                background: Some(style::colors(theme).primary_fill.into()),
+                text_color: Some(Color::BLACK),
                 border: iced::Border {
                     radius: 10.into(),
                     ..Default::default()
@@ -1392,7 +1388,7 @@ impl widget::canvas::Program<Message> for Chart {
                 let mut y = bounds.height;
                 for (count, color) in [
                     (c.local, Color::from_rgb8(59, 130, 246)),
-                    (c.remote, style::colors(theme).accent),
+                    (c.remote, style::colors(theme).secondary),
                     (c.serving, Color::from_rgb8(245, 158, 11)),
                 ] {
                     let height = (bounds.height - 2.) * count as f32 / peak;

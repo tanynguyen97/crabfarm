@@ -14,6 +14,9 @@ pub(super) struct Colors {
     pub line: Color,
     pub accent: Color,
     pub accent_soft: Color,
+    pub primary_fill: Color,
+    pub secondary: Color,
+    pub secondary_soft: Color,
     pub danger: Color,
 }
 
@@ -27,8 +30,11 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             text: Color::from_rgb8(232, 237, 243),
             muted: Color::from_rgb8(159, 171, 187),
             line: Color::from_rgb8(49, 58, 70),
-            accent: Color::from_rgb8(109, 216, 190),
-            accent_soft: Color::from_rgb8(35, 64, 60),
+            accent: Color::from_rgb8(255, 169, 83),
+            accent_soft: Color::from_rgb8(68, 43, 24),
+            primary_fill: Color::from_rgb8(255, 155, 66),
+            secondary: Color::from_rgb8(116, 216, 161),
+            secondary_soft: Color::from_rgb8(27, 58, 41),
             danger: Color::from_rgb8(245, 151, 151),
         }
     } else {
@@ -36,11 +42,14 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             background: Color::from_rgb8(245, 247, 250),
             surface: Color::WHITE,
             sidebar: Color::from_rgb8(239, 243, 247),
-            text: Color::from_rgb8(30, 41, 55),
+            text: Color::BLACK,
             muted: Color::from_rgb8(94, 110, 129),
             line: Color::from_rgb8(220, 227, 235),
-            accent: Color::from_rgb8(18, 111, 93),
-            accent_soft: Color::from_rgb8(221, 241, 235),
+            accent: Color::from_rgb8(156, 65, 0),
+            accent_soft: Color::from_rgb8(255, 232, 209),
+            primary_fill: Color::from_rgb8(255, 155, 66),
+            secondary: Color::from_rgb8(20, 107, 69),
+            secondary_soft: Color::from_rgb8(222, 243, 229),
             danger: Color::from_rgb8(175, 49, 58),
         }
     }
@@ -88,20 +97,18 @@ pub(super) enum Role {
 pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> button::Style {
     let c = colors(theme);
     let (background, foreground, outline) = match role {
-        Role::Primary => (c.accent, c.surface, c.accent),
+        Role::Primary => (c.primary_fill, Color::BLACK, c.accent),
         Role::Danger => (c.surface, c.danger, c.line),
-        Role::Secondary => (c.surface, c.text, c.line),
-        Role::Choice(true) | Role::Navigation(true) => {
-            (c.accent_soft, c.accent, Color::TRANSPARENT)
-        }
+        Role::Secondary => (c.secondary_soft, c.text, c.secondary),
+        Role::Choice(true) => (c.secondary_soft, c.text, c.secondary),
+        Role::Navigation(true) => (c.accent_soft, c.text, Color::TRANSPARENT),
         Role::Choice(false) => (c.surface, c.muted, c.line),
         Role::Navigation(false) => (Color::TRANSPARENT, c.muted, Color::TRANSPARENT),
     };
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    // Keep primary labels readable: tint toward text (darker in light mode,
-    // lighter in dark mode), not toward the pale selected-control surface.
+    // Orange primary fills retain black labels in both themes, including hover.
     let hover_tint = if matches!(role, Role::Primary) {
-        c.text
+        Color::BLACK
     } else {
         background
     };
@@ -120,7 +127,18 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
             .into(),
         ),
         text_color: foreground,
-        border: border(if hovered { c.accent } else { outline }, 7.),
+        border: border(
+            if hovered {
+                if matches!(role, Role::Secondary | Role::Choice(_)) {
+                    c.secondary
+                } else {
+                    c.accent
+                }
+            } else {
+                outline
+            },
+            7.,
+        ),
         ..Default::default()
     };
     if matches!(status, button::Status::Disabled) {
@@ -136,7 +154,7 @@ pub(super) fn metadata(theme: &Theme, _: text_editor::Status) -> text_editor::St
     text_editor::Style {
         background: Color::TRANSPARENT.into(),
         border: Border::default(),
-        value: c.muted,
+        value: c.text,
         placeholder: c.muted,
         selection: c.accent_soft,
     }

@@ -7,7 +7,8 @@ Tauri, browser engine, WebView2, npm dependency, or frontend build step. The CLI
 and daemon do not depend on the GUI toolkit.
 
 Presentation tokens live in `src/dashboard/style.rs`: coordinated slate surfaces,
-a green accent, section cards, outlined navigation icons and shared control/input
+a primary orange accent, secondary green accents, black light-mode text, section
+cards, outlined navigation icons and shared control/input
 styles. The matching tab icon appears beside both the sidebar label and the
 selectable page title, as in the legacy GPUI layout. Contrast tests cover enabled
 text and controls in both light and dark, including hovered and pressed actions.
