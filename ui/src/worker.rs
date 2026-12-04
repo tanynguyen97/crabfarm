@@ -1,6 +1,10 @@
 //! Nonblocking UI transport; the injected handler runs on one background thread.
 use crate::backend::{Reply, Request};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 pub(crate) enum Failure {
     Snapshot,
@@ -13,6 +17,7 @@ pub(crate) type WorkerReply = Result<Reply, Failure>;
 pub(crate) struct Worker {
     sender: SyncSender<Request>,
     receiver: Receiver<WorkerReply>,
+    ready: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -21,7 +26,24 @@ impl Worker {
     ) -> Self {
         let (sender, requests) = mpsc::sync_channel(1);
         let (results, receiver) = mpsc::channel();
+        let ready = Arc::new(AtomicBool::new(false));
+        let signal = ready.clone();
         std::thread::spawn(move || {
+            struct SignalOnExit {
+                ready: Arc<AtomicBool>,
+                results: Option<mpsc::Sender<WorkerReply>>,
+            }
+            impl Drop for SignalOnExit {
+                fn drop(&mut self) {
+                    // Publish disconnect only after the channel is disconnected.
+                    drop(self.results.take());
+                    self.ready.store(true, Ordering::Release);
+                }
+            }
+            let exit = SignalOnExit {
+                ready: signal.clone(),
+                results: Some(results),
+            };
             while let Ok(request) = requests.recv() {
                 let failure = if matches!(request, Request::Snapshot) {
                     Failure::Snapshot
@@ -31,12 +53,23 @@ impl Worker {
                     Failure::Operation
                 };
                 // Arbitrary errors may contain paths or secrets: never log/render them.
-                if results.send(execute(request).map_err(|_| failure)).is_err() {
+                if exit
+                    .results
+                    .as_ref()
+                    .expect("live worker sender")
+                    .send(execute(request).map_err(|_| failure))
+                    .is_err()
+                {
                     break;
                 }
+                signal.store(true, Ordering::Release);
             }
         });
-        Self { sender, receiver }
+        Self {
+            sender,
+            receiver,
+            ready,
+        }
     }
 
     pub fn try_send(&self, request: Request) -> Result<(), TrySendError<Request>> {
@@ -44,7 +77,13 @@ impl Worker {
     }
 
     pub fn try_recv(&self) -> Result<WorkerReply, TryRecvError> {
+        // Clear before checking the channel, so a concurrent send cannot be lost.
+        self.ready.store(false, Ordering::Release);
         self.receiver.try_recv()
+    }
+
+    pub fn wake_signal(&self) -> Arc<AtomicBool> {
+        self.ready.clone()
     }
 
     /// Isolated transport with no thread, filesystem, IPC, node or startup access.
@@ -52,7 +91,15 @@ impl Worker {
     pub fn for_test() -> (Self, Receiver<Request>, mpsc::Sender<WorkerReply>) {
         let (sender, requests) = mpsc::sync_channel(1);
         let (replies, receiver) = mpsc::channel();
-        (Self { sender, receiver }, requests, replies)
+        (
+            Self {
+                sender,
+                receiver,
+                ready: Arc::new(AtomicBool::new(false)),
+            },
+            requests,
+            replies,
+        )
     }
 }
 

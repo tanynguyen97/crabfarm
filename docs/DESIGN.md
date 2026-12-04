@@ -219,6 +219,13 @@ observer to persist the actual exit code in its isolated build directory and
 show it in Status. It never restarts/kills a node or UI. Native aborts/OOM cannot
 be guaranteed to produce an in-process log; missing clean exit is not itself a
 diagnosis, and forced helper Stop is not a crash.
+The UI filters its 100 ms transport timer before it emits application messages:
+only pending worker/tray notifications or due status/cache/invitation deadlines
+wake iced. This avoids unchanged-tick widget rebuilds/redraws while preserving
+three-second focused status polling, inactive invitation expiry and prompt tray
+actions/worker replies. Window/key subscriptions forward only handled lifecycle
+events and Tab/Escape shortcuts. Activity pages contain up to 25 data rows to
+bound selectable-editor layout/event work; paging still reaches all retained jobs.
 Disabled buttons are excluded from traversal. While a dialog is open, the entire
 background subtree, including selectable metadata, is excluded from keyboard
 focus and keyboard input; only the dialog's controls and text participate.
@@ -247,7 +254,7 @@ the UI presents compact, column-aligned rows with one shared horizontal scroller
 for the header and all rows in narrow windows. Headers are distinguished from
 data, and failed/disconnected states use the danger color as well as explicit text.
 Case-insensitive crate-name search and destination/status filters apply
-to all retained history before pagination (100 rows per page); changing a filter
+to all retained history before pagination (25 rows per page); changing a filter
 returns to the newest matching page. Filters are presentation-only and do not
 affect retention or node-wide summary counters. Search remains editable during
 background operations, but an open dialog blocks background search and controls.

@@ -1,6 +1,10 @@
 //! Windows-only tray adapter. Created and drained on iced's event thread.
 use crate::model::Tab;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tray_icon::{
     MouseButton, MouseButtonState, TrayIcon, TrayIconEvent,
     menu::{Menu, MenuId, MenuItem, PredefinedMenuItem},
@@ -49,10 +53,11 @@ fn create_menu() -> Result<(Menu, Vec<(MenuId, TrayAction)>), tray_icon::menu::E
 pub struct Tray {
     _icon: TrayIcon,
     actions: Receiver<TrayAction>,
+    ready: Arc<AtomicBool>,
 }
 
 impl Tray {
-    pub fn new() -> Option<Self> {
+    pub fn new(ready: Arc<AtomicBool>) -> Option<Self> {
         let (menu, menu_actions) = create_menu().ok()?;
         let icon =
             tray_icon::Icon::from_rgba(include_bytes!("../icons/tray.rgba").to_vec(), 32, 32)
@@ -70,28 +75,34 @@ impl Tray {
             .ok()?;
         let (requested, actions) = mpsc::channel();
         let menu_requested = requested.clone();
+        let menu_ready = ready.clone();
         tray_icon::menu::MenuEvent::set_event_handler(Some(
             move |event: tray_icon::menu::MenuEvent| {
                 if let Some((_, action)) = menu_actions.iter().find(|(id, _)| *id == event.id) {
                     let _ = menu_requested.send(*action);
+                    menu_ready.store(true, Ordering::Release);
                 }
             },
         ));
         let icon_id = icon.id().clone();
+        let icon_ready = ready.clone();
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
             if event.id() == &icon_id
                 && let Some(action) = click_action(&event)
             {
                 let _ = requested.send(action);
+                icon_ready.store(true, Ordering::Release);
             }
         }));
         Some(Self {
             _icon: icon,
             actions,
+            ready,
         })
     }
 
     pub fn take_action(&self) -> Option<TrayAction> {
+        self.ready.store(false, Ordering::Release);
         self.actions.try_recv().ok()
     }
 }

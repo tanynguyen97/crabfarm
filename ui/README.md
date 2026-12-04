@@ -39,6 +39,15 @@ excluded from keyboard traversal/input. Synthetic widget-event tests cover
 activation and focus-tree isolation; native keyboard/accessibility acceptance
 still requires desktop testing.
 
+Idle 100 ms transport checks are filtered before reaching iced: only worker/tray
+notifications and due status/cache/invitation deadlines emit updates. Status still
+polls every three seconds while focused, with fast worker/tray response; inactive
+windows do not poll status. Ignored window/keyboard events do not become redundant
+application messages. Activity uses 25-row pages (150 data-cell editors instead
+of 600), retaining filters, paging and selectable metadata. Software rendering
+and unoptimized worktree builds still have runtime costs; no measured speedup is
+claimed without native profiling.
+
 ## Run
 
 ### Crash diagnostics

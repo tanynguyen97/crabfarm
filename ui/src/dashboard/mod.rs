@@ -7,6 +7,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 mod view;
+mod wake;
 
 use crate::{
     activity::{DestinationFilter, JobFilters, StatusFilter},
@@ -109,12 +110,18 @@ pub(crate) struct Dashboard {
     blocks: Vec<Block>,
     dialog_blocks: Vec<Block>,
     status: text_editor::Content,
+    wake: wake::Gate,
     #[cfg(windows)]
     tray: Option<crate::tray::Tray>,
 }
 
 impl Dashboard {
     fn with_state(state: State, window: window::Id) -> Self {
+        let wake = wake::Gate {
+            deadline: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            worker: state.wake_signal(),
+            tray: Default::default(),
+        };
         let mut this = Self {
             state,
             window,
@@ -131,6 +138,7 @@ impl Dashboard {
             blocks: vec![],
             dialog_blocks: vec![],
             status: text_editor::Content::new(),
+            wake,
             #[cfg(windows)]
             tray: None,
         };
@@ -170,13 +178,26 @@ impl Dashboard {
         }
     }
     pub(crate) fn subscription(&self) -> Subscription<Message> {
+        if let Ok(mut deadline) = self.wake.deadline.lock() {
+            *deadline = self.state.next_wake(
+                self.active,
+                self.state.tab == Tab::Cache && self.state.dialog.is_none(),
+            );
+        }
         Subscription::batch([
-            iced::time::every(std::time::Duration::from_millis(100)).map(|_| Message::Tick),
-            window::events().map(|(id, event)| Message::Window(id, event)),
-            iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Keyboard(event) => Some(Message::Keyboard(event)),
-                _ => None,
+            iced::time::every(std::time::Duration::from_millis(100))
+                .with(self.wake.clone())
+                .filter_map(|(gate, now)| gate.due(now).then_some(Message::Tick)),
+            window::events().filter_map(|(id, event)| {
+                matches!(
+                    event,
+                    window::Event::Focused
+                        | window::Event::Unfocused
+                        | window::Event::CloseRequested
+                )
+                .then_some(Message::Window(id, event))
             }),
+            iced::event::listen_with(|event, _, _| keyboard_shortcut(event)),
         ])
     }
 
@@ -187,7 +208,7 @@ impl Dashboard {
                 self.window = id;
                 #[cfg(windows)]
                 {
-                    self.tray = crate::tray::Tray::new();
+                    self.tray = crate::tray::Tray::new(self.wake.tray.clone());
                     crate::diagnostics::event(if self.tray.is_some() {
                         "tray_ready"
                     } else {
@@ -471,5 +492,18 @@ impl Dashboard {
             }
         }
         Task::none()
+    }
+}
+
+fn keyboard_shortcut(event: iced::Event) -> Option<Message> {
+    use iced::keyboard::{Event, Key, key::Named};
+    match event {
+        iced::Event::Keyboard(
+            event @ Event::KeyPressed {
+                key: Key::Named(Named::Tab | Named::Escape),
+                ..
+            },
+        ) => Some(Message::Keyboard(event)),
+        _ => None,
     }
 }

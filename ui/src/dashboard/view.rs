@@ -12,6 +12,9 @@ fn buttons(b: &mut Vec<Block>, actions: Vec<(&'static str, Action, bool)>) {
     b.push(Block::Buttons(actions));
 }
 
+// Bound layout/event work for selectable cells; all retained jobs remain pageable.
+const ACTIVITY_PAGE_SIZE: usize = 25;
+
 impl Dashboard {
     pub(super) fn rebuild(&mut self) {
         let mut blocks = self.compose_page();
@@ -527,7 +530,7 @@ impl Dashboard {
             );
             buttons(b, vec![("Clear filters", Action::ClearFilters, true)]);
             let filtered = self.filters.apply(jobs, &self.search);
-            let pages = filtered.len().div_ceil(100).max(1);
+            let pages = filtered.len().div_ceil(ACTIVITY_PAGE_SIZE).max(1);
             let index = self.activity_page.min(pages - 1);
             note(
                 b,
@@ -566,7 +569,11 @@ impl Dashboard {
                     "No jobs match these filters. Clear filters to show all retained jobs.",
                 );
             }
-            for job in filtered.into_iter().skip(index * 100).take(100) {
+            for job in filtered
+                .into_iter()
+                .skip(index * ACTIVITY_PAGE_SIZE)
+                .take(ACTIVITY_PAGE_SIZE)
+            {
                 let destination = match job.destination {
                     Some(crabfarm::proto::JobDestination::Remote(id)) => format!(
                         "Remote · {}",

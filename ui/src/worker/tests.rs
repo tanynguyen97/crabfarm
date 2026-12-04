@@ -31,3 +31,21 @@ fn transport_reports_queue_full_and_disconnect_without_blocking() {
         Err(TrySendError::Disconnected(_))
     ));
 }
+
+#[test]
+fn completion_signal_wakes_idle_ui_and_draining_clears_it() {
+    let worker = Worker::spawn(|_| Ok(Reply::Done("fixture")));
+    let signal = worker.wake_signal();
+    assert!(!signal.load(Ordering::Acquire));
+    worker
+        .try_send(Request::Snapshot)
+        .unwrap_or_else(|_| panic!("fixture request rejected"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !signal.load(Ordering::Acquire) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(matches!(worker.try_recv(), Ok(Ok(Reply::Done("fixture")))));
+    assert!(matches!(worker.try_recv(), Err(TryRecvError::Empty)));
+    assert!(!signal.load(Ordering::Acquire));
+}

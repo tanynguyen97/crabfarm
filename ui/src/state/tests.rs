@@ -75,6 +75,26 @@ fn background_poll_keeps_controls_available_and_preserves_queued_action() {
 }
 
 #[test]
+fn wake_deadlines_stop_when_inactive_or_waiting_and_preserve_invite_expiry() {
+    let (mut state, requests, _) = State::for_test();
+    assert_eq!(state.next_wake(false, false), None);
+    assert_eq!(
+        state.next_wake(true, false),
+        Some(state.last_poll + Duration::from_secs(3))
+    );
+    assert!(!state.tick_at(true, false, state.last_poll + Duration::from_secs(3)));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    assert_eq!(
+        state.next_wake(true, false),
+        None,
+        "worker replies must wake the UI instead of idle polling"
+    );
+    let expiry = Instant::now() + Duration::from_secs(600);
+    state.invite_expires = Some(expiry);
+    assert_eq!(state.next_wake(false, false), Some(expiry));
+}
+
+#[test]
 fn polling_is_focus_gated_rate_limited_and_serialized() {
     let (mut state, requests, replies) = State::for_test();
     let now = state.last_poll;

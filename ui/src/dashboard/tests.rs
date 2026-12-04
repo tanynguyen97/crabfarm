@@ -274,3 +274,60 @@ fn cancellation_and_escape_recreate_secure_input_and_block_modal_background() {
     assert!(ui.code.is_empty());
     assert!(requests.try_recv().is_err());
 }
+#[test]
+fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
+    let (mut state, _, _) = State::for_test();
+    state.tab = Tab::Activity;
+    state.snapshot = Some(Box::new(backend::Snapshot {
+        in_farm: true,
+        can_invite: false,
+        running: true,
+        autostart: None,
+        local: Some(crabfarm::proto::Status {
+            node_id: crabfarm::proto::NodeId([0; 16]),
+            node_name: "fixture".into(),
+            host_triple: "fixture".into(),
+            slots_total: 1,
+            slots_busy: 0,
+            queue_len: 0,
+            speed: 100,
+            toolchains: vec![],
+            targets: vec![],
+            accepting: true,
+        }),
+        peers: vec![],
+        counters: vec![],
+        settings: Default::default(),
+        jobs: Some(
+            (0..60)
+                .map(|i| crabfarm::proto::JobActivity {
+                    job_id: crabfarm::proto::JobId([0; 16]),
+                    crate_name: format!("fixture_{i}"),
+                    started_unix_ms: i,
+                    elapsed_ms: 0,
+                    destination: None,
+                    state: crabfarm::proto::JobState::Queued,
+                    local_reason: None,
+                })
+                .collect(),
+        ),
+    }));
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    for (page, count) in [(0, 25), (1, 25), (2, 10)] {
+        ui.activity_page = page;
+        ui.rebuild();
+        let rows: Vec<_> = ui
+            .blocks
+            .iter()
+            .filter_map(|b| {
+                if let Block::JobRow(cells) = b {
+                    Some(cells)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
+        assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
+    }
+}

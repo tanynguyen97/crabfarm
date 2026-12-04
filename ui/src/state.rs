@@ -59,6 +59,24 @@ pub struct State {
 }
 
 impl State {
+    pub(crate) fn wake_signal(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.worker.wake_signal()
+    }
+
+    pub(crate) fn next_wake(&self, active: bool, cache_visible: bool) -> Option<Instant> {
+        let mut deadline = self.invite_expires;
+        if active && self.worker_available && !self.busy && !self.background_poll {
+            let poll = self.last_poll + Duration::from_secs(3);
+            deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
+            if cache_visible && !self.cache_poll {
+                let cache = self
+                    .cache_sampled_at
+                    .map_or_else(Instant::now, |at| at + CACHE_REFRESH);
+                deadline = Some(deadline.map_or(cache, |d| d.min(cache)));
+            }
+        }
+        deadline
+    }
     pub fn new(worker: Worker) -> Self {
         let mut state = Self::with_worker(worker);
         state.send(Request::Snapshot);
