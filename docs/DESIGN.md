@@ -245,7 +245,8 @@ background worker and refresh status on completion; Cancel sends no request.
 Startup configuration is unchanged.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
-It offers a prominent invitation above the chart while no peers are connected.
+Above the chart, “View machines” and “Invite machines” share an action row;
+the invitation appears while no peers are connected.
 Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
