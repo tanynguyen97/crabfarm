@@ -193,7 +193,13 @@ and hide non-overflowing rails. Compact navigation keeps all six links visible;
 the running-jobs chart pairs its series colors with labeled counts (a dash when
 live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
-an empty full-height dialog for a short warning.
+an empty full-height dialog for a short warning. A running node exposes a
+**Stop/Restart node…** sidebar control whose modal offers **Stop**, **Restart**,
+and **Cancel**. Stop uses authenticated shutdown; Restart waits for shutdown
+to complete before requesting a start through the existing daemon launcher.
+A failed shutdown prevents starting a replacement. Both operations run on the
+background worker and refresh status on completion; Cancel sends no request.
+Startup configuration is unchanged.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
 It offers a prominent invitation above the chart while no peers are connected.
@@ -216,7 +222,7 @@ and an attention count (warnings and problems). Unchecked routing is never shown
 Safety warnings and explicit mutation confirmations remain visible.
 Repository and invitation address inputs keep visible labels and show concrete
 path/host examples as placeholders. When farm switching is blocked by a running
-node or unknown status, the dialog explains how to cancel and reach Stop node
+node or unknown status, the dialog explains how to cancel and reach Stop/Restart node
 in the sidebar; a known stopped node does not show that blocking guidance.
 Read-only page, dialog and status text supports pointer selection and the
 platform copy shortcut through read-only iced text editors. All edit actions are

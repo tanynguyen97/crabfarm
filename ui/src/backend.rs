@@ -55,6 +55,7 @@ pub enum Request {
     ClearCache,
     Start,
     Stop,
+    Restart,
     Startup(bool),
     BuildMode(config::BuildMode),
     Setup {
@@ -114,6 +115,7 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::ClearCache => clear_cache(&dir),
         Request::Start => start(&dir),
         Request::Stop => stop(&dir),
+        Request::Restart => restart(&dir),
         Request::Startup(enabled) => startup(&dir, enabled),
         Request::BuildMode(mode) => {
             crabfarm::settings::set_build_mode(&dir, mode)?;
@@ -177,6 +179,11 @@ fn start(dir: &std::path::Path) -> anyhow::Result<Reply> {
 fn stop(dir: &std::path::Path) -> anyhow::Result<Reply> {
     daemon::stop_node(dir, daemon::STOP_TIMEOUT)?;
     Ok(Reply::Done("Node stopped."))
+}
+fn restart(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    stop(dir)?;
+    start(dir)?;
+    Ok(Reply::Done("Node restart requested."))
 }
 fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> {
     with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {

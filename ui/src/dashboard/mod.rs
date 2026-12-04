@@ -32,6 +32,9 @@ pub(super) enum Action {
     JoinFarm,
     Invite,
     Start,
+    NodeControl,
+    Stop,
+    Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
     RouteCheck,
@@ -403,6 +406,8 @@ impl Dashboard {
             action,
             Action::CloseDialog
                 | Action::Submit
+                | Action::Stop
+                | Action::Restart
                 | Action::GenerateInvite
                 | Action::RevealInvite
                 | Action::CopyInvite
@@ -462,6 +467,7 @@ impl Dashboard {
             Action::Setup => return self.open_dialog(Dialog::Setup),
             Action::JoinFarm => return self.open_dialog(Dialog::JoinFarm),
             Action::Invite => return self.open_dialog(Dialog::Invite),
+            Action::NodeControl => return self.open_dialog(Dialog::NodeControl),
             Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
             Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
             Action::CloseDialog => self.close_dialog(),
@@ -469,6 +475,17 @@ impl Dashboard {
                 self.submit_dialog();
             }
             Action::Start => self.state.send(Request::Start),
+            Action::Stop | Action::Restart => {
+                if matches!(self.state.dialog, Some(Dialog::NodeControl))
+                    && self.state.try_send(if matches!(action, Action::Stop) {
+                        Request::Stop
+                    } else {
+                        Request::Restart
+                    })
+                {
+                    self.close_dialog();
+                }
+            }
             Action::RouteCheck => {
                 self.state.routing = None;
                 self.state

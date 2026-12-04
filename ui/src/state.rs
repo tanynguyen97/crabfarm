@@ -21,13 +21,13 @@ pub enum Dialog {
     JoinFarm,
     JoinFarmConfirm,
     Invite,
+    NodeControl,
     Confirm(Confirmation),
 }
 
 #[derive(Clone, Copy)]
 pub enum Confirmation {
     RouteInstall(bool),
-    Stop,
     ClearCache,
     Startup(bool),
 }
@@ -339,7 +339,6 @@ impl Confirmation {
         match self {
             Self::RouteInstall(true) => "Install Cargo dispatcher?",
             Self::RouteInstall(false) => "Remove Cargo dispatcher?",
-            Self::Stop => "Stop node?",
             Self::ClearCache => "Clear local cache?",
             Self::Startup(true) => "Enable startup?",
             Self::Startup(false) => "Disable startup?",
@@ -354,7 +353,6 @@ impl Confirmation {
             Self::RouteInstall(false) => {
                 "Remove the dispatcher and its Windows user PATH entry? Repository registrations are retained. On macOS/Linux remove the PATH line you added."
             }
-            Self::Stop => "Stop this node? Active work may fall back locally.",
             Self::ClearCache => {
                 "Delete cached compile results on this machine? Other machines are unaffected."
             }
@@ -368,7 +366,6 @@ impl Confirmation {
     pub fn request(self) -> Request {
         match self {
             Self::RouteInstall(enabled) => Request::RouteInstall(enabled),
-            Self::Stop => Request::Stop,
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),
         }
