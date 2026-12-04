@@ -16,7 +16,7 @@ pub(super) fn st(name: &str) -> Status {
     }
 }
 
-fn healthy() -> Facts {
+pub(super) fn healthy() -> Facts {
     let exe = std::env::current_exe().unwrap();
     Facts {
         on_path: Some(exe.clone()),

@@ -99,6 +99,8 @@ fn diagnostics_restore_attention_summary_and_human_severity_labels() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Projects;
+    ui.state.checked = true;
+    ui.diagnostic_details = true;
     ui.state.findings = vec![
         Finding {
             level: Level::Ok,
@@ -330,4 +332,78 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
         assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
     }
+}
+
+#[test]
+fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
+    use crabfarm::doctor::{Finding, Level};
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Projects;
+    ui.state.findings = vec![Finding {
+        level: Level::Ok,
+        text: "Healthy internal check".into(),
+        hint: Some("Verbose internal hint".into()),
+        fix: None,
+    }];
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(!text.contains("Healthy internal check"));
+    assert!(!text.contains("1 · Install"));
+    let checks = ui
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Buttons(actions) => Some(actions),
+            _ => None,
+        })
+        .flatten()
+        .filter(|(_, a, _)| matches!(a, Action::Diagnostics))
+        .count();
+    assert_eq!(checks, 1, "checks must not be repeated on the page");
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn maintenance_queues_one_operation_and_checks_use_the_selected_repository() {
+    let (mut ui, requests) = fixture();
+    ui.project = "O:/trusted-repository".into();
+    let _ = ui.update(Message::Act(Action::Maintenance));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Maintenance(Some(path))) if path == std::path::Path::new("O:/trusted-repository"))
+    );
+    assert!(ui.state.busy);
+    let _ = ui.update(Message::Act(Action::Maintenance));
+    assert!(requests.try_recv().is_err());
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::Diagnostics));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Diagnostics(Some(path))) if path == std::path::Path::new("O:/trusted-repository"))
+    );
+}
+
+#[test]
+fn changing_repository_clears_previous_readiness_and_findings() {
+    let (mut ui, requests) = fixture();
+    ui.state.checked = true;
+    ui.state.routing = Some(Default::default());
+    ui.state.maintenance_message = "Checks passed".into();
+    let _ = ui.update(Message::Input(
+        Input::Project,
+        Zeroizing::new("O:/another-repository".into()),
+    ));
+    assert!(!ui.state.checked);
+    assert!(ui.state.routing.is_none());
+    assert!(ui.state.maintenance_message.is_empty());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn details_and_advanced_controls_expand_without_backend_operations() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Projects;
+    let _ = ui.update(Message::Act(Action::DiagnosticDetails));
+    let _ = ui.update(Message::Act(Action::AdvancedSetup));
+    assert!(ui.diagnostic_details && ui.advanced_setup);
+    assert!(page_text(&ui).contains("Diagnostic details"));
+    assert!(requests.try_recv().is_err());
 }

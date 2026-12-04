@@ -152,8 +152,11 @@ fn completed_mutation_refreshes_snapshot_once() {
 fn worker_exit_releases_busy_state_and_stops_polling() {
     let (mut state, requests, replies) = State::for_test();
     let now = state.last_poll;
-    state.send(Request::Diagnostics);
-    assert!(matches!(requests.try_recv(), Ok(Request::Diagnostics)));
+    state.send(Request::Diagnostics(None));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Diagnostics(None))
+    ));
     drop(replies);
     assert!(state.tick_at(true, false, now));
     assert!(!state.busy);
@@ -269,4 +272,44 @@ fn failed_silent_cache_scan_keeps_the_status_message_and_retries_later() {
         tick_cache_page(&mut state, &requests, &replies, failed_at + CACHE_REFRESH),
         Some(Request::Cache)
     ));
+}
+
+#[test]
+fn maintenance_completion_retains_report_and_refreshes_snapshot_once() {
+    let (mut state, requests, replies) = State::for_test();
+    state.send(Request::Maintenance(None));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Maintenance(None))
+    ));
+    replies
+        .send(Ok(Reply::Maintenance(crabfarm::doctor::Maintenance {
+            findings: vec![],
+            routing: Some(Default::default()),
+            repaired: 2,
+            failed: 1,
+        })))
+        .unwrap();
+    assert!(state.tick(false, false));
+    assert!(state.checked && state.routing.is_some());
+    assert!(state.maintenance_message.contains("2 fixes applied"));
+    assert!(state.maintenance_message.contains("1 repairs failed"));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn maintenance_failure_clears_stale_success_and_running_message() {
+    let (mut state, requests, replies) = State::for_test();
+    state.checked = true;
+    state.send(Request::Maintenance(None));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Maintenance(None))
+    ));
+    state.maintenance_message = "Running maintenance…".into();
+    replies.send(Err(Failure::Maintenance)).unwrap();
+    assert!(state.tick(false, false));
+    assert!(!state.busy && !state.checked);
+    assert!(state.maintenance_message.contains("Could not finish"));
 }
