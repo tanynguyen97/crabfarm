@@ -249,7 +249,8 @@ background worker and refresh status on completion; Cancel sends no request.
 Startup configuration is unchanged.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
-It offers a prominent invitation above the chart while no peers are connected.
+Above the chart, “View machines” and “Invite machines” share an action row;
+the invitation appears while no peers are connected.
 Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
 on demand without worker requests. Cache separates storage, reuse and clearing;
@@ -478,7 +479,10 @@ source or Git metadata changes invalidate it on the next build.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
-Light/dark/system theme selection is available. Startup and node controls expect the companion beside
+Light/dark/system theme selection is available and applies to the current UI session.
+On Windows, System reads the OS app appearance preference at startup, when selected,
+and on native theme notifications or window focus; Light and Dark override it.
+Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside
 the UI, so Cargo setup and maintenance have their required executables.

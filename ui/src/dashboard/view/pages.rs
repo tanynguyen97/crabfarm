@@ -71,13 +71,11 @@ impl Dashboard {
                         "Start the node or check Cargo routing.".into()
                     },
                 );
-                buttons(
-                    &mut b,
-                    vec![("View machines", Action::Tab(Tab::Machines), true)],
-                );
+                let mut actions = vec![("View machines", Action::Tab(Tab::Machines), true)];
                 if overview.connected == 0 {
-                    buttons(&mut b, vec![("Invite machines…", Action::Invite, enabled)]);
+                    actions.push(("Invite machines", Action::Invite, enabled));
                 }
+                buttons(&mut b, actions);
                 b.push(Block::Chart);
                 if overview.attention {
                     buttons(
@@ -91,7 +89,7 @@ impl Dashboard {
                 }
             }
             Tab::Machines => {
-                buttons(&mut b, vec![("Invite machines…", Action::Invite, enabled)]);
+                buttons(&mut b, vec![("Invite machines", Action::Invite, enabled)]);
                 if let Some(snapshot) = &s.snapshot {
                     if let Some(local) = &snapshot.local {
                         heading(&mut b, &format!("{} · this machine", local.node_name));

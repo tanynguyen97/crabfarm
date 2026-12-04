@@ -4,6 +4,8 @@ mod keyboard_button;
 #[cfg(test)]
 mod layout_tests;
 mod style;
+#[cfg(windows)]
+mod system_theme;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -91,6 +93,8 @@ pub(crate) enum Message {
     Cell(usize, usize, text_editor::Action),
     Keyboard(iced::keyboard::Event),
     Noop,
+    #[cfg(windows)]
+    SystemThemeChanged,
 }
 
 pub(super) enum Block {
@@ -110,6 +114,8 @@ pub(crate) struct Dashboard {
     state: State,
     window: window::Id,
     active: bool,
+    #[cfg(windows)]
+    system_dark: bool,
     project: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
@@ -142,6 +148,8 @@ impl Dashboard {
             state,
             window,
             active: true,
+            #[cfg(windows)]
+            system_dark: system_theme::is_dark(),
             project: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
@@ -198,6 +206,13 @@ impl Dashboard {
     }
     pub(crate) fn theme(&self, _: window::Id) -> Option<Theme> {
         match self.state.theme {
+            #[cfg(windows)]
+            ThemeChoice::System => Some(if self.system_dark {
+                Theme::Dark
+            } else {
+                Theme::Light
+            }),
+            #[cfg(not(windows))]
             ThemeChoice::System => None,
             choice => Some(if choice.is_dark(false) {
                 Theme::Dark
@@ -227,11 +242,18 @@ impl Dashboard {
                 .then_some(Message::Window(id, event))
             }),
             iced::event::listen_with(|event, _, _| keyboard_shortcut(event)),
+            #[cfg(windows)]
+            iced::system::theme_changes().map(|_| Message::SystemThemeChanged),
         ])
     }
 
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
+            #[cfg(windows)]
+            Message::SystemThemeChanged => {
+                self.system_dark = system_theme::is_dark();
+                return Task::none();
+            }
             Message::Opened(id) => {
                 crate::diagnostics::event("window_opened");
                 self.window = id;
@@ -254,7 +276,13 @@ impl Dashboard {
             }
             Message::Window(id, event) if id == self.window => {
                 match event {
-                    window::Event::Focused => self.active = true,
+                    window::Event::Focused => {
+                        self.active = true;
+                        #[cfg(windows)]
+                        {
+                            self.system_dark = system_theme::is_dark();
+                        }
+                    }
                     window::Event::Unfocused => self.active = false,
                     window::Event::CloseRequested => {
                         #[cfg(windows)]
@@ -507,7 +535,13 @@ impl Dashboard {
                 self.search.clear();
                 self.activity_page = 0;
             }
-            Action::Theme(theme) => self.state.theme = theme,
+            Action::Theme(theme) => {
+                #[cfg(windows)]
+                if theme == ThemeChoice::System {
+                    self.system_dark = system_theme::is_dark();
+                }
+                self.state.theme = theme;
+            }
             Action::BuildMode(mode) => {
                 if self
                     .state
