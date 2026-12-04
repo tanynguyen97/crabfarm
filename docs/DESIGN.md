@@ -65,6 +65,49 @@ Within management, `doctor.rs` retains normal diagnosis and explicit repairs;
 `doctor/dump.rs` owns diagnostic dump data and command orchestration, with
 bounded read-only collection in `dump/collect.rs` and pure presentation in
 `dump/render.rs`. Existing `doctor` API paths are preserved through re-exports.
+Large implementation modules also delegate along responsibility boundaries:
+
+- The compiler's `rustc_args/parser.rs` owns the shared flag grammar and
+  allow-lists, while `classify.rs` plans remote candidates and outputs.
+  `guard/arguments.rs`, `guard/environment.rs` and `guard/limits.rs` separately
+  validate compiler arguments, forwarded variables and input/collision limits;
+  `guard.rs` composes those checks using the existing peer policy.
+- The node's `exec.rs` retains execution contracts. `exec/sandbox.rs` owns path
+  validation, active-job ownership and cleanup; `command.rs` maps compiler and
+  linker arguments; `outputs.rs` bounds diagnostics and validates/re-writes
+  artifacts; `process.rs` materializes inputs and runs the timed, cancellable job.
+- The network's `farm.rs` retains the identity contract and shared primitives.
+  `farm/certificates.rs`, `identity.rs`, `invites.rs` and `joining.rs` own
+  certificate validation/issuance, identity persistence, single-use invitations
+  and authenticated join exchanges respectively.
+- Storage's `ccache.rs` owns encrypted entries and store operations, delegating
+  canonical invocation hashing and dependency coverage to `ccache/key.rs`,
+  location/accounting/clearing to `location.rs`, and local artifact collection
+  to `outputs.rs`.
+- Management's `status.rs` retains one-shot commands. Its `status/client.rs`
+  samples authenticated IPC, `session.rs` computes deltas/rates, `render.rs`
+  formats frames, `terminal.rs` restores console state, and `watch.rs` drives
+  polling over an injected source. `doctor/diagnosis.rs` produces pure findings
+  and `gather.rs` collects read-only facts; `doctor.rs` orchestrates explicit
+  repairs. `enable/project.rs` locates projects/configs and `document.rs`
+  preserves TOML layout while `enable.rs` applies enable/disable policy.
+  `update/release.rs` validates versions/releases/checksums and `detection.rs`
+  recognizes installer ownership; `update.rs` runs bounded downloads/installs.
+- The application's `main/cli.rs` defines command arguments and `main/setup.rs`
+  handles explicit setup workflows. `wrapper.rs` retains classification and
+  local admission; `wrapper/environment.rs`, `toolchain.rs`, `capture.rs` and
+  `submission.rs` own forwarding/learning, compiler identity, local diagnostic
+  capture and the wrapper job exchange. These remain application code.
+- The UI's `dashboard/view.rs` delegates page metadata to `view/pages.rs`,
+  project setup to `projects.rs`, pageable activity metadata to `activity.rs`,
+  block rendering to `widgets.rs`,
+  window/navigation/modal composition to `chrome.rs`, and canvas drawing to
+  `canvas.rs`. These modules use typed actions and never call the backend.
+
+These private splits preserve existing public module paths through re-exports.
+They add no dependencies or changes to behavior, wire encodings, stored formats,
+security policy, cancellation, timeouts or fallback accounting.
+
 The UI is a non-default workspace member and depends only on management (using
 the existing `crabfarm` import alias). Its presentation-specific peer model stays
 in the UI. The root lockfile governs all nine packages.

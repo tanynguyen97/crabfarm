@@ -1,0 +1,286 @@
+//! Sandbox materialization and cancellable, timed compiler execution.
+
+use super::command::{dylib_install_name_args, is_build_var, render_job_args};
+use super::outputs::{Emitter, Line, sandbox_needles, spawn_reader};
+use super::sandbox::{
+    DirGuard, RunningGuard, job_hex, remove_job_dir, sandbox_path, validate_paths,
+};
+use super::sandbox::{real_jobs_dir, spec_paths, validate_spec};
+use super::{ExecAborted, ExecContext, ExecEvent};
+use crate::guard;
+use crate::paths::SandboxMap;
+use crate::proto::{BlobHash, ClientPath, EnvValue, JobSpec};
+use crate::rewrite::Rewriter;
+use crate::toolchain::Installed;
+use anyhow::{Context, bail};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Stdio;
+use tokio::sync::mpsc;
+
+/// Materialize the sandbox (all inputs must be in the store now), run rustc
+/// (`toolchain.rustc`) with mapped args + remaps + jobserver, stream events to
+/// `events`, collect outputs from the mapped out-dir, delete the sandbox.
+/// `cancel` aborts the job (kills only the rustc child it spawned).
+///
+/// Errors: `ExecAborted::{Timeout, Cancelled}` (downcastable) when stopped from
+/// outside; any other error is an infrastructure failure. A rustc that exits
+/// with a nonzero code is NOT an error: it yields `Exit(code)`.
+pub async fn run(
+    ctx: &ExecContext<'_>,
+    spec: &JobSpec,
+    toolchain: &Installed,
+    events: tokio::sync::mpsc::Sender<ExecEvent>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<()> {
+    let job_dir = real_jobs_dir(&ctx.jobs_dir).join(job_hex(ctx.owner, &spec.job_id));
+    let map = SandboxMap::new(job_dir.join("r"));
+    validate_spec(
+        spec,
+        ctx.accept_env,
+        ctx.accept_build_env,
+        &toolchain.id.host,
+        &ctx.jobs_dir,
+    )?;
+    validate_paths(spec, &map)?;
+    // Claimed before anything is deleted: a duplicate (owner, id) must not wipe
+    // the sandbox of the job that is running.
+    let _running = RunningGuard::claim(ctx, spec)?;
+    // The inputs stay in the store while this job runs, whatever other jobs
+    // delete or evict. Dropped after the `no_retain` cleanup below, which then
+    // takes effect right away.
+    let _pin = ctx.store.pin(ctx.owner, spec.inputs.iter().map(|i| i.hash));
+    let mut guard = DirGuard(job_dir.clone(), ctx.cleanup, true);
+    // A directory left by a crashed run would leak old files into this job.
+    let _ = std::fs::remove_dir_all(&job_dir);
+
+    let result = run_in_sandbox(ctx, spec, toolchain, &events, &cancel, &map).await;
+
+    remove_job_dir(&job_dir, ctx.cleanup).await;
+    guard.2 = false;
+    if spec.no_retain {
+        for i in &spec.inputs {
+            let _ = ctx.store.remove(ctx.owner, &i.hash);
+        }
+    }
+    result
+}
+
+async fn run_in_sandbox(
+    ctx: &ExecContext<'_>,
+    spec: &JobSpec,
+    toolchain: &Installed,
+    events: &mpsc::Sender<ExecEvent>,
+    cancel: &tokio_util::sync::CancellationToken,
+    map: &SandboxMap,
+) -> anyhow::Result<()> {
+    let style = spec.cwd.style;
+
+    // 1. Materialize inputs.
+    let mut input_info: HashMap<ClientPath, (BlobHash, u64)> = HashMap::new();
+    let mut written: u64 = 0;
+    for input in &spec.inputs {
+        if cancel.is_cancelled() {
+            return Err(anyhow::Error::from(ExecAborted::Cancelled));
+        }
+        let dst = sandbox_path(map, &input.path)?;
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create {}", parent.display()))?;
+        }
+        let data = ctx
+            .store
+            .get(ctx.owner, &ctx.key, &input.hash)
+            .with_context(|| format!("input {}", input.path.path))?;
+        // The declared sizes were checked up front; the real ones are checked
+        // again before every write.
+        written = written.saturating_add(data.len() as u64);
+        if written > guard::MAX_MATERIALIZED_BYTES {
+            bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
+        }
+        std::fs::write(&dst, &data).with_context(|| format!("write input {}", input.path.path))?;
+        #[cfg(unix)]
+        if input.executable {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
+        }
+        input_info.insert(input.path.clone(), (input.hash, data.len() as u64));
+        // Large jobs have hundreds of files; let other tasks run in between.
+        tokio::task::yield_now().await;
+    }
+    for d in spec.dirs.iter().chain([&spec.out_dir, &spec.cwd]) {
+        let dir = sandbox_path(map, d)?;
+        std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+
+    // 2. Arguments: our remaps first, so the user's own remaps (later) win.
+    let remaps = map.remaps(spec_paths(spec));
+    let mut args: Vec<String> = Vec::new();
+    for (from, to) in &remaps {
+        args.push("--remap-path-prefix".into());
+        args.push(format!("{from}={to}"));
+    }
+    args.extend(render_job_args(spec, map, toolchain, &ctx.jobs_dir));
+    args.extend(dylib_install_name_args(spec));
+
+    let rewriter = Rewriter {
+        pairs: remaps,
+        client_windows: style == crate::proto::PathStyle::Windows,
+    };
+
+    // 3. Environment and process.
+    let mut cmd = std::process::Command::new(&toolchain.rustc);
+    cmd.args(&args);
+    cmd.current_dir(sandbox_path(map, &spec.cwd)?);
+    cmd.env_clear();
+    for (k, v) in std::env::vars_os() {
+        if !k.to_str().is_some_and(is_build_var) {
+            cmd.env(k, v);
+        }
+    }
+    for (k, v) in &spec.env {
+        match v {
+            EnvValue::Plain(s) => cmd.env(k, s),
+            EnvValue::Path(p) => cmd.env(k, map.render(p)),
+        };
+    }
+    // After the environment: configure() sets the MAKEFLAGS family.
+    ctx.jobserver.client.configure(&mut cmd);
+    crate::proctree::configure(&mut cmd);
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().with_context(|| {
+        format!(
+            "spawn rustc for {}",
+            crate::proto::log_safe(&spec.crate_name)
+        )
+    })?;
+    // Everything rustc starts (linker, cc) is killed with it.
+    let mut tree = match crate::proctree::ProcessTree::adopt(&child) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = child.kill().await;
+            return Err(e.context("track the rustc process tree"));
+        }
+    };
+    let stdout = child.stdout.take().context("no stdout pipe")?;
+    let stderr = child.stderr.take().context("no stderr pipe")?;
+    let (tx, mut rx) = mpsc::channel::<Line>(64);
+    let readers = [
+        spawn_reader(stdout, tx.clone(), false),
+        spawn_reader(stderr, tx, true),
+    ];
+    // Even an externally dropped execution future must stop its pipe readers.
+    struct Readers([tokio::task::JoinHandle<()>; 2]);
+    impl Drop for Readers {
+        fn drop(&mut self) {
+            for reader in &self.0 {
+                reader.abort();
+            }
+        }
+    }
+    let mut readers = Readers(readers);
+
+    let deadline = tokio::time::Instant::now() + ctx.timeout;
+    let mut em = Emitter {
+        diagnostics: Default::default(),
+        output_bytes: 0,
+        cancel,
+        deadline,
+        ctx,
+        spec,
+        map,
+        rewriter: &rewriter,
+        events,
+        emitted: HashMap::new(),
+        needles: sandbox_needles(map),
+        stored: Vec::new(),
+    };
+
+    let outcome = async {
+        em.send(ExecEvent::Started).await?;
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(anyhow::Error::from(ExecAborted::Cancelled)),
+                _ = tokio::time::sleep_until(deadline) => return Err(anyhow::Error::from(ExecAborted::Timeout)),
+                line = rx.recv() => match line {
+                    Some(Line::Err(l)) => { em.diagnostics.admit(l.len())?; em.stderr_line(&l).await?; },
+                    Some(Line::Out(l)) => { em.diagnostics.admit(l.len())?; em.send(ExecEvent::Stdout(rewriter.text(&l))).await?; },
+                    Some(Line::Oversized) => bail!("diagnostic line exceeds budget"),
+                    None => break,
+                },
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(anyhow::Error::from(ExecAborted::Cancelled)),
+            _ = tokio::time::sleep_until(deadline) => Err(anyhow::Error::from(ExecAborted::Timeout)),
+            st = child.wait() => Ok(st.context("wait for rustc")?),
+        }
+    }
+    .await;
+
+    let status = match outcome {
+        Ok(s) => s,
+        Err(e) => {
+            // Kill only the tree of the child this call spawned.
+            tree.kill();
+            let _ = child.kill().await;
+            for r in &mut readers.0 {
+                r.abort();
+                let _ = r.await;
+            }
+            return Err(e);
+        }
+    };
+    for reader in &mut readers.0 {
+        let _ = reader.await;
+    }
+    tree.finished();
+    let code = status.code().unwrap_or(-1);
+
+    // 4. Outputs. After a failed compile the out-dir only holds partial files
+    // that cargo would ignore, so nothing is collected.
+    if code == 0 {
+        let out_root = sandbox_path(map, &spec.out_dir)?;
+        let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&out_root)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.into_path())
+            .collect();
+        files.sort();
+        for f in files {
+            let Some(client) = map.from_sandbox(&f, style) else {
+                continue;
+            };
+            let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+            let data = crabfarm_compiler::artifacts::read_output(&f).context("read output")?;
+            // Unchanged inputs living in the out-dir (dependency rlibs in
+            // `deps/`) are not outputs.
+            if let Some((h, sz)) = input_info.get(&client)
+                && *sz == size
+                && BlobHash::of(&data) == *h
+            {
+                continue;
+            }
+            // `.d` content changes through rewriting, so compare what would be sent.
+            let sent = if client.path.ends_with(".d") {
+                rewriter
+                    .dep_info(&String::from_utf8_lossy(&data))
+                    .into_bytes()
+            } else {
+                data.clone()
+            };
+            if em.emitted.get(&client) == Some(&BlobHash::of(&sent)) {
+                continue;
+            }
+            em.output(client, data).await?;
+        }
+    }
+    em.send(ExecEvent::Exit(code)).await
+}

@@ -250,7 +250,7 @@ fn concurrent_issue_and_redeem_lose_no_update() {
         .collect();
     assert_eq!(tokens.len(), THREADS * EACH);
     assert_eq!(
-        Invites::load(&path).unwrap().entries.len(),
+        Invites::load(&path).unwrap().len(),
         tokens.len(),
         "an issue was lost"
     );
@@ -269,7 +269,7 @@ fn concurrent_issue_and_redeem_lose_no_update() {
         .collect();
     let won: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
     assert_eq!(won, tokens.len(), "each token must redeem exactly once");
-    assert!(Invites::load(&path).unwrap().entries.is_empty());
+    assert_eq!(Invites::load(&path).unwrap().len(), 0);
 }
 
 #[test]

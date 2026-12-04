@@ -1,0 +1,357 @@
+//! Render typed metadata blocks into interactive iced widgets.
+
+use super::super::{Action, Block, Dashboard, Input, Message, style};
+use super::canvas::{Chart, NavIcon};
+use super::chrome::page_description;
+use crate::state::Confirmation;
+use iced::{
+    Color, Element, Length, Theme,
+    widget::{
+        self, Space, button, column, container, row, scrollable, text, text_editor, text_input,
+    },
+};
+use zeroize::Zeroizing;
+
+impl Dashboard {
+    pub(in crate::dashboard) fn render_blocks<'a>(
+        &'a self,
+        blocks: &'a [Block],
+        dialog: bool,
+    ) -> Element<'a, Message> {
+        let mut content = column![].spacing(16).width(Length::Fill);
+        let mut section = column![].spacing(12).width(Length::Fill);
+        let mut section_len = 0;
+        let mut table = None;
+        for (index, block) in blocks.iter().enumerate() {
+            if !matches!(block, Block::JobRow(_))
+                && let Some(rows) = table.take()
+            {
+                section = section.push(activity_scroller(rows));
+            }
+            let heading = matches!(block, Block::Text { size, .. } if *size == 20.);
+            if !dialog && index > 0 && (heading || matches!(block, Block::Chart)) && section_len > 0
+            {
+                content = content.push(
+                    container(section)
+                        .padding(20)
+                        .width(Length::Fill)
+                        .style(style::card),
+                );
+                section = column![].spacing(12).width(Length::Fill);
+                section_len = 0;
+            }
+            let interactive = dialog || self.state.dialog.is_none();
+            let element: Element<'a, Message> = match block {
+                Block::Text {
+                    content,
+                    size,
+                    height,
+                } => {
+                    let mut editor = text_editor(content)
+                        .size(if index == 0 {
+                            28.
+                        } else if heading {
+                            17.
+                        } else {
+                            *size
+                        })
+                        .font(if heading {
+                            iced::Font {
+                                weight: iced::font::Weight::Semibold,
+                                ..Default::default()
+                            }
+                        } else {
+                            iced::Font::default()
+                        })
+                        .height(if *height == 0. {
+                            Length::Shrink
+                        } else {
+                            Length::Fixed(*height)
+                        })
+                        .style(move |theme: &Theme, status| text_editor::Style {
+                            value: style::colors(theme).text,
+                            ..style::metadata(theme, status)
+                        });
+                    if interactive {
+                        editor = editor.on_action(move |action| Message::Text(index, action));
+                    }
+                    if index == 0 && !dialog {
+                        row![
+                            widget::canvas(NavIcon(self.state.tab, true))
+                                .width(24)
+                                .height(24),
+                            editor
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                    } else {
+                        editor.into()
+                    }
+                }
+                Block::Buttons(actions) => {
+                    let mut items = widget::Row::new().spacing(6);
+                    for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
+                        let mut control = button(text(*label).size(13)).padding([8, 12]);
+                        let selected = match action {
+                            Action::Theme(choice) => *choice == self.state.theme,
+                            Action::CacheMode(mode) => *mode == self.cache_mode,
+                            Action::BuildMode(mode) => self
+                                .state
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.settings.build_mode() == *mode),
+                            Action::Destination(filter) => *filter == self.filters.destination,
+                            Action::Status(filter) => *filter == self.filters.status,
+                            _ => false,
+                        };
+                        let role = match action {
+                            Action::Theme(_)
+                            | Action::CacheMode(_)
+                            | Action::BuildMode(_)
+                            | Action::Destination(_)
+                            | Action::Status(_) => style::Role::Choice(selected),
+                            Action::Confirm(
+                                Confirmation::RouteInstall(true) | Confirmation::Startup(true),
+                            ) => style::Role::Primary,
+                            Action::Confirm(_) | Action::RouteEnable(false) | Action::JoinFarm => {
+                                style::Role::Danger
+                            }
+                            Action::Maintenance
+                            | Action::GenerateInvite
+                            | Action::RouteEnable(true)
+                            | Action::Invite => style::Role::Primary,
+                            _ => style::Role::Secondary,
+                        };
+                        control =
+                            control.style(move |theme, status| style::control(theme, status, role));
+                        let message = (*enabled && (dialog || self.state.dialog.is_none()))
+                            .then_some(Message::Act(*action));
+                        if let Some(message) = &message {
+                            control = control.on_press(message.clone());
+                        }
+                        items = items.push(super::super::keyboard_button::wrap(
+                            control,
+                            format!(
+                                "{dialog}-{}-{index}-{button_index}-{label}",
+                                self.state.tab.title()
+                            ),
+                            message,
+                        ));
+                    }
+                    items.wrap().vertical_spacing(8).into()
+                }
+                Block::Input(input, placeholder) => {
+                    let (value, id) = match input {
+                        Input::Project => (self.project.as_str(), "project".into()),
+                        Input::CachePath => (self.cache_destination.as_str(), "cache-path".into()),
+                        Input::Search => (self.search.as_str(), "search".into()),
+                        Input::Name => (self.name.as_str(), "machine-name".into()),
+                        Input::Address => (self.address.as_str(), "invite-address".into()),
+                        Input::Code => (
+                            self.code.as_str(),
+                            format!("join-code-{}", self.code_generation),
+                        ),
+                    };
+                    let mut editor = text_input(input.placeholder(placeholder), value)
+                        .size(14)
+                        .padding([10, 12])
+                        .style(style::input)
+                        .id(iced::widget::Id::from(id))
+                        .secure(matches!(input, Input::Code));
+                    let input = *input;
+                    if (!self.state.busy || matches!(input, Input::Search))
+                        && (dialog || self.state.dialog.is_none())
+                    {
+                        editor = editor.on_input(move |s| Message::Input(input, Zeroizing::new(s)));
+                        if matches!(input, Input::Name | Input::Code) {
+                            editor = editor.on_submit(Message::Act(Action::Submit));
+                        }
+                    }
+                    column![
+                        text(*placeholder)
+                            .size(12)
+                            .style(|theme| widget::text::Style {
+                                color: Some(style::colors(theme).muted)
+                            }),
+                        editor
+                    ]
+                    .spacing(6)
+                    .into()
+                }
+                Block::Chart => {
+                    let bins = self.state.job_history.bins(self.state.sampled_at);
+                    let current = bins.last().copied().flatten();
+                    let mut legend = row![].spacing(12);
+                    for (label, count, color) in [
+                        (
+                            "Local",
+                            current.map(|c| c.local),
+                            Some(Color::from_rgb8(59, 130, 246)),
+                        ),
+                        ("Delegated", current.map(|c| c.remote), None),
+                        (
+                            "Serving",
+                            current.map(|c| c.serving),
+                            Some(Color::from_rgb8(245, 158, 11)),
+                        ),
+                    ] {
+                        legend = legend.push(
+                            row![
+                                container(Space::new().width(7).height(7)).style(move |theme| {
+                                    container::Style {
+                                        background: Some(
+                                            color
+                                                .unwrap_or_else(|| style::colors(theme).secondary)
+                                                .into(),
+                                        ),
+                                        border: iced::Border {
+                                            radius: 2.into(),
+                                            ..Default::default()
+                                        },
+                                        ..Default::default()
+                                    }
+                                }),
+                                text(format!(
+                                    "{label}: {}",
+                                    count.map_or_else(|| "—".into(), |n| n.to_string())
+                                ))
+                                .size(12)
+                                .style(|theme| {
+                                    widget::text::Style {
+                                        color: Some(style::colors(theme).muted),
+                                    }
+                                })
+                            ]
+                            .spacing(5)
+                            .align_y(iced::Alignment::Center),
+                        );
+                    }
+                    column![
+                        text(if current.is_some() {
+                            "Running jobs"
+                        } else {
+                            "Running jobs · no live status"
+                        })
+                        .size(17)
+                        .font(iced::Font {
+                            weight: iced::font::Weight::Semibold,
+                            ..Default::default()
+                        }),
+                        legend.wrap().vertical_spacing(6),
+                        widget::canvas(Chart(bins)).width(Length::Fill).height(96),
+                        row![
+                            text("3 min ago").size(12),
+                            Space::new().width(Length::Fill),
+                            text("Now").size(12)
+                        ]
+                    ]
+                    .spacing(8)
+                    .into()
+                }
+                Block::Secret => text(if self.state.reveal {
+                    self.state.invite.as_str()
+                } else {
+                    "••••••••••••••••••••••••"
+                })
+                .size(14)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .into(),
+                Block::JobRow(cells) => {
+                    let header = table.is_none();
+                    let mut cells_row = row![].spacing(4);
+                    for (cell, (value, width)) in cells
+                        .iter()
+                        .zip([180., 150., 110., 176., 72., 200.])
+                        .enumerate()
+                    {
+                        // iced mutably borrows Content while drawing the editor.
+                        // Style callbacks must capture metadata, never read Content.
+                        let failed = !header
+                            && cell == 2
+                            && matches!(value.text().as_str(), "Failed" | "Disconnected");
+                        let mut editor = text_editor(value)
+                            .size(12)
+                            .font(iced::Font {
+                                weight: if header {
+                                    iced::font::Weight::Semibold
+                                } else {
+                                    iced::font::Weight::Normal
+                                },
+                                ..Default::default()
+                            })
+                            .width(width)
+                            .height(32)
+                            .style(move |theme, status| text_editor::Style {
+                                value: if failed {
+                                    style::colors(theme).danger
+                                } else {
+                                    style::colors(theme).text
+                                },
+                                ..style::metadata(theme, status)
+                            });
+                        if interactive {
+                            editor = editor.on_action(move |a| Message::Cell(index, cell, a));
+                        }
+                        cells_row = cells_row.push(editor);
+                    }
+                    let row = container(cells_row).style(move |theme| container::Style {
+                        background: header.then(|| style::colors(theme).sidebar.into()),
+                        border: iced::Border {
+                            radius: 4.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    });
+                    table = Some(
+                        table
+                            .take()
+                            .unwrap_or_else(|| column![].spacing(4))
+                            .push(row),
+                    );
+                    section_len += 1;
+                    continue;
+                }
+            };
+            if index == 0 {
+                content = content.push(element);
+                if !dialog {
+                    content = content.push(text(page_description(self.state.tab)).size(13).style(
+                        |theme| widget::text::Style {
+                            color: Some(style::colors(theme).muted),
+                        },
+                    ));
+                }
+            } else {
+                section = section.push(element);
+                section_len += 1;
+            }
+        }
+        if let Some(rows) = table {
+            section = section.push(activity_scroller(rows));
+        }
+        if section_len > 0 {
+            let section: Element<'a, Message> = if dialog {
+                section.into()
+            } else {
+                container(section)
+                    .padding(20)
+                    .width(Length::Fill)
+                    .style(style::card)
+                    .into()
+            };
+            content = content.push(section);
+        }
+        content.into()
+    }
+}
+
+fn activity_scroller<'a>(rows: widget::Column<'a, Message>) -> Element<'a, Message> {
+    scrollable(rows)
+        .width(Length::Fill)
+        .style(style::scroll)
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new().width(6).scroller_width(6),
+        ))
+        .into()
+}

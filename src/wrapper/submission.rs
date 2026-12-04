@@ -1,0 +1,342 @@
+//! Authenticated wrapper job exchange and cache/local-fallback coordination.
+
+use super::capture::{notice_key, run_local_capturing, write_line};
+use super::environment::{blocked_env, forwarded_env, learn_env_deps, missing_env_deps};
+use super::environment::{build_env_names_from_out_dir, dep_info_file};
+use super::passthrough;
+use crate::config::Config;
+use crate::ipc;
+use crate::proto::{ClientPath, JobId, JobSpec, LocalReason, Message, ToolchainId};
+use crate::rewrite;
+use crate::rustc_args::RemoteCandidate;
+use std::collections::HashSet;
+use std::path::Path;
+
+// ------------------------------------------------------------------ submit
+
+/// How the remote run ended, from the wrapper's point of view.
+pub(super) enum Verdict {
+    /// Finished; exit with this code.
+    Exit(i32),
+    /// Run rustc here (nothing of the remote diagnostics was printed).
+    Local { reason: Option<LocalReason> },
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn submit(
+    rustc: &str,
+    args: &[String],
+    cand: RemoteCandidate,
+    tc: ToolchainId,
+    cfg: &Config,
+    data_dir: &Path,
+    cwd: &Path,
+    expanded: &[String],
+) -> i32 {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return passthrough(rustc, args);
+    };
+    let Ok(mut conn) = rt.block_on(ipc::connect(data_dir)) else {
+        return passthrough(rustc, args);
+    };
+    let Some(cwd_client) = ClientPath::from_local(cwd, cwd) else {
+        return passthrough(rustc, args);
+    };
+
+    // Only what cargo sets for rustc and what the user listed travels (CF-18).
+    // Names recorded from an earlier local build of this crate are NOT added.
+    //
+    // Names the crate's own build script emitted as `rustc-env` (CF-21) travel
+    // too, found in the output cargo wrote locally for this package.
+    let build_names = match std::env::var_os("OUT_DIR") {
+        Some(out_dir) => {
+            let names = build_env_names_from_out_dir(Path::new(&out_dir));
+            if names.is_none() && std::env::var_os("CRABFARM_LOG").is_some() {
+                // Not guessed: a missing name makes the remote compile fail and
+                // the local rerun (DESIGN section 10) builds the crate.
+                eprintln!(
+                    "crabfarm: stat build_script_output_missing {}",
+                    cand.crate_name
+                );
+            }
+            names.unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    let mut allowed = cfg.forward_env.clone();
+    allowed.extend(build_names.iter().cloned());
+    let env = forwarded_env(std::env::vars(), &allowed);
+    let forwarded: HashSet<String> = env.iter().map(|(k, _)| k.to_ascii_uppercase()).collect();
+    // A variable this crate was seen to read (from a `.d` file the local rustc
+    // wrote) that is set now but would not reach the peer: build locally.
+    let force_local = !blocked_env(data_dir, &cand.crate_name, &forwarded, |n| {
+        std::env::var_os(n).is_some()
+    })
+    .is_empty();
+    // Names beyond DESIGN section 9; the executor accepts only these. A name the
+    // build script declared is `build_env` (source-stamped), everything else
+    // beyond the allow-list came from `forward_env`.
+    let is_build = |k: &str| build_names.iter().any(|b| crate::guard::env_name_eq(b, k));
+    let beyond: Vec<String> = env
+        .iter()
+        .map(|(k, _)| k.clone())
+        .filter(|k| !crate::guard::design_env(k))
+        .collect();
+    let build_env: Vec<String> = beyond.iter().filter(|k| is_build(k)).cloned().collect();
+    let extra_env: Vec<String> = beyond.into_iter().filter(|k| !is_build(k)).collect();
+    // A job that stays local carries no environment at all.
+    let (env, extra_env, build_env) = if force_local {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        (env, extra_env, build_env)
+    };
+    let spec = JobSpec {
+        job_id: JobId({
+            let mut b = [0u8; 16];
+            rand::fill(&mut b[..]);
+            b
+        }),
+        toolchain: tc,
+        target: cand.target.clone(),
+        args: cand.args.clone(),
+        cwd: cwd_client,
+        extra_env,
+        build_env,
+        env,
+        inputs: Vec::new(),
+        dirs: Vec::new(),
+        out_dir: cand.out_dir.clone(),
+        crate_name: cand.crate_name.clone(),
+        no_retain: false,
+        needs_host: cand.is_proc_macro,
+    };
+    let submit = Message::Submit {
+        spec,
+        rustc: rustc.to_string(),
+        produces: cand.produces.clone(),
+        externs: cand.externs.clone(),
+        input: cand.input.clone(),
+        search_dirs: cand.search_dirs.clone(),
+        link_libs: cand.link_libs.clone(),
+        force_local,
+    };
+    if rt.block_on(conn.send(&submit)).is_err() {
+        return passthrough(rustc, args);
+    }
+
+    let dep_file = dep_info_file(&cand, expanded);
+    // Diagnostics of every crate stay buffered until the remote result is known
+    // (CF-21): any remote failure is judged by a local run, registry crates
+    // included (they compile with `--cap-lints allow`, so little is buffered).
+    let mut buffered: Vec<(bool, String)> = Vec::new();
+    let mut diagnostics = crabfarm_compiler::artifacts::DiagnosticBudget::default();
+    let mut budget_retry_pending = false;
+    let mut local_retry_allowed = true;
+    // Artifact notices cargo has already seen for this job (CF-16): a local
+    // rerun rewrites the files but must not announce them a second time.
+    let mut relayed_notices: HashSet<(String, String)> = HashSet::new();
+    // The dep-info showed an env dependency that was not forwarded: the result
+    // will be rejected, so no further early notice is passed on.
+    let mut stale_early = false;
+
+    let verdict = loop {
+        // The node sends a keepalive every few seconds while it works; silence
+        // means it is hung or gone (CF-19): the farm side failed, build here.
+        // Only a real silence timeout writes `node-unresponsive` (CF-44): a
+        // dropped connection falls back for this crate without making every
+        // other wrapper bypass the node and depgraph.
+        let msg = match rt.block_on(ipc::recv_outcome(&mut conn, ipc::NODE_SILENCE_LIMIT)) {
+            ipc::Recv::Frame(m) => *m,
+            ipc::Recv::TimedOut => {
+                ipc::mark_unresponsive(data_dir);
+                break Verdict::Local { reason: None };
+            }
+            ipc::Recv::Closed => {
+                break Verdict::Local { reason: None };
+            }
+        };
+        // Frames already queued for the rejected attempt (including Exit)
+        // cannot become authoritative while the node arranges local admission.
+        if budget_retry_pending && !matches!(msg, Message::RunLocal { .. } | Message::Error { .. })
+        {
+            continue;
+        }
+        if let Message::Stderr { line } | Message::Stdout { line } = &msg
+            && diagnostics.admit(line.len()).is_err()
+        {
+            buffered.clear();
+            if local_retry_allowed
+                && rt
+                    .block_on(conn.send(&Message::RetryLocal {
+                        reason: LocalReason::RemoteFailed,
+                    }))
+                    .is_ok()
+            {
+                local_retry_allowed = false;
+                budget_retry_pending = true;
+                diagnostics = Default::default();
+                continue;
+            }
+            break Verdict::Local { reason: None };
+        }
+        match msg {
+            Message::Keepalive => {}
+            Message::RunLocal { reason } => {
+                break Verdict::Local {
+                    reason: Some(reason),
+                };
+            }
+            Message::Stderr { line } => match rewrite::artifact(&line) {
+                // Metadata and dep-info notices are printed at once even when
+                // the diagnostics of a path crate are buffered: the submitter
+                // has already put their (clean) files in place, and cargo
+                // starts dependents on the notice (CF-16).
+                Some((file, emit)) if crabfarm_compiler::artifacts::is_early_emit(&emit) => {
+                    if emit == "dep-info" && local_retry_allowed && !stale_early {
+                        // The dep-info is written before the metadata. A variable
+                        // it lists that was not forwarded means this result is
+                        // rejected at `Exit`; the metadata may differ from a local
+                        // one, so cargo must never see its notice.
+                        let missing = std::fs::read_to_string(&dep_file)
+                            .map(|d| {
+                                missing_env_deps(&d, &forwarded, |n| std::env::var_os(n).is_some())
+                            })
+                            .unwrap_or_default();
+                        // A peer-written `.d`: a reason to distrust this result,
+                        // never a source of names to forward or remember.
+                        if !missing.is_empty() {
+                            stale_early = true;
+                        }
+                    }
+                    if !stale_early {
+                        relayed_notices.insert(notice_key(&file, &emit));
+                        write_line(false, &line);
+                    }
+                }
+                _ => buffered.push((false, line)),
+            },
+            Message::Stdout { line } => buffered.push((true, line)),
+            Message::Exit { code } => {
+                if code != 0 && local_retry_allowed {
+                    // A crate may fail remotely for reasons that are not real
+                    // (inputs outside the package directory, an environment
+                    // variable that did not travel): judge it by a local run,
+                    // for registry and path crates alike (DESIGN section 10).
+                    buffered.clear();
+                    if rt
+                        .block_on(conn.send(&Message::RetryLocal {
+                            reason: LocalReason::RemoteCompileErrorRetry,
+                        }))
+                        .is_err()
+                    {
+                        break Verdict::Local { reason: None };
+                    }
+                    local_retry_allowed = false;
+                    continue;
+                }
+                if code == 0 && local_retry_allowed {
+                    let missing = std::fs::read_to_string(&dep_file)
+                        .map(|d| {
+                            missing_env_deps(&d, &forwarded, |n| std::env::var_os(n).is_some())
+                        })
+                        .unwrap_or_default();
+                    if !missing.is_empty() {
+                        // Same: only the local rerun's own `.d` is learned from.
+                        buffered.clear();
+                        if rt
+                            .block_on(conn.send(&Message::RetryLocal {
+                                reason: LocalReason::EnvDependency,
+                            }))
+                            .is_err()
+                        {
+                            break Verdict::Local { reason: None };
+                        }
+                        local_retry_allowed = false;
+                        continue;
+                    }
+                }
+                for (out, line) in buffered.drain(..) {
+                    write_line(out, &line);
+                }
+                break Verdict::Exit(code);
+            }
+            // The node refused this wrapper (another protocol version): the
+            // build goes on without it. Said only when logging is on, since
+            // every crate of the build would repeat it.
+            Message::Error { message } => {
+                if std::env::var_os("CRABFARM_LOG").is_some() {
+                    eprintln!("crabfarm: {message}");
+                }
+                break Verdict::Local { reason: None };
+            }
+            // A node that answers with anything else is not one to rely on.
+            _ => {
+                break Verdict::Local { reason: None };
+            }
+        }
+    };
+
+    match verdict {
+        Verdict::Exit(code) => code,
+        Verdict::Local { reason } => {
+            // The dep-info at this path may be the peer's (the submitter moves
+            // it into place early): remove it, so that what is read after the
+            // run was certainly written by the local rustc.
+            let _ = std::fs::remove_file(&dep_file);
+            // No `RunLocal`: the node did not hand over a slot, so it is silent,
+            // hung or gone. Close the connection BEFORE rustc starts (CF-25):
+            // a node that was only stalled and resumes sees the closed
+            // connection and writes no remote output onto the files this local
+            // rustc is about to write.
+            let conn = if reason.is_some() {
+                Some(conn)
+            } else {
+                rt.block_on(close_ipc(conn));
+                None
+            };
+            let (code, printed) = run_local_capturing(rustc, args, &relayed_notices);
+            // The compile cache (DESIGN section 16) may keep this run only when
+            // it read nothing the cache key does not cover: no variable the
+            // dep-info lists was set here without being part of the job.
+            let mut cacheable = false;
+            if code == 0 {
+                cacheable = learn_env_deps(data_dir, &cand.crate_name, &dep_file, &forwarded);
+            }
+            if let Some(mut conn) = conn {
+                // Releases the local slot the node reserved for this run.
+                let _ = rt.block_on(conn.send(&Message::LocalDone {
+                    code,
+                    produces: cand.produces.clone(),
+                    capture: (cacheable && cfg.cache).then_some(printed).flatten(),
+                }));
+                // Clean FIN so Windows does not reset the socket and lose
+                // `LocalDone` (CF-44, CF-39).
+                rt.block_on(close_ipc(conn));
+            }
+            code
+        }
+    }
+}
+
+/// Shut the IPC connection down cleanly and drain any unread peer bytes before
+/// dropping, so Windows does not turn the close into a TCP RST that discards
+/// our last frame (`LocalDone`, CF-39, CF-44). Bounded to 1 s and 64 KiB.
+pub(super) async fn close_ipc(mut conn: crate::transport::FramedConn<tokio::net::TcpStream>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), conn.stream.shutdown()).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        let mut buf = [0u8; 4096];
+        let mut left = 64 * 1024usize;
+        while left > 0 {
+            match conn.stream.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+    })
+    .await;
+    drop(conn);
+}

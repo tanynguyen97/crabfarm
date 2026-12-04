@@ -1,0 +1,309 @@
+//! Window chrome, navigation and modal composition.
+
+use super::super::{Action, Dashboard, Message, Tab, style};
+use super::canvas::NavIcon;
+use crate::state::{Confirmation, Dialog};
+use iced::{
+    Color, Element, Length,
+    widget::{self, Space, button, column, container, row, scrollable, text, text_editor},
+    window,
+};
+
+impl Dashboard {
+    pub(crate) fn view(&self, _: window::Id) -> Element<'_, Message> {
+        let s = &self.state;
+        let brand = row![
+            container(text("c").size(22).font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..Default::default()
+            }))
+            .width(34)
+            .height(34)
+            .center_x(34)
+            .center_y(34)
+            .style(|theme| container::Style {
+                background: Some(style::colors(theme).primary_fill.into()),
+                text_color: Some(Color::BLACK),
+                border: iced::Border {
+                    radius: 10.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            text("crabfarm").size(21).font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..Default::default()
+            })
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        let mut nav = column![container(brand).padding([8, 4]), Space::new().height(4)].spacing(6);
+        for tab in Tab::ALL {
+            let selected = s.tab == tab;
+            let mut control = button(
+                row![
+                    widget::canvas(NavIcon(tab, selected)).width(18).height(18),
+                    text(tab.title()).size(14)
+                ]
+                .spacing(12)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding([9, 12])
+            .width(Length::Fill)
+            .style(move |theme, status| {
+                style::control(theme, status, style::Role::Navigation(selected))
+            });
+            let message = s.dialog.is_none().then_some(Message::Act(Action::Tab(tab)));
+            if let Some(message) = &message {
+                control = control.on_press(message.clone());
+            }
+            nav = nav.push(super::super::keyboard_button::wrap(
+                control,
+                format!("nav-{}", tab.title()),
+                message,
+            ));
+        }
+        let mut actions = column![].spacing(8);
+        let mut add = |label, action| {
+            let role = if matches!(action, Action::Confirm(_) | Action::NodeControl) {
+                style::Role::Secondary
+            } else {
+                style::Role::Primary
+            };
+            let mut control = button(text(label).size(13))
+                .padding([9, 12])
+                .width(Length::Fill)
+                .style(move |theme, status| style::control(theme, status, role));
+            let message = (!s.busy && s.dialog.is_none()).then_some(Message::Act(action));
+            if let Some(message) = &message {
+                control = control.on_press(message.clone());
+            }
+            actions = std::mem::replace(&mut actions, column![]).push(
+                super::super::keyboard_button::wrap(control, format!("sidebar-{label}"), message),
+            );
+        };
+        if let Some(snapshot) = &s.snapshot {
+            if !snapshot.in_farm {
+                add("Create / join farm…", Action::Setup);
+            } else if !snapshot.running {
+                add("Start node", Action::Start);
+            }
+            if snapshot.running {
+                add("Stop/Restart node…", Action::NodeControl);
+            }
+        }
+        let sidebar = container(
+            column![
+                scrollable(nav)
+                    .height(Length::Fill)
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::new().width(6).scroller_width(6)
+                    ))
+                    .style(style::scroll),
+                container(
+                    text(if s.busy {
+                        "Working…"
+                    } else if s.snapshot.as_ref().is_some_and(|s| s.running) {
+                        "●  Node running"
+                    } else {
+                        "○  Node stopped"
+                    })
+                    .size(12)
+                )
+                .padding([8, 4])
+                .style(|theme| container::Style {
+                    text_color: Some(style::colors(theme).muted),
+                    ..Default::default()
+                }),
+                actions,
+                text(concat!(
+                    "v",
+                    env!("CARGO_PKG_VERSION"),
+                    " · ",
+                    env!("CRABFARM_BUILD_CHANNEL")
+                ))
+                .size(11)
+                .style(|theme| widget::text::Style {
+                    color: Some(style::colors(theme).muted)
+                })
+            ]
+            .spacing(12),
+        )
+        .width(200)
+        .height(Length::Fill)
+        .padding(14)
+        .style(|theme| container::Style {
+            background: Some(style::colors(theme).sidebar.into()),
+            text_color: Some(style::colors(theme).text),
+            ..Default::default()
+        });
+        let page = container(
+            scrollable(
+                container(self.render_blocks(&self.blocks, false))
+                    .max_width(940)
+                    .padding(24)
+                    .center_x(Length::Fill),
+            )
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(6).scroller_width(6),
+            ))
+            .style(style::scroll),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|theme| container::Style {
+            background: Some(style::colors(theme).background.into()),
+            text_color: Some(style::colors(theme).text),
+            ..Default::default()
+        });
+        let mut status = text_editor(&self.status)
+            .size(12)
+            .style(style::metadata)
+            .height(Length::Shrink)
+            .max_height(64);
+        if s.dialog.is_none() {
+            status = status.on_action(|a| Message::Text(usize::MAX, a));
+        }
+        let base: Element<'_, Message> = column![
+            row![sidebar, page].height(Length::Fill),
+            container(status)
+                .padding([4, 14])
+                .width(Length::Fill)
+                .style(|theme| container::Style {
+                    background: Some(style::colors(theme).surface.into()),
+                    border: iced::Border {
+                        color: style::colors(theme).line,
+                        width: 1.,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+        ]
+        .height(Length::Fill)
+        .into();
+        if let Some(dialog) = s.dialog {
+            let stopped = s.snapshot.as_ref().is_some_and(|s| !s.running);
+            let label = match dialog {
+                Dialog::Setup => "Create / join",
+                Dialog::JoinFarm => "Continue…",
+                Dialog::JoinFarmConfirm => "Leave and join",
+                Dialog::ChangeCache => "Review change…",
+                Dialog::ChangeCacheConfirm => "Change folder",
+                _ => "Confirm",
+            };
+            let mut controls = row![].spacing(10);
+            let choices = if matches!(dialog, Dialog::NodeControl) {
+                vec![
+                    ("Stop", Action::Stop, style::Role::Danger),
+                    ("Restart", Action::Restart, style::Role::Primary),
+                ]
+            } else if matches!(dialog, Dialog::Invite) {
+                vec![]
+            } else {
+                let destructive = matches!(
+                    dialog,
+                    Dialog::JoinFarmConfirm
+                        | Dialog::RouteEnable(false)
+                        | Dialog::Confirm(
+                            Confirmation::ClearCache
+                                | Confirmation::RouteInstall(false)
+                                | Confirmation::Startup(false)
+                        )
+                );
+                vec![(
+                    label,
+                    Action::Submit,
+                    if destructive {
+                        style::Role::Danger
+                    } else {
+                        style::Role::Primary
+                    },
+                )]
+            };
+            for (label, action, role) in choices {
+                let mut submit = button(label)
+                    .padding([10, 16])
+                    .style(move |theme, status| style::control(theme, status, role));
+                let message = (!s.busy
+                    && (!matches!(
+                        dialog,
+                        Dialog::JoinFarm
+                            | Dialog::JoinFarmConfirm
+                            | Dialog::ChangeCache
+                            | Dialog::ChangeCacheConfirm
+                    ) || stopped))
+                    .then_some(Message::Act(action));
+                if let Some(message) = &message {
+                    submit = submit.on_press(message.clone());
+                }
+                controls = controls.push(super::super::keyboard_button::wrap(
+                    submit,
+                    format!("submit-{label}"),
+                    message,
+                ));
+            }
+            controls = controls.push(super::super::keyboard_button::wrap(
+                button(if matches!(dialog, Dialog::Invite) {
+                    "Done"
+                } else {
+                    "Cancel"
+                })
+                .padding([10, 16])
+                .style(|theme, status| style::control(theme, status, style::Role::Secondary))
+                .on_press(Message::Act(Action::CloseDialog)),
+                "close-dialog".into(),
+                Some(Message::Act(Action::CloseDialog)),
+            ));
+            let modal = container(
+                column![
+                    scrollable(self.render_blocks(&self.dialog_blocks, true))
+                        .height(Length::Fill)
+                        .direction(scrollable::Direction::Vertical(
+                            scrollable::Scrollbar::new().width(6).scroller_width(6)
+                        ))
+                        .style(style::scroll),
+                    row![Space::new().width(Length::Fill), controls]
+                ]
+                .spacing(12),
+            )
+            .padding(24)
+            .width(480)
+            .height(Length::Fill)
+            .max_height(match dialog {
+                Dialog::NodeControl | Dialog::Confirm(_) => 260,
+                Dialog::RouteEnable(_) => 340,
+                Dialog::JoinFarmConfirm => 360,
+                Dialog::ChangeCache | Dialog::ChangeCacheConfirm => 480,
+                _ => 480,
+            })
+            .style(style::modal);
+            let overlay = container(modal)
+                .padding(20)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .style(|_| container::Style {
+                    background: Some(Color::from_rgba(0., 0., 0., 0.45).into()),
+                    ..Default::default()
+                });
+            widget::stack![
+                super::super::keyboard_button::wrap(base, "modal-background".into(), None),
+                widget::opaque(overlay)
+            ]
+            .into()
+        } else {
+            base
+        }
+    }
+}
+
+pub(super) fn page_description(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Overview => "Your build farm, at a glance.",
+        Tab::Machines => "Trusted machines and the capacity they share.",
+        Tab::Projects => "Set up once. Keep building with your usual Cargo commands.",
+        Tab::Activity => "Follow builds, destinations and recent results.",
+        Tab::Cache => "Local storage and reusable compilation results.",
+        Tab::Settings => "Appearance, build preferences and startup controls.",
+    }
+}

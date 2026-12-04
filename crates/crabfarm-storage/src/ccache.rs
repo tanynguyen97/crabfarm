@@ -9,13 +9,20 @@
 //! member wrote.
 
 use crate::cas::BlobStore;
-use crate::proto::{Arg, BlobHash, ClientPath, EnvValue, InputFile, JobSpec, NodeId, PathStyle};
+use crate::proto::{BlobHash, ClientPath, JobSpec, NodeId};
 use anyhow::{Context, bail};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+mod key;
+mod location;
+mod outputs;
+pub use key::{cache_key, dep_files, deps_covered, target_is_file};
+pub use location::{DiskUsage, LOCATION_FILE, clear, disk_usage, root_dir, try_root_dir};
+pub use outputs::local_output_files;
 
 /// Bump when the key recipe or the entry layout changes: every older entry is
 /// then simply never found.
@@ -51,144 +58,6 @@ impl std::fmt::Debug for CacheKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "CacheKey({})", &self.to_hex()[..16])
     }
-}
-
-// ------------------------------------------------------------------ the key
-
-/// Length-prefixed, tagged fields: no two different field lists can encode
-/// to the same byte string.
-struct Enc(blake3::Hasher);
-
-impl Enc {
-    fn bytes(&mut self, tag: u8, b: &[u8]) {
-        self.0.update(&[tag]);
-        self.0.update(&(b.len() as u64).to_le_bytes());
-        self.0.update(b);
-    }
-    fn str(&mut self, tag: u8, s: &str) {
-        self.bytes(tag, s.as_bytes());
-    }
-    fn num(&mut self, tag: u8, n: u64) {
-        self.0.update(&[tag]);
-        self.0.update(&n.to_le_bytes());
-    }
-    fn path(&mut self, tag: u8, p: &ClientPath) {
-        self.0.update(&[tag]);
-        self.0.update(&[match p.style {
-            PathStyle::Windows => 1,
-            PathStyle::Posix => 2,
-        }]);
-        self.str(tag, &p.path);
-    }
-}
-
-/// The cache key of a job, from its spec with `inputs` filled in.
-///
-/// Why this is complete for rustc: the files rustc writes and the lines it
-/// prints are a function of (1) the compiler, (2) its argument list, (3) the
-/// environment variables it reads, (4) the files it reads and (5) the working
-/// directory its relative paths are taken from. (1) is the release and commit
-/// hash of the compiler plus the host it runs on and the target; (2) is the
-/// rendered argument list with the CLIENT paths cargo passed; (3) is the
-/// forwarded environment (cargo's variables, `forward_env`, build-script
-/// `rustc-env`), names and values, and the variables `env!` reads that are
-/// not in it are caught separately (the wrapper checks the dep-info of every
-/// result, section 16); (4) is the hash of every input file (package
-/// directory, `OUT_DIR`, the whole `--extern` closure, native libraries), and
-/// files read from anywhere else keep an entry from being stored at all
-/// ([`deps_covered`]); (5) is `cwd`.
-///
-/// Deliberately NOT part of it: the job id, `no_retain` and the machine that
-/// ran the job (the farm treats every peer's result as equal to a local one),
-/// and `needs_host` and `dirs`, which are derived from what is in.
-pub fn cache_key(spec: &JobSpec) -> CacheKey {
-    let mut e = Enc(blake3::Hasher::new_derive_key("crabfarm compile cache key"));
-    e.num(1, CACHE_FORMAT as u64);
-    e.str(2, env!("CARGO_PKG_VERSION_MAJOR"));
-    e.str(3, &spec.toolchain.release);
-    e.str(4, &spec.toolchain.commit_hash);
-    e.str(5, &spec.toolchain.host);
-    e.str(6, &spec.target);
-    e.path(7, &spec.cwd);
-    e.num(8, spec.args.len() as u64);
-    for a in &spec.args {
-        match a {
-            Arg::Plain(s) => e.str(10, s),
-            Arg::Path(p) => e.path(11, p),
-            Arg::PrefixedPath { prefix, path } => {
-                e.str(12, prefix);
-                e.path(13, path);
-            }
-            Arg::RemapFrom { from, to } => {
-                e.path(14, from);
-                e.str(15, to);
-            }
-        }
-    }
-    let mut env: Vec<&(String, EnvValue)> = spec.env.iter().collect();
-    env.sort_by(|a, b| a.0.cmp(&b.0));
-    e.num(20, env.len() as u64);
-    for (name, value) in env {
-        e.str(21, name);
-        match value {
-            EnvValue::Plain(v) => e.str(22, v),
-            EnvValue::Path(p) => e.path(23, p),
-        }
-    }
-    let mut inputs: Vec<&InputFile> = spec.inputs.iter().collect();
-    inputs.sort_by(|a, b| a.path.cmp(&b.path));
-    e.num(30, inputs.len() as u64);
-    for i in inputs {
-        e.path(31, &i.path);
-        e.bytes(32, &i.hash.0);
-        e.num(33, u64::from(i.executable));
-    }
-    CacheKey(*e.0.finalize().as_bytes())
-}
-
-/// `--target` is a path to a target specification: its content is an input
-/// the key does not see.
-pub fn target_is_file(target: &str) -> bool {
-    target.ends_with(".json") || target.contains('/') || target.contains('\\')
-}
-
-// ----------------------------------------------------------- dep-info check
-
-/// The files a dep-info (`.d`) lists as read: its `path:` lines without
-/// dependencies (rustc writes one for every file after the first rule).
-pub fn dep_files(dep_info: &str) -> Vec<String> {
-    dep_info
-        .lines()
-        .map(|l| l.trim_end_matches('\r'))
-        .filter(|l| !l.starts_with('#') && l.ends_with(':') && l.len() > 1)
-        .map(|l| l[..l.len() - 1].replace("\\ ", " "))
-        .collect()
-}
-
-/// True when rustc read nothing the key does not cover: the dep-info names at
-/// least one file and every file is one of the job's inputs. This is what
-/// keeps `include_str!("../../elsewhere")` (and a primary input outside the
-/// package directory) out of the cache: such a file is not in `inputs`, so a
-/// change to it would not change the key.
-pub fn deps_covered(dep_info: &str, cwd: &ClientPath, inputs: &[InputFile]) -> bool {
-    let files = dep_files(dep_info);
-    if files.is_empty() {
-        return false;
-    }
-    let fold = |p: &ClientPath| match p.style {
-        PathStyle::Windows => p.path.to_lowercase(),
-        PathStyle::Posix => p.path.clone(),
-    };
-    let known: std::collections::HashSet<String> = inputs.iter().map(|i| fold(&i.path)).collect();
-    let sep = match cwd.style {
-        PathStyle::Windows => '\\',
-        PathStyle::Posix => '/',
-    };
-    files.iter().all(|f| {
-        let abs = ClientPath::parse(cwd.style, f)
-            .or_else(|| ClientPath::parse(cwd.style, &format!("{}{sep}{f}", cwd.path)));
-        abs.is_some_and(|p| known.contains(&fold(&p)))
-    })
 }
 
 // -------------------------------------------------------- entries and store
@@ -284,79 +153,6 @@ pub struct Ccache {
     root: PathBuf,
     blobs: BlobStore,
     key: [u8; 32],
-}
-
-/// What is on disk (no key needed to count it).
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct DiskUsage {
-    pub entries: u64,
-    pub blobs: u64,
-    pub bytes: u64,
-}
-
-/// Owner-only location setting written atomically by local administration.
-pub const LOCATION_FILE: &str = "cache-location";
-
-/// Resolve the active location, refusing malformed settings before any mutation.
-pub fn try_root_dir(data_dir: &Path) -> anyhow::Result<PathBuf> {
-    match std::fs::read_to_string(data_dir.join(LOCATION_FILE)) {
-        Ok(text) => {
-            let path = PathBuf::from(text);
-            anyhow::ensure!(path.is_absolute(), "cache location must be absolute");
-            Ok(path)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(std::path::absolute(data_dir.join("ccache"))?)
-        }
-        Err(error) => Err(error).context("read cache location"),
-    }
-}
-
-/// Best-effort path for legacy callers. Opening and clearing use the strict resolver.
-pub fn root_dir(data_dir: &Path) -> PathBuf {
-    try_root_dir(data_dir).unwrap_or_else(|_| data_dir.join("ccache"))
-}
-
-/// Count what the cache holds in `data_dir`.
-pub fn disk_usage(data_dir: &Path) -> DiskUsage {
-    let Ok(root) = try_root_dir(data_dir) else {
-        return DiskUsage::default();
-    };
-    let mut u = DiskUsage::default();
-    for (sub, is_entry) in [("entries", true), ("blobs", false)] {
-        for f in walkdir::WalkDir::new(root.join(sub))
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-        {
-            if f.file_name().to_string_lossy().starts_with(".tmp-") {
-                continue;
-            }
-            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-            u.bytes += len;
-            if is_entry {
-                u.entries += 1;
-            } else {
-                u.blobs += 1;
-            }
-        }
-    }
-    u
-}
-
-/// Delete everything the cache holds in `data_dir`. Returns what was removed.
-pub fn clear(data_dir: &Path) -> anyhow::Result<DiskUsage> {
-    let root = try_root_dir(data_dir)?;
-    let before = disk_usage(data_dir);
-    for sub in ["entries", "blobs"] {
-        let d = root.join(sub);
-        match std::fs::remove_dir_all(&d) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).with_context(|| format!("remove {}", d.display())),
-        }
-    }
-    Ok(before)
 }
 
 fn unix_now() -> u64 {
@@ -569,70 +365,7 @@ fn aad(key: &CacheKey) -> Vec<u8> {
     v
 }
 
-// ----------------------------------------------------------- local outputs
-
-/// Files a local run leaves that no later build reads and an entry does not
-/// hold (DESIGN section 16): debug symbols and the import library of a
-/// proc-macro DLL.
-fn is_unreplayed_output(name: &str) -> bool {
-    [".pdb", ".dll.lib", ".exp"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-}
-
-/// Slack for file systems whose timestamps are coarse or whose clock reads a
-/// little behind the system clock.
-const MTIME_SLACK: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// The files a local rustc run (started at `started`) left in `out_dir` for
-/// this invocation: every file named `<crate><extra-filename>.*` or
-/// `lib<crate><extra-filename>.*` (rlib, rmeta, `.d`, a proc-macro library),
-/// written during THIS run: a file with an older modification time is a
-/// leftover of an earlier invocation of the unit (another emit set, say) and
-/// is not part of this result. `.pdb`, `.dll.lib` and `.exp` files are left
-/// out (nothing reads them from a cache entry). Cargo's `-C extra-filename`
-/// carries a hash that is unique to the unit, which is what makes this exact
-/// in a directory shared by every crate; without it the set cannot be told
-/// apart and `None` is returned. `None` too when a file the invocation
-/// announced is missing or the dep-info is.
-pub fn local_output_files(
-    spec: &JobSpec,
-    produces: &[ClientPath],
-    extra_filename: &str,
-    started: SystemTime,
-) -> Option<Vec<ClientPath>> {
-    if extra_filename.is_empty() {
-        return None;
-    }
-    let dir = spec.out_dir.to_local();
-    let stems = [
-        format!("lib{}{}.", spec.crate_name, extra_filename),
-        format!("{}{}.", spec.crate_name, extra_filename),
-    ];
-    let mut found: Vec<ClientPath> = Vec::new();
-    for entry in std::fs::read_dir(&dir).ok()? {
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        let name = name.to_str()?;
-        if !stems.iter().any(|s| name.starts_with(s.as_str()))
-            || is_unreplayed_output(name)
-            || !entry.file_type().ok()?.is_file()
-        {
-            continue;
-        }
-        let written = entry.metadata().ok()?.modified().ok()?;
-        if written + MTIME_SLACK < started {
-            continue;
-        }
-        found.push(ClientPath::from_local(&entry.path(), Path::new("."))?);
-    }
-    found.sort();
-    let dep = format!("{}{}.d", spec.crate_name, extra_filename);
-    let has_dep = found.iter().any(|p| p.path.ends_with(&dep));
-    let has_products = produces.iter().all(|p| found.contains(p));
-    (has_dep && has_products && !found.is_empty() && found.len() <= MAX_ENTRY_FILES)
-        .then_some(found)
-}
-
+#[cfg(test)]
+use crate::proto::{Arg, EnvValue, InputFile, PathStyle};
 #[cfg(test)]
 mod tests;
