@@ -1,6 +1,19 @@
 use super::*;
 use iced::advanced::{layout, widget::Tree};
 
+fn styled_renderer() -> iced::Renderer {
+    static LOAD_FONTS: std::sync::Once = std::sync::Once::new();
+    LOAD_FONTS.call_once(|| {
+        let mut fonts = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for font in style::FONTS {
+            fonts.load_font(std::borrow::Cow::Borrowed(font));
+        }
+    });
+    iced::Renderer::new(style::BODY, iced::Pixels(style::BODY_SIZE))
+}
+
 fn fixture() -> Dashboard {
     let (mut state, _, _) = State::for_test();
     state.snapshot = Some(Box::new(backend::Snapshot {
@@ -21,7 +34,7 @@ fn fixture() -> Dashboard {
 #[test]
 fn every_page_title_has_an_icon_beside_selectable_text() {
     let mut ui = fixture();
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let renderer = styled_renderer();
     for tab in Tab::ALL {
         ui.state.tab = tab;
         ui.rebuild();
@@ -60,7 +73,7 @@ fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
         }
     }
     let mut ui = fixture();
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let renderer = styled_renderer();
     for modal in [false, true] {
         ui.state.dialog = modal.then_some(Dialog::NodeControl);
         ui.rebuild();
@@ -127,7 +140,7 @@ fn node_control_modal_keeps_stop_restart_and_cancel_keyboard_accessible() {
     ui.state.snapshot.as_mut().unwrap().in_farm = true;
     ui.state.snapshot.as_mut().unwrap().running = true;
     ui.state.dialog = Some(Dialog::NodeControl);
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let renderer = styled_renderer();
     for busy in [false, true] {
         ui.state.busy = busy;
         ui.rebuild();
@@ -171,7 +184,7 @@ fn activity_rows_share_one_horizontal_scroll_region() {
             ["crate", "Local", "Succeeded", "UTC", "1s", "—"].map(text_editor::Content::with_text),
         ));
     }
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let renderer = styled_renderer();
     let mut element = ui.render_blocks(&blocks, false);
     let mut tree = Tree::new(element.as_widget());
     let node = element.as_widget_mut().layout(
@@ -191,7 +204,7 @@ fn activity_rows_share_one_horizontal_scroll_region() {
 #[test]
 fn all_pages_and_dialogs_layout_with_software_renderer_at_supported_sizes() {
     let mut ui = fixture();
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(16.));
+    let renderer = styled_renderer();
     for size in [
         iced::Size::new(640., 520.),
         iced::Size::new(1080., 760.),
@@ -268,7 +281,7 @@ fn metadata_selection_survives_refresh_and_rejects_all_edits() {
 #[test]
 fn action_groups_keep_full_labels_inside_compact_cards() {
     let ui = fixture();
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let renderer = styled_renderer();
     use crabfarm::config::BuildMode;
     let groups = [
         vec![
@@ -370,7 +383,7 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
         ));
     }
     for theme in [Theme::Light, Theme::Dark] {
-        let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+        let mut renderer = styled_renderer();
         let mut element = ui.render_blocks(&blocks, false);
         let mut tree = Tree::new(element.as_widget());
         let size = iced::Size::new(1080., 760.);
@@ -415,7 +428,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             ui.state.tab = tab;
             ui.state.dialog = dialog;
             ui.rebuild();
-            let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+            let mut renderer = styled_renderer();
             let mut element = ui.view(ui.window);
             let mut tree = Tree::new(element.as_widget());
             let node = element.as_widget_mut().layout(
@@ -482,7 +495,7 @@ fn real_pointer_events_navigate_and_modal_blocks_the_same_background_control() {
     use iced::advanced::{Layout, Shell};
     use iced::{Event, Point, Rectangle, mouse};
     let mut ui = fixture();
-    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(16.));
+    let renderer = styled_renderer();
     let size = iced::Size::new(640., 520.);
     let viewport = Rectangle::with_size(size);
     let click = |ui: &Dashboard, point: Point| {

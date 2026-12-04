@@ -1,7 +1,7 @@
 //! Navigation icons and activity chart canvas programs.
 
 use super::super::{Message, Tab, style};
-use iced::{Color, Theme, widget};
+use iced::{Theme, widget};
 
 pub(super) struct NavIcon(pub(super) Tab, pub(super) bool);
 impl widget::canvas::Program<Message> for NavIcon {
@@ -85,7 +85,7 @@ impl widget::canvas::Program<Message> for Chart {
         _: iced::mouse::Cursor,
     ) -> Vec<widget::canvas::Geometry> {
         let mut frame = widget::canvas::Frame::new(renderer, bounds.size());
-        let c = style::colors(theme);
+        let palette = style::colors(theme);
         for fraction in [0.25, 0.5, 0.75, 1.] {
             let y = (bounds.height - 2.) * fraction;
             frame.stroke(
@@ -94,7 +94,7 @@ impl widget::canvas::Program<Message> for Chart {
                     iced::Point::new(bounds.width, y),
                 ),
                 widget::canvas::Stroke::default()
-                    .with_color(c.line)
+                    .with_color(palette.line)
                     .with_width(1.),
             );
         }
@@ -111,9 +111,9 @@ impl widget::canvas::Program<Message> for Chart {
             if let Some(c) = counts {
                 let mut y = bounds.height;
                 for (count, color) in [
-                    (c.local, Color::from_rgb8(59, 130, 246)),
-                    (c.remote, style::colors(theme).secondary),
-                    (c.serving, Color::from_rgb8(245, 158, 11)),
+                    (c.local, style::Series::Local.color(palette)),
+                    (c.remote, style::Series::Delegated.color(palette)),
+                    (c.serving, style::Series::Serving.color(palette)),
                 ] {
                     let height = (bounds.height - 2.) * count as f32 / peak;
                     y -= height;
@@ -127,7 +127,7 @@ impl widget::canvas::Program<Message> for Chart {
                     frame.fill_rectangle(
                         iced::Point::new(i as f32 * width, bounds.height - 2.),
                         iced::Size::new((width - 1.).max(1.), 2.),
-                        Color::from_rgb8(128, 128, 128),
+                        palette.muted,
                     );
                 }
             }

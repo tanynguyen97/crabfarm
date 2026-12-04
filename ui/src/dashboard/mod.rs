@@ -171,6 +171,10 @@ impl Dashboard {
         (!path.is_empty()).then(|| path.into())
     }
 
+    pub(crate) fn settings() -> iced::Settings {
+        style::settings()
+    }
+
     pub(crate) fn boot() -> (Self, Task<Message>) {
         let (id, open) = window::open(window::Settings {
             size: iced::Size::new(1080., 760.),

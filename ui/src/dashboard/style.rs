@@ -1,8 +1,38 @@
 //! Presentation tokens shared by every page, control and dialog.
 use iced::{
-    Border, Color, Theme, Vector,
+    Border, Color, Font, Theme, Vector,
     widget::{button, container, scrollable, text_editor, text_input},
 };
+
+// Bundled static weights avoid system-font substitution across platforms.
+pub(super) const BODY: Font = Font::with_name("Inter");
+pub(super) const LABEL: Font = Font {
+    weight: iced::font::Weight::Medium,
+    ..BODY
+};
+pub(super) const HEADING: Font = Font {
+    weight: iced::font::Weight::Semibold,
+    ..BODY
+};
+pub(super) const BODY_SIZE: f32 = 14.;
+pub(super) const LABEL_SIZE: f32 = 13.;
+pub(super) const CAPTION_SIZE: f32 = 12.;
+pub(super) const HEADING_SIZE: f32 = 18.;
+pub(super) const TITLE_SIZE: f32 = 28.;
+pub(super) const FONTS: [&[u8]; 3] = [
+    include_bytes!("../../fonts/Inter-Regular.ttf"),
+    include_bytes!("../../fonts/Inter-Medium.ttf"),
+    include_bytes!("../../fonts/Inter-SemiBold.ttf"),
+];
+
+pub(crate) fn settings() -> iced::Settings {
+    iced::Settings {
+        fonts: FONTS.into_iter().map(std::borrow::Cow::Borrowed).collect(),
+        default_font: BODY,
+        default_text_size: iced::Pixels(BODY_SIZE),
+        ..Default::default()
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Colors {
@@ -15,6 +45,10 @@ pub(super) struct Colors {
     pub accent: Color,
     pub accent_soft: Color,
     pub primary_fill: Color,
+    pub on_primary: Color,
+    pub local: Color,
+    pub delegated: Color,
+    pub serving: Color,
     pub secondary: Color,
     pub secondary_soft: Color,
     pub danger: Color,
@@ -24,34 +58,58 @@ pub(super) fn colors(theme: &Theme) -> Colors {
     let dark = theme.palette().background.r < 0.5;
     if dark {
         Colors {
-            background: Color::from_rgb8(20, 24, 30),
-            surface: Color::from_rgb8(29, 34, 42),
-            sidebar: Color::from_rgb8(24, 28, 35),
-            text: Color::from_rgb8(232, 237, 243),
-            muted: Color::from_rgb8(159, 171, 187),
-            line: Color::from_rgb8(49, 58, 70),
-            accent: Color::from_rgb8(255, 169, 83),
-            accent_soft: Color::from_rgb8(68, 43, 24),
-            primary_fill: Color::from_rgb8(255, 155, 66),
-            // Neutral secondary controls keep orange as the only accent.
-            secondary: Color::from_rgb8(174, 185, 198),
-            secondary_soft: Color::from_rgb8(57, 67, 79),
-            danger: Color::from_rgb8(245, 151, 151),
+            background: Color::from_rgb8(17, 19, 26),
+            surface: Color::from_rgb8(26, 29, 39),
+            sidebar: Color::from_rgb8(21, 24, 33),
+            text: Color::from_rgb8(238, 240, 246),
+            muted: Color::from_rgb8(166, 174, 193),
+            line: Color::from_rgb8(49, 55, 71),
+            accent: Color::from_rgb8(165, 180, 252),
+            accent_soft: Color::from_rgb8(42, 47, 78),
+            primary_fill: Color::from_rgb8(165, 180, 252),
+            on_primary: Color::from_rgb8(23, 27, 46),
+            local: Color::from_rgb8(96, 165, 250),
+            delegated: Color::from_rgb8(45, 212, 191),
+            serving: Color::from_rgb8(251, 191, 36),
+            secondary: Color::from_rgb8(102, 114, 140),
+            secondary_soft: Color::from_rgb8(36, 41, 55),
+            danger: Color::from_rgb8(251, 146, 160),
         }
     } else {
         Colors {
-            background: Color::from_rgb8(245, 247, 250),
+            background: Color::from_rgb8(247, 248, 252),
             surface: Color::WHITE,
-            sidebar: Color::from_rgb8(239, 243, 247),
-            text: Color::BLACK,
-            muted: Color::from_rgb8(94, 110, 129),
-            line: Color::from_rgb8(220, 227, 235),
-            accent: Color::from_rgb8(156, 65, 0),
-            accent_soft: Color::from_rgb8(255, 232, 209),
-            primary_fill: Color::from_rgb8(255, 155, 66),
-            secondary: Color::from_rgb8(91, 105, 122),
-            secondary_soft: Color::from_rgb8(232, 237, 242),
-            danger: Color::from_rgb8(175, 49, 58),
+            sidebar: Color::from_rgb8(240, 242, 248),
+            text: Color::from_rgb8(30, 35, 51),
+            muted: Color::from_rgb8(96, 106, 128),
+            line: Color::from_rgb8(222, 227, 238),
+            accent: Color::from_rgb8(79, 70, 229),
+            accent_soft: Color::from_rgb8(235, 237, 255),
+            primary_fill: Color::from_rgb8(79, 70, 229),
+            on_primary: Color::WHITE,
+            local: Color::from_rgb8(37, 99, 235),
+            delegated: Color::from_rgb8(13, 148, 136),
+            serving: Color::from_rgb8(217, 119, 6),
+            secondary: Color::from_rgb8(128, 139, 161),
+            secondary_soft: Color::from_rgb8(242, 244, 249),
+            danger: Color::from_rgb8(190, 18, 60),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Series {
+    Local,
+    Delegated,
+    Serving,
+}
+
+impl Series {
+    pub(super) fn color(self, c: Colors) -> Color {
+        match self {
+            Self::Local => c.local,
+            Self::Delegated => c.delegated,
+            Self::Serving => c.serving,
         }
     }
 }
@@ -98,30 +156,41 @@ pub(super) enum Role {
 pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> button::Style {
     let c = colors(theme);
     let (background, foreground, outline) = match role {
-        Role::Primary => (c.primary_fill, Color::BLACK, c.accent),
+        Role::Primary => (c.primary_fill, c.on_primary, c.primary_fill),
         Role::Danger => (c.surface, c.danger, c.line),
-        Role::Secondary => (c.secondary_soft, c.text, c.secondary),
-        Role::Choice(true) => (c.secondary_soft, c.text, c.secondary),
-        Role::Navigation(true) => (c.accent_soft, c.text, Color::TRANSPARENT),
+        Role::Secondary => (c.secondary_soft, c.text, c.line),
+        Role::Choice(true) | Role::Navigation(true) => (c.accent_soft, c.accent, c.accent_soft),
         Role::Choice(false) => (c.surface, c.muted, c.line),
         Role::Navigation(false) => (Color::TRANSPARENT, c.muted, Color::TRANSPARENT),
     };
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    // Orange primary fills retain black labels in both themes, including hover.
-    let hover_tint = if matches!(role, Role::Primary) {
-        Color::BLACK
+    let hovered_background = if matches!(role, Role::Primary) {
+        // Darken light-theme fills and lighten dark-theme fills to keep labels readable.
+        let tint = if c.on_primary == Color::WHITE {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        };
+        Color {
+            r: background.r * 0.9 + tint.r * 0.1,
+            g: background.g * 0.9 + tint.g * 0.1,
+            b: background.b * 0.9 + tint.b * 0.1,
+            a: 1.,
+        }
+    } else if matches!(role, Role::Navigation(false)) {
+        c.secondary_soft
     } else {
-        background
+        Color {
+            r: background.r * 0.88 + c.accent.r * 0.12,
+            g: background.g * 0.88 + c.accent.g * 0.12,
+            b: background.b * 0.88 + c.accent.b * 0.12,
+            a: 1.,
+        }
     };
     let mut style = button::Style {
         background: Some(
             if hovered {
-                Color {
-                    r: background.r * 0.8 + hover_tint.r * 0.2,
-                    g: background.g * 0.8 + hover_tint.g * 0.2,
-                    b: background.b * 0.8 + hover_tint.b * 0.2,
-                    a: background.a,
-                }
+                hovered_background
             } else {
                 background
             }
@@ -130,15 +199,16 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
         text_color: foreground,
         border: border(
             if hovered {
-                if matches!(role, Role::Secondary | Role::Choice(_)) {
-                    c.secondary
-                } else {
-                    c.accent
+                match role {
+                    Role::Primary => hovered_background,
+                    Role::Secondary | Role::Choice(false) => c.secondary,
+                    Role::Danger => c.danger,
+                    Role::Choice(true) | Role::Navigation(_) => c.accent,
                 }
             } else {
                 outline
             },
-            7.,
+            8.,
         ),
         ..Default::default()
     };
@@ -171,7 +241,7 @@ pub(super) fn input(theme: &Theme, status: text_input::Status) -> text_input::St
             } else {
                 c.line
             },
-            7.,
+            8.,
         ),
         icon: c.muted,
         placeholder: c.muted,

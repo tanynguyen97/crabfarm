@@ -6,12 +6,16 @@ There is no HTML, CSS, JavaScript,
 Tauri, browser engine, WebView2, npm dependency, or frontend build step. The CLI
 and daemon do not depend on the GUI toolkit.
 
-Presentation tokens live in `src/dashboard/style.rs`: coordinated slate surfaces,
-a primary orange accent, neutral secondary accents, black light-mode text, section
-cards, outlined navigation icons and shared control/input
-styles. The matching tab icon appears beside both the sidebar label and the
-selectable page title, as in the legacy GPUI layout. Contrast tests cover enabled
-text and controls in both light and dark, including hovered and pressed actions.
+Presentation tokens live in `src/dashboard/style.rs`: cool neutral surfaces,
+indigo primary actions and selected navigation, ink light-mode text, section
+cards, outlined navigation icons and shared control/input styles. Bundled Inter
+4.1 supplies regular body text, medium control labels and semibold headings in
+both themes (28 px page titles, 18 px section headings, 14 px body text and
+12 px captions). The static font files and SIL Open Font License live in `fonts/`;
+no system installation or runtime download is needed. Blue local, teal delegated
+and amber serving chart marks share theme-aware tokens with their legend. The
+matching tab icon appears beside both the sidebar label and the selectable page
+title, as in the legacy GPUI layout. Contrast tests cover enabled text and controls in both light and dark, including hovered and pressed actions.
 Action groups wrap with consistent row
 spacing so routing, scheduling and filtering controls fit compact cards.
 Slim theme-aware scrollbars have transparent tracks and disappear when content

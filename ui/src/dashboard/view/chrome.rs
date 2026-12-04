@@ -13,27 +13,21 @@ impl Dashboard {
     pub(crate) fn view(&self, _: window::Id) -> Element<'_, Message> {
         let s = &self.state;
         let brand = row![
-            container(text("c").size(22).font(iced::Font {
-                weight: iced::font::Weight::Bold,
-                ..Default::default()
-            }))
-            .width(34)
-            .height(34)
-            .center_x(34)
-            .center_y(34)
-            .style(|theme| container::Style {
-                background: Some(style::colors(theme).primary_fill.into()),
-                text_color: Some(Color::BLACK),
-                border: iced::Border {
-                    radius: 10.into(),
+            container(text("c").size(22).font(style::HEADING))
+                .width(34)
+                .height(34)
+                .center_x(34)
+                .center_y(34)
+                .style(|theme| container::Style {
+                    background: Some(style::colors(theme).primary_fill.into()),
+                    text_color: Some(style::colors(theme).on_primary),
+                    border: iced::Border {
+                        radius: 10.into(),
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            }),
-            text("crabfarm").size(21).font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..Default::default()
-            })
+                }),
+            text("crabfarm").size(21).font(style::HEADING)
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
@@ -43,7 +37,11 @@ impl Dashboard {
             let mut control = button(
                 row![
                     widget::canvas(NavIcon(tab, selected)).width(18).height(18),
-                    text(tab.title()).size(14)
+                    text(tab.title()).size(style::BODY_SIZE).font(if selected {
+                        style::HEADING
+                    } else {
+                        style::LABEL
+                    })
                 ]
                 .spacing(12)
                 .align_y(iced::Alignment::Center),
@@ -70,7 +68,7 @@ impl Dashboard {
             } else {
                 style::Role::Primary
             };
-            let mut control = button(text(label).size(13))
+            let mut control = button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
                 .padding([9, 12])
                 .width(Length::Fill)
                 .style(move |theme, status| style::control(theme, status, role));
@@ -108,7 +106,7 @@ impl Dashboard {
                     } else {
                         "○  Node stopped"
                     })
-                    .size(12)
+                    .size(style::CAPTION_SIZE)
                 )
                 .padding([8, 4])
                 .style(|theme| container::Style {
@@ -158,7 +156,7 @@ impl Dashboard {
             ..Default::default()
         });
         let mut status = text_editor(&self.status)
-            .size(12)
+            .size(style::CAPTION_SIZE)
             .style(style::metadata)
             .height(Length::Shrink)
             .max_height(64);
@@ -222,7 +220,7 @@ impl Dashboard {
                 )]
             };
             for (label, action, role) in choices {
-                let mut submit = button(label)
+                let mut submit = button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
                     .padding([10, 16])
                     .style(move |theme, status| style::control(theme, status, role));
                 let message = (!s.busy
@@ -244,11 +242,15 @@ impl Dashboard {
                 ));
             }
             controls = controls.push(super::super::keyboard_button::wrap(
-                button(if matches!(dialog, Dialog::Invite) {
-                    "Done"
-                } else {
-                    "Cancel"
-                })
+                button(
+                    text(if matches!(dialog, Dialog::Invite) {
+                        "Done"
+                    } else {
+                        "Cancel"
+                    })
+                    .size(style::LABEL_SIZE)
+                    .font(style::LABEL),
+                )
                 .padding([10, 16])
                 .style(|theme, status| style::control(theme, status, style::Role::Secondary))
                 .on_press(Message::Act(Action::CloseDialog)),

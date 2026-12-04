@@ -5,7 +5,7 @@ use super::canvas::{Chart, NavIcon};
 use super::chrome::page_description;
 use crate::state::Confirmation;
 use iced::{
-    Color, Element, Length, Theme,
+    Element, Length, Theme,
     widget::{
         self, Space, button, column, container, row, scrollable, text, text_editor, text_input,
     },
@@ -49,20 +49,13 @@ impl Dashboard {
                 } => {
                     let mut editor = text_editor(content)
                         .size(if index == 0 {
-                            28.
+                            style::TITLE_SIZE
                         } else if heading {
-                            17.
+                            style::HEADING_SIZE
                         } else {
                             *size
                         })
-                        .font(if heading {
-                            iced::Font {
-                                weight: iced::font::Weight::Semibold,
-                                ..Default::default()
-                            }
-                        } else {
-                            iced::Font::default()
-                        })
+                        .font(if heading { style::HEADING } else { style::BODY })
                         .height(if *height == 0. {
                             Length::Shrink
                         } else {
@@ -92,7 +85,9 @@ impl Dashboard {
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
-                        let mut control = button(text(*label).size(13)).padding([8, 12]);
+                        let mut control =
+                            button(text(*label).size(style::LABEL_SIZE).font(style::LABEL))
+                                .padding([8, 12]);
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
@@ -154,7 +149,7 @@ impl Dashboard {
                         ),
                     };
                     let mut editor = text_input(input.placeholder(placeholder), value)
-                        .size(14)
+                        .size(style::BODY_SIZE)
                         .padding([10, 12])
                         .style(style::input)
                         .id(iced::widget::Id::from(id))
@@ -169,11 +164,11 @@ impl Dashboard {
                         }
                     }
                     column![
-                        text(*placeholder)
-                            .size(12)
-                            .style(|theme| widget::text::Style {
-                                color: Some(style::colors(theme).muted)
-                            }),
+                        text(*placeholder).size(style::CAPTION_SIZE).style(|theme| {
+                            widget::text::Style {
+                                color: Some(style::colors(theme).muted),
+                            }
+                        }),
                         editor
                     ]
                     .spacing(6)
@@ -183,28 +178,24 @@ impl Dashboard {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();
                     let mut legend = row![].spacing(12);
-                    for (label, count, color) in [
+                    for (label, count, series) in [
+                        ("Local", current.map(|c| c.local), style::Series::Local),
                         (
-                            "Local",
-                            current.map(|c| c.local),
-                            Some(Color::from_rgb8(59, 130, 246)),
+                            "Delegated",
+                            current.map(|c| c.remote),
+                            style::Series::Delegated,
                         ),
-                        ("Delegated", current.map(|c| c.remote), None),
                         (
                             "Serving",
                             current.map(|c| c.serving),
-                            Some(Color::from_rgb8(245, 158, 11)),
+                            style::Series::Serving,
                         ),
                     ] {
                         legend = legend.push(
                             row![
                                 container(Space::new().width(7).height(7)).style(move |theme| {
                                     container::Style {
-                                        background: Some(
-                                            color
-                                                .unwrap_or_else(|| style::colors(theme).secondary)
-                                                .into(),
-                                        ),
+                                        background: Some(series.color(style::colors(theme)).into()),
                                         border: iced::Border {
                                             radius: 2.into(),
                                             ..Default::default()
@@ -216,7 +207,7 @@ impl Dashboard {
                                     "{label}: {}",
                                     count.map_or_else(|| "—".into(), |n| n.to_string())
                                 ))
-                                .size(12)
+                                .size(style::CAPTION_SIZE)
                                 .style(|theme| {
                                     widget::text::Style {
                                         color: Some(style::colors(theme).muted),
@@ -233,17 +224,14 @@ impl Dashboard {
                         } else {
                             "Running jobs · no live status"
                         })
-                        .size(17)
-                        .font(iced::Font {
-                            weight: iced::font::Weight::Semibold,
-                            ..Default::default()
-                        }),
+                        .size(style::HEADING_SIZE)
+                        .font(style::HEADING),
                         legend.wrap().vertical_spacing(6),
                         widget::canvas(Chart(bins)).width(Length::Fill).height(96),
                         row![
-                            text("3 min ago").size(12),
+                            text("3 min ago").size(style::CAPTION_SIZE),
                             Space::new().width(Length::Fill),
-                            text("Now").size(12)
+                            text("Now").size(style::CAPTION_SIZE)
                         ]
                     ]
                     .spacing(8)
@@ -254,7 +242,7 @@ impl Dashboard {
                 } else {
                     "••••••••••••••••••••••••"
                 })
-                .size(14)
+                .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
                 Block::JobRow(cells) => {
@@ -271,15 +259,8 @@ impl Dashboard {
                             && cell == 2
                             && matches!(value.text().as_str(), "Failed" | "Disconnected");
                         let mut editor = text_editor(value)
-                            .size(12)
-                            .font(iced::Font {
-                                weight: if header {
-                                    iced::font::Weight::Semibold
-                                } else {
-                                    iced::font::Weight::Normal
-                                },
-                                ..Default::default()
-                            })
+                            .size(style::CAPTION_SIZE)
+                            .font(if header { style::HEADING } else { style::BODY })
                             .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
@@ -316,11 +297,13 @@ impl Dashboard {
             if index == 0 {
                 content = content.push(element);
                 if !dialog {
-                    content = content.push(text(page_description(self.state.tab)).size(13).style(
-                        |theme| widget::text::Style {
-                            color: Some(style::colors(theme).muted),
-                        },
-                    ));
+                    content = content.push(
+                        text(page_description(self.state.tab))
+                            .size(style::LABEL_SIZE)
+                            .style(|theme| widget::text::Style {
+                                color: Some(style::colors(theme).muted),
+                            }),
+                    );
                 }
             } else {
                 section = section.push(element);

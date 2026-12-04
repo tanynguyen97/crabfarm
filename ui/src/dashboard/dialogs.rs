@@ -310,7 +310,7 @@ pub(super) fn note(b: &mut Vec<Block>, value: impl AsRef<str>) {
     let value = value.as_ref();
     b.push(Block::Text {
         content: text_editor::Content::with_text(value),
-        size: 14.,
+        size: super::style::BODY_SIZE,
         height: 0.,
     });
 }

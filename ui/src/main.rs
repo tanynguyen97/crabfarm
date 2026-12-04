@@ -18,6 +18,7 @@ use dashboard::Dashboard;
 fn main() -> std::process::ExitCode {
     diagnostics::init();
     let result = iced::daemon(Dashboard::boot, Dashboard::update, Dashboard::view)
+        .settings(Dashboard::settings())
         .title(Dashboard::title)
         .theme(Dashboard::theme)
         .subscription(Dashboard::subscription)

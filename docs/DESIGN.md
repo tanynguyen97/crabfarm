@@ -224,8 +224,8 @@ explicit Quit return iced's exit task. Native folder selection uses rfd.
 
 The companion uses theme-aware read-only metadata and controls,
 a narrow labeled navigation rail and distinct sections for each page's task.
-Coordinated slate light/dark surfaces, a restrained neutral secondary accent, outlined
-navigation icons, semibold page/section headings and bordered section cards
+Cool neutral light/dark surfaces, indigo accents, outlined navigation icons,
+bundled Inter regular/medium/semibold typography and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
 actions are quieter outlined controls with explicit confirmation. Inputs,
 dialogs and the status strip share presentation tokens; enabled text/control
@@ -289,9 +289,14 @@ Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
 outline and activate with Enter or Space (not key-repeat or command shortcuts).
 Each sidebar tab label and its selectable page title share a matching outlined
 icon, rendered at the appropriate navigation/header size.
-The desktop palette uses orange primary actions/navigation and neutral secondary
-actions/choices and delegated-job chart marks. Light-mode content text and orange
-button labels are black; dark-mode content text remains light for contrast.
+The desktop palette uses indigo primary actions and selected navigation/choices,
+with quiet neutral secondary actions. Light-mode content text is ink; dark-mode
+content text is near white. Primary fills pair with white labels in light mode
+and dark ink labels in dark mode. Blue local, teal delegated and amber serving
+chart marks use the same theme-aware tokens as their legend. Inter 4.1 regular,
+medium and semibold fonts are embedded under the SIL Open Font License without
+system installation or runtime download. Page titles are 28 px, section headings
+18 px, body text 14 px, control labels 13 px and captions 12 px.
 The UI writes best-effort per-process lifecycle diagnostics to
 `logs/ui-<pid>.log` in the node data directory, bounded to 256 KiB per file.
 Panic records include source location/backtrace but exclude arbitrary panic
