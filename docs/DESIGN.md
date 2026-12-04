@@ -193,7 +193,13 @@ and hide non-overflowing rails. Compact navigation keeps all six links visible;
 the running-jobs chart pairs its series colors with labeled counts (a dash when
 live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
-an empty full-height dialog for a short warning.
+an empty full-height dialog for a short warning. A running node exposes a
+**Stop/Restart node…** sidebar control whose modal offers **Stop**, **Restart**,
+and **Cancel**. Stop uses authenticated shutdown; Restart waits for shutdown
+to complete before requesting a start through the existing daemon launcher.
+A failed shutdown prevents starting a replacement. Both operations run on the
+background worker and refresh status on completion; Cancel sends no request.
+Startup configuration is unchanged.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
 It offers a prominent invitation above the chart while no peers are connected.
@@ -204,19 +210,32 @@ local usage is measured automatically while the page is open and can be opened
 in the file manager; unavailable live hit counts show a dash rather than a
 fabricated zero. Settings
  groups appearance, read-only capacity, build scheduling, startup and Cargo integration. Cargo routing
-appears immediately below Machines in the navigation and combines installation/removal,
-repository opt-in/out and routing verification with on-demand Doctor diagnostics.
-Diagnostics is a section of this setup page, not a separate navigation or tray tab.
-The routing page starts with a last-check readiness summary and a setup-check
-action. Numbered setup sections distinguish primary
-actions from quiet inverse actions; routing results live beside verification rather
-than in a detached card. Diagnostic findings show problems before healthy checks,
-with explicit severity labels and repair hints, plus a last-check finding count
-and an attention count (warnings and problems). Unchecked routing is never shown as ready.
-Safety warnings and explicit mutation confirmations remain visible.
+appears immediately below Machines in the navigation and includes maintenance and
+optional repository setup. A single primary Run maintenance action gathers checks,
+starts a stopped farm node when an identity exists, clears a temporary unresponsive
+marker only when the node answers, and gathers fresh checks after repairs.
+Selecting a repository changes the action to Set up & repair: that explicit opt-in
+also installs a missing Cargo dispatcher and enables the selected Git repository
+and all its worktrees. The page explains these changes before the action, including
+Windows user PATH changes and required terminal/app restarts. Invalid repository
+input is rejected before any mutation. Opening a page and status polling are read-only.
+Maintenance never creates or joins a farm, stops an unresponsive node, changes
+startup settings, rewrites project configuration, or clears compile caches.
+Missing farm membership links to the existing create/join dialog. Startup controls
+remain under Settings, including repair of a stale startup entry.
+The page shows an unchecked state until checks complete, then a compact summary,
+repair counts and remaining problems/warnings. Healthy checks and detailed repair
+hints expand under Show details; installation/removal and repository opt-in/out
+controls expand under Advanced controls and retain their existing confirmations.
+Check only performs the same selected-project diagnosis without repairs. Diagnostics
+are part of this page, not a separate navigation or tray tab. Changing the selected
+folder invalidates prior results. Failed maintenance clears stale readiness and
+reports a classified retry message; individual repair failures remain in the fresh
+report without exposing backend error text. Backend maintenance belongs to
+`crabfarm-management::doctor`, with injectable orchestration tests.
 Repository and invitation address inputs keep visible labels and show concrete
 path/host examples as placeholders. When farm switching is blocked by a running
-node or unknown status, the dialog explains how to cancel and reach Stop node
+node or unknown status, the dialog explains how to cancel and reach Stop/Restart node
 in the sidebar; a known stopped node does not show that blocking guidance.
 Read-only page, dialog and status text supports pointer selection and the
 platform copy shortcut through read-only iced text editors. All edit actions are
@@ -370,18 +389,14 @@ settings and refusing invalid configuration. Saving runs on the background worke
 does not start or stop a node, and requires a subsequent node restart to take effect.
 The UI states this requirement alongside the controls and after saving. Selecting
 the already saved mode does not write configuration again.
-Cargo-config integration, Doctor fixes and diagnostic export stay in the CLI.
-The Cargo routing page adds an explicit three-step flow: install the dispatcher,
-choose a repository/worktree directory with the native folder picker (a typed
-absolute path remains accepted) and enable it, then check routing on demand.
-The same page includes explicit setup/connection checks and their findings and repair
-hints; running these diagnostics makes no repairs.
-Installation/removal and repository opt-ins require confirmation and run on the
-background worker. Settings links to this flow, and Overview surfaces it only when
-a job connection needs attention. Checks use the app's
-inherited PATH, not a terminal's aliases or an IDE's absolute Cargo path; restart
-the app after PATH setup and check the agent's terminal too. Opening a page or
-polling farm status never installs a dispatcher or enables a repository.
+Cargo-config integration and diagnostic export stay in the CLI. The Cargo routing
+page combines setup and supported runtime fixes into the maintenance flow above.
+Repository selection uses a native folder picker or typed absolute path. Checks
+and repairs run on the bounded background worker. Routing checks use the app's
+inherited PATH, not terminal aliases or absolute IDE Cargo paths. On Unix, installing
+the dispatcher leaves shell profiles unchanged; details explain how to obtain the
+required PATH line. Settings links to this flow, and Overview surfaces it when a
+job connection needs attention.
 On Windows, closing or minimizing the window hides it to the tray if available.
 Left-clicking the tray icon restores and activates the UI. Only right-click
 opens its menu, which offers Open, shortcuts to all pages, Refresh status,
@@ -413,7 +428,8 @@ Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
 Light/dark/system theme selection is available. Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
-The worktree helper's Start and Build actions both build that companion daemon.
+The worktree helper's Start and Build actions build both the CLI and daemon beside
+the UI, so Cargo setup and maintenance have their required executables.
 Settings shows only Enable when startup is off or Disable when it is on, with
 confirmation required before changing the entry. When startup status is
 unavailable (including custom data homes), no startup action is offered. A failed

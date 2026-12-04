@@ -607,7 +607,19 @@ fn target_dir(root: &Path, cwd: &Path, cargo_home: Option<&Path>) -> PathBuf {
 }
 
 pub fn gather(data_dir: &Path) -> anyhow::Result<Facts> {
-    let exe = std::env::current_exe()?;
+    gather_for_project(data_dir, None)
+}
+
+pub fn gather_for_project(data_dir: &Path, repository: Option<&Path>) -> anyhow::Result<Facts> {
+    let mut exe = std::env::current_exe()?;
+    if exe.file_stem().is_some_and(|name| name == "crabfarm-ui") {
+        // Compare the terminal CLI with its sibling, not the desktop executable.
+        exe = exe.with_file_name(if cfg!(windows) {
+            "crabfarm.exe"
+        } else {
+            "crabfarm"
+        });
+    }
     let cfg = config::Config::load(data_dir).unwrap_or_default();
     let node = match cargo_cmd::query_status(data_dir) {
         Some(Message::FarmStatus {
@@ -638,7 +650,9 @@ pub fn gather(data_dir: &Path) -> anyhow::Result<Facts> {
             env_wrappers.push((var.to_string(), v));
         }
     }
-    let cwd = std::env::current_dir()?;
+    let cwd = repository
+        .map(Path::to_path_buf)
+        .map_or_else(std::env::current_dir, Ok)?;
     let project = crate::enable::find_project_root(&cwd).map(|root| {
         let home = cargo_home();
         let config_wrapper = cargo_cmd::effective_wrapper(&[], &cwd, home.as_deref(), &|_| None)
@@ -767,6 +781,9 @@ pub fn run(fix: bool) -> anyhow::Result<i32> {
     println!("Run `crabfarm doctor` again to check.");
     Ok(i32::from(failed))
 }
+
+mod maintenance;
+pub use maintenance::{Maintenance, maintain};
 
 mod dump;
 pub use dump::{

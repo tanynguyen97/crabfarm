@@ -62,7 +62,7 @@ fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
     let mut ui = fixture();
     let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
     for modal in [false, true] {
-        ui.state.dialog = modal.then_some(Dialog::Confirm(Confirmation::Stop));
+        ui.state.dialog = modal.then_some(Dialog::NodeControl);
         ui.rebuild();
         let mut element = ui.view(ui.window);
         let mut tree = Tree::new(element.as_widget());
@@ -100,7 +100,63 @@ fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
                 &renderer,
                 &mut dialog_stops,
             );
-            assert_eq!(stops.0.len(), dialog_stops.0.len() + 2);
+            assert_eq!(stops.0.len(), dialog_stops.0.len() + 3);
+        }
+    }
+}
+
+#[test]
+fn node_control_modal_keeps_stop_restart_and_cancel_keyboard_accessible() {
+    use iced::advanced::{
+        Layout,
+        widget::{Id, Operation, operation::Focusable},
+    };
+    #[derive(Default)]
+    struct Controls(Vec<Id>);
+    impl Operation for Controls {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, _: iced::Rectangle, _: &mut dyn Focusable) {
+            if let Some(id) = id {
+                self.0.push(id.clone());
+            }
+        }
+    }
+    let mut ui = fixture();
+    ui.state.snapshot.as_mut().unwrap().in_farm = true;
+    ui.state.snapshot.as_mut().unwrap().running = true;
+    ui.state.dialog = Some(Dialog::NodeControl);
+    let renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    for busy in [false, true] {
+        ui.state.busy = busy;
+        ui.rebuild();
+        let mut element = ui.view(ui.window);
+        let mut tree = Tree::new(element.as_widget());
+        let size = iced::Size::new(640., 520.);
+        let node =
+            element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+        let mut controls = Controls::default();
+        element
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), &renderer, &mut controls);
+        for id in ["submit-Stop", "submit-Restart"] {
+            assert_eq!(
+                controls.0.contains(&Id::new(id)),
+                !busy,
+                "node choices must be keyboard accessible only when idle"
+            );
+        }
+        assert!(controls.0.contains(&Id::new("close-dialog")));
+        assert!(!controls.0.contains(&Id::new("submit-Confirm")));
+        for tab in Tab::ALL {
+            assert!(
+                !controls
+                    .0
+                    .contains(&Id::from(format!("nav-{}", tab.title())))
+            );
         }
     }
 }
@@ -149,6 +205,7 @@ fn all_pages_and_dialogs_layout_with_software_renderer_at_supported_sizes() {
                 Some(Dialog::JoinFarm),
                 Some(Dialog::JoinFarmConfirm),
                 Some(Dialog::Invite),
+                Some(Dialog::NodeControl),
                 Some(Dialog::RouteEnable(true)),
                 Some(Dialog::Confirm(Confirmation::ClearCache)),
             ] {
@@ -348,6 +405,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             Dialog::ChangeCache,
             Dialog::ChangeCacheConfirm,
             Dialog::Invite,
+            Dialog::NodeControl,
             Dialog::Confirm(Confirmation::ClearCache),
         ]
         .into_iter()

@@ -48,6 +48,16 @@ of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
 claimed without native profiling.
 
+Cargo routing includes one primary **Run maintenance** action: check setup, apply
+supported node/connection fixes, and recheck. Select a trusted repository to use
+**Set up & repair**, which also installs missing Cargo routing and enables that
+repository and its worktrees. The page states PATH changes before this opt-in.
+**Check only** is read-only. Healthy checks and repair hints live under **Show
+details**, and manual enable/disable/install/remove actions under **Advanced
+controls**. Startup remains an independent Settings choice. Farm creation/joining
+still uses its dedicated dialog. All maintenance runs on the background worker;
+changing the selected folder clears previous check results.
+
 ## Run
 
 ### Crash diagnostics
@@ -89,6 +99,7 @@ not WebKitGTK; folder picking uses the XDG portal. Windows release builds do not
 require the HLSL compiler (`fxc.exe`). No installer, service or persistent
 environment setting is changed by building the UI.
 
+The worktree helper builds the CLI and daemon beside the UI for setup and maintenance.
 Put `crabfarm-ui` beside `crabfarm` and `crabfarmd` to use Cargo routing, node-start and sign-in startup
 controls. Both manifests inherit the same machine-local target directory when
 configured, so development binaries are normally already side by side. Release
@@ -270,7 +281,10 @@ also defaults to `dev`. The channel is captured at build time.
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the
   creator node; it must be running when the other machine joins.
-- Node controls: explicit start/stop and authenticated shutdown.
+- Node controls: **Start node** when stopped; **Stop/Restart node…** when running
+  opens a modal with **Stop**, **Restart**, and **Cancel**. Restart waits for
+  authenticated shutdown to finish before requesting a start. Cancel leaves the
+  node running, and these controls do not change startup settings.
 - Windows: closing or minimizing hides the app to a tray icon. Left-click opens
   the UI; only right-click shows the menu. The menu includes Open, shortcuts to
   Overview, Machines, Cargo routing, Activity, Cache and Settings, Refresh status,

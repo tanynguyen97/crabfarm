@@ -210,156 +210,214 @@ impl Dashboard {
                 );
             }
             Tab::Projects => {
-                let status = s.routing.as_ref();
-                let ready = status.is_some_and(|s| {
-                    s.installed
-                        && s.on_path
-                        && s.registered
-                        && !s.bypassed
-                        && s.common_dir.is_some()
-                });
-                heading(
-                    &mut b,
-                    if ready {
-                        "Last check: routing ready"
-                    } else if status.is_some() {
-                        "Last check: setup needs attention"
-                    } else {
-                        "Set up once. Build as usual."
-                    },
-                );
-                note(
-                    &mut b,
-                    status.map_or_else(
-                        || "Dispatcher, app PATH and repository: not checked".into(),
-                        |s| {
-                            format!(
-                                "Dispatcher: {} · App PATH: {} · Repository: {}{}",
-                                if s.installed { "Installed" } else { "Missing" },
-                                if s.on_path { "Ready" } else { "Needs setup" },
-                                if s.common_dir.is_none() {
-                                    "Not found"
-                                } else if s.registered {
-                                    "Enabled"
-                                } else {
-                                    "Not enabled"
-                                },
-                                if s.bypassed {
-                                    " · Bypassed by CRABFARM_ROUTE=off"
-                                } else {
-                                    ""
-                                }
-                            )
-                        },
-                    ),
-                );
-                buttons(
-                    &mut b,
-                    vec![("Run setup checks", Action::Diagnostics, enabled)],
-                );
-                heading(&mut b, "1 · Install on this machine");
-                note(
-                    &mut b,
-                    "Install the Cargo dispatcher once. Rustup's Cargo stays intact. This adds only cargo; use crabfarm path add for the CLI command.",
-                );
-                buttons(
-                    &mut b,
-                    vec![
-                        (
-                            "Install dispatcher…",
-                            Action::Confirm(Confirmation::RouteInstall(true)),
-                            enabled,
-                        ),
-                        (
-                            "Remove…",
-                            Action::Confirm(Confirmation::RouteInstall(false)),
-                            enabled,
-                        ),
-                    ],
-                );
-                note(
-                    &mut b,
-                    "Changes user PATH on Windows. Restart terminals and this app afterwards.",
-                );
-                heading(&mut b, "2 · Enable a repository");
-                b.push(Block::Input(
-                    Input::Project,
-                    "Absolute repository or worktree path",
-                ));
-                buttons(
-                    &mut b,
-                    vec![
-                        ("Choose folder…", Action::Browse, enabled),
-                        ("Enable routing…", Action::RouteEnable(true), enabled),
-                        ("Disable…", Action::RouteEnable(false), enabled),
-                    ],
-                );
-                note(
-                    &mut b,
-                    "Applies to the repository and all its worktrees. No project files change.",
-                );
-                heading(&mut b, "3 · Verify routing");
-                buttons(&mut b, vec![("Check routing", Action::RouteCheck, enabled)]);
-                if let Some(status) = status {
-                    note(&mut b, status.summary());
-                    note(
-                        &mut b,
-                        format!(
-                            "Checked Git common directory: {}",
-                            status
-                                .common_dir
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "No repository found".into())
-                        ),
-                    );
-                }
-                note(
-                    &mut b,
-                    "Checks this app's PATH, not shell aliases or absolute IDE Cargo paths. Restart after PATH setup; also run crabfarm route status in your terminal.",
-                );
-                heading(&mut b, "Diagnostics");
                 let issues = s
                     .findings
                     .iter()
                     .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
                     .count();
+                let route_attention = self.selected_repository().is_some()
+                    && s.routing.as_ref().is_some_and(|r| {
+                        !r.installed
+                            || !r.on_path
+                            || !r.registered
+                            || r.bypassed
+                            || r.common_dir.is_none()
+                    });
+                heading(
+                    &mut b,
+                    if !s.checked {
+                        "Keep your setup ready"
+                    } else if issues > 0 || route_attention {
+                        "Setup needs attention"
+                    } else {
+                        "Checks passed"
+                    },
+                );
                 note(
                     &mut b,
-                    if s.findings.is_empty() {
-                        "No setup checks run yet. No repairs are made.".into()
+                    if s.maintenance_message.is_empty() {
+                        "Check setup, apply supported fixes and verify the result in one step."
                     } else {
-                        format!(
-                            "Last checks: {} findings · {issues} need attention",
-                            s.findings.len()
-                        )
+                        &s.maintenance_message
                     },
                 );
                 buttons(
                     &mut b,
-                    vec![("Run checks again", Action::Diagnostics, enabled)],
+                    vec![(
+                        if s.busy {
+                            "Working…"
+                        } else if self.selected_repository().is_some() {
+                            "Set up & repair"
+                        } else {
+                            "Run maintenance"
+                        },
+                        Action::Maintenance,
+                        enabled,
+                    )],
                 );
-                if s.findings.is_empty() {
-                    note(&mut b, "No checks run yet. No repairs are made.");
-                }
-                let mut findings: Vec<_> = s.findings.iter().collect();
-                findings.sort_by_key(|f| std::cmp::Reverse(f.level));
-                for f in findings {
-                    let label = match f.level {
-                        crabfarm::doctor::Level::Problem => "Problem",
-                        crabfarm::doctor::Level::Warn => "Warning",
-                        crabfarm::doctor::Level::Note => "Note",
-                        crabfarm::doctor::Level::Ok => "OK",
-                    };
-                    note(&mut b, format!("{label}: {}", f.text));
-                    if let Some(hint) = &f.hint {
-                        note(&mut b, hint);
-                    }
-                }
                 note(
                     &mut b,
-                    "Share a secret-free report: crabfarm doctor --dump. Only build, check, test and clippy are routed. CRABFARM_ROUTE=off temporarily bypasses routing. Quitting does not disable it.",
+                    "Starts the farm node if needed and clears temporary connection delays.",
                 );
+                if s.snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| !snapshot.in_farm)
+                {
+                    note(&mut b, "Create or join a farm to finish setup.");
+                    buttons(
+                        &mut b,
+                        vec![("Create or join farm…", Action::Setup, enabled)],
+                    );
+                }
+                heading(&mut b, "Repository (optional)");
+                b.push(Block::Input(Input::Project, "Repository or worktree path"));
+                buttons(&mut b, vec![("Choose folder…", Action::Browse, enabled)]);
+                note(
+                    &mut b,
+                    if self.selected_repository().is_some() {
+                        "Set up & repair installs Cargo routing if needed and enables this trusted repository and all its worktrees. No project files change."
+                    } else {
+                        "Choose a trusted repository to include Cargo setup."
+                    },
+                );
+                if self.selected_repository().is_some() {
+                    note(
+                        &mut b,
+                        if cfg!(windows) {
+                            "Updates user PATH if installation is needed. Restart terminals and this app afterward."
+                        } else {
+                            "If installation is needed, add the Cargo dispatcher to your shell PATH (see details)."
+                        },
+                    );
+                }
+                if s.checked {
+                    note(
+                        &mut b,
+                        format!(
+                            "Last checks: {} findings · {issues} need attention",
+                            s.findings.len()
+                        ),
+                    );
+                    if let Some(route) = &s.routing
+                        && self.selected_repository().is_some()
+                    {
+                        note(&mut b, route.summary());
+                    }
+                    let mut findings: Vec<_> = s
+                        .findings
+                        .iter()
+                        .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
+                        .collect();
+                    findings.sort_by_key(|f| std::cmp::Reverse(f.level));
+                    for f in findings {
+                        note(
+                            &mut b,
+                            format!(
+                                "{}: {}",
+                                if f.level == crabfarm::doctor::Level::Problem {
+                                    "Problem"
+                                } else {
+                                    "Warning"
+                                },
+                                f.text
+                            ),
+                        );
+                    }
+                }
+                buttons(
+                    &mut b,
+                    vec![
+                        ("Check only", Action::Diagnostics, enabled),
+                        (
+                            if self.diagnostic_details {
+                                "Hide details"
+                            } else {
+                                "Show details"
+                            },
+                            Action::DiagnosticDetails,
+                            true,
+                        ),
+                    ],
+                );
+                if self.diagnostic_details {
+                    heading(&mut b, "Diagnostic details");
+                    if !s.checked {
+                        note(&mut b, "Run maintenance or Check only to see results.");
+                    }
+                    let mut findings: Vec<_> = s.findings.iter().collect();
+                    findings.sort_by_key(|f| std::cmp::Reverse(f.level));
+                    for f in findings {
+                        let label = match f.level {
+                            crabfarm::doctor::Level::Problem => "Problem",
+                            crabfarm::doctor::Level::Warn => "Warning",
+                            crabfarm::doctor::Level::Note => "Note",
+                            crabfarm::doctor::Level::Ok => "OK",
+                        };
+                        note(&mut b, format!("{label}: {}", f.text));
+                        if let Some(hint) = &f.hint {
+                            note(&mut b, hint);
+                        }
+                    }
+                    note(
+                        &mut b,
+                        "Checks use this app's PATH. Terminal aliases and IDE Cargo paths may differ. Share a secret-free report with crabfarm doctor --dump. Startup controls are under Settings.",
+                    );
+                }
+                if self.diagnostic_details && !cfg!(windows) {
+                    note(
+                        &mut b,
+                        "Run crabfarm route install in your terminal to see the PATH line for your shell profile.",
+                    );
+                }
+                buttons(
+                    &mut b,
+                    vec![(
+                        if self.advanced_setup {
+                            "Hide advanced controls"
+                        } else {
+                            "Advanced controls"
+                        },
+                        Action::AdvancedSetup,
+                        true,
+                    )],
+                );
+                if self.advanced_setup {
+                    heading(&mut b, "Cargo routing controls");
+                    buttons(
+                        &mut b,
+                        vec![
+                            (
+                                "Install dispatcher…",
+                                Action::Confirm(Confirmation::RouteInstall(true)),
+                                enabled,
+                            ),
+                            (
+                                "Remove dispatcher…",
+                                Action::Confirm(Confirmation::RouteInstall(false)),
+                                enabled,
+                            ),
+                        ],
+                    );
+                    buttons(
+                        &mut b,
+                        vec![
+                            (
+                                "Enable repository…",
+                                Action::RouteEnable(true),
+                                enabled && self.selected_repository().is_some(),
+                            ),
+                            (
+                                "Disable repository…",
+                                Action::RouteEnable(false),
+                                enabled && self.selected_repository().is_some(),
+                            ),
+                        ],
+                    );
+                    note(
+                        &mut b,
+                        "Only build, check, test and clippy are routed. CRABFARM_ROUTE=off temporarily bypasses routing. Quitting does not disable it.",
+                    );
+                }
             }
             Tab::Cache => {
                 heading(&mut b, "Local storage");
@@ -761,9 +819,10 @@ impl Dashboard {
                             Action::Confirm(_) | Action::RouteEnable(false) | Action::JoinFarm => {
                                 style::Role::Danger
                             }
-                            Action::GenerateInvite | Action::RouteEnable(true) | Action::Invite => {
-                                style::Role::Primary
-                            }
+                            Action::Maintenance
+                            | Action::GenerateInvite
+                            | Action::RouteEnable(true)
+                            | Action::Invite => style::Role::Primary,
                             _ => style::Role::Secondary,
                         };
                         control =
@@ -1043,7 +1102,7 @@ impl Dashboard {
         }
         let mut actions = column![].spacing(8);
         let mut add = |label, action| {
-            let role = if matches!(action, Action::Confirm(_)) {
+            let role = if matches!(action, Action::Confirm(_) | Action::NodeControl) {
                 style::Role::Secondary
             } else {
                 style::Role::Primary
@@ -1067,7 +1126,7 @@ impl Dashboard {
                 add("Start node", Action::Start);
             }
             if snapshot.running {
-                add("Stop node…", Action::Confirm(Confirmation::Stop));
+                add("Stop/Restart node…", Action::NodeControl);
             }
         }
         let sidebar = container(
@@ -1171,29 +1230,38 @@ impl Dashboard {
                 _ => "Confirm",
             };
             let mut controls = row![].spacing(10);
-            if !matches!(dialog, Dialog::Invite) {
+            let choices = if matches!(dialog, Dialog::NodeControl) {
+                vec![
+                    ("Stop", Action::Stop, style::Role::Danger),
+                    ("Restart", Action::Restart, style::Role::Primary),
+                ]
+            } else if matches!(dialog, Dialog::Invite) {
+                vec![]
+            } else {
                 let destructive = matches!(
                     dialog,
                     Dialog::JoinFarmConfirm
                         | Dialog::RouteEnable(false)
                         | Dialog::Confirm(
-                            Confirmation::Stop
-                                | Confirmation::ClearCache
+                            Confirmation::ClearCache
                                 | Confirmation::RouteInstall(false)
                                 | Confirmation::Startup(false)
                         )
                 );
-                let mut submit = button(label).padding([10, 16]).style(move |theme, status| {
-                    style::control(
-                        theme,
-                        status,
-                        if destructive {
-                            style::Role::Danger
-                        } else {
-                            style::Role::Primary
-                        },
-                    )
-                });
+                vec![(
+                    label,
+                    Action::Submit,
+                    if destructive {
+                        style::Role::Danger
+                    } else {
+                        style::Role::Primary
+                    },
+                )]
+            };
+            for (label, action, role) in choices {
+                let mut submit = button(label)
+                    .padding([10, 16])
+                    .style(move |theme, status| style::control(theme, status, role));
                 let message = (!s.busy
                     && (!matches!(
                         dialog,
@@ -1202,7 +1270,7 @@ impl Dashboard {
                             | Dialog::ChangeCache
                             | Dialog::ChangeCacheConfirm
                     ) || stopped))
-                    .then_some(Message::Act(Action::Submit));
+                    .then_some(Message::Act(action));
                 if let Some(message) = &message {
                     submit = submit.on_press(message.clone());
                 }
@@ -1240,7 +1308,7 @@ impl Dashboard {
             .width(480)
             .height(Length::Fill)
             .max_height(match dialog {
-                Dialog::Confirm(_) => 260,
+                Dialog::NodeControl | Dialog::Confirm(_) => 260,
                 Dialog::RouteEnable(_) => 340,
                 Dialog::JoinFarmConfirm => 360,
                 Dialog::ChangeCache | Dialog::ChangeCacheConfirm => 480,

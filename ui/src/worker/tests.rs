@@ -4,7 +4,10 @@ use std::time::Duration;
 #[test]
 fn handler_is_injected_and_arbitrary_errors_are_classified_not_exposed() {
     let worker = Worker::spawn(|_| anyhow::bail!("fixture-only private error"));
-    for (request, snapshot) in [(Request::Snapshot, true), (Request::Diagnostics, false)] {
+    for (request, snapshot) in [
+        (Request::Snapshot, true),
+        (Request::Diagnostics(None), false),
+    ] {
         assert!(worker.try_send(request).is_ok());
         let reply = worker
             .receiver
@@ -12,7 +15,7 @@ fn handler_is_injected_and_arbitrary_errors_are_classified_not_exposed() {
             .unwrap();
         assert!(matches!(
             (reply, snapshot),
-            (Err(Failure::Snapshot), true) | (Err(Failure::Operation), false)
+            (Err(Failure::Snapshot), true) | (Err(Failure::Diagnostics), false)
         ));
     }
 }

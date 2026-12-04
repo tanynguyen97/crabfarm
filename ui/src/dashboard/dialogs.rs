@@ -128,7 +128,7 @@ impl Dashboard {
                     if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
                         note(
                             &mut b,
-                            "Stop this node using Stop node in the sidebar before switching farms. Cancel this dialog to access that control.",
+                            "Choose Stop in the Stop/Restart node dialog from the sidebar before switching farms. Cancel this dialog to access that control.",
                         );
                     }
                 }
@@ -235,6 +235,13 @@ impl Dashboard {
                 note(
                     &mut b,
                     "Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; execution and linking stay local. Only enable repositories you trust.",
+                );
+            }
+            Dialog::NodeControl => {
+                heading(&mut b, "Stop or restart node?");
+                note(
+                    &mut b,
+                    "Would you like to stop or restart this node? Active work may fall back locally. Restart stops the node before starting it again.",
                 );
             }
             Dialog::Confirm(c) => {

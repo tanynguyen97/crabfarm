@@ -23,13 +23,13 @@ pub enum Dialog {
     ChangeCache,
     ChangeCacheConfirm,
     Invite,
+    NodeControl,
     Confirm(Confirmation),
 }
 
 #[derive(Clone, Copy)]
 pub enum Confirmation {
     RouteInstall(bool),
-    Stop,
     ClearCache,
     Startup(bool),
 }
@@ -44,6 +44,8 @@ pub struct State {
     /// page measures it at once instead of waiting for the next interval.
     cache_sampled_at: Option<Instant>,
     pub findings: Vec<crabfarm::doctor::Finding>,
+    pub checked: bool,
+    pub maintenance_message: String,
     pub busy: bool,
     pub message: String,
     pub dialog: Option<Dialog>,
@@ -94,6 +96,8 @@ impl State {
             cache: None,
             cache_sampled_at: None,
             findings: vec![],
+            checked: false,
+            maintenance_message: String::new(),
             busy: false,
             message: String::new(),
             dialog: None,
@@ -120,6 +124,13 @@ impl State {
     ) {
         let (worker, requests, replies) = Worker::for_test();
         (Self::with_worker(worker), requests, replies)
+    }
+
+    pub fn reset_checks(&mut self) {
+        self.checked = false;
+        self.routing = None;
+        self.findings.clear();
+        self.maintenance_message.clear();
     }
 
     pub fn send(&mut self, request: Request) {
@@ -200,10 +211,12 @@ impl State {
             let accept_invite = !background && std::mem::take(&mut self.accept_invite);
             match reply {
                 Ok(Reply::Route(status)) => {
+                    self.reset_checks();
                     self.message = status.summary().into();
                     self.routing = Some(status);
                 }
                 Ok(Reply::RouteMessage(message)) => {
+                    self.reset_checks();
                     self.message = message;
                     self.routing = None;
                 }
@@ -233,7 +246,23 @@ impl State {
                     self.message = "Local compile cache cleared.".into();
                 }
                 Ok(Reply::Message(message)) => self.message = message.into(),
-                Ok(Reply::Diagnostics(findings)) => self.findings = findings,
+                Ok(Reply::Diagnostics { findings, routing }) => {
+                    self.findings = findings;
+                    self.routing = routing;
+                    self.checked = true;
+                    self.maintenance_message = "Checks complete. No changes made.".into();
+                }
+                Ok(Reply::Maintenance(result)) => {
+                    self.findings = result.findings;
+                    self.routing = result.routing;
+                    self.checked = true;
+                    self.maintenance_message = format!(
+                        "Maintenance complete · {} fixes applied · {} repairs failed",
+                        result.repaired, result.failed
+                    );
+                    self.message = self.maintenance_message.clone();
+                    self.send(Request::Snapshot);
+                }
                 Ok(Reply::Invite(code)) => {
                     if accept_invite && matches!(self.dialog, Some(Dialog::Invite)) {
                         self.invite = code;
@@ -262,6 +291,11 @@ impl State {
                         "Operation failed. Run crabfarm doctor for setup details.".into();
                     if matches!(failure, Failure::CacheLocation) {
                         self.message = "Cache folder change failed. Stop the node and choose an empty, writable folder outside the current cache and node data. The original cache and saved location are unchanged; the destination may contain a verified copy.".into();
+                    }
+                    if matches!(failure, Failure::Maintenance | Failure::Diagnostics) {
+                        self.reset_checks();
+                        self.maintenance_message = "Could not finish. Check the repository folder and Crabfarm installation, then retry.".into();
+                        self.message = self.maintenance_message.clone();
                     }
                     if matches!(failure, Failure::JoinFarm) {
                         self.snapshot = None;
@@ -344,7 +378,6 @@ impl Confirmation {
         match self {
             Self::RouteInstall(true) => "Install Cargo dispatcher?",
             Self::RouteInstall(false) => "Remove Cargo dispatcher?",
-            Self::Stop => "Stop node?",
             Self::ClearCache => "Clear local cache?",
             Self::Startup(true) => "Enable startup?",
             Self::Startup(false) => "Disable startup?",
@@ -359,7 +392,6 @@ impl Confirmation {
             Self::RouteInstall(false) => {
                 "Remove the dispatcher and its Windows user PATH entry? Repository registrations are retained. On macOS/Linux remove the PATH line you added."
             }
-            Self::Stop => "Stop this node? Active work may fall back locally.",
             Self::ClearCache => {
                 "Delete cached compile results on this machine? Other machines are unaffected."
             }
@@ -373,7 +405,6 @@ impl Confirmation {
     pub fn request(self) -> Request {
         match self {
             Self::RouteInstall(enabled) => Request::RouteInstall(enabled),
-            Self::Stop => Request::Stop,
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),
         }
