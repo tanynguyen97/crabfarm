@@ -44,9 +44,18 @@ pub async fn run(
     let cleanup = crate::cleanup::Cleanup::new()?;
     crate::exec::sweep_jobs_with_cleanup(&data_dir.join("jobs"), &cleanup);
 
-    let listener = tokio::net::TcpListener::bind(&cfg.listen)
-        .await
-        .with_context(|| format!("listen on {}", cfg.listen))?;
+    let Some(listener) = bind_with_retry(
+        &cfg.listen,
+        &shutdown,
+        Duration::from_secs(120),
+        Duration::from_secs(1),
+        || tokio::net::TcpListener::bind(&cfg.listen),
+    )
+    .await
+    .with_context(|| format!("listen on {}", cfg.listen))?
+    else {
+        return Ok(());
+    };
     let listen_addr = listener.local_addr()?;
 
     let dd = data_dir.clone();
@@ -225,3 +234,53 @@ pub async fn run(
     drop(node);
     Ok(())
 }
+
+/// A VPN address can appear after the sign-in startup entry runs. Wait only
+/// for that transient error, keeping the configured listener and its TLS policy.
+async fn bind_with_retry<T, B, F>(
+    listen: &str,
+    shutdown: &CancellationToken,
+    timeout: Duration,
+    retry_interval: Duration,
+    mut bind: B,
+) -> std::io::Result<Option<T>>
+where
+    B: FnMut() -> F,
+    F: std::future::Future<Output = std::io::Result<T>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut waiting = false;
+    loop {
+        let result = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => return Ok(None),
+            result = bind() => result,
+        };
+        match result {
+            Ok(listener) => return Ok(Some(listener)),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable => {
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    return Err(error);
+                }
+                if !waiting {
+                    tracing::warn!(
+                        listen,
+                        timeout_secs = timeout.as_secs(),
+                        "listen address unavailable; waiting for the network interface"
+                    );
+                    waiting = true;
+                }
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => return Ok(None),
+                    _ = tokio::time::sleep_until((now + retry_interval).min(deadline)) => {},
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
