@@ -277,6 +277,7 @@ impl Dashboard {
             }
             Message::Act(action) => self.act(action),
             Message::Input(input, value) => {
+                let mut changed = false;
                 if !self.state.busy || matches!(input, Input::Search) {
                     match input {
                         Input::Code
@@ -287,22 +288,38 @@ impl Dashboard {
                         {
                             self.code.zeroize();
                             self.code = value;
+                            changed = true;
                         }
-                        Input::Name if self.state.dialog.is_some() => self.name = value.to_string(),
+                        Input::Name if self.state.dialog.is_some() => {
+                            self.name = value.to_string();
+                            changed = true;
+                        }
                         Input::Address if matches!(self.state.dialog, Some(Dialog::Invite)) => {
-                            self.address = value.to_string()
+                            self.address = value.to_string();
+                            changed = true;
                         }
                         Input::Project if self.state.dialog.is_none() => {
-                            self.project = value.to_string()
+                            self.project = value.to_string();
+                            changed = true;
                         }
                         Input::Search if self.state.dialog.is_none() => {
                             self.search = value.to_string();
                             self.activity_page = 0;
+                            changed = true;
                         }
                         _ => {}
                     }
                 }
-                Task::none()
+                // Text input changes are frequent. Rebuild only the subtree whose
+                // displayed value depends on this field, not both page and dialog.
+                if changed {
+                    if matches!(input, Input::Name | Input::Code | Input::Address) {
+                        self.rebuild_dialog();
+                    } else {
+                        self.rebuild_page();
+                    }
+                }
+                return Task::none();
             }
             Message::Folder(path) => {
                 if self.state.dialog.is_none()

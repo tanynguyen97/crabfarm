@@ -17,16 +17,26 @@ const ACTIVITY_PAGE_SIZE: usize = 25;
 
 impl Dashboard {
     pub(super) fn rebuild(&mut self) {
+        self.rebuild_page();
+        self.rebuild_dialog();
+        if self.status.text() != self.state.message {
+            self.status = text_editor::Content::with_text(&self.state.message);
+        }
+    }
+
+    /// Recompose only the main page. Dialog input does not need to pay this cost.
+    pub(super) fn rebuild_page(&mut self) {
         let mut blocks = self.compose_page();
         // Keep cursor/selection while unchanged metadata is refreshed.
         preserve_text(&mut blocks, &mut self.blocks);
         self.blocks = blocks;
+    }
+
+    /// Recompose only the dialog. Main-page input does not need to diff it.
+    pub(super) fn rebuild_dialog(&mut self) {
         let mut dialog = self.compose_dialog();
         preserve_text(&mut dialog, &mut self.dialog_blocks);
         self.dialog_blocks = dialog;
-        if self.status.text() != self.state.message {
-            self.status = text_editor::Content::with_text(&self.state.message);
-        }
     }
 
     fn compose_page(&self) -> Vec<Block> {
