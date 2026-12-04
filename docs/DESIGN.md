@@ -474,7 +474,10 @@ source or Git metadata changes invalidate it on the next build.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
-Light/dark/system theme selection is available. Startup and node controls expect the companion beside
+Light/dark/system theme selection is available and applies to the current UI session.
+On Windows, System reads the OS app appearance preference at startup, when selected,
+and on native theme notifications or window focus; Light and Dark override it.
+Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside
 the UI, so Cargo setup and maintenance have their required executables.

@@ -577,3 +577,78 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
     assert_eq!(ui.cache_mode, crabfarm::cache_admin::ChangeMode::Empty);
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+#[cfg(windows)]
+fn system_appearance_uses_current_windows_app_preference() {
+    let (mut ui, requests) = fixture();
+    let expected = if system_theme::is_dark() {
+        Theme::Dark
+    } else {
+        Theme::Light
+    };
+    assert_eq!(ui.theme(ui.window), Some(expected.clone()));
+    for choice in [ThemeChoice::Light, ThemeChoice::Dark] {
+        let _ = ui.update(Message::Act(Action::Theme(choice)));
+        assert_eq!(
+            ui.theme(ui.window),
+            Some(if choice == ThemeChoice::Dark {
+                Theme::Dark
+            } else {
+                Theme::Light
+            })
+        );
+        // The OS can change while a manual theme is selected.
+        ui.system_dark = !system_theme::is_dark();
+        let _ = ui.update(Message::Act(Action::Theme(ThemeChoice::System)));
+        assert_eq!(ui.theme(ui.window), Some(expected.clone()));
+        assert_eq!(ui.system_dark, system_theme::is_dark());
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+#[cfg(windows)]
+fn native_theme_notifications_refresh_system_while_inactive_or_busy() {
+    let (mut ui, requests) = fixture();
+    ui.active = false;
+    ui.state.busy = true;
+    ui.state.dialog = Some(Dialog::Setup);
+    for choice in [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark] {
+        ui.state.theme = choice;
+        ui.system_dark = !system_theme::is_dark();
+        let _ = ui.update(Message::SystemThemeChanged);
+        assert_eq!(ui.system_dark, system_theme::is_dark());
+        let expected_dark = choice.is_dark(system_theme::is_dark());
+        assert_eq!(
+            ui.theme(ui.window),
+            Some(if expected_dark {
+                Theme::Dark
+            } else {
+                Theme::Light
+            })
+        );
+        assert!(ui.state.busy && !ui.active);
+        assert!(matches!(ui.state.dialog, Some(Dialog::Setup)));
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+#[cfg(windows)]
+fn focusing_own_window_refreshes_stale_system_appearance() {
+    let (mut ui, requests) = fixture();
+    let stale = !system_theme::is_dark();
+    ui.system_dark = stale;
+    ui.active = false;
+    let _ = ui.update(Message::Window(
+        window::Id::unique(),
+        window::Event::Focused,
+    ));
+    assert_eq!(ui.system_dark, stale);
+    assert!(!ui.active);
+    let _ = ui.update(Message::Window(ui.window, window::Event::Focused));
+    assert_eq!(ui.system_dark, system_theme::is_dark());
+    assert!(ui.active);
+    assert!(requests.try_recv().is_err());
+}
