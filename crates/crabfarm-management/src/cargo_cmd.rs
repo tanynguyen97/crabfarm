@@ -7,7 +7,6 @@ use crate::proto::Message;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 
 /// Environment variable through which `crabfarm cargo` hands the wrapper that
 /// was configured before it (sccache, say) to the wrapper process: local rustc
@@ -291,20 +290,14 @@ pub fn effective_wrapper(
         })
 }
 
-/// Ask the node for its status; `None` when it is not running.
+/// Ask the node for its status, including compatible protocol-7 observations.
+/// `None` means unavailable, not necessarily that the node is stopped.
 pub fn query_status(data_dir: &std::path::Path) -> Option<Message> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .ok()?;
-    rt.block_on(async {
-        let mut conn = ipc::connect(data_dir).await.ok()?;
-        conn.send(&Message::QueryStatus).await.ok()?;
-        match tokio::time::timeout(Duration::from_secs(3), conn.recv()).await {
-            Ok(Ok(Some(m @ Message::FarmStatus { .. }))) => Some(m),
-            _ => None,
-        }
-    })
+    rt.block_on(ipc::Observer::default().status(data_dir))
 }
 
 pub fn query_activity(data_dir: &Path) -> Option<Vec<crate::proto::JobActivity>> {
@@ -312,14 +305,10 @@ pub fn query_activity(data_dir: &Path) -> Option<Vec<crate::proto::JobActivity>>
         .enable_all()
         .build()
         .ok()?;
-    rt.block_on(async {
-        let mut conn = ipc::connect(data_dir).await.ok()?;
-        conn.send(&Message::QueryActivity).await.ok()?;
-        match tokio::time::timeout(Duration::from_secs(3), conn.recv()).await {
-            Ok(Ok(Some(Message::RecentActivity { jobs }))) => Some(jobs),
-            _ => None,
-        }
-    })
+    match rt.block_on(ipc::Observer::default().activity(data_dir))? {
+        Message::RecentActivity { jobs } => Some(jobs),
+        _ => None,
+    }
 }
 
 /// The arguments for [`run`] when this process is `cargo-crabfarm`: cargo

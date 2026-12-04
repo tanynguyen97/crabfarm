@@ -135,3 +135,75 @@ async fn recv_outcome_distinguishes_closed_from_timeout() {
     ));
     accept.abort();
 }
+
+// An unrelated error, unknown protocol or authentication refusal must never
+// cause the observer to authenticate using a different protocol.
+#[tokio::test]
+async fn observer_does_not_downgrade_unknown_versions_or_refusals() {
+    for response in [
+        Some(Message::Error { message: "access denied".into() }),
+        Some(Message::Error { message:
+            "this node speaks protocol 6, the wrapper speaks protocol 8: update crabfarm so that the node and the wrapper are the same version".into() }),
+        Some(Message::Keepalive),
+        None,
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let (listener, token) = bind(d.path()).await.unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut conn = FramedConn::new(stream);
+            assert_eq!(authenticate(&mut conn, &token).await, Auth::Accepted);
+            assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryStatus));
+            if let Some(response) = response { conn.send(&response).await.unwrap(); }
+            drop(conn);
+            assert!(tokio::time::timeout(Duration::from_millis(100), listener.accept()).await.is_err(),
+                "an unrecognized response must not open a compatibility connection");
+        });
+        assert!(Observer::default().status(d.path()).await.is_none());
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn observer_reuses_protocol7_connection_then_rediscovers_a_current_node() {
+    let d = tempfile::tempdir().unwrap();
+    let (listener, token) = bind(d.path()).await.unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut conn = FramedConn::new(stream);
+        assert_eq!(authenticate(&mut conn, &token).await, Auth::Accepted);
+        assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryActivity));
+        conn.send(&Message::Error { message:
+            "this node speaks protocol 7, the wrapper speaks protocol 8: update crabfarm so that the node and the wrapper are the same version".into()
+        }).await.unwrap();
+        drop(conn);
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut conn = FramedConn::new(stream);
+        assert_eq!(
+            authenticate(&mut conn, &token).await,
+            Auth::OtherVersion(Some(7))
+        );
+        for _ in 0..2 {
+            assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryActivity));
+            conn.send(&Message::RecentActivity { jobs: vec![] })
+                .await
+                .unwrap();
+        }
+        drop(conn);
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut conn = FramedConn::new(stream);
+        assert_eq!(authenticate(&mut conn, &token).await, Auth::Accepted);
+        assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryActivity));
+        conn.send(&Message::RecentActivity { jobs: vec![] })
+            .await
+            .unwrap();
+    });
+    let mut observer = Observer::default();
+    for _ in 0..3 {
+        assert_eq!(
+            observer.activity(d.path()).await,
+            Some(Message::RecentActivity { jobs: vec![] })
+        );
+    }
+    server.await.unwrap();
+}

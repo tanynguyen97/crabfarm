@@ -128,7 +128,12 @@ waits for executables using `bin/` to exit, retrying with backoff without stoppi
 them. Legacy snapshots are migrated on startup; any still in use are retained
 until their processes exit. Build diagnostics overwrite `latest.build.log`; watcher messages do not print
 compiler diagnostics. Archived sources have no Git identity and report UI channel
-`dev`, even when main is tagged. Archived sources and old logs are cleaned after
+`dev`, even when main is tagged. The build channel does not choose a different
+farm data home. A protocol-8 dev UI can read live status and activity from a
+protocol-7 stable node through the restricted authenticated observer; compiler
+submissions and Stop/Restart still require matching protocols. Other protocol
+pairs remain incompatible. The watcher builds committed main, so fixes in a
+worktree appear in its output only after they reach main. Archived sources and old logs are cleaned after
 each attempt. Cleanup never terminates processes or touches unrelated files.
 
 The machine-local `.cargo/config.toml` selects

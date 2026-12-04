@@ -93,3 +93,49 @@ fn local_reason_encodings_are_append_only() {
         assert_eq!(postcard::from_bytes::<LocalReason>(&bytes).unwrap(), reason);
     }
 }
+
+// Audited protocol-7 observation schemas. Fixed bytes keep the read-only
+// compatibility exception from surviving an unnoticed response shape change.
+#[test]
+fn protocol7_observation_responses_keep_their_wire_encoding() {
+    use crabfarm_protocol::proto::{JobActivity, JobDestination, JobState, NodeId, Status};
+    let status = Message::FarmStatus {
+        local: Status {
+            node_id: NodeId([1; 16]),
+            node_name: "n".into(),
+            host_triple: "h".into(),
+            slots_total: 8,
+            slots_busy: 2,
+            queue_len: 1,
+            speed: 100,
+            toolchains: vec![],
+            targets: vec![],
+            accepting: true,
+        },
+        peers: vec![],
+        counters: vec![("remote_ok".into(), 9)],
+    };
+    let mut status_bytes = vec![23];
+    status_bytes.extend_from_slice(&[1; 16]);
+    status_bytes.extend_from_slice(&[1, b'n', 1, b'h', 8, 2, 1, 100, 0, 0, 1, 0, 1, 9]);
+    status_bytes.extend_from_slice(b"remote_ok");
+    status_bytes.push(9);
+    let activity = Message::RecentActivity {
+        jobs: vec![JobActivity {
+            job_id: JobId([2; 16]),
+            crate_name: "x".into(),
+            started_unix_ms: 1,
+            elapsed_ms: 2,
+            destination: Some(JobDestination::Local),
+            state: JobState::Succeeded,
+            local_reason: Some(LocalReason::NoPeer),
+        }],
+    };
+    let mut activity_bytes = vec![35, 1];
+    activity_bytes.extend_from_slice(&[2; 16]);
+    activity_bytes.extend_from_slice(&[1, b'x', 1, 2, 1, 0, 2, 1, 1]);
+    for (message, bytes) in [(status, status_bytes), (activity, activity_bytes)] {
+        assert_eq!(postcard::to_stdvec(&message).unwrap(), bytes);
+        assert_eq!(postcard::from_bytes::<Message>(&bytes).unwrap(), message);
+    }
+}

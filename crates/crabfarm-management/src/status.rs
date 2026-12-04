@@ -5,12 +5,10 @@ use crate::config;
 use crate::ipc;
 use crate::node::Reach;
 use crate::proto::{Message, NodeId, PeerInfo, Status};
-use crate::transport::FramedConn;
 use std::future::Future;
 use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tokio::net::TcpStream;
 
 /// Default refresh interval for `crabfarm status --watch`.
 pub const DEFAULT_WATCH_INTERVAL: Duration = Duration::from_secs(1);
@@ -18,8 +16,6 @@ pub const DEFAULT_WATCH_INTERVAL: Duration = Duration::from_secs(1);
 pub const MIN_WATCH_INTERVAL_MS: u64 = 100;
 /// Maximum allowed `--interval` (1 hour).
 pub const MAX_WATCH_INTERVAL_SECS: u64 = 3600;
-/// Timeout for a single status reply in watch mode.
-const WATCH_QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 /// Width of the ASCII slot utilization bar in watch mode.
 const SLOT_BAR_WIDTH: usize = 16;
 /// Width of the SLOTS column: `[` + 16 + `]` (18) + ` ` (1) + `999/999` (7) = 26.
@@ -1082,45 +1078,29 @@ fn enable_windows_vt() -> (bool, Option<(windows_sys::Win32::Foundation::HANDLE,
 /// Persistent IPC client for `--watch`: keeps one authenticated connection open
 /// across ticks and reconnects automatically if the node restarts or goes away.
 pub struct IpcStatusClient {
-    conn: Option<FramedConn<TcpStream>>,
+    observer: ipc::Observer,
 }
 
 impl IpcStatusClient {
     pub fn new() -> Self {
-        Self { conn: None }
+        Self {
+            observer: ipc::Observer::default(),
+        }
     }
 
     pub async fn query(&mut self, data_dir: &Path) -> Option<StatusReply> {
-        for attempt in 0..2 {
-            let reused = self.conn.is_some();
-            if !reused {
-                match ipc::connect(data_dir).await {
-                    Ok(c) => self.conn = Some(c),
-                    Err(_) => return None,
-                }
-            }
-            let conn = self.conn.as_mut()?;
-            if conn.send(&Message::QueryStatus).await.is_ok()
-                && let Ok(Ok(Some(Message::FarmStatus {
-                    local,
-                    peers,
-                    counters,
-                }))) = tokio::time::timeout(WATCH_QUERY_TIMEOUT, conn.recv()).await
-            {
-                return Some(StatusReply {
-                    local,
-                    peers,
-                    counters,
-                });
-            }
-            // Connection dropped or timed out; only retry immediately when we
-            // tried to reuse an older connection (e.g. node restarted).
-            self.conn = None;
-            if !reused || attempt == 1 {
-                return None;
-            }
+        match self.observer.status(data_dir).await? {
+            Message::FarmStatus {
+                local,
+                peers,
+                counters,
+            } => Some(StatusReply {
+                local,
+                peers,
+                counters,
+            }),
+            _ => None,
         }
-        None
     }
 }
 

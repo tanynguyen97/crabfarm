@@ -202,6 +202,10 @@ pub async fn recv_within(conn: &mut FramedConn<TcpStream>, limit: Duration) -> O
 /// Client side: connect within 200 ms and authenticate. `Err` means "no node
 /// reachable"; wrappers then run rustc locally.
 pub async fn connect(data_dir: &Path) -> anyhow::Result<FramedConn<TcpStream>> {
+    connect_version(data_dir, PROTO_VERSION).await
+}
+
+async fn connect_version(data_dir: &Path, protocol: u16) -> anyhow::Result<FramedConn<TcpStream>> {
     let port: u16 = std::fs::read_to_string(port_path(data_dir))
         .context("no ipc.port (node not running)")?
         .trim()
@@ -219,10 +223,87 @@ pub async fn connect(data_dir: &Path) -> anyhow::Result<FramedConn<TcpStream>> {
     let mut conn = FramedConn::new(tcp);
     conn.send(&Message::IpcAuth {
         token,
-        proto: PROTO_VERSION,
+        proto: protocol,
     })
     .await?;
     Ok(conn)
+}
+
+/// Read-only observations whose wire encodings are shared by protocols 7 and 8.
+/// The connection stays private so the older authentication cannot be reused for
+/// compiler submissions, shutdown, or other commands with different contracts.
+#[derive(Default)]
+pub struct Observer {
+    conn: Option<FramedConn<TcpStream>>,
+}
+
+impl Observer {
+    pub async fn status(&mut self, data_dir: &Path) -> Option<Message> {
+        self.query(data_dir, Message::QueryStatus).await
+    }
+
+    pub async fn activity(&mut self, data_dir: &Path) -> Option<Message> {
+        self.query(data_dir, Message::QueryActivity).await
+    }
+
+    async fn exchange(&mut self, request: &Message) -> Option<Message> {
+        let conn = self.conn.as_mut()?;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            conn.send(request).await.ok()?;
+            conn.recv().await.ok()?
+        })
+        .await
+        .ok()?
+    }
+
+    fn expected(request: &Message, reply: &Message) -> bool {
+        matches!(
+            (request, reply),
+            (Message::QueryStatus, Message::FarmStatus { .. })
+                | (Message::QueryActivity, Message::RecentActivity { .. })
+        )
+    }
+
+    async fn query(&mut self, data_dir: &Path, request: Message) -> Option<Message> {
+        if self.conn.is_some() {
+            if let Some(reply) = self.exchange(&request).await
+                && Self::expected(&request, &reply)
+            {
+                return Some(reply);
+            }
+            // A restarted node can have a different port, token or version.
+            self.conn = None;
+        }
+        self.conn = connect(data_dir).await.ok();
+        let reply = self.exchange(&request).await;
+        if reply
+            .as_ref()
+            .is_some_and(|reply| Self::expected(&request, reply))
+        {
+            return reply;
+        }
+        self.conn = None;
+        // Only this audited pair of versions shares the observation schema.
+        // Do not infer compatibility from an arbitrary version/error or retry
+        // after authentication refusal, malformed data or timeout.
+        let rejection = format!(
+            "this node speaks protocol 7, the wrapper speaks protocol {PROTO_VERSION}: \
+             update crabfarm so that the node and the wrapper are the same version"
+        );
+        if PROTO_VERSION != 8
+            || !matches!(reply, Some(Message::Error { message }) if message == rejection)
+        {
+            return None;
+        }
+        self.conn = connect_version(data_dir, 7).await.ok();
+        if let Some(reply) = self.exchange(&request).await
+            && Self::expected(&request, &reply)
+        {
+            return Some(reply);
+        }
+        self.conn = None;
+        None
+    }
 }
 
 #[cfg(test)]

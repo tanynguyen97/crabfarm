@@ -1,5 +1,6 @@
 use super::*;
 use crate::proto::NodeId;
+use crate::transport::FramedConn;
 
 fn st(name: &str, total: u32, busy: u32) -> Status {
     Status {

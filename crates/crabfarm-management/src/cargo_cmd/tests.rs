@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 #[test]
 fn the_cargo_subcommand_name_is_dropped_once() {
@@ -342,4 +343,94 @@ fn farm_jobs_adds_free_remote_slots_and_caps() {
     assert_eq!(farm_jobs(4, &[(peer(8, 0, true).0, None)]), 4);
     assert_eq!(farm_jobs(100, &[peer(64, 0, true)]), MAX_JOBS);
     assert_eq!(farm_jobs(0, &[]), 1);
+}
+
+// A protocol-7 node rejects protocol-8 authentication before reading a query.
+// Exercise the same blocking clients used by the UI against that handshake.
+async fn query_protocol7_node(activity: bool) {
+    use crate::proto::{JobActivity, JobDestination, JobId, JobState, PROTO_VERSION};
+    use crate::transport::FramedConn;
+    let d = tempfile::tempdir().unwrap();
+    let (listener, token) = ipc::bind(d.path()).await.unwrap();
+    let job = JobActivity {
+        job_id: JobId([3; 16]),
+        crate_name: "example".into(),
+        started_unix_ms: 1234,
+        elapsed_ms: 50,
+        destination: Some(JobDestination::Local),
+        state: JobState::Succeeded,
+        local_reason: Some(crate::proto::LocalReason::NoPeer),
+    };
+    let expected_job = job.clone();
+    let server = tokio::spawn(async move {
+        for protocol in [PROTO_VERSION, 7] {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut conn = FramedConn::new(stream);
+            assert!(matches!(conn.recv().await.unwrap(),
+                Some(Message::IpcAuth { token: got, proto }) if got == token && proto == protocol));
+            if protocol != 7 {
+                // The real node drains the pipelined query before closing to
+                // avoid a TCP reset discarding the rejection on Windows.
+                let _ = conn.recv().await.unwrap();
+                let message = format!(
+                    "this node speaks protocol 7, the wrapper speaks protocol {PROTO_VERSION}: \
+                     update crabfarm so that the node and the wrapper are the same version"
+                );
+                conn.send(&Message::Error { message }).await.unwrap();
+                continue;
+            }
+            let request = conn.recv().await.unwrap().unwrap();
+            let reply = if activity {
+                assert_eq!(request, Message::QueryActivity);
+                Message::RecentActivity {
+                    jobs: vec![job.clone()],
+                }
+            } else {
+                assert_eq!(request, Message::QueryStatus);
+                Message::FarmStatus {
+                    local: peer(8, 2, true).1.unwrap(),
+                    peers: vec![peer(14, 3, true)],
+                    counters: vec![("remote_ok".into(), 9)],
+                }
+            };
+            conn.send(&reply).await.unwrap();
+        }
+    });
+    let dir = d.path().to_path_buf();
+    let result = tokio::task::spawn_blocking(move || {
+        if activity {
+            assert_eq!(query_activity(&dir), Some(vec![expected_job]));
+        } else {
+            let Some(Message::FarmStatus {
+                local,
+                peers,
+                counters,
+            }) = query_status(&dir)
+            else {
+                panic!("protocol-7 node must remain visible to the dev UI");
+            };
+            assert_eq!(local.slots_busy, 2);
+            assert_eq!(peers[0].1.as_ref().unwrap().slots_busy, 3);
+            assert_eq!(counters, vec![("remote_ok".into(), 9)]);
+        }
+    })
+    .await;
+    if result.is_err() {
+        server.abort();
+    }
+    result.unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn status_queries_can_observe_a_protocol7_node() {
+    query_protocol7_node(false).await;
+}
+
+#[tokio::test]
+async fn activity_queries_can_observe_a_protocol7_node() {
+    query_protocol7_node(true).await;
 }
