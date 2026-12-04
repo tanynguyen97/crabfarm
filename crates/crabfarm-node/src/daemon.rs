@@ -21,8 +21,7 @@ pub fn run_node() -> anyhow::Result<()> {
         let token = tokio_util::sync::CancellationToken::new();
         let t2 = token.clone();
         tokio::spawn(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            t2.cancel();
+            handle_shutdown_signal(&t2, tokio::signal::ctrl_c().await);
         });
         node::run(data_dir, token, lock).await
     })
@@ -48,3 +47,23 @@ pub fn log_startup_failure(message: &str) {
         let _ = writeln!(f, "crabfarmd: could not start: {message}");
     }
 }
+
+/// A console-less daemon may have no Ctrl-C listener. Only an actual signal
+/// requests shutdown; authenticated IPC remains available when registration fails.
+fn handle_shutdown_signal(
+    token: &tokio_util::sync::CancellationToken,
+    signal: std::io::Result<()>,
+) {
+    match signal {
+        Ok(()) => {
+            tracing::info!("Ctrl-C received; requesting shutdown");
+            token.cancel();
+        }
+        Err(error) => {
+            tracing::warn!("Ctrl-C listener unavailable; the node remains running: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

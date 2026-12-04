@@ -485,7 +485,11 @@ Non-goals (v1)
 
 ## 2. Roles and processes
 
-Two programs from one crate: `crabfarm` (CLI, below) and `crabfarmd` (CF-22), the same node as `crabfarm node` but built with `windows_subsystem = "windows"` on Windows so autostart and the installer can run it without a console window. It logs to `<data>/logs/node.log` and takes the same `node.lock`; a second node exits with code 0 after logging why, so service managers do not restart it in a loop. The commands:
+Two programs from one crate: `crabfarm` (CLI, below) and `crabfarmd` (CF-22), the same node as `crabfarm node` but built with `windows_subsystem = "windows"` on Windows so autostart and the installer can run it without a console window. It logs to `<data>/logs/node.log` and takes the same `node.lock`; a second node exits with code 0 after logging why, so service managers do not restart it in a loop.
+
+At startup, when the configured listen address is not yet assigned to a network interface (for example, Tailscale is still starting at Windows sign-in), the node logs one warning and retries that same address once per second for up to 120 seconds. A shutdown cancellation interrupts this wait. Other bind errors, including an occupied port or denied permission, fail immediately; an address that remains unavailable fails with the original socket error after the deadline. Only a received Ctrl-C signal requests shutdown; failure to register the console signal listener is logged and leaves the background node running with authenticated IPC shutdown available. Windows autostart is a per-user sign-in entry, not a boot service or a process supervisor: it does not restart a node after a later exit.
+
+The commands:
 
 | Command | Purpose |
 |---|---|
