@@ -119,8 +119,9 @@ impl Dashboard {
                     ),
                 ],
             );
-            b.push(Block::JobRow(
-                [
+            b.push(Block::JobRow {
+                id: None,
+                cells: [
                     "Crate",
                     "Destination",
                     "Status",
@@ -129,7 +130,7 @@ impl Dashboard {
                     "Local reason",
                 ]
                 .map(text_editor::Content::with_text),
-            ));
+            });
             if filtered.is_empty() && !jobs.is_empty() {
                 note(
                     b,
@@ -162,8 +163,9 @@ impl Dashboard {
                     Some(crabfarm::proto::JobDestination::Cache) => "Cache".into(),
                     None => "Pending".into(),
                 };
-                b.push(Block::JobRow(
-                    [
+                b.push(Block::JobRow {
+                    id: Some(job.job_id),
+                    cells: [
                         job.crate_name.clone(),
                         destination,
                         format!("{:?}", job.state),
@@ -173,7 +175,7 @@ impl Dashboard {
                             .map_or_else(|| "—".into(), |r| format!("{r:?}")),
                     ]
                     .map(|s| text_editor::Content::with_text(&s)),
-                ));
+                });
             }
             if jobs.is_empty() {
                 note(b, "No jobs retained from the last seven days.");

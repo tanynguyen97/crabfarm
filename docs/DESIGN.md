@@ -411,6 +411,12 @@ disconnected on restart. Retention is applied on load, updates and reads;
 the UI presents compact, column-aligned rows with one shared horizontal scroller
 for the header and all rows in narrow windows. Headers are distinguished from
 data, and failed/disconnected states use the danger color as well as explicit text.
+New jobs fade in with an accent highlight over 450 ms; jobs becoming succeeded
+receive a green highlight that fades over 900 ms, with success-colored status text.
+Effects follow job identity and do not replay on unchanged snapshots or filter/page
+changes. Initial retained history is static. Animation frames run only while the
+Activity page is focused, unobscured and has visible effects, and stop when the
+effects finish; they do not recompose selectable metadata or request backend work.
 Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply

@@ -401,7 +401,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         jobs: Some(
             (0..60)
                 .map(|i| crabfarm::proto::JobActivity {
-                    job_id: crabfarm::proto::JobId([0; 16]),
+                    job_id: crabfarm::proto::JobId([i as u8; 16]),
                     crate_name: format!("fixture_{i}"),
                     started_unix_ms: i,
                     elapsed_ms: 0,
@@ -422,7 +422,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             .blocks
             .iter()
             .filter_map(|b| {
-                if let Block::JobRow(cells) = b {
+                if let Block::JobRow { cells, .. } = b {
                     Some(cells)
                 } else {
                     None
@@ -435,13 +435,13 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
     }
     ui.filters.destination = DestinationFilter::Serving;
     ui.rebuild();
-    assert!(ui.blocks.iter().any(|b| matches!(b, Block::JobRow(_))));
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::JobRow { .. })));
     ui.filters.destination = DestinationFilter::Remote;
     ui.rebuild();
     assert_eq!(
         ui.blocks
             .iter()
-            .filter(|b| matches!(b, Block::JobRow(_)))
+            .filter(|b| matches!(b, Block::JobRow { .. }))
             .count(),
         1,
         "only the header remains for outgoing remote jobs"

@@ -35,7 +35,7 @@ impl Dashboard {
         for (offset, block) in blocks.iter().enumerate() {
             // Split Settings header/body views still address the original metadata blocks.
             let index = first_index + offset;
-            if !matches!(block, Block::JobRow(_))
+            if !matches!(block, Block::JobRow { .. })
                 && let Some(rows) = table.take()
             {
                 section = section.push(activity_scroller(rows));
@@ -467,8 +467,11 @@ impl Dashboard {
                 .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
-                Block::JobRow(cells) => {
-                    let header = table.is_none();
+                Block::JobRow { id, cells } => {
+                    let header = id.is_none();
+                    let effect = id.map_or(Default::default(), |id| {
+                        self.activity_animation.effect(id, self.animation_now)
+                    });
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
                         .iter()
@@ -477,6 +480,7 @@ impl Dashboard {
                     {
                         // iced mutably borrows Content while drawing the editor.
                         // Style callbacks must capture metadata, never read Content.
+                        let succeeded = !header && cell == 2 && value.text() == "Succeeded";
                         let failed = !header
                             && cell == 2
                             && matches!(value.text().as_str(), "Failed" | "Disconnected");
@@ -486,11 +490,14 @@ impl Dashboard {
                             .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
-                                value: if failed {
+                                value: (if failed {
                                     style::colors(theme).danger
+                                } else if succeeded {
+                                    style::colors(theme).success
                                 } else {
                                     style::colors(theme).text
-                                },
+                                })
+                                .scale_alpha(1. - 0.65 * effect.arrival),
                                 ..style::metadata(theme, status)
                             });
                         if interactive {
@@ -498,19 +505,32 @@ impl Dashboard {
                         }
                         cells_row = cells_row.push(editor);
                     }
-                    let row = container(cells_row).style(move |theme| container::Style {
-                        background: header.then(|| style::colors(theme).sidebar.into()),
-                        border: iced::Border {
-                            radius: 4.into(),
+                    let row = container(cells_row).style(move |theme| {
+                        let colors = style::colors(theme);
+                        let (tint, strength) = if effect.success > 0. {
+                            (colors.success, effect.success)
+                        } else {
+                            (colors.accent, effect.arrival)
+                        };
+                        container::Style {
+                            background: if header {
+                                Some(colors.sidebar.into())
+                            } else {
+                                Some(tint.scale_alpha(0.16 * strength).into())
+                            },
+                            border: iced::Border {
+                                color: tint.scale_alpha(0.45 * strength),
+                                width: if header { 0. } else { 1. },
+                                radius: 4.into(),
+                            },
                             ..Default::default()
-                        },
-                        ..Default::default()
+                        }
                     });
                     table = Some(
                         table
                             .take()
-                            .unwrap_or_else(|| column![].spacing(4))
-                            .push(row),
+                            .unwrap_or_else(|| widget::keyed::Column::new().spacing(4))
+                            .push(*id, row),
                     );
                     section_len += 1;
                     continue;
@@ -553,7 +573,9 @@ impl Dashboard {
     }
 }
 
-fn activity_scroller<'a>(rows: widget::Column<'a, Message>) -> Element<'a, Message> {
+fn activity_scroller<'a>(
+    rows: widget::keyed::Column<'a, Option<crabfarm::proto::JobId>, Message>,
+) -> Element<'a, Message> {
     scrollable(rows)
         .width(Length::Fill)
         .style(style::scroll)
