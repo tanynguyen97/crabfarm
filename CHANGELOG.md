@@ -2,10 +2,18 @@
 
 ## Unreleased
 
+## 1.0.6
+
 - Retain jobs served for peers in Activity with requester, status, timing and a
   Serving filter. Record interrupted attempts as disconnected and preserve
   separate records for retries. Protocol 9 adds the serving destination; the
   read-only observer continues to support protocol-7/8 nodes.
+- Apply node capacity and cache settings without restarting the daemon.
+- Add an optional minimize-to-tray preference and improve node controls, status
+  notices, modal layering and running-job chart tooltips.
+- Improve dependency diagnostics across Cargo artifact layouts with bounded
+  library-output scanning.
+- Update locked dependencies.
 
 ## 1.0.5
 
