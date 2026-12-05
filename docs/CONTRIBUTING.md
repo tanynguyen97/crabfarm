@@ -45,8 +45,11 @@ for commands and timeout/concurrency guidance.
 ## Cleaning up an agent worktree
 
 Removing an agent-owned worktree includes cleaning up its own isolated external
-build output, **after Git worktree removal succeeds**. Git does not delete external
-Cargo target directories automatically.
+build output, **once Git has unregistered the worktree**. Git does not delete
+external Cargo target directories automatically. On Windows, a removal command
+can fail after unregistering the worktree and deleting its contents because an
+open handle locks the remaining empty directory. That empty directory does not
+require retaining the worktree's otherwise safe-to-delete build output.
 
 1. Before removing the checkout, record its canonical absolute path and the exact
    build directory. The UI helper derives a key from the first 16 lowercase hex
@@ -64,10 +67,15 @@ Cargo target directories automatically.
    and report the blocker.
 3. Check for uncommitted/untracked user work and remove the intended worktree
    normally. Never force removal or discard changes without explicit permission.
-   If removal fails, leave its external build directory intact.
-4. Once removal succeeds, confirm the recorded output is exclusively owned by the
-   removed worktree and has no active build or executable users. Remove only that
-   exact directory, using a literal path rather than a wildcard. On Windows this
+   Check `git worktree list --porcelain` after removal, including when the command
+   reports an error. Retain build output if the worktree is still registered or
+   any files remain in its checkout. If Git has unregistered it and only an empty
+   directory remains, proceed with build cleanup and report that directory
+   separately; do not kill unrelated processes to release its lock.
+4. Once the worktree is unregistered and its checkout is absent or empty, confirm
+   the recorded output is exclusively owned by that worktree and has no active
+   build or executable users. Remove only that exact directory, using a literal
+   path rather than a wildcard. On Windows this
    may require `Remove-Item -LiteralPath <verified-directory> -Recurse -Force`;
    this is build-artifact cleanup, not permission to force-remove the worktree.
    If checks are uncertain or deletion fails, report the retained path rather than
