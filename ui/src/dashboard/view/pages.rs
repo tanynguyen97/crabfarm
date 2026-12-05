@@ -22,6 +22,12 @@ impl Dashboard {
 
     /// Recompose only the main page. Dialog input does not need to pay this cost.
     pub(in crate::dashboard) fn rebuild_page(&mut self) {
+        self.animation_now = std::time::Instant::now();
+        self.activity_animation.observe(
+            self.state.snapshot.as_deref(),
+            self.animation_now,
+            self.activity_animation_visible(),
+        );
         let mut blocks = self.compose_page();
         // Keep cursor/selection while unchanged metadata is refreshed.
         preserve_text(&mut blocks, &mut self.blocks);
@@ -99,21 +105,30 @@ impl Dashboard {
 }
 
 fn preserve_text(new: &mut [Block], old: &mut [Block]) {
-    for (new, old) in new.iter_mut().zip(old) {
+    for (new, old) in new.iter_mut().zip(old.iter_mut()) {
         match (new, old) {
             (Block::Text { content: a, .. }, Block::Text { content: b, .. })
                 if a.text() == b.text() =>
             {
                 std::mem::swap(a, b)
             }
-            (Block::JobRow(a), Block::JobRow(b)) => {
-                for (a, b) in a.iter_mut().zip(b) {
-                    if a.text() == b.text() {
-                        std::mem::swap(a, b);
-                    }
+            _ => {}
+        }
+    }
+    // Inserting at the top must keep selection attached to the same job.
+    for block in new {
+        if let Block::JobRow { id, cells } = block
+            && let Some(Block::JobRow {
+                cells: previous, ..
+            }) = old
+                .iter_mut()
+                .find(|block| matches!(block, Block::JobRow { id: previous, .. } if previous == id))
+        {
+            for (cell, previous) in cells.iter_mut().zip(previous) {
+                if cell.text() == previous.text() {
+                    std::mem::swap(cell, previous);
                 }
             }
-            _ => {}
         }
     }
 }

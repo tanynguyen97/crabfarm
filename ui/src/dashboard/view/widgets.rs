@@ -1,6 +1,6 @@
 //! Render typed metadata blocks into interactive iced widgets.
 
-use super::super::{Action, Badge, Block, Dashboard, Input, Message, SettingsSection, style};
+use super::super::{Action, Badge, Block, Dashboard, Input, Message, SettingsSection, Tab, style};
 use super::canvas::{Chart, NavIcon};
 use super::chrome::page_description;
 use crate::state::Confirmation;
@@ -8,6 +8,7 @@ use iced::{
     Element, Length, Theme,
     widget::{
         self, Space, button, column, container, row, scrollable, text, text_editor, text_input,
+        tooltip,
     },
 };
 use zeroize::Zeroizing;
@@ -18,13 +19,24 @@ impl Dashboard {
         blocks: &'a [Block],
         dialog: bool,
     ) -> Element<'a, Message> {
+        self.render_blocks_at(blocks, dialog, 0)
+    }
+
+    pub(in crate::dashboard) fn render_blocks_at<'a>(
+        &'a self,
+        blocks: &'a [Block],
+        dialog: bool,
+        first_index: usize,
+    ) -> Element<'a, Message> {
         let mut content = column![].spacing(16).width(Length::Fill);
         let mut section = column![].spacing(12).width(Length::Fill);
         let mut section_len = 0;
         let mut section_role = None;
         let mut table = None;
-        for (index, block) in blocks.iter().enumerate() {
-            if !matches!(block, Block::JobRow(_))
+        for (offset, block) in blocks.iter().enumerate() {
+            // Split Settings header/body views still address the original metadata blocks.
+            let index = first_index + offset;
+            if !matches!(block, Block::JobRow { .. })
                 && let Some(rows) = table.take()
             {
                 section = section.push(activity_scroller(rows));
@@ -178,6 +190,7 @@ impl Dashboard {
                         message,
                     )
                 }
+                Block::ActivityFilters => self.activity_filters(interactive),
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
@@ -206,10 +219,27 @@ impl Dashboard {
                                 .spacing(7)
                                 .align_y(iced::Alignment::Center)
                                 .into()
+                            } else if matches!(action, Action::ActivityPage(_)) {
+                                container(
+                                    text(if *label == "Previous page" {
+                                        "‹"
+                                    } else {
+                                        "›"
+                                    })
+                                    .size(24)
+                                    .line_height(1.)
+                                    .font(style::BODY),
+                                )
+                                .center_x(Length::Fill)
+                                .center_y(Length::Fill)
+                                .into()
                             } else {
                                 label_text.into()
                             };
                         let mut control = button(button_content).padding([8, 12]);
+                        if matches!(action, Action::ActivityPage(_)) {
+                            control = control.width(36).height(36).padding(0);
+                        }
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
@@ -233,8 +263,6 @@ impl Dashboard {
                                 .snapshot
                                 .as_ref()
                                 .is_some_and(|s| s.settings.build_mode() == *mode),
-                            Action::Destination(filter) => *filter == self.filters.destination,
-                            Action::Status(filter) => *filter == self.filters.status,
                             _ => false,
                         };
                         let role = match action {
@@ -244,9 +272,7 @@ impl Dashboard {
                             | Action::BuildMode(_)
                             | Action::AcceptRemote(_)
                             | Action::CacheEnabled(_)
-                            | Action::RetainBlobs(_)
-                            | Action::Destination(_)
-                            | Action::Status(_) => style::Role::Choice(selected),
+                            | Action::RetainBlobs(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
@@ -268,14 +294,26 @@ impl Dashboard {
                         if let Some(message) = &message {
                             control = control.on_press(message.clone());
                         }
-                        items = items.push(super::super::keyboard_button::wrap(
+                        let control = super::super::keyboard_button::wrap(
                             control,
                             format!(
                                 "{dialog}-{}-{index}-{button_index}-{label}",
                                 self.state.tab.title()
                             ),
                             message,
-                        ));
+                        );
+                        items = items.push(if matches!(action, Action::ActivityPage(_)) {
+                            tooltip(
+                                control,
+                                text(*label).size(style::CAPTION_SIZE).font(style::BODY),
+                                tooltip::Position::Bottom,
+                            )
+                            .padding(8)
+                            .style(style::card)
+                            .into()
+                        } else {
+                            control
+                        });
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
@@ -447,8 +485,11 @@ impl Dashboard {
                 .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
-                Block::JobRow(cells) => {
-                    let header = table.is_none();
+                Block::JobRow { id, cells } => {
+                    let header = id.is_none();
+                    let effect = id.map_or(Default::default(), |id| {
+                        self.activity_animation.effect(id, self.animation_now)
+                    });
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
                         .iter()
@@ -457,6 +498,7 @@ impl Dashboard {
                     {
                         // iced mutably borrows Content while drawing the editor.
                         // Style callbacks must capture metadata, never read Content.
+                        let succeeded = !header && cell == 2 && value.text() == "Succeeded";
                         let failed = !header
                             && cell == 2
                             && matches!(value.text().as_str(), "Failed" | "Disconnected");
@@ -466,11 +508,14 @@ impl Dashboard {
                             .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
-                                value: if failed {
+                                value: (if failed {
                                     style::colors(theme).danger
+                                } else if succeeded {
+                                    style::colors(theme).success
                                 } else {
                                     style::colors(theme).text
-                                },
+                                })
+                                .scale_alpha(1. - 0.65 * effect.arrival),
                                 ..style::metadata(theme, status)
                             });
                         if interactive {
@@ -478,19 +523,32 @@ impl Dashboard {
                         }
                         cells_row = cells_row.push(editor);
                     }
-                    let row = container(cells_row).style(move |theme| container::Style {
-                        background: header.then(|| style::colors(theme).sidebar.into()),
-                        border: iced::Border {
-                            radius: 4.into(),
+                    let row = container(cells_row).style(move |theme| {
+                        let colors = style::colors(theme);
+                        let (tint, strength) = if effect.success > 0. {
+                            (colors.success, effect.success)
+                        } else {
+                            (colors.accent, effect.arrival)
+                        };
+                        container::Style {
+                            background: if header {
+                                Some(colors.sidebar.into())
+                            } else {
+                                Some(tint.scale_alpha(0.16 * strength).into())
+                            },
+                            border: iced::Border {
+                                color: tint.scale_alpha(0.45 * strength),
+                                width: if header { 0. } else { 1. },
+                                radius: 4.into(),
+                            },
                             ..Default::default()
-                        },
-                        ..Default::default()
+                        }
                     });
                     table = Some(
                         table
                             .take()
-                            .unwrap_or_else(|| column![].spacing(4))
-                            .push(row),
+                            .unwrap_or_else(|| widget::keyed::Column::new().spacing(4))
+                            .push(*id, row),
                     );
                     section_len += 1;
                     continue;
@@ -498,7 +556,7 @@ impl Dashboard {
             };
             if index == 0 {
                 content = content.push(element);
-                if !dialog {
+                if !dialog && self.state.tab != Tab::Settings {
                     content = content.push(
                         text(page_description(self.state.tab))
                             .size(style::LABEL_SIZE)
@@ -533,7 +591,9 @@ impl Dashboard {
     }
 }
 
-fn activity_scroller<'a>(rows: widget::Column<'a, Message>) -> Element<'a, Message> {
+fn activity_scroller<'a>(
+    rows: widget::keyed::Column<'a, Option<crabfarm::proto::JobId>, Message>,
+) -> Element<'a, Message> {
     scrollable(rows)
         .width(Length::Fill)
         .style(style::scroll)
