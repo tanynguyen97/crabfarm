@@ -202,6 +202,39 @@ fn activity_rows_share_one_horizontal_scroll_region() {
 }
 
 #[test]
+fn advanced_controls_have_their_own_collapsed_section_and_full_width_header() {
+    let mut ui = fixture();
+    ui.state.tab = Tab::Projects;
+    let renderer = styled_renderer();
+    for details in [false, true] {
+        ui.diagnostic_details = details;
+        for expanded in [false, true] {
+            ui.advanced_setup = expanded;
+            ui.rebuild();
+            let mut element = ui.render_blocks(&ui.blocks, false);
+            let mut tree = Tree::new(element.as_widget());
+            let node = element.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(iced::Size::ZERO, iced::Size::new(392., 2000.)),
+            );
+            let card = node.children().last().unwrap();
+            let section = &card.children()[0];
+            assert_eq!(
+                section.children().len(),
+                if expanded { 4 } else { 1 },
+                "advanced controls must stay in one separate card, with only its header when closed"
+            );
+            assert_eq!(
+                section.children()[0].size().width,
+                section.size().width,
+                "the section header must be clickable across the card"
+            );
+        }
+    }
+}
+
+#[test]
 fn all_pages_and_dialogs_layout_with_software_renderer_at_supported_sizes() {
     let mut ui = fixture();
     let renderer = styled_renderer();

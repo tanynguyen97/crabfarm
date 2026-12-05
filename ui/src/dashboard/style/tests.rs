@@ -9,6 +9,7 @@ fn enabled_controls_respond_to_hover_in_both_themes() {
         for role in [
             Role::Primary,
             Role::Secondary,
+            Role::Section,
             Role::Danger,
             Role::Choice(true),
             Role::Choice(false),
@@ -77,6 +78,7 @@ fn text_and_controls_have_readable_contrast_in_both_themes() {
         for role in [
             Role::Primary,
             Role::Secondary,
+            Role::Section,
             Role::Danger,
             Role::Choice(true),
             Role::Navigation(true),

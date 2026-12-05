@@ -123,6 +123,11 @@ pub(super) enum Block {
     MinimizeToTray(bool),
     Badges(Vec<&'static str>),
     Buttons(Vec<(&'static str, Action, bool)>),
+    CollapsibleHeading {
+        label: &'static str,
+        action: Action,
+        expanded: bool,
+    },
     Input(Input, &'static str),
     Chart,
     Secret,
