@@ -549,6 +549,7 @@ than extending outside the minimum-size window. Submit/confirmation and Cancel
 stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
+Startup confirmation dialogs preserve the background brightness.
 The sidebar keeps setup/node controls pinned above the status bar; status
 refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from
@@ -569,9 +570,15 @@ Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside
 the UI, so Cargo setup and maintenance have their required executables.
-Settings shows only Enable when startup is off or Disable when it is on, with
-confirmation required before changing the entry. When startup status is
-unavailable, no startup action is offered; Settings distinguishes a data-home
+Settings shows only **Enable startup** when startup is off or **Disable startup**
+when it is on, without an ellipsis, with confirmation required before changing the
+entry. The confirmed UI action manages per-user sign-in startup for the selected
+data home. On Windows, disabling removes the Crabfarm Run entry even if it points
+at another install; CLI `service uninstall` and installer cleanup retain their
+install-ownership guard. The worker reads startup status after the operation and
+reports success only if it matches the requested value. Settings updates that
+value immediately on completion, then refreshes the full snapshot. When startup
+status is unavailable, no startup action is offered; Settings distinguishes a data-home
 mismatch, a missing companion daemon and a failed status read. On Windows,
 startup eligibility compares the selected data home with the persistent per-user
 `CRABFARM_HOME` in `HKCU\Environment` (expanding `REG_EXPAND_SZ`), or the default
