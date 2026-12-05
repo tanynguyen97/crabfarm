@@ -431,6 +431,9 @@ pub enum Message {
         crate_name: String,
         reason: LocalReason,
     },
+    /// Authenticated local IPC only: reload supported settings from config.toml.
+    ReloadSettings,
+    SettingsReloaded,
 }
 
 /// Metadata only: never includes arguments, paths, environment or diagnostics.
@@ -683,6 +686,8 @@ impl std::fmt::Debug for Message {
                 .debug_struct("RecentActivity")
                 .field("jobs", &jobs.len())
                 .finish(),
+            Message::ReloadSettings => f.write_str("ReloadSettings"),
+            Message::SettingsReloaded => f.write_str("SettingsReloaded"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

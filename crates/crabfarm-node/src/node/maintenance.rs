@@ -8,6 +8,38 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 impl Node {
+    pub(crate) fn start_cache_maintenance(self: &Arc<Self>) {
+        let node = self.clone();
+        self.tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = node.shutdown.cancelled() => return,
+                    _ = node.cache_maintenance.notified() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(600)) => {},
+                }
+                let worker = node.clone();
+                let _ = node.tasks.blocking(move || worker.evict_caches()).await;
+            }
+        });
+    }
+
+    pub(crate) fn evict_caches(&self) {
+        let settings = self.settings();
+        let input_limit = if settings.retain_blobs {
+            settings.cache_max_gb.saturating_mul(1 << 30)
+        } else {
+            0
+        };
+        if let Err(e) = self.store.evict_to(input_limit) {
+            tracing::warn!("blob store eviction failed: {e:#}");
+        }
+        if let Some(cache) = self.cache_store()
+            && let Err(e) = cache.evict_to(settings.cache_entries_max_gb.saturating_mul(1 << 30))
+        {
+            tracing::warn!("compile cache eviction failed: {e:#}");
+        }
+    }
+
     // ------------------------------------------------------------ housekeeping
 
     fn depgraph_path(&self) -> PathBuf {
@@ -47,7 +79,7 @@ impl Node {
         // Wrappers that found this node silent skip it for a few minutes; a
         // node that is running and answering says so soon (CF-25).
         let mut alive = tokio::time::interval(Duration::from_secs(5));
-        let mut n = 0u32;
+
         loop {
             tokio::select! {
                 _ = self.shutdown.cancelled() => return,
@@ -57,7 +89,7 @@ impl Node {
                 }
                 _ = tick.tick() => {}
             }
-            n += 1;
+
             // Re-probe online peers stuck in `Reach::Failing` once their pause
             // has elapsed so `status` and `doctor` recover without needing a
             // new build (CF-40).
@@ -80,17 +112,6 @@ impl Node {
                 .tasks
                 .blocking(move || {
                     node.persist();
-                    // Every 10 minutes.
-                    if n.is_multiple_of(20) {
-                        if let Err(e) = node.store.evict() {
-                            tracing::warn!("blob store eviction failed: {e:#}");
-                        }
-                        if let Some(c) = &node.ccache
-                            && let Err(e) = c.evict()
-                        {
-                            tracing::warn!("compile cache eviction failed: {e:#}");
-                        }
-                    }
                 })
                 .await;
         }

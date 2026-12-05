@@ -6,6 +6,8 @@ fn protocol_version_and_existing_frames_remain_compatible() {
     assert_eq!(PROTO_VERSION, 8);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
+        (Message::ReloadSettings, vec![37]),
+        (Message::SettingsReloaded, vec![38]),
         (Message::Keepalive, vec![26]),
         (Message::Shutdown, vec![27]),
         (Message::QueryActivity, vec![34]),

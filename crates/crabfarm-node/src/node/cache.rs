@@ -126,8 +126,7 @@ impl Node {
             let bytes = node
                 .tasks
                 .blocking(move || {
-                    n.ccache
-                        .as_ref()?
+                    n.active_cache()?
                         .lookup(&crate::ccache::CacheKey(key))
                         .map(|e| e.total_bytes())
                 })

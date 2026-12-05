@@ -346,3 +346,19 @@ fn assembler_rejects_mixed_hashes_and_chunks_after_last() {
     a.push(&h, cs[1].0, true, &cs[1].2).unwrap();
     assert!(a.push(&h, data.len() as u64, true, &cs[1].2).is_err());
 }
+
+#[test]
+fn runtime_eviction_limit_can_shrink_and_grow_on_the_existing_store() {
+    let (_dir, store) = store(u64::MAX);
+    let hash = put(&store, owner(1), &[7; 32], b"pinned during limit change");
+    let unused = put(&store, owner(1), &[7; 32], b"unused");
+    let pin = store.pin(owner(1), [hash]);
+    assert!(store.evict_to(0).unwrap() > 0);
+    assert!(!store.has(owner(1), &unused));
+    assert!(store.has(owner(1), &hash));
+    drop(pin);
+    assert_eq!(store.evict_to(u64::MAX).unwrap(), 0);
+    assert!(store.has(owner(1), &hash));
+    assert!(store.evict_to(0).unwrap() > 0);
+    assert!(!store.has(owner(1), &hash));
+}

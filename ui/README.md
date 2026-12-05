@@ -281,16 +281,16 @@ also defaults to `dev`. The channel is captured at build time.
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
   the agent's terminal with `crabfarm route status` too. The Diagnostics section
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
-- Settings: read-only capacity, a **Build mode** radio group (**Automatic**,
-  **Prefer remote**, or **Prefer local**), explicit startup enable/disable, and light/dark/system theme
+- Settings: editable capacity with **Apply**, a **Build mode** radio group (**Automatic**,
+  **Prefer remote**, **Prefer local**, or **Adaptive**), explicit startup enable/disable, and light/dark/system theme
   controls with an Orange (default), Blue, Teal or Violet main color. Appearance is saved across restarts. Prefer remote sends eligible jobs to the best peer with a free slot;
   Automatic scores free slots and upload cost (ties go local). Prefer local uses
   a free local slot first, then spills eligible jobs to peers when local slots
   are full. Existing `prefer_remote` configuration remains supported when no
   explicit `build_mode` is set. Changes
   preserve other configuration and comments in the current data home's
-  `config.toml`. Restart the node to apply them; saving does not interrupt builds
-  or automatically start/stop the node. Remote eligibility and local fallbacks
+  `config.toml`. Mode changes and capacity Apply update the running node immediately;
+  saving does not interrupt builds or automatically start/stop the node. Remote eligibility and local fallbacks
   are unchanged.
 - Setup: create/join, CA-holder invitations with a user-entered reachable address.
   Already configured machines have **Join another farm…** on the Machines page. Stop
@@ -419,3 +419,21 @@ The UI policy tests check stale/offline/refusing/incompatible/failing capacity,
 empty farms, overcommitted slot reports, explicit/system theme selection and
 tray-versus-Quit policy. No node is started or farm joined
 by launching these tests or merely opening the UI.
+
+Settings allows editing **Serving slots**, **Local slots**, and **Accept remote jobs**.
+Press **Apply** to save and update the running node. Increases admit waiting jobs;
+decreases let active jobs finish and delay new starts. Serving slots range from 0 to 128; local slots range from 1 to 128. Build-mode buttons apply immediately as well.
+When the node is stopped, settings are saved for its next start. If reload is not
+acknowledged (including by an older node), the status message says the values were
+saved but could not be applied; update the node and retry Apply. Other configuration
+fields still require a restart.
+
+The **Cache** page also has live settings for **Compile cache**, **Retain job inputs**,
+**Compiled results limit (GB)** and **Job inputs limit (GB)**. Edit them, then press
+**Apply**. Settings has a **Configure cache** shortcut. Changes persist in `config.toml`
+and apply immediately to a running updated node, without interrupting builds.
+Limits use whole GB (1,073,741,824 bytes). A zero limit removes unused blobs during
+background cleanup; active job inputs remain pinned until the job releases them.
+Turning retention off also disables result caching. Turning only compile caching
+off preserves existing results for later reuse; **Clear cache** deletes results.
+Cache-folder changes still require stopping the node first.

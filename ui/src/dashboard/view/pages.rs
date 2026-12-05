@@ -1,7 +1,7 @@
 //! Page metadata composition and selectable-text preservation.
 
 use super::super::dialogs::{heading, note};
-use super::super::{AccentChoice, Action, Block, Dashboard, Tab, ThemeChoice};
+use super::super::{AccentChoice, Action, Block, Dashboard, Input, Tab, ThemeChoice};
 use crate::state::Confirmation;
 use iced::widget::text_editor;
 
@@ -203,6 +203,7 @@ impl Dashboard {
             }
             Tab::Projects => self.compose_projects(&mut b),
             Tab::Cache => {
+                self.compose_cache_settings(&mut b);
                 heading(&mut b, "Local storage");
                 note(
                     &mut b,
@@ -302,14 +303,29 @@ impl Dashboard {
                             snapshot.settings.accept_remote_jobs
                         ),
                     );
+                    b.push(Block::Input(Input::ServingSlots, "Serving slots"));
+                    b.push(Block::Input(Input::LocalSlots, "Local slots"));
+                    note(&mut b, "Accept remote jobs");
+                    buttons(
+                        &mut b,
+                        vec![
+                            ("Yes", Action::AcceptRemote(true), enabled),
+                            ("No", Action::AcceptRemote(false), enabled),
+                            (
+                                "Apply",
+                                Action::ApplyCapacity,
+                                enabled && self.capacity_values().is_some(),
+                            ),
+                        ],
+                    );
                     note(
                         &mut b,
-                        "Read-only. Edit config.toml and restart the node to change capacity.",
+                        "Apply updates the running node immediately. Active jobs finish normally; lower limits delay new starts. Serving slots: 0 to 128. Local slots: 1 to 128.",
                     );
                     heading(&mut b, "Build scheduling");
                     note(
                         &mut b,
-                        format!("Saved mode: {:?}", snapshot.settings.build_mode()),
+                        format!("Build mode: {:?}", snapshot.settings.build_mode()),
                     );
                     use crabfarm::config::BuildMode;
                     buttons(
@@ -339,7 +355,7 @@ impl Dashboard {
                     );
                     note(
                         &mut b,
-                        "Saved to config.toml. Restart the node to apply changes; saving does not stop active builds.",
+                        "Selecting a mode saves it and applies it immediately. Active builds continue.",
                     );
                     heading(&mut b, "Startup at sign-in");
                     match snapshot.autostart {
@@ -366,6 +382,11 @@ impl Dashboard {
                         "Farm status unavailable; capacity, scheduling and startup are not shown.",
                     );
                 }
+                heading(&mut b, "Cache");
+                buttons(
+                    &mut b,
+                    vec![("Configure cache", Action::Tab(Tab::Cache), true)],
+                );
                 heading(&mut b, "Cargo integration");
                 buttons(
                     &mut b,

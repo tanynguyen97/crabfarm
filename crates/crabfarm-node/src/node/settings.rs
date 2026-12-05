@@ -1,0 +1,96 @@
+//! Runtime settings that can be reloaded through authenticated local IPC.
+use super::{Node, lock};
+use crate::config::{BuildMode, Config};
+
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeSettings {
+    pub slots: u32,
+    pub local_slots: u32,
+    pub accept_remote_jobs: bool,
+    pub build_mode: BuildMode,
+    pub adaptive_cpu_percent: u8,
+    pub adaptive_memory_reserve_mb: u64,
+    pub adaptive_job_memory_mb: u64,
+    pub cache: bool,
+    pub retain_blobs: bool,
+    pub cache_max_gb: u64,
+    pub cache_entries_max_gb: u64,
+}
+
+impl From<&Config> for RuntimeSettings {
+    fn from(config: &Config) -> Self {
+        Self {
+            slots: config.slots,
+            local_slots: config.local_slots.max(1),
+            accept_remote_jobs: config.accept_remote_jobs,
+            build_mode: config.build_mode(),
+            adaptive_cpu_percent: config.adaptive_cpu_percent,
+            adaptive_memory_reserve_mb: config.adaptive_memory_reserve_mb,
+            adaptive_job_memory_mb: config.adaptive_job_memory_mb,
+            cache: config.cache,
+            retain_blobs: config.retain_blobs,
+            cache_max_gb: config.cache_max_gb,
+            cache_entries_max_gb: config.cache_entries_max_gb,
+        }
+    }
+}
+
+impl Node {
+    pub(crate) fn settings(&self) -> RuntimeSettings {
+        *lock(&self.live_settings)
+    }
+
+    pub(crate) fn reload_settings(&self) -> anyhow::Result<()> {
+        // Serialize read and publish, so overlapping requests cannot publish
+        // an older file after a newer one. Allocate before changing admission.
+        let _reload = lock(&self.settings_reload);
+        let saved = RuntimeSettings::from(&Config::load(&self.data_dir)?);
+        let cache = self.cache_store();
+        let opened = if saved.cache && saved.retain_blobs && cache.is_none() {
+            self.id
+                .cache_key
+                .map(|key| {
+                    crate::ccache::Ccache::open(&self.data_dir, &key, saved.cache_entries_max_gb)
+                        .map(std::sync::Arc::new)
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        let mut live = lock(&self.live_settings);
+        if live.slots != saved.slots {
+            self.jobserver.resize(saved.slots)?;
+        }
+        let cache_changed = live.cache_max_gb != saved.cache_max_gb
+            || live.cache_entries_max_gb != saved.cache_entries_max_gb
+            || live.retain_blobs != saved.retain_blobs;
+        if let Some(cache) = opened {
+            *self.ccache.write().unwrap_or_else(|e| e.into_inner()) = Some(cache);
+        }
+        *live = saved;
+        self.local_sem.resize(saved.local_slots);
+        drop(live);
+        if cache_changed {
+            self.cache_maintenance.notify_one();
+        }
+        self.settings_changed.notify_waiters();
+        self.status_changed();
+        Ok(())
+    }
+
+    /// Retain an opened cache across on/off changes; callers hold a stable Arc
+    /// while performing disk I/O without blocking policy updates.
+    pub(crate) fn cache_store(&self) -> Option<std::sync::Arc<crate::ccache::Ccache>> {
+        self.ccache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn active_cache(&self) -> Option<std::sync::Arc<crate::ccache::Ccache>> {
+        let settings = self.settings();
+        (settings.cache && settings.retain_blobs)
+            .then(|| self.cache_store())
+            .flatten()
+    }
+}

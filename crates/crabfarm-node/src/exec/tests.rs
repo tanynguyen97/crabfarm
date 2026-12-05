@@ -1078,3 +1078,15 @@ async fn job_env_excludes_node_build_vars() {
     assert!(dep.contains("CARGO_PKG_DESCRIPTION=yes"), "{dep}");
     unsafe { std::env::remove_var("CARGO_CRABFARM_LEAK_PROBE") };
 }
+
+#[test]
+fn jobserver_resize_keeps_existing_generation_alive() {
+    let server = NodeJobserver::new(2).unwrap();
+    let old = server.snapshot();
+    let held = old.acquire().unwrap();
+    server.resize(4).unwrap();
+    assert_eq!(server.snapshot().available().unwrap(), 4);
+    assert_eq!(old.available().unwrap(), 1);
+    drop(held);
+    assert_eq!(old.available().unwrap(), 2);
+}

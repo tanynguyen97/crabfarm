@@ -1,7 +1,7 @@
 //! Local node settings shared by administration clients.
 use std::path::Path;
 
-/// Persist the scheduling preference; the node reads it on its next start.
+/// Persist the scheduling preference; call `apply` to update a running node.
 pub fn set_prefer_remote(dir: &Path, enabled: bool) -> anyhow::Result<()> {
     set_build_mode(dir, enabled.into())
 }
@@ -9,16 +9,12 @@ pub fn set_prefer_remote(dir: &Path, enabled: bool) -> anyhow::Result<()> {
 /// Save a mode without restarting the node, preserving unrelated TOML and comments.
 /// Synchronize the legacy switch so older binaries retain the closest behavior.
 pub fn set_build_mode(dir: &Path, mode: crate::config::BuildMode) -> anyhow::Result<()> {
-    let path = dir.join("config.toml");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.into()),
-    };
-    // Validate known fields too: syntactically valid TOML may not be a Config.
-    let config: crate::config::Config = toml::from_str(&text)?;
-    config.validate()?;
-    let mut document: toml_edit::DocumentMut = text.parse()?;
+    save(dir, |document| {
+        write_mode(document, mode);
+    })
+}
+
+fn write_mode(document: &mut toml_edit::DocumentMut, mode: crate::config::BuildMode) {
     let mut value = toml_edit::Value::from(mode == crate::config::BuildMode::PreferRemote);
     if let Some(previous) = document
         .get("prefer_remote")
@@ -37,7 +33,159 @@ pub fn set_build_mode(dir: &Path, mode: crate::config::BuildMode) -> anyhow::Res
         *value.decor_mut() = previous.decor().clone();
     }
     document["build_mode"] = toml_edit::Item::Value(value);
-    crate::secfile::write_private(&path, document.to_string().as_bytes())
+}
+
+/// Save capacity without changing unrelated fields or comments.
+pub fn set_capacity(
+    dir: &Path,
+    slots: u32,
+    local_slots: u32,
+    accepting: bool,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        slots <= crate::proto::MAX_JOBS,
+        "Serving slots must be at most {}",
+        crate::proto::MAX_JOBS
+    );
+    anyhow::ensure!(
+        (1..=crate::proto::MAX_JOBS).contains(&local_slots),
+        "Local slots must be between 1 and {}",
+        crate::proto::MAX_JOBS
+    );
+    save(dir, |document| {
+        set_value(document, "slots", i64::from(slots).into());
+        set_value(document, "local_slots", i64::from(local_slots).into());
+        set_value(document, "accept_remote_jobs", accepting.into());
+    })
+}
+
+/// Cache policy edited together by administration clients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheSettings {
+    pub cache: bool,
+    pub retain_blobs: bool,
+    pub cache_entries_max_gb: u64,
+    pub cache_max_gb: u64,
+}
+
+impl From<&crate::config::Config> for CacheSettings {
+    fn from(config: &crate::config::Config) -> Self {
+        Self {
+            cache: config.cache,
+            retain_blobs: config.retain_blobs,
+            cache_entries_max_gb: config.cache_entries_max_gb,
+            cache_max_gb: config.cache_max_gb,
+        }
+    }
+}
+
+impl CacheSettings {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.cache_entries_max_gb <= u64::MAX >> 30 && self.cache_max_gb <= u64::MAX >> 30,
+            "Cache limits are too large to express in bytes"
+        );
+        Ok(())
+    }
+}
+
+/// Persist the cache policy, preserving unrelated TOML fields and comments.
+pub fn set_cache(dir: &Path, settings: CacheSettings) -> anyhow::Result<()> {
+    settings.validate()?;
+    save(dir, |document| {
+        set_value(document, "cache", settings.cache.into());
+        set_value(document, "retain_blobs", settings.retain_blobs.into());
+        set_value(
+            document,
+            "cache_entries_max_gb",
+            (settings.cache_entries_max_gb as i64).into(),
+        );
+        set_value(
+            document,
+            "cache_max_gb",
+            (settings.cache_max_gb as i64).into(),
+        );
+    })
+}
+
+fn set_value(document: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value) {
+    if let Some(previous) = document.get(key).and_then(|item| item.as_value()) {
+        *value.decor_mut() = previous.decor().clone();
+    }
+    document[key] = toml_edit::Item::Value(value);
+}
+
+fn save(dir: &Path, edit: impl FnOnce(&mut toml_edit::DocumentMut)) -> anyhow::Result<()> {
+    let path = dir.join("config.toml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let config: crate::config::Config = toml::from_str(&text)?;
+    config.validate()?;
+    let mut document: toml_edit::DocumentMut = text.parse()?;
+    edit(&mut document);
+    let text = document.to_string();
+    let config: crate::config::Config = toml::from_str(&text)?;
+    config.validate()?;
+    crate::secfile::write_private(&path, text.as_bytes())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyOutcome {
+    Applied,
+    SavedForNextStart,
+}
+
+/// Request and await an acknowledgement; a failed live update is never success.
+pub fn apply(dir: &Path) -> anyhow::Result<ApplyOutcome> {
+    if !crate::daemon::node_running(dir) {
+        return Ok(ApplyOutcome::SavedForNextStart);
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let mut conn = crate::ipc::connect(dir).await?;
+                conn.send(&crate::proto::Message::ReloadSettings).await?;
+                match conn.recv().await? {
+                    Some(crate::proto::Message::SettingsReloaded) => Ok(ApplyOutcome::Applied),
+                    _ => {
+                        anyhow::bail!("Settings saved, but the node did not acknowledge the update")
+                    }
+                }
+            })
+            .await?
+        })
+}
+
+/// Cache reload support is confirmed by the active counters, including on
+/// older protocol-compatible nodes that only reload scheduling settings.
+pub fn apply_cache(dir: &Path, expected: CacheSettings) -> anyhow::Result<ApplyOutcome> {
+    let outcome = apply(dir)?;
+    if outcome == ApplyOutcome::Applied {
+        let Some(crate::proto::Message::FarmStatus { counters, .. }) =
+            crate::cargo_cmd::query_status(dir)
+        else {
+            anyhow::bail!("Cache settings saved, but their active values could not be confirmed");
+        };
+        for (key, value) in [
+            ("cache_configured", u64::from(expected.cache)),
+            ("retain_blobs", u64::from(expected.retain_blobs)),
+            ("cache_entries_max_gb", expected.cache_entries_max_gb),
+            ("cache_max_gb", expected.cache_max_gb),
+        ] {
+            anyhow::ensure!(
+                counters
+                    .iter()
+                    .any(|(name, active)| name == key && *active == value),
+                "Cache settings saved, but the active node did not report them"
+            );
+        }
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]

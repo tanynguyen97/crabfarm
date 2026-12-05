@@ -26,7 +26,7 @@ const BLOB_TOTAL: Duration = Duration::from_secs(600);
 impl Node {
     /// Handle one job connection whose first frame was `Reserve`.
     pub async fn serve_job(self: &Arc<Self>, submitter: NodeId, mut link: Link, job_id: JobId) {
-        let Some(slot) = self.reserve_slot().filter(|_| self.cfg.accept_remote_jobs) else {
+        let Some(slot) = self.reserve_slot() else {
             let _ = link.send(Message::Busy { job_id }).await;
             link.close().await;
             return;
@@ -78,6 +78,12 @@ impl Node {
         let _pin = self
             .store
             .pin(submitter, spec.inputs.iter().map(|i| i.hash));
+        let _retention = InputRetention {
+            node: self,
+            owner: submitter,
+            inputs: &spec.inputs,
+            no_retain: spec.no_retain || !self.settings().retain_blobs,
+        };
 
         let timeout = Duration::from_secs(self.cfg.job_timeout_min.max(1) * 60);
         let ctx = ExecContext {
@@ -111,7 +117,8 @@ impl Node {
         let cancel = self.shutdown.child_token();
         let (etx, mut erx) = mpsc::channel::<ExecEvent>(64);
         let node = self.clone();
-        let spec2 = spec.clone();
+        let mut spec2 = spec.clone();
+        spec2.no_retain |= !self.settings().retain_blobs;
         let cancel2 = cancel.clone();
         let run = self.tasks.cooperative(async move {
             let ctx = ExecContext {
@@ -135,7 +142,7 @@ impl Node {
         // What this job produced, for the farm's compile cache (DESIGN
         // section 16): never for a job the submitter marked `no_retain` and
         // never when this node keeps nothing (`retain_blobs = false`).
-        let mut rec = (self.ccache.is_some() && self.cfg.retain_blobs && !spec.no_retain)
+        let mut rec = (self.cache_enabled() && !spec.no_retain)
             .then(|| Recorder::new(ccache::cache_key(&spec)));
         loop {
             tokio::select! {
@@ -227,6 +234,25 @@ impl Node {
             self.store.put(owner, key, hash, plain)
         })
         .await
+    }
+}
+
+/// Request input removal before the outer pin is released, including failed
+/// uploads and jobs that were already running when retention was switched off.
+struct InputRetention<'a> {
+    node: &'a Node,
+    owner: NodeId,
+    inputs: &'a [crate::proto::InputFile],
+    no_retain: bool,
+}
+
+impl Drop for InputRetention<'_> {
+    fn drop(&mut self) {
+        if self.no_retain || !self.node.settings().retain_blobs {
+            for input in self.inputs {
+                let _ = self.node.store.remove(self.owner, &input.hash);
+            }
+        }
     }
 }
 
@@ -343,8 +369,7 @@ impl Recorder {
             .tasks
             .blocking(move || {
                 let put = n
-                    .ccache
-                    .as_ref()
+                    .active_cache()
                     .is_some_and(|c| c.put_blob(&hash, &data).is_ok());
                 (put, is_dep.then(|| String::from_utf8(data).ok()).flatten())
             })
@@ -369,7 +394,7 @@ impl Recorder {
         let stored = node
             .tasks
             .blocking(move || {
-                let cc = n.ccache.as_ref()?;
+                let cc = n.active_cache()?;
                 let e = ccache::entry_from(&spec, &self.key, self.capture, ccache::Ccache::now())?;
                 cc.store(&self.key, &e).ok()
             })
@@ -400,7 +425,7 @@ impl Node {
         let entry = match (&_permit, self.cache_enabled()) {
             (Some(_), true) => self
                 .tasks
-                .blocking(move || node.ccache.as_ref()?.lookup(&ck))
+                .blocking(move || node.active_cache()?.lookup(&ck))
                 .await
                 .ok()
                 .flatten(),
@@ -420,7 +445,7 @@ impl Node {
         let loaded = self
             .tasks
             .blocking(move || {
-                let cc = node.ccache.as_ref()?;
+                let cc = node.active_cache()?;
                 match cc.load(&e2) {
                     Ok(f) => Some(f),
                     Err(err) => {

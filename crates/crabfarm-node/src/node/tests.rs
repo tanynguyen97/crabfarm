@@ -77,7 +77,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
     Arc::new(Node {
         tasks: crate::tasks::Tasks::new(shutdown.clone()),
         cleanup: crate::cleanup::Cleanup::new().unwrap(),
-        ccache: None,
+        ccache: std::sync::RwLock::new(None),
         cache_ask_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_ASK_CONCURRENCY)),
         cache_serve_sem: Arc::new(Semaphore::new(crate::executor::SERVE_CACHE_LIMIT)),
         cache_fetch_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_FETCH_CONCURRENCY)),
@@ -90,7 +90,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         dialers: Mutex::new(HashSet::new()),
         depgraph: Mutex::new(DepGraph::default()),
         hashes: Mutex::new(HashCache::default()),
-        local_sem: Arc::new(Semaphore::new(1)),
+        local_sem: Arc::new(super::capacity::Capacity::new(1)),
         resources: crate::resources::Resources::default(),
         queued_local: AtomicU32::new(0),
         serving: AtomicU32::new(0),
@@ -115,6 +115,10 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         host_triple: "x86_64-pc-windows-msvc".into(),
         tls,
         id,
+        live_settings: Mutex::new(super::RuntimeSettings::from(&cfg)),
+        settings_reload: Mutex::new(()),
+        settings_changed: tokio::sync::Notify::new(),
+        cache_maintenance: tokio::sync::Notify::new(),
         cfg,
         data_dir: dir.to_path_buf(),
     })
@@ -429,4 +433,241 @@ fn rate_limited_log_suppresses_burst_and_reports_count() {
     assert_eq!(rl.allow(), None);
     std::thread::sleep(Duration::from_millis(60));
     assert_eq!(rl.allow(), Some(2));
+}
+
+#[tokio::test]
+async fn capacity_reload_drains_active_jobs_and_releases_local_waiters() {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = test_farm_identities(dir.path(), "capacity", "peer");
+    let node = make_test_node(dir.path(), id, 2);
+    let first = node.reserve_slot().unwrap();
+    let second = node.reserve_slot().unwrap();
+    let local = node.local_sem.try_acquire().unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "slots = 1\nlocal_slots = 2\n",
+    )
+    .unwrap();
+    let waiting = node.local_sem.wait_until_available();
+    tokio::pin!(waiting);
+    // Poll once before reloading to exercise the wakeup of an existing waiter.
+    assert!(
+        std::future::poll_fn(|cx| std::task::Poll::Ready(
+            std::future::Future::poll(waiting.as_mut(), cx).is_pending()
+        ))
+        .await
+    );
+    node.reload_settings().unwrap();
+    tokio::time::timeout(Duration::from_secs(1), waiting)
+        .await
+        .unwrap();
+    assert_eq!(node.own_status().slots_total, 1);
+    assert_eq!(node.own_status().slots_busy, 2);
+    assert!(node.reserve_slot().is_none());
+    drop(first);
+    assert!(node.reserve_slot().is_none());
+    drop(second);
+    assert!(node.reserve_slot().is_some());
+    let waiting_node = node.clone();
+    let waiter = tokio::spawn(async move {
+        waiting_node.local_sem.wait_until_available().await;
+        waiting_node.local_sem.try_acquire().unwrap()
+    });
+    let extra = tokio::time::timeout(Duration::from_secs(1), waiter)
+        .await
+        .unwrap()
+        .unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "slots = 3\nlocal_slots = 1\naccept_remote_jobs = false\n",
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    assert!(!node.own_status().accepting);
+    assert!(node.reserve_slot().is_none());
+    assert_eq!(node.local_sem.available_permits(), 0);
+    drop(local);
+    assert_eq!(node.local_sem.available_permits(), 0);
+    drop(extra);
+    assert_eq!(node.local_sem.available_permits(), 1);
+    std::fs::write(dir.path().join("config.toml"), "local_slots = 'broken'\n").unwrap();
+    assert!(node.reload_settings().is_err());
+    assert_eq!(node.own_status().slots_total, 3);
+}
+
+#[tokio::test]
+async fn authenticated_reload_acknowledges_active_values_and_rejects_bad_config() {
+    use crate::transport::FramedConn;
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = test_farm_identities(dir.path(), "settings", "peer");
+    let node = make_test_node(dir.path(), id, 2);
+    let (listener, token) = crate::ipc::bind(dir.path()).await.unwrap();
+    let handler = tokio::spawn(node.clone().ipc_listener(listener, token));
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "slots = 5\nlocal_slots = 3\nbuild_mode = 'prefer_local'\n",
+    )
+    .unwrap();
+    let port: u16 = std::fs::read_to_string(crate::ipc::port_path(dir.path()))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut unauthenticated = FramedConn::new(tcp);
+    unauthenticated
+        .send(&Message::ReloadSettings)
+        .await
+        .unwrap();
+    assert!(unauthenticated.recv().await.unwrap().is_none());
+    assert_eq!(node.own_status().slots_total, 2);
+    let mut client = crate::ipc::connect(dir.path()).await.unwrap();
+    client.send(&Message::ReloadSettings).await.unwrap();
+    assert_eq!(
+        client.recv().await.unwrap(),
+        Some(Message::SettingsReloaded)
+    );
+    assert_eq!(node.own_status().slots_total, 5);
+    assert!(
+        node.counters_snapshot()
+            .contains(&("local_slots".into(), 3))
+    );
+    assert_eq!(
+        node.settings().build_mode,
+        crate::config::BuildMode::PreferLocal
+    );
+    std::fs::write(dir.path().join("config.toml"), "slots = 'bad'\n").unwrap();
+    client.send(&Message::ReloadSettings).await.unwrap();
+    assert!(matches!(
+        client.recv().await.unwrap(),
+        Some(Message::Error { .. })
+    ));
+    assert_eq!(node.own_status().slots_total, 5);
+    node.shutdown.cancel();
+    handler.await.unwrap();
+}
+
+#[tokio::test]
+async fn live_cache_policy_preserves_results_and_evicts_to_new_limits_without_losing_pins() {
+    use crate::proto::{BlobHash, ClientPath, PathStyle};
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = test_farm_identities(dir.path(), "cache", "peer");
+    let node = make_test_node(dir.path(), id, 2);
+    let path = dir.path().join("config.toml");
+    assert!(!node.cache_enabled());
+    std::fs::write(
+        &path,
+        "slots = 2\ncache = true\ncache_max_gb = 2\ncache_entries_max_gb = 3\n",
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    assert!(
+        node.cache_enabled(),
+        "turning caching on must open the store without restarting"
+    );
+    let cache = node.active_cache().unwrap();
+    let hash = BlobHash::of(b"result");
+    cache.put_blob(&hash, b"result").unwrap();
+    let key = crate::ccache::CacheKey([19; 32]);
+    let entry = crate::ccache::Entry {
+        format: crate::ccache::CACHE_FORMAT,
+        key: key.0,
+        crate_name: "cached".into(),
+        created: 0,
+        outputs: vec![crate::ccache::EntryOutput {
+            path: ClientPath::parse(PathStyle::Posix, "/output/lib.rlib").unwrap(),
+            hash,
+            size: 6,
+        }],
+        lines: vec![],
+    };
+    cache.store(&key, &entry).unwrap();
+    std::fs::write(
+        &path,
+        "cache = false\ncache_max_gb = 2\ncache_entries_max_gb = 3\n",
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    assert!(!node.cache_enabled());
+    assert!(node.active_cache().is_none());
+    assert_eq!(
+        cache.lookup(&key),
+        Some(entry.clone()),
+        "disabling must keep existing results"
+    );
+    std::fs::write(
+        &path,
+        "cache = true\ncache_max_gb = 2\ncache_entries_max_gb = 3\n",
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    assert!(
+        Arc::ptr_eq(&cache, &node.active_cache().unwrap()),
+        "reuse the open store and its key"
+    );
+    assert_eq!(node.active_cache().unwrap().lookup(&key), Some(entry));
+    let input = crate::proto::BlobHash::of(b"running job input");
+    let unused = crate::proto::BlobHash::of(b"unused input");
+    node.store
+        .put(
+            node.id.node_id,
+            &node.id.blob_key,
+            &input,
+            b"running job input",
+        )
+        .unwrap();
+    node.store
+        .put(node.id.node_id, &node.id.blob_key, &unused, b"unused input")
+        .unwrap();
+    let pin = node.store.pin(node.id.node_id, [input]);
+    std::fs::write(
+        &path,
+        "cache = true\ncache_max_gb = 0\ncache_entries_max_gb = 0\n",
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    node.start_cache_maintenance();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while node.store.has(node.id.node_id, &unused) || cache.lookup(&key).is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        node.store.has(node.id.node_id, &input),
+        "live cleanup must preserve active pins"
+    );
+    assert!(
+        node.counters_snapshot()
+            .contains(&("cache_entries_max_gb".into(), 0))
+    );
+    drop(pin);
+    node.evict_caches();
+    assert!(!node.store.has(node.id.node_id, &input));
+    std::fs::write(&path, "cache = true\nretain_blobs = false\n").unwrap();
+    node.reload_settings().unwrap();
+    assert!(
+        !node.cache_enabled(),
+        "retention off must disable all result-cache operations"
+    );
+    node.tasks.finish().await;
+}
+
+#[test]
+fn cache_open_failure_does_not_partially_publish_runtime_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = test_farm_identities(dir.path(), "cache", "peer");
+    let node = make_test_node(dir.path(), id, 2);
+    std::fs::write(dir.path().join("config.toml"), "slots = 7\ncache = true\n").unwrap();
+    std::fs::write(
+        dir.path().join(crate::ccache::LOCATION_FILE),
+        "relative/broken",
+    )
+    .unwrap();
+    assert!(node.reload_settings().is_err());
+    assert_eq!(node.own_status().slots_total, 2);
+    assert!(!node.settings().cache);
+    assert!(node.cache_store().is_none());
 }

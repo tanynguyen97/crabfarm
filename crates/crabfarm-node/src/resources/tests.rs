@@ -11,7 +11,7 @@ fn sample(cpu: f32, available_gb: u64) -> Sample {
 
 #[test]
 fn cpu_memory_and_estimated_concurrency_all_bound_admission() {
-    let cfg = crate::config::Config::default();
+    let cfg = RuntimeSettings::from(&crate::config::Config::default());
     let now = Instant::now();
     assert!(allows(Some(sample(20.0, 8)), 1, &cfg, now));
     assert!(!allows(Some(sample(90.0, 8)), 1, &cfg, now));
@@ -21,7 +21,7 @@ fn cpu_memory_and_estimated_concurrency_all_bound_admission() {
 
 #[test]
 fn unknown_invalid_or_stale_resources_allow_only_one_job() {
-    let cfg = crate::config::Config::default();
+    let cfg = RuntimeSettings::from(&crate::config::Config::default());
     let now = Instant::now();
     for reading in [
         None,

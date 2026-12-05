@@ -118,6 +118,20 @@ impl Dashboard {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
+                            Action::CacheEnabled(value) => self
+                                .cache_settings_values()
+                                .is_some_and(|s| s.cache == *value),
+                            Action::RetainBlobs(value) => self
+                                .cache_settings_values()
+                                .is_some_and(|s| s.retain_blobs == *value),
+                            Action::AcceptRemote(value) => {
+                                self.accepting.or_else(|| {
+                                    self.state
+                                        .snapshot
+                                        .as_ref()
+                                        .map(|s| s.settings.accept_remote_jobs)
+                                }) == Some(*value)
+                            }
                             Action::BuildMode(mode) => self
                                 .state
                                 .snapshot
@@ -132,6 +146,9 @@ impl Dashboard {
                             | Action::Accent(_)
                             | Action::CacheMode(_)
                             | Action::BuildMode(_)
+                            | Action::AcceptRemote(_)
+                            | Action::CacheEnabled(_)
+                            | Action::RetainBlobs(_)
                             | Action::Destination(_)
                             | Action::Status(_) => style::Role::Choice(selected),
                             Action::Confirm(
@@ -142,6 +159,8 @@ impl Dashboard {
                             }
                             Action::Maintenance
                             | Action::GenerateInvite
+                            | Action::ApplyCapacity
+                            | Action::ApplyCacheSettings
                             | Action::RouteEnable(true)
                             | Action::Invite => style::Role::Primary,
                             _ => style::Role::Secondary,
@@ -166,6 +185,22 @@ impl Dashboard {
                 }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
+                        Input::CacheResultsLimit => (
+                            self.cache_settings.results.as_deref().unwrap_or(""),
+                            "cache-results-limit".into(),
+                        ),
+                        Input::CacheInputsLimit => (
+                            self.cache_settings.inputs.as_deref().unwrap_or(""),
+                            "cache-inputs-limit".into(),
+                        ),
+                        Input::ServingSlots => (
+                            self.serving_slots.as_deref().unwrap_or(""),
+                            "serving-slots".into(),
+                        ),
+                        Input::LocalSlots => (
+                            self.local_slots.as_deref().unwrap_or(""),
+                            "local-slots".into(),
+                        ),
                         Input::Project => (self.project.as_str(), "project".into()),
                         Input::CachePath => (self.cache_destination.as_str(), "cache-path".into()),
                         Input::Search => (self.search.as_str(), "search".into()),
@@ -175,6 +210,31 @@ impl Dashboard {
                             self.code.as_str(),
                             format!("join-code-{}", self.code_generation),
                         ),
+                    };
+                    let default_value = self
+                        .state
+                        .snapshot
+                        .as_ref()
+                        .map(|s| match input {
+                            Input::CacheResultsLimit => s.settings.cache_entries_max_gb.to_string(),
+                            Input::CacheInputsLimit => s.settings.cache_max_gb.to_string(),
+                            Input::ServingSlots => s.settings.slots.to_string(),
+                            Input::LocalSlots => s.settings.local_slots.to_string(),
+                            _ => String::new(),
+                        })
+                        .unwrap_or_default();
+                    let value = match input {
+                        Input::ServingSlots if self.serving_slots.is_none() => {
+                            default_value.as_str()
+                        }
+                        Input::LocalSlots if self.local_slots.is_none() => default_value.as_str(),
+                        Input::CacheResultsLimit if self.cache_settings.results.is_none() => {
+                            default_value.as_str()
+                        }
+                        Input::CacheInputsLimit if self.cache_settings.inputs.is_none() => {
+                            default_value.as_str()
+                        }
+                        _ => value,
                     };
                     let mut editor = text_input(input.placeholder(placeholder), value)
                         .size(style::BODY_SIZE)

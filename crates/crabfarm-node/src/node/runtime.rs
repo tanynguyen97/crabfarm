@@ -104,7 +104,7 @@ pub async fn run(
     let node = Arc::new(Node {
         tasks: crate::tasks::Tasks::new(shutdown.clone()),
         cleanup,
-        ccache,
+        ccache: std::sync::RwLock::new(ccache.map(Arc::new)),
         cache_ask_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_ASK_CONCURRENCY)),
         cache_serve_sem: Arc::new(Semaphore::new(crate::executor::SERVE_CACHE_LIMIT)),
         cache_fetch_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_FETCH_CONCURRENCY)),
@@ -120,7 +120,7 @@ pub async fn run(
         dialers: Mutex::new(HashSet::new()),
         depgraph: Mutex::new(depgraph),
         hashes: Mutex::new(hashes),
-        local_sem: Arc::new(Semaphore::new(cfg.local_slots.max(1) as usize)),
+        local_sem: Arc::new(super::capacity::Capacity::new(cfg.local_slots.max(1))),
         resources: crate::resources::Resources::default(),
         queued_local: AtomicU32::new(0),
         serving: AtomicU32::new(0),
@@ -148,6 +148,10 @@ pub async fn run(
         host_triple,
         tls,
         id,
+        live_settings: Mutex::new(super::RuntimeSettings::from(&cfg)),
+        settings_reload: Mutex::new(()),
+        settings_changed: tokio::sync::Notify::new(),
+        cache_maintenance: tokio::sync::Notify::new(),
         cfg,
         data_dir: data_dir.clone(),
     });
@@ -162,6 +166,7 @@ pub async fn run(
     );
 
     node.start_resource_monitor();
+    node.start_cache_maintenance();
 
     // Peers from earlier runs and from the config.
     let known = lock(&node.book).peers.clone();

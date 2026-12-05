@@ -67,6 +67,12 @@ pub enum Request {
     Restart,
     Startup(bool),
     BuildMode(config::BuildMode),
+    CacheSettings(crabfarm::settings::CacheSettings),
+    Capacity {
+        slots: u32,
+        local_slots: u32,
+        accepting: bool,
+    },
     Setup {
         name: String,
         code: Zeroizing<String>,
@@ -157,9 +163,21 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::Startup(enabled) => startup(&dir, enabled),
         Request::BuildMode(mode) => {
             crabfarm::settings::set_build_mode(&dir, mode)?;
-            Ok(Reply::Done(
-                "Build scheduling saved. Restart the node to apply the change.",
-            ))
+            apply_settings(&dir)
+        }
+        Request::CacheSettings(settings) => {
+            crabfarm::settings::set_cache(&dir, settings)?;
+            Ok(settings_reply(crabfarm::settings::apply_cache(
+                &dir, settings,
+            )))
+        }
+        Request::Capacity {
+            slots,
+            local_slots,
+            accepting,
+        } => {
+            crabfarm::settings::set_capacity(&dir, slots, local_slots, accepting)?;
+            apply_settings(&dir)
         }
         Request::Setup { name, code } => setup(&dir, name, code),
         Request::JoinFarm { name, code } => join_farm(&dir, name, code),
@@ -167,8 +185,26 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
     }
 }
 
+fn apply_settings(dir: &std::path::Path) -> anyhow::Result<Reply> {
+    Ok(settings_reply(crabfarm::settings::apply(dir)))
+}
+
+fn settings_reply(result: anyhow::Result<crabfarm::settings::ApplyOutcome>) -> Reply {
+    match result {
+        Ok(crabfarm::settings::ApplyOutcome::Applied) => {
+            Reply::Done("Settings applied. Active builds continue.")
+        }
+        Ok(crabfarm::settings::ApplyOutcome::SavedForNextStart) => {
+            Reply::Done("Settings saved for the next node start.")
+        }
+        Err(_) => Reply::Done(
+            "Settings saved, but the node could not apply them. Check that the UI and node are up to date, then retry Apply.",
+        ),
+    }
+}
+
 fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
-    let settings = config::Config::load(dir)?;
+    let mut settings = config::Config::load(dir)?;
     let jobs = cargo_cmd::query_activity(dir);
     let (local, peers, counters) = match cargo_cmd::query_status(dir) {
         Some(proto::Message::FarmStatus {
@@ -178,6 +214,41 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
         }) => (Some(local), peers, counters),
         _ => (None, vec![], vec![]),
     };
+    if let Some(status) = &local {
+        settings.slots = status.slots_total;
+        settings.accept_remote_jobs = status.accepting;
+        if let Some((_, value)) = counters.iter().find(|(key, _)| key == "local_slots") {
+            settings.local_slots = *value as u32;
+        }
+        if let Some((_, value)) = counters.iter().find(|(key, _)| key == "build_mode") {
+            settings.build_mode = match value {
+                0 => Some(config::BuildMode::Automatic),
+                1 => Some(config::BuildMode::PreferRemote),
+                2 => Some(config::BuildMode::PreferLocal),
+                3 => Some(config::BuildMode::Adaptive),
+                _ => settings.build_mode,
+            };
+        }
+    }
+    for (key, apply) in [
+        (
+            "cache_configured",
+            (|c: &mut config::Config, value| c.cache = value != 0) as fn(&mut config::Config, u64),
+        ),
+        ("retain_blobs", |c: &mut config::Config, value| {
+            c.retain_blobs = value != 0
+        }),
+        ("cache_max_gb", |c: &mut config::Config, value| {
+            c.cache_max_gb = value
+        }),
+        ("cache_entries_max_gb", |c: &mut config::Config, value| {
+            c.cache_entries_max_gb = value
+        }),
+    ] {
+        if let Some((_, value)) = counters.iter().find(|(name, _)| name == key) {
+            apply(&mut settings, *value);
+        }
+    }
     let autostart = with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {
         let target = service::current_target()?;
         Ok(service::status(&service::RealHost::new(dir.to_path_buf()), &target)?.autostart)

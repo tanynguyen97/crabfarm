@@ -57,7 +57,7 @@ pub(super) fn stores_local_result(reason: LocalReason) -> bool {
 
 impl Node {
     pub(crate) fn cache_enabled(&self) -> bool {
-        self.ccache.is_some() && self.cfg.retain_blobs
+        self.active_cache().is_some()
     }
 
     /// Only a built-in target is cached: a target specification file (or any
@@ -91,12 +91,15 @@ impl Node {
         ctx: &Arc<CacheCtx>,
         live: &Liveness,
     ) -> bool {
+        if ctx.spec.no_retain || !self.cache_enabled() {
+            return false;
+        }
         let node = self.clone();
         let key = ctx.key;
         let local = self
             .tasks
             .blocking(move || {
-                let cc = node.ccache.as_ref()?;
+                let cc = node.active_cache()?;
                 let e = cc.lookup(&key)?;
                 // Everything is read and verified before the first frame goes out.
                 match cc.load(&e) {
@@ -140,7 +143,9 @@ impl Node {
                 return true;
             }
         }
-        if let Some(link) = self.farm_lookup(&ctx.key).await {
+        if self.cache_enabled()
+            && let Some(link) = self.farm_lookup(&ctx.key).await
+        {
             let end = self
                 .drive_remote(
                     wrapper,
@@ -201,12 +206,15 @@ impl Node {
 
     /// Keep a result that came from a peer (or from a farm hit) as a local entry.
     pub(super) async fn store_capture(self: &Arc<Self>, ctx: &CacheCtx, cap: Captured) {
+        if ctx.spec.no_retain {
+            return;
+        }
         let node = self.clone();
         let (key, spec) = (ctx.key, ctx.spec.clone());
         let stored = self
             .tasks
             .blocking(move || {
-                let cc = node.ccache.as_ref()?;
+                let cc = node.active_cache()?;
                 let e = ccache::entry_from(&spec, &key, cap, ccache::Ccache::now())?;
                 cc.store(&key, &e).ok()
             })
@@ -229,6 +237,9 @@ impl Node {
         capture: crate::proto::LocalCapture,
         started: std::time::SystemTime,
     ) {
+        if ctx.spec.no_retain {
+            return;
+        }
         let node = self.clone();
         let key = ctx.key;
         let spec = ctx.spec.clone();
@@ -236,7 +247,7 @@ impl Node {
         let stored = self
             .tasks
             .blocking(move || {
-                let cc = node.ccache.as_ref()?;
+                let cc = node.active_cache()?;
                 for i in &spec.inputs {
                     let now = lock(&node.hashes).hash(&i.path, &i.path.to_local()).ok()?;
                     if now.0 != i.hash {
@@ -313,6 +324,9 @@ impl Node {
     /// connection opened (at most [`CACHE_FETCH_CONCURRENCY`] at once) and
     /// returned, ready for `CacheFetch`.
     pub(crate) async fn farm_lookup(self: &Arc<Self>, key: &CacheKey) -> Option<Link> {
+        if !self.cache_enabled() {
+            return None;
+        }
         let now = Instant::now();
         let peers: Vec<NodeId> = {
             let book = lock(&self.peers);

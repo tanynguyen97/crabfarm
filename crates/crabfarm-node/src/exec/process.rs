@@ -145,7 +145,8 @@ async fn run_in_sandbox(
         };
     }
     // After the environment: configure() sets the MAKEFLAGS family.
-    ctx.jobserver.client.configure(&mut cmd);
+    let jobserver = ctx.jobserver.snapshot();
+    jobserver.configure(&mut cmd);
     crate::proctree::configure(&mut cmd);
     let mut cmd = tokio::process::Command::from(cmd);
     cmd.stdin(Stdio::null())

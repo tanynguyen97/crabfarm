@@ -21,8 +21,14 @@ impl Node {
             .iter()
             .map(|(k, v)| (k.clone(), *v))
             .collect();
-        v.push(("local_slots".into(), self.cfg.local_slots as u64));
+        let settings = self.settings();
+        v.push(("local_slots".into(), u64::from(settings.local_slots)));
+        v.push(("build_mode".into(), settings.build_mode as u64));
         v.push(("cache_enabled".into(), u64::from(self.cache_enabled())));
+        v.push(("cache_configured".into(), u64::from(settings.cache)));
+        v.push(("retain_blobs".into(), u64::from(settings.retain_blobs)));
+        v.push(("cache_max_gb".into(), settings.cache_max_gb));
+        v.push(("cache_entries_max_gb".into(), settings.cache_entries_max_gb));
         v.push((
             "running_local".into(),
             self.running_local.load(Ordering::Relaxed) as u64,
@@ -41,17 +47,18 @@ impl Node {
 
     pub fn own_status(&self) -> Status {
         let list = self.toolchains.list();
+        let settings = self.settings();
         Status {
             node_id: self.id.node_id,
             node_name: self.id.node_name.clone(),
             host_triple: self.host_triple.clone(),
-            slots_total: self.cfg.slots,
+            slots_total: settings.slots,
             slots_busy: self.serving.load(Ordering::Relaxed),
             queue_len: self.queued_local.load(Ordering::Relaxed),
             speed: crate::scheduler::REFERENCE_SPEED,
             toolchains: list.iter().map(|t| t.id.clone()).collect(),
             targets: list.iter().map(|t| t.targets.clone()).collect(),
-            accepting: self.cfg.accept_remote_jobs,
+            accepting: settings.accept_remote_jobs,
         }
     }
 
@@ -69,8 +76,9 @@ impl Node {
     /// Take one serving slot, or `None` when full. The guard frees it.
     pub fn reserve_slot(self: &Arc<Self>) -> Option<SlotGuard> {
         loop {
+            let settings = lock(&self.live_settings);
             let cur = self.serving.load(Ordering::SeqCst);
-            if cur >= self.cfg.slots {
+            if !settings.accept_remote_jobs || cur >= settings.slots {
                 return None;
             }
             if self
@@ -78,6 +86,7 @@ impl Node {
                 .compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
+                drop(settings);
                 self.status_changed();
                 return Some(SlotGuard(self.clone()));
             }
