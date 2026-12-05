@@ -569,7 +569,16 @@ The worktree helper's Start and Build actions build both the CLI and daemon besi
 the UI, so Cargo setup and maintenance have their required executables.
 Settings shows only Enable when startup is off or Disable when it is on, with
 confirmation required before changing the entry. When startup status is
-unavailable (including custom data homes), no startup action is offered. A failed
+unavailable, no startup action is offered; Settings distinguishes a data-home
+mismatch, a missing companion daemon and a failed status read. On Windows,
+startup eligibility compares the selected data home with the persistent per-user
+`CRABFARM_HOME` in `HKCU\Environment` (expanding `REG_EXPAND_SZ`), or the default
+platform data directory when unset. Matching absolute paths, including existing
+junction aliases, may check and configure startup even with an explicit override.
+Process-only homes that differ from the sign-in home remain ineligible. Registry
+read failures and relative homes conservatively disable startup controls. Other
+platforms retain startup controls only without a custom home. The UI guard,
+diagnostics and post-setup autostart use this shared management policy. A failed
 status refresh clears the displayed snapshot without offering farm setup until
 a successful refresh confirms no identity. Other operation failures preserve
 the last snapshot and display an error.

@@ -4,11 +4,32 @@ use zeroize::Zeroizing;
 
 mod appearance;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupUnavailable {
+    DataHome,
+    Companion,
+    Status,
+}
+
+impl StartupUnavailable {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::DataHome => {
+                "This data home differs from the one used at sign-in. Open the UI with your sign-in data home to configure startup."
+            }
+            Self::Companion => {
+                "Startup requires crabfarmd beside the UI. Restore the companion daemon, then refresh."
+            }
+            Self::Status => "Could not read startup settings. Refresh to retry.",
+        }
+    }
+}
+
 pub struct Snapshot {
     pub in_farm: bool,
     pub can_invite: bool,
     pub running: bool,
-    pub autostart: Option<bool>,
+    pub autostart: Result<bool, StartupUnavailable>,
     pub local: Option<proto::Status>,
     pub peers: Vec<(proto::PeerInfo, Option<proto::Status>)>,
     pub counters: Vec<(String, u64)>,
@@ -281,11 +302,18 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
             apply(&mut settings, *value);
         }
     }
-    let autostart = with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {
-        let target = service::current_target()?;
-        Ok(service::status(&service::RealHost::new(dir.to_path_buf()), &target)?.autostart)
-    })
-    .ok();
+    let autostart =
+        if service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref()) {
+            service::current_target()
+                .map_err(|_| StartupUnavailable::Companion)
+                .and_then(|target| {
+                    service::status(&service::RealHost::new(dir.to_path_buf()), &target)
+                        .map(|status| status.autostart)
+                        .map_err(|_| StartupUnavailable::Status)
+                })
+        } else {
+            Err(StartupUnavailable::DataHome)
+        };
     Ok(Reply::Snapshot(Box::new(Snapshot {
         in_farm: farm::has_identity(dir),
         can_invite: farm::holds_ca_key(dir),
@@ -335,25 +363,28 @@ fn restart(dir: &std::path::Path) -> anyhow::Result<Reply> {
     Ok(Reply::NodeStarting { restart: true })
 }
 fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> {
-    with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {
-        let target = service::current_target()?;
-        let mut host = service::RealHost::new(dir.to_path_buf());
-        if enabled {
-            service::install(&mut host, &target)?;
-        } else {
-            service::uninstall(&mut host, &target)?;
-        }
-        Ok(Reply::Done("Startup configuration updated."))
-    })
+    with_startup_home(
+        service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref()),
+        || {
+            let target = service::current_target()?;
+            let mut host = service::RealHost::new(dir.to_path_buf());
+            if enabled {
+                service::install(&mut host, &target)?;
+            } else {
+                service::uninstall(&mut host, &target)?;
+            }
+            Ok(Reply::Done("Startup configuration updated."))
+        },
+    )
 }
 
-/// Custom homes represent independent nodes, not the default startup entry.
+/// Process-only homes represent independent nodes, not the sign-in startup entry.
 /// Inject the operation so the guard can be checked without touching the OS.
 fn with_startup_home<T>(
-    home: Option<&std::ffi::OsStr>,
+    covered: bool,
     operation: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    anyhow::ensure!(service::autostart_covers_data_dir(home), "custom home");
+    anyhow::ensure!(covered, "data home differs from sign-in home");
     operation()
 }
 

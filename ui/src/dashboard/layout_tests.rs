@@ -20,7 +20,7 @@ fn fixture() -> Dashboard {
         in_farm: false,
         can_invite: false,
         running: false,
-        autostart: Some(false),
+        autostart: Ok(false),
         local: None,
         peers: vec![],
         counters: vec![],

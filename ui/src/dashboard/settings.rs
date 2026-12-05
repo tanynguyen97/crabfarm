@@ -226,7 +226,7 @@ impl Dashboard {
         heading(b, "Startup at sign-in");
         if let Some(snapshot) = &s.snapshot {
             match snapshot.autostart {
-                Some(on) => {
+                Ok(on) => {
                     note(b, if on { "Enabled" } else { "Disabled" });
                     buttons(
                         b,
@@ -241,7 +241,7 @@ impl Dashboard {
                         )],
                     );
                 }
-                None => note(b, "Unavailable for this data home"),
+                Err(reason) => note(b, reason.message()),
             }
         } else {
             note(

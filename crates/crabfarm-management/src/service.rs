@@ -308,12 +308,69 @@ pub fn start_after_setup(host: &mut dyn Host, t: &Target) -> anyhow::Result<Opti
     Ok(Some("Started the node (autostart is on).".into()))
 }
 
-/// Whether autostart (the Run key, the LaunchAgent, the systemd unit) belongs
-/// to the data directory in use. A custom `CRABFARM_HOME` is another node
-/// (a test, a second node on one machine): the autostart entry starts the
-/// default one, so nothing is read or started for it (CF-27).
+/// Whether sign-in startup uses the selected data home. Windows inherits a
+/// persistent per-user CRABFARM_HOME at sign-in; a process-only override still
+/// represents an independent node and must not manage that startup entry.
+/// Registry failures conservatively leave startup controls unavailable.
 pub fn autostart_covers_data_dir(custom_home: Option<&std::ffi::OsStr>) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(login_home) = crate::winreg::read_str("Environment", "CRABFARM_HOME") else {
+            return false;
+        };
+        let login_home = login_home.map(|value| {
+            if value.expand {
+                crate::winreg::expand_env(&value.value)
+            } else {
+                value.value
+            }
+        });
+        autostart_homes_match(custom_home, login_home.as_deref().map(std::ffi::OsStr::new))
+    }
+    #[cfg(not(windows))]
     custom_home.is_none_or(|h| h.is_empty())
+}
+
+#[cfg(windows)]
+fn autostart_homes_match(
+    custom_home: Option<&std::ffi::OsStr>,
+    login_home: Option<&std::ffi::OsStr>,
+) -> bool {
+    let Some(dirs) = directories::ProjectDirs::from("dev", "renner", "crabfarm") else {
+        return false;
+    };
+    let path = |home: Option<&std::ffi::OsStr>| {
+        let path = home
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dirs.data_dir().to_path_buf());
+        if !path.is_absolute() {
+            return None;
+        }
+        // Resolve existing aliases/junctions. Components also normalize trailing
+        // separators for a home which has not been created yet.
+        match path.canonicalize() {
+            Ok(path) => Some(path),
+            Err(_)
+                if path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir) =>
+            {
+                None
+            }
+            Err(_) => Some(path.components().collect::<PathBuf>()),
+        }
+    };
+    match (path(custom_home), path(login_home)) {
+        (Some(selected), Some(login)) => {
+            selected == login
+                || selected
+                    .to_str()
+                    .zip(login.to_str())
+                    .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        }
+        _ => false,
+    }
 }
 
 /// The `crabfarmd` next to this executable.

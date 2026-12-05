@@ -213,7 +213,9 @@ and inner cache configuration: use the existing crabfarm wrapper outside these
 worktree outputs, not a replacement direct cache wrapper. Tests themselves run
 locally; crabfarm distributes only eligible compiler work with normal fallbacks.
 Farm data remains shared unless you explicitly set a process-local `CRABFARM_HOME`
-before Start; custom homes do not offer startup controls. UI isolation does not
+before Start; process-only homes differing from the sign-in home do not offer
+startup controls. On Windows, an override matching the persistent per-user
+`CRABFARM_HOME` remains eligible for startup controls. UI isolation does not
 automatically create or join a farm.
 
 The shared, unmanaged **debug** executable is:
@@ -376,7 +378,10 @@ the app does not clear or overwrite the user's clipboard afterwards.
   injected at the dashboard composition boundary; state does not call backend
   operations. Tests use isolated queues or fake handlers, never the real farm.
 - `backend.rs` owns blocking farm operations. Startup reads and changes share a
-  guard that refuses custom data homes before accessing the OS startup entry.
+  guard that refuses homes differing from the sign-in home before accessing the
+  OS startup entry. Windows accepts a matching persistent per-user home. Settings
+  explains home mismatches, missing companion daemons and failed status reads
+  separately.
 - `model.rs` contains framework-independent capacity, theme, and close policies.
 
 ## Checks

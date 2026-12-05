@@ -10,7 +10,7 @@ pub(super) fn snapshot() -> backend::Snapshot {
         in_farm: false,
         can_invite: false,
         running: false,
-        autostart: None,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: None,
         peers: vec![],
         counters: vec![],
@@ -327,7 +327,7 @@ fn invitations_never_enter_general_selection_content() {
         in_farm: true,
         can_invite: true,
         running: true,
-        autostart: None,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: None,
         peers: vec![],
         counters: vec![],
@@ -381,7 +381,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         in_farm: true,
         can_invite: false,
         running: true,
-        autostart: None,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: Some(crabfarm::proto::Status {
             node_id: crabfarm::proto::NodeId([0; 16]),
             node_name: "fixture".into(),
@@ -899,6 +899,48 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     assert!(
         !ui.state.minimize_to_tray,
         "modal background must stay blocked"
+    );
+}
+
+#[test]
+fn startup_settings_offer_confirmed_actions_and_explain_unavailability() {
+    let (mut ui, requests) = fixture();
+    ui.settings_section = SettingsSection::Startup;
+    ui.state.tab = Tab::Settings;
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    for startup in [
+        Ok(false),
+        Ok(true),
+        Err(backend::StartupUnavailable::DataHome),
+        Err(backend::StartupUnavailable::Companion),
+        Err(backend::StartupUnavailable::Status),
+    ] {
+        ui.state.snapshot.as_mut().unwrap().autostart = startup;
+        ui.rebuild();
+        let actions: Vec<_> = ui
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Buttons(actions) => Some(actions),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|(_, action, enabled)| match action {
+                Action::Confirm(Confirmation::Startup(on)) => Some((*on, *enabled)),
+                _ => None,
+            })
+            .collect();
+        match startup {
+            Ok(on) => assert_eq!(actions, vec![(!on, true)]),
+            Err(reason) => {
+                assert!(actions.is_empty());
+                assert!(page_text(&ui).contains(reason.message()));
+            }
+        }
+    }
+    assert!(
+        requests.try_recv().is_err(),
+        "rendering must not read or change startup"
     );
 }
 

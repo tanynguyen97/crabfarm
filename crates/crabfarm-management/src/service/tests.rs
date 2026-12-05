@@ -120,8 +120,10 @@ fn the_detached_start_launches_a_process_without_inheriting_handles() {
 }
 
 #[test]
-fn a_custom_data_directory_has_no_autostart() {
+fn a_process_only_data_directory_has_no_autostart() {
     use std::ffi::OsStr;
+    #[cfg(windows)]
+    let autostart_covers_data_dir = |home| autostart_homes_match(home, None);
     assert!(autostart_covers_data_dir(None));
     assert!(autostart_covers_data_dir(Some(OsStr::new(""))));
     assert!(!autostart_covers_data_dir(Some(OsStr::new(
@@ -245,4 +247,41 @@ fn status_flags_an_entry_for_another_install() {
     let mut moved = t.clone();
     moved.daemon = PathBuf::from("/elsewhere/crabfarmd");
     assert!(status(&h, &moved).unwrap().stale);
+}
+
+#[cfg(windows)]
+#[test]
+fn persistent_windows_data_home_is_covered_by_sign_in_startup() {
+    let home = std::env::temp_dir().join("crabfarm-login-home");
+    assert!(autostart_homes_match(
+        Some(home.as_os_str()),
+        Some(home.as_os_str())
+    ));
+    assert!(!autostart_homes_match(Some(home.as_os_str()), None));
+    assert!(!autostart_homes_match(None, Some(home.as_os_str())));
+    assert!(!autostart_homes_match(
+        Some(home.join("temporary-node").as_os_str()),
+        Some(home.as_os_str()),
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn startup_home_comparison_accepts_default_and_equivalent_absolute_paths() {
+    use std::ffi::OsStr;
+    let default = directories::ProjectDirs::from("dev", "renner", "crabfarm").unwrap();
+    assert!(autostart_homes_match(None, None));
+    assert!(autostart_homes_match(Some(OsStr::new("")), None));
+    assert!(autostart_homes_match(
+        Some(default.data_dir().as_os_str()),
+        None
+    ));
+    assert!(autostart_homes_match(
+        Some(OsStr::new(r"C:\Farm Data\Node\\")),
+        Some(OsStr::new(r"c:\farm data\node")),
+    ));
+    assert!(!autostart_homes_match(
+        Some(OsStr::new("relative-node")),
+        Some(OsStr::new("relative-node")),
+    ));
 }
