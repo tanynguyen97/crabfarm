@@ -5,7 +5,7 @@ fn fixture() -> (Dashboard, std::sync::mpsc::Receiver<Request>) {
     (Dashboard::with_state(state, window::Id::unique()), requests)
 }
 
-fn snapshot() -> backend::Snapshot {
+pub(super) fn snapshot() -> backend::Snapshot {
     backend::Snapshot {
         in_farm: false,
         can_invite: false,
@@ -25,6 +25,7 @@ fn page_text(ui: &Dashboard) -> String {
         .iter()
         .filter_map(|block| match block {
             Block::Text { content, .. } => Some(content.text()),
+            Block::Badges(labels) => Some(labels.join(" · ")),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -47,6 +48,7 @@ fn blocked_farm_switch_explains_how_to_reach_stop_control() {
             .iter()
             .filter_map(|b| match b {
                 Block::Text { content, .. } => Some(content.text()),
+                Block::Badges(labels) => Some(labels.join(" · ")),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -842,4 +844,104 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
         !ui.state.minimize_to_tray,
         "modal background must stay blocked"
     );
+}
+
+#[test]
+fn machines_identifies_farm_host_even_when_node_is_stopped() {
+    let (mut ui, _) = fixture();
+    let mut status = snapshot();
+    status.in_farm = true;
+    status.can_invite = true;
+    status.settings.node_name = "Garden PC".into();
+    ui.state.snapshot = Some(Box::new(status));
+    ui.state.tab = Tab::Machines;
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("Garden PC"));
+    assert!(text.contains("Farm host"));
+    assert!(text.contains("Node stopped"));
+}
+
+#[test]
+fn machines_routes_both_directions_and_keeps_their_results_separate() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let id = crabfarm::proto::NodeId([7; 16]);
+    let local = crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "Garden PC".into(),
+        host_triple: "x86_64-pc-windows-msvc".into(),
+        slots_total: 2,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    };
+    let mut remote = local.clone();
+    remote.node_id = id;
+    remote.node_name = "Worker PC".into();
+    let mut status = snapshot();
+    status.in_farm = true;
+    status.running = true;
+    status.local = Some(local);
+    status.peers.push((
+        crabfarm::proto::PeerInfo {
+            node_id: id,
+            node_name: remote.node_name.clone(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        Some(remote),
+    ));
+    status.counters = vec![
+        ("farm_host".into(), 0),
+        (format!("farm_host.{}", id.to_hex()), 1),
+    ];
+    ui.state.snapshot = Some(Box::new(status));
+    ui.state.tab = Tab::Machines;
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Farm host"));
+    for reverse in [false, true] {
+        assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::MachineTest(peer, direction) if *peer == id && *direction == reverse) && *enabled))));
+        let _ = ui.update(Message::Act(Action::MachineTest(id, reverse)));
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::MachineTest { peer, reverse: direction }) if peer == id && direction == reverse)
+        );
+        assert!(page_text(&ui).contains("Compiling remotely"));
+        replies
+            .send(Ok(backend::Reply::MachineTest {
+                peer: id,
+                reverse,
+                outcome: if reverse {
+                    crabfarm::proto::MachineTestOutcome::NoToolchain
+                } else {
+                    crabfarm::proto::MachineTestOutcome::Passed
+                },
+                elapsed_ms: 500,
+            }))
+            .unwrap();
+        let _ = ui.update(Message::Tick);
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        ui.state.busy = false;
+        ui.rebuild();
+    }
+    let text = page_text(&ui);
+    assert!(text.contains("This machine → Worker PC"));
+    assert!(text.contains("Worker PC → this machine"));
+    assert!(text.contains("Passed"));
+    assert!(text.contains("install the same Rust compiler"));
+    ui.state.snapshot.as_mut().unwrap().local = None;
+    ui.rebuild();
+    assert!(ui.blocks.iter().all(|b| {
+        match b {
+            Block::Buttons(actions) => actions
+                .iter()
+                .all(|(_, a, enabled)| !matches!(a, Action::MachineTest(..)) || !enabled),
+            _ => true,
+        }
+    }));
+    let _ = ui.update(Message::Act(Action::MachineTest(id, false)));
+    assert!(requests.try_recv().is_err());
 }

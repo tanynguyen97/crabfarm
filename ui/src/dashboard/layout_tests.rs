@@ -445,6 +445,45 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             let size = iced::Size::new(width as f32, height as f32);
             ui.state.tab = tab;
             ui.state.dialog = dialog;
+            let saved_snapshot = if tab == Tab::Machines {
+                let mut snapshot = crate::dashboard::tests::snapshot();
+                snapshot.in_farm = true;
+                snapshot.can_invite = false;
+                snapshot.running = true;
+                let local = crabfarm::proto::Status {
+                    node_id: crabfarm::proto::NodeId([1; 16]),
+                    node_name: "Garden PC".into(),
+                    host_triple: "x86_64-pc-windows-msvc".into(),
+                    slots_total: 4,
+                    slots_busy: 1,
+                    queue_len: 0,
+                    speed: 100,
+                    toolchains: vec![],
+                    targets: vec![],
+                    accepting: true,
+                };
+                let mut remote = local.clone();
+                remote.node_id = crabfarm::proto::NodeId([2; 16]);
+                remote.node_name = "Farm desktop".into();
+                snapshot.counters = vec![
+                    ("farm_host".into(), 0),
+                    (format!("farm_host.{}", remote.node_id.to_hex()), 1),
+                    ("local_slots".into(), 2),
+                ];
+                snapshot.peers.push((
+                    crabfarm::proto::PeerInfo {
+                        node_id: remote.node_id,
+                        node_name: remote.node_name.clone(),
+                        addrs: vec!["desktop.tailnet:47070".into()],
+                        last_seen: 0,
+                    },
+                    Some(remote),
+                ));
+                snapshot.local = Some(local);
+                Some(ui.state.snapshot.replace(Box::new(snapshot)))
+            } else {
+                None
+            };
             ui.rebuild();
             let mut renderer = styled_renderer();
             let mut element = ui.view(ui.window);
@@ -501,6 +540,10 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                     accent.label().to_lowercase(),
                 ));
                 std::fs::write(path, &pixels).expect("write requested software-rendered preview");
+            }
+            drop(element);
+            if let Some(saved) = saved_snapshot {
+                ui.state.snapshot = saved;
             }
             if matches!(dialog, Some(Dialog::NodeControl)) {
                 // Sample the panel's blank left padding, away from text, borders and shadow.

@@ -434,6 +434,38 @@ pub enum Message {
     /// Authenticated local IPC only: reload supported settings from config.toml.
     ReloadSettings,
     SettingsReloaded,
+
+    // Optional machine diagnostics on dedicated authenticated connections.
+    // Appended tags preserve all existing protocol-9 encodings.
+    QueryMachineInfo,
+    MachineInfo {
+        farm_host: bool,
+    },
+    /// Local IPC only: exercise this node -> peer, or peer -> this node.
+    RunMachineTest {
+        peer: NodeId,
+        reverse: bool,
+    },
+    /// Peer connection only: compile the fixed fixture back to the authenticated requester.
+    RequestPeerTest,
+    MachineTestResult {
+        outcome: MachineTestOutcome,
+        elapsed_ms: u64,
+    },
+}
+
+/// Classified diagnostic results; no compiler output or arbitrary error text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MachineTestOutcome {
+    Passed,
+    Offline,
+    Incompatible,
+    NoToolchain,
+    NotAccepting,
+    BusyOrUnreachable,
+    Failed,
+    TimedOut,
+    Unsupported,
 }
 
 /// Metadata only: never includes arguments, paths, environment or diagnostics.
@@ -690,6 +722,25 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::ReloadSettings => f.write_str("ReloadSettings"),
             Message::SettingsReloaded => f.write_str("SettingsReloaded"),
+            Message::QueryMachineInfo => f.write_str("QueryMachineInfo"),
+            Message::MachineInfo { farm_host } => f
+                .debug_struct("MachineInfo")
+                .field("farm_host", farm_host)
+                .finish(),
+            Message::RunMachineTest { peer, reverse } => f
+                .debug_struct("RunMachineTest")
+                .field("peer", peer)
+                .field("reverse", reverse)
+                .finish(),
+            Message::RequestPeerTest => f.write_str("RequestPeerTest"),
+            Message::MachineTestResult {
+                outcome,
+                elapsed_ms,
+            } => f
+                .debug_struct("MachineTestResult")
+                .field("outcome", outcome)
+                .field("elapsed_ms", elapsed_ms)
+                .finish(),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

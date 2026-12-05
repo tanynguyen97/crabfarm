@@ -82,6 +82,29 @@ impl Dashboard {
                         editor.into()
                     }
                 }
+                Block::Badges(labels) => {
+                    let mut badges = row![].spacing(8);
+                    for label in labels {
+                        badges = badges.push(
+                            container(text(*label).size(style::CAPTION_SIZE).font(style::LABEL))
+                                .padding([5, 9])
+                                .style(|theme: &Theme| {
+                                    let c = style::colors(theme);
+                                    container::Style {
+                                        text_color: Some(c.text),
+                                        background: Some(c.surface.into()),
+                                        border: iced::Border {
+                                            color: c.line,
+                                            width: 1.,
+                                            radius: 6.into(),
+                                        },
+                                        ..Default::default()
+                                    }
+                                }),
+                        );
+                    }
+                    badges.wrap().vertical_spacing(6).into()
+                }
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {

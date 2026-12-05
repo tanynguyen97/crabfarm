@@ -196,6 +196,38 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 
 ## Desktop companion (development)
 
+Machines shows one card per machine: name, badges for this machine/farm host/node
+and connection state, then host triple, serving capacity, local queue and
+work-admission state. This machine remains visible while stopped. A farm host is
+the member holding the invitation CA key; it is also a compilation node, not a
+central scheduler. Remote roles are discovered on a dedicated authenticated
+connection (`QueryMachineInfo` / `MachineInfo`), exposed in status counters as
+`farm_host.<node-id>` (0 or 1); absent means unknown, including older peers and
+offline members. The local `farm_host` counter also signals diagnostic support.
+
+Each online peer offers **Test this → remote** and **Test remote → this** with
+independent last results retained for the current UI session/identity. Tests run
+on the background worker. Authenticated local IPC `RunMachineTest` selects one
+peer and direction. Reverse uses a fresh mutually authenticated peer connection
+with `RequestPeerTest`: its destination is always the authenticated requester,
+never an arbitrary third node. Each source admits one test at a time, with a
+90-second overall deadline and shutdown/requester-disconnect cancellation.
+Normal direct/dial-back job connections, Reserve admission, sandbox validation,
+input upload and the existing rustc executor are used. A fixed tiny no-std crate
+compiles to metadata on the selected destination, requiring matching Windows
+host triples and a common installed compiler/host target; no scheduler choice,
+local fallback, cache replay or automatic toolchain installation is involved.
+Inputs/results are not retained. Success requires rustc Started, exactly one
+expected bounded output with verified BLAKE3 and length, and exit zero. Outputs
+are checked in memory, never applied to a project. Executor Activity records the
+fixture as `crabfarm_machine_test`. Results contain only classified outcomes and
+elapsed time, never raw diagnostics. Busy/unreachable, offline, paused,
+incompatible, missing-toolchain, failed, timed-out and unsupported states remain
+visible. Unsupported peers retain their existing build/control behavior.
+These optional messages append protocol-9 tags without changing existing wire
+encodings; older implementations close only the unsupported dedicated connection.
+
+
 The desktop toolkit is **iced 0.14.0 with software-only rendering (tiny-skia)**,
 following local comparisons with GPUI Kit and egui + Glow and owner authorization
 to migrate. See [UI-TOOLKIT-DECISION.md](UI-TOOLKIT-DECISION.md) for historical

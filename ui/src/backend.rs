@@ -18,6 +18,16 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn peer_farm_host(&self, id: proto::NodeId) -> Option<bool> {
+        self.counters
+            .iter()
+            .find(|(key, _)| key == &format!("farm_host.{}", id.to_hex()))
+            .map(|(_, v)| *v != 0)
+    }
+    pub fn supports_machine_tests(&self) -> bool {
+        self.local.is_some() && self.counters.iter().any(|(key, _)| key == "farm_host")
+    }
+
     pub fn counter(&self, name: &str) -> u64 {
         self.counters
             .iter()
@@ -51,6 +61,10 @@ pub enum Request {
     },
     RouteInstall(bool),
     Snapshot,
+    MachineTest {
+        peer: proto::NodeId,
+        reverse: bool,
+    },
     LoadAppearance,
     SaveAppearance(crate::model::Appearance),
     Cache,
@@ -87,6 +101,12 @@ pub enum Request {
 pub enum Reply {
     Appearance(crate::model::Appearance),
     AppearanceSaved,
+    MachineTest {
+        peer: proto::NodeId,
+        reverse: bool,
+        outcome: proto::MachineTestOutcome,
+        elapsed_ms: u64,
+    },
     Route(crabfarm::route::Status),
     RouteMessage(String),
     Snapshot(Box<Snapshot>),
@@ -132,6 +152,15 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
             Ok(Reply::AppearanceSaved)
         }
         Request::Snapshot => snapshot(&dir),
+        Request::MachineTest { peer, reverse } => {
+            let (outcome, elapsed_ms) = crabfarm::machine_tests::run(&dir, peer, reverse);
+            Ok(Reply::MachineTest {
+                peer,
+                reverse,
+                outcome,
+                elapsed_ms,
+            })
+        }
         Request::Cache => Ok(Reply::Cache(ccache::disk_usage(&dir))),
         Request::OpenCache => {
             let root = ccache::try_root_dir(&dir)?;
