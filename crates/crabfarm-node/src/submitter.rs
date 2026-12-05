@@ -171,6 +171,10 @@ impl Node {
     pub async fn handle_ipc(self: Arc<Self>, mut link: Link) {
         while let Some(m) = link.recv().await {
             match m {
+                Message::RunMachineTest { peer, reverse } => {
+                    self.respond_machine_test(link, peer, reverse).await;
+                    return;
+                }
                 Message::QueryActivity => {
                     let jobs = lock(&self.activity).snapshot();
                     if link.send(Message::RecentActivity { jobs }).await.is_err() {

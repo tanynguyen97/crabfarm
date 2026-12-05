@@ -130,6 +130,7 @@ pub async fn run(
         activity: Mutex::new(crate::activity::History::open(&data_dir)?),
         invites: Mutex::new(Invites::load(&data_dir)?),
         prep_sem: Semaphore::new(8),
+        machine_test_sem: Semaphore::new(1),
         status_tx,
         shutdown: shutdown.clone(),
         listen_addr,

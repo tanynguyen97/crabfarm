@@ -30,6 +30,7 @@ mod control;
 mod dialing;
 mod listeners;
 mod logging;
+mod machine_tests;
 mod maintenance;
 mod peers;
 mod runtime;
@@ -140,6 +141,7 @@ pub struct Node {
     invites: Mutex<Invites>,
     /// Limits concurrent input collection and hashing.
     pub prep_sem: Semaphore,
+    pub(crate) machine_test_sem: Semaphore,
     status_tx: watch::Sender<u64>,
     pub shutdown: CancellationToken,
     pub listen_addr: SocketAddr,

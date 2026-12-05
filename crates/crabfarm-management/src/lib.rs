@@ -30,3 +30,4 @@ pub mod node {
             .unwrap_or(0)
     }
 }
+pub mod machine_tests;
