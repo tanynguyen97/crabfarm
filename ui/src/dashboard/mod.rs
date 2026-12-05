@@ -27,6 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub(super) enum Action {
     Tab(Tab),
     PeerDetails(crabfarm::proto::NodeId),
+    MachineTest(crabfarm::proto::NodeId, bool),
     ActivityPage(usize),
     Destination(DestinationFilter),
     Status(StatusFilter),
@@ -120,6 +121,7 @@ pub(super) enum Block {
     },
     #[cfg(windows)]
     MinimizeToTray(bool),
+    Badges(Vec<&'static str>),
     Buttons(Vec<(&'static str, Action, bool)>),
     CollapsibleHeading {
         label: &'static str,
@@ -626,6 +628,21 @@ impl Dashboard {
             Action::PeerDetails(id) => {
                 if !self.expanded.remove(&id) {
                     self.expanded.insert(id);
+                }
+            }
+            Action::MachineTest(peer, reverse) => {
+                if self.state.snapshot.as_ref().is_some_and(|s| {
+                    s.supports_machine_tests()
+                        && s.peers
+                            .iter()
+                            .any(|(info, status)| info.node_id == peer && status.is_some())
+                        && (!reverse || s.peer_farm_host(peer).is_some())
+                }) && self.state.try_send(Request::MachineTest { peer, reverse })
+                {
+                    self.state.machine_tests.remove(&(peer, reverse));
+                    self.state.testing_machine = Some((peer, reverse));
+                    self.state
+                        .set_progress_message("Running a remote compile test…");
                 }
             }
             Action::ActivityPage(page) => self.activity_page = page,

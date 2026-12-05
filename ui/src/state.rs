@@ -63,6 +63,11 @@ pub struct State {
     pub reveal: bool,
     pub job_history: crate::activity::History,
     pub sampled_at: Instant,
+    pub machine_tests: std::collections::HashMap<
+        (crabfarm::proto::NodeId, bool),
+        (crabfarm::proto::MachineTestOutcome, u64),
+    >,
+    pub testing_machine: Option<(crabfarm::proto::NodeId, bool)>,
     worker: Worker,
     worker_available: bool,
     background_poll: bool,
@@ -139,6 +144,8 @@ impl State {
             reveal: false,
             job_history: Default::default(),
             sampled_at: Instant::now(),
+            machine_tests: Default::default(),
+            testing_machine: None,
             worker,
             worker_available: true,
             background_poll: false,
@@ -223,6 +230,8 @@ impl State {
     }
 
     fn worker_disconnected(&mut self, now: Instant) {
+        self.testing_machine = None;
+        self.machine_tests.clear();
         self.worker_available = false;
         self.busy = false;
         self.background_poll = false;
@@ -284,6 +293,18 @@ impl State {
                     self.send(Request::Snapshot);
                 }
                 Ok(Reply::AppearanceSaved) => {}
+                Ok(Reply::MachineTest {
+                    peer,
+                    reverse,
+                    outcome,
+                    elapsed_ms,
+                }) => {
+                    self.testing_machine = None;
+                    self.machine_tests
+                        .insert((peer, reverse), (outcome, elapsed_ms));
+                    self.set_message("Machine test complete. Results are shown on Machines.", now);
+                    self.send(Request::Snapshot);
+                }
                 Ok(Reply::Route(status)) => {
                     self.reset_checks();
                     self.set_message(status.summary(), now);
@@ -319,6 +340,15 @@ impl State {
                         );
                     } else {
                         self.job_history.clear();
+                    }
+                    if self
+                        .snapshot
+                        .as_ref()
+                        .and_then(|old| old.local.as_ref())
+                        .map(|s| s.node_id)
+                        != s.local.as_ref().map(|s| s.node_id)
+                    {
+                        self.machine_tests.clear();
                     }
                     self.sampled_at = now;
                     self.snapshot = Some(s);
@@ -387,6 +417,10 @@ impl State {
                     );
                 }
                 Err(failure) => {
+                    if let Some(key) = self.testing_machine.take() {
+                        self.machine_tests
+                            .insert(key, (crabfarm::proto::MachineTestOutcome::Unsupported, 0));
+                    }
                     if cache_poll {
                         // A silent background scan must not replace the status
                         // message; retry after the normal interval.

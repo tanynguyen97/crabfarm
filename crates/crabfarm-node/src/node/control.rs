@@ -108,6 +108,7 @@ impl Node {
             e.conns = e.conns.saturating_sub(1);
             if e.conns == 0 {
                 e.status = None;
+                e.farm_host = None;
                 tracing::info!(
                     peer = crate::proto::log_safe(&e.info.node_name).as_str(),
                     "peer disconnected"
@@ -138,6 +139,10 @@ impl Node {
         if let Some(p) = lock(&self.peers).get_mut(&peer) {
             p.ctrl.push((conn_id, link.tx.clone()));
         }
+        let node = self.clone();
+        self.tasks.spawn(async move {
+            node.discover_machine_role(peer).await;
+        });
         if let Err(e) = self.control_loop(peer, &mut link, first).await {
             tracing::debug!("control connection ended: {e:#}");
         }

@@ -115,6 +115,18 @@ impl Node {
         first: Message,
     ) -> anyhow::Result<()> {
         match first {
+            Message::QueryMachineInfo => {
+                link.send(Message::MachineInfo {
+                    farm_host: self.id.ca_key_der.is_some(),
+                })
+                .await?;
+                link.close().await;
+                Ok(())
+            }
+            Message::RequestPeerTest => {
+                self.respond_machine_test(link, peer, false).await;
+                Ok(())
+            }
             Message::Reserve { job_id } => {
                 self.serve_job(peer, link, job_id).await;
                 Ok(())

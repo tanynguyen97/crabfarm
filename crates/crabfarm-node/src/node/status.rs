@@ -37,7 +37,13 @@ impl Node {
             "running_remote".into(),
             self.running_remote.load(Ordering::Relaxed) as u64,
         ));
+        v.push(("farm_host".into(), u64::from(self.id.ca_key_der.is_some())));
         for (id, p) in lock(&self.peers).iter() {
+            if p.conns > 0
+                && let Some(host) = p.farm_host
+            {
+                v.push((format!("farm_host.{}", id.to_hex()), u64::from(host)));
+            }
             v.push((format!("reach.{}", id.to_hex()), p.reach.code()));
         }
         v

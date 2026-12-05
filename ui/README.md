@@ -70,6 +70,17 @@ it with Enter/Space to expand or collapse it. Startup remains an independent
 Settings choice. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous check results.
 
+Machines displays farm-host/node and connection badges above capacity details,
+including this machine when its node is stopped. Expand a peer for its address,
+node ID and toolchains. **Test this → remote** and **Test remote → this** run a
+tiny actual remote Rust compile and verify returned metadata, with separate last
+results and elapsed times. Use updated nodes on both ends for both directions;
+matching Windows hosts and a shared installed compiler/target are required.
+Tests use normal serving slots, stop after 90 seconds, and report busy, offline,
+paused, unsupported or failed states without a local fallback. They do not touch
+project files or retain fixture inputs/results. The destination records the
+fixture in Activity as `crabfarm_machine_test`.
+
 ## Run
 
 ### Crash diagnostics

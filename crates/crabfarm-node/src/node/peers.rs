@@ -12,6 +12,7 @@ pub struct PeerState {
     pub info: PeerInfo,
     pub host_triple: String,
     pub status: Option<Status>,
+    pub(crate) farm_host: Option<bool>,
     /// Live control connections (inbound and outbound).
     pub conns: u32,
     /// EWMA of upload throughput to this peer, bits per second.
@@ -98,6 +99,7 @@ impl PeerState {
             info,
             host_triple: String::new(),
             status: None,
+            farm_host: None,
             conns: 0,
             bandwidth_bps: crate::scheduler::DEFAULT_BANDWIDTH_BPS,
             pending: 0,
