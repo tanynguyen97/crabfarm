@@ -326,7 +326,7 @@ diagnosis, and forced helper Stop is not a crash.
 The UI filters its 100 ms transport timer before it emits application messages:
 only pending worker/tray notifications or due status/cache/invitation deadlines
 wake iced. This avoids unchanged-tick widget rebuilds/redraws while preserving
-three-second focused status polling, inactive invitation expiry and prompt tray
+three-second focused status polling, inactive status-message/invitation expiry and prompt tray
 actions/worker replies. Window/key subscriptions forward only handled lifecycle
 events and Tab/Escape shortcuts. Activity pages contain up to 25 data rows to
 bound selectable-editor layout/event work; paging still reaches all retained jobs.
@@ -404,6 +404,18 @@ Automatic refreshes are silent: they do not replace the status message or disabl
 controls. Refresh requests coalesce while a poll is pending; a user operation may
 queue behind that poll and remains busy until its own reply arrives. The status
 bar retains its message rather than flashing a generic working indicator.
+Status notices disappear after eight seconds; errors and rejected-input guidance
+remain for fifteen seconds. A replacement message starts its own reading window;
+silent refreshes, including failed status polls, do not extend or replace it.
+Expiry wakes the UI even while unfocused or hidden, and an empty status strip
+collapses. Cache-folder progress remains until the operation replies or the worker
+exits, then becomes an expiring result. Node start/restart requests remain pending
+until a snapshot confirms both a running node and authenticated live status; the
+completion notice gets a fresh eight-second window. Pending startup checks live
+status every three seconds even while hidden; an unavailable snapshot keeps the
+request pending. If startup is not confirmed
+within thirty seconds, a fifteen-second warning replaces the request. Detailed
+maintenance/diagnostic reports remain on their page after the status notice ends.
 
 A single background worker executes typed Rust requests using existing APIs
 and authenticated loopback IPC, so blocking operations do not block rendering.

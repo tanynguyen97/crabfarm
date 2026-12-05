@@ -94,6 +94,9 @@ pub enum Reply {
     Invite(Zeroizing<String>),
     Message(&'static str),
     Done(&'static str),
+    NodeStarting {
+        restart: bool,
+    },
 }
 
 pub fn execute(request: Request) -> anyhow::Result<Reply> {
@@ -220,7 +223,7 @@ fn start(dir: &std::path::Path) -> anyhow::Result<Reply> {
             &target.daemon,
         )?;
     }
-    Ok(Reply::Done("Node start requested."))
+    Ok(Reply::NodeStarting { restart: false })
 }
 fn stop(dir: &std::path::Path) -> anyhow::Result<Reply> {
     daemon::stop_node(dir, daemon::STOP_TIMEOUT)?;
@@ -229,7 +232,7 @@ fn stop(dir: &std::path::Path) -> anyhow::Result<Reply> {
 fn restart(dir: &std::path::Path) -> anyhow::Result<Reply> {
     stop(dir)?;
     start(dir)?;
-    Ok(Reply::Done("Node restart requested."))
+    Ok(Reply::NodeStarting { restart: true })
 }
 fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> {
     with_startup_home(std::env::var_os("CRABFARM_HOME").as_deref(), || {

@@ -239,6 +239,13 @@ messages, machine details, activity, diagnostics and dialog explanations.
 Buttons remain clickable controls; invitation codes use the explicit Copy code
 button rather than general text selection.
 
+Status notices disappear after eight seconds and errors after fifteen seconds;
+the empty strip collapses. New messages get a fresh reading window, while silent
+refreshes preserve the existing deadline. Start/restart requests change to a
+completion notice when live status confirms readiness, or a warning after thirty
+seconds without confirmation. Cache-folder progress lasts until the operation
+replies. Expiry works while hidden; detailed diagnostic reports stay on their page.
+
 The bottom-left status bar shows the package version and build channel. `stable`
 requires a clean Git checkout at a matching `v<version>` tag with no prerelease
 suffix. All other builds show `dev`, even with `--release`; missing Git metadata
