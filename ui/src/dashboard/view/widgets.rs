@@ -434,7 +434,7 @@ impl Dashboard {
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
                         .iter()
-                        .zip([180., 150., 110., 176., 72., 200.])
+                        .zip([180., 150., 110., 248., 72., 200.])
                         .enumerate()
                     {
                         // iced mutably borrows Content while drawing the editor.

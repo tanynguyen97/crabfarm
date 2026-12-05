@@ -207,7 +207,15 @@ fn activity_rows_share_one_horizontal_scroll_region() {
     dialogs::heading(&mut blocks, "Activity");
     for _ in 0..3 {
         blocks.push(Block::JobRow(
-            ["crate", "Local", "Succeeded", "UTC", "1s", "—"].map(text_editor::Content::with_text),
+            [
+                "crate",
+                "Local",
+                "Succeeded",
+                "2026-12-05 12:34:56 UTC+07:00",
+                "1s",
+                "—",
+            ]
+            .map(text_editor::Content::with_text),
         ));
     }
     let renderer = styled_renderer();
@@ -432,7 +440,7 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
             "Crate",
             "Destination",
             "Status",
-            "Submitted",
+            "Start time (Local)",
             "Elapsed",
             "Reason",
         ]
@@ -440,7 +448,15 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     ));
     for status in ["Succeeded", "Failed", "Disconnected", "Running"] {
         blocks.push(Block::JobRow(
-            ["fixture", "Local", status, "UTC", "1s", "—"].map(text_editor::Content::with_text),
+            [
+                "fixture",
+                "Local",
+                status,
+                "2026-12-05 12:34:56 UTC-03:30",
+                "1s",
+                "—",
+            ]
+            .map(text_editor::Content::with_text),
         ));
     }
     for theme in [Theme::Light, Theme::Dark] {

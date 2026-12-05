@@ -392,7 +392,10 @@ Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
 restart for summary counters, not a per-build timeline. Its primary view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
-UTC start time, elapsed time and local fallback reason. Accepted inbound jobs show
+local start time with its UTC offset, elapsed time and local fallback reason.
+The `Start time (Local)` column uses the UI machine's timezone at each job's start,
+including daylight-saving changes; if timezone lookup fails, it shows a time
+explicitly labeled UTC. Accepted inbound jobs show
 `Serving` and the requesting machine, with a separate destination filter. They
 are recorded after spec validation: queued while receiving inputs, running when
 rustc starts, then succeeded, failed, or disconnected on cancellation, peer loss
