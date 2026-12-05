@@ -365,7 +365,9 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
                     crate_name: format!("fixture_{i}"),
                     started_unix_ms: i,
                     elapsed_ms: 0,
-                    destination: None,
+                    destination: Some(crabfarm::proto::JobDestination::Serving(
+                        crabfarm::proto::NodeId([2; 16]),
+                    )),
                     state: crabfarm::proto::JobState::Queued,
                     local_reason: None,
                 })
@@ -389,7 +391,21 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             .collect();
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
         assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
+        assert_eq!(rows[1][1].text(), "Serving · 02020202");
     }
+    ui.filters.destination = DestinationFilter::Serving;
+    ui.rebuild();
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::JobRow(_))));
+    ui.filters.destination = DestinationFilter::Remote;
+    ui.rebuild();
+    assert_eq!(
+        ui.blocks
+            .iter()
+            .filter(|b| matches!(b, Block::JobRow(_)))
+            .count(),
+        1,
+        "only the header remains for outgoing remote jobs"
+    );
 }
 
 #[test]

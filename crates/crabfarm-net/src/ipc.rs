@@ -229,7 +229,7 @@ async fn connect_version(data_dir: &Path, protocol: u16) -> anyhow::Result<Frame
     Ok(conn)
 }
 
-/// Read-only observations whose wire encodings are shared by protocols 7 and 8.
+/// Read-only observations of current nodes and the audited protocol-7/8 schemas.
 /// The connection stays private so the older authentication cannot be reused for
 /// compiler submissions, shutdown, or other commands with different contracts.
 #[derive(Default)]
@@ -283,19 +283,18 @@ impl Observer {
             return reply;
         }
         self.conn = None;
-        // Only this audited pair of versions shares the observation schema.
+        // Only these audited older versions share the observation schema.
         // Do not infer compatibility from an arbitrary version/error or retry
         // after authentication refusal, malformed data or timeout.
-        let rejection = format!(
-            "this node speaks protocol 7, the wrapper speaks protocol {PROTO_VERSION}: \
-             update crabfarm so that the node and the wrapper are the same version"
-        );
-        if PROTO_VERSION != 8
-            || !matches!(reply, Some(Message::Error { message }) if message == rejection)
-        {
-            return None;
-        }
-        self.conn = connect_version(data_dir, 7).await.ok();
+        let protocol = [7, 8].into_iter().find(|version| {
+            let rejection = format!(
+                "this node speaks protocol {version}, the wrapper speaks protocol {PROTO_VERSION}: \
+                 update crabfarm so that the node and the wrapper are the same version"
+            );
+            matches!(&reply, Some(Message::Error { message }) if *message == rejection)
+        });
+        let protocol = protocol.filter(|_| PROTO_VERSION == 9)?;
+        self.conn = connect_version(data_dir, protocol).await.ok();
         if let Some(reply) = self.exchange(&request).await
             && Self::expected(&request, &reply)
         {

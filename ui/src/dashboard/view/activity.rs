@@ -62,7 +62,7 @@ impl Dashboard {
                     "Crate",
                     "Destination",
                     "Status",
-                    "Submitted (UTC)",
+                    "Started (UTC)",
                     "Elapsed",
                     "Local reason",
                 ]
@@ -80,8 +80,16 @@ impl Dashboard {
                 .take(ACTIVITY_PAGE_SIZE)
             {
                 let destination = match job.destination {
-                    Some(crabfarm::proto::JobDestination::Remote(id)) => format!(
-                        "Remote · {}",
+                    Some(
+                        destination @ (crabfarm::proto::JobDestination::Remote(id)
+                        | crabfarm::proto::JobDestination::Serving(id)),
+                    ) => format!(
+                        "{} · {}",
+                        if matches!(destination, crabfarm::proto::JobDestination::Serving(_)) {
+                            "Serving"
+                        } else {
+                            "Remote"
+                        },
                         s.snapshot
                             .as_ref()
                             .and_then(|s| s.peers.iter().find(|(p, _)| p.node_id == id))
@@ -119,9 +127,10 @@ impl Dashboard {
             note(
                 b,
                 format!(
-                    "{} remote jobs completed · {} failures/retries",
+                    "{} remote jobs completed · {} failures/retries · {} jobs served for peers",
                     s.counter("remote_ok"),
-                    s.counter("remote_failed") + s.counter("remote_exit_nonzero")
+                    s.counter("remote_failed") + s.counter("remote_exit_nonzero"),
+                    s.counter("served")
                 ),
             );
             if let Some(snapshot) = &s.snapshot {

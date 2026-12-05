@@ -164,3 +164,236 @@ async fn a_prompt_upload_completes() {
     .unwrap();
     assert_eq!(got, vec![(hash, data)]);
 }
+
+struct ServingFixture {
+    _dir: tempfile::TempDir,
+    node: Arc<Node>,
+    requester: crate::farm::Identity,
+    tls: crate::transport::TlsContext,
+}
+
+impl ServingFixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let requester_dir = dir.path().join("a");
+        let worker_dir = dir.path().join("b");
+        let (requester, worker) =
+            crate::node::tests::test_farm_identities(&requester_dir, "requester", "worker");
+        let tls = crate::transport::TlsContext::new(&requester).unwrap();
+        let node = crate::node::tests::make_test_node(&worker_dir, worker, 1);
+        Self {
+            _dir: dir,
+            node,
+            requester,
+            tls,
+        }
+    }
+
+    async fn connect(
+        &self,
+        job_id: JobId,
+    ) -> (
+        FramedConn<crate::transport::ClientStream>,
+        tokio::task::JoinHandle<Option<()>>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let node = self.node.clone();
+        let task = self.node.tasks.spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let crate::transport::Accepted::Peer {
+                node_id, mut conn, ..
+            } = crate::transport::accept(&node.tls, &node.id, tcp)
+                .await
+                .unwrap()
+            else {
+                panic!("expected authenticated peer");
+            };
+            assert_eq!(
+                conn.recv().await.unwrap(),
+                Some(Message::Reserve { job_id })
+            );
+            node.serve_job(node_id, Link::new(conn), job_id).await;
+        });
+        let (_, _, mut client) = crate::transport::connect(&self.tls, &self.requester, &addr)
+            .await
+            .unwrap();
+        client.send(&Message::Reserve { job_id }).await.unwrap();
+        assert!(matches!(
+            client.recv().await.unwrap(),
+            Some(Message::Reserved { .. })
+        ));
+        (client, task)
+    }
+
+    fn upload_spec(&self) -> JobSpec {
+        let (mut spec, _) = spec_with(b"pending input");
+        spec.cwd = ClientPath::parse(PathStyle::Posix, "/w").unwrap();
+        spec.out_dir = ClientPath::parse(PathStyle::Posix, "/w/out").unwrap();
+        spec.args = vec![
+            crate::proto::Arg::Plain("--crate-name".into()),
+            crate::proto::Arg::Plain("x".into()),
+            crate::proto::Arg::Plain("--crate-type=lib".into()),
+            crate::proto::Arg::Path(spec.inputs[0].path.clone()),
+        ];
+        spec
+    }
+}
+
+// A valid request must be visible while inputs arrive, and retain its outcome.
+#[tokio::test]
+async fn served_activity_records_upload_and_disconnect() {
+    let fixture = ServingFixture::new();
+    let spec = fixture.upload_spec();
+    let (mut client, task) = fixture.connect(spec.job_id).await;
+    assert!(lock(&fixture.node.activity).snapshot().is_empty());
+    client
+        .send(&Message::JobRequest {
+            spec,
+            blob_key: [7; 32],
+        })
+        .await
+        .unwrap();
+    let reply = client.recv().await.unwrap();
+    assert!(
+        matches!(reply, Some(Message::NeedBlobs { .. })),
+        "{reply:?}"
+    );
+    let jobs = lock(&fixture.node.activity).snapshot();
+    assert_eq!(jobs.len(), 1, "serving jobs must have retained metadata");
+    assert_eq!(jobs[0].crate_name, "x");
+    assert_eq!(jobs[0].state, JobState::Queued);
+    assert_eq!(
+        jobs[0].destination,
+        Some(JobDestination::Serving(fixture.requester.node_id))
+    );
+    client.send(&Message::Cancel).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let jobs = lock(&fixture.node.activity).snapshot();
+    assert_eq!(jobs[0].state, JobState::Disconnected);
+}
+
+#[tokio::test]
+async fn served_activity_finishes_on_shutdown_and_ignores_invalid_requests() {
+    let fixture = ServingFixture::new();
+    let mut spec = fixture.upload_spec();
+    let (mut client, task) = fixture.connect(spec.job_id).await;
+    spec.crate_name = "invalid\nname".into();
+    client
+        .send(&Message::JobRequest {
+            spec,
+            blob_key: [7; 32],
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        client.recv().await.unwrap(),
+        Some(Message::Error { .. })
+    ));
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(lock(&fixture.node.activity).snapshot().is_empty());
+
+    let spec = fixture.upload_spec();
+    let (mut client, task) = fixture.connect(spec.job_id).await;
+    client
+        .send(&Message::JobRequest {
+            spec,
+            blob_key: [7; 32],
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        client.recv().await.unwrap(),
+        Some(Message::NeedBlobs { .. })
+    ));
+    tokio::time::timeout(Duration::from_secs(2), fixture.node.tasks.finish())
+        .await
+        .unwrap();
+    assert!(task.await.unwrap().is_none());
+    assert_eq!(
+        lock(&fixture.node.activity).snapshot()[0].state,
+        JobState::Disconnected
+    );
+}
+
+#[tokio::test]
+async fn served_activity_retains_compile_results_and_repeated_job_ids() {
+    let mut fixture = ServingFixture::new();
+    let active = crate::toolchain::query(std::path::Path::new("rustc")).unwrap();
+    let toolchains = crate::toolchain::Toolchains::scan(&fixture.node.data_dir, false).unwrap();
+    let installed = toolchains
+        .list()
+        .into_iter()
+        .find(|t| t.id.same_compiler(&active))
+        .unwrap();
+    let node = Arc::get_mut(&mut fixture.node).unwrap();
+    node.host_triple = installed.id.host.clone();
+    node.toolchains = toolchains;
+
+    for (source, expected) in [
+        ("pub fn value() -> u32 { 42 }", JobState::Succeeded),
+        ("compile_error!(\"fixture\");", JobState::Failed),
+    ] {
+        let mut spec = fixture.upload_spec();
+        spec.toolchain = installed.id.clone();
+        spec.target = installed.id.host.clone();
+        spec.inputs[0].hash = BlobHash::of(source.as_bytes());
+        spec.inputs[0].size = source.len() as u64;
+        spec.args.extend([
+            crate::proto::Arg::Plain("--emit=metadata".into()),
+            crate::proto::Arg::Plain("--out-dir".into()),
+            crate::proto::Arg::Path(spec.out_dir.clone()),
+        ]);
+        fixture
+            .node
+            .store
+            .put(
+                fixture.requester.node_id,
+                &[7; 32],
+                &spec.inputs[0].hash,
+                source.as_bytes(),
+            )
+            .unwrap();
+        let (mut client, task) = fixture.connect(spec.job_id).await;
+        client
+            .send(&Message::JobRequest {
+                spec,
+                blob_key: [7; 32],
+            })
+            .await
+            .unwrap();
+        let mut started = false;
+        let exit = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match client.recv().await.unwrap().expect("executor reply") {
+                    Message::Started => started = true,
+                    Message::Exit { code } => break code,
+                    Message::Error { message } => panic!("executor failed: {message}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(started);
+        assert_eq!(exit == 0, expected == JobState::Succeeded);
+        drop(client); // Normal submitters close as soon as they receive Exit.
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        let jobs = lock(&fixture.node.activity).snapshot();
+        assert_eq!(jobs[0].state, expected);
+        assert!(jobs[0].elapsed_ms > 0);
+    }
+    let jobs = lock(&fixture.node.activity).snapshot();
+    assert_eq!(jobs.len(), 2);
+    assert_ne!(jobs[0].job_id, jobs[1].job_id);
+    assert_eq!(jobs[1].state, JobState::Succeeded);
+}
