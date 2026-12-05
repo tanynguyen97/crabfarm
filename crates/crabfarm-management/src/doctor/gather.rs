@@ -21,28 +21,68 @@ pub(super) fn cargo_home() -> Option<PathBuf> {
         .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().join(".cargo")))
 }
 
-/// `<dir>/deps` folders of a target directory: `<profile>/deps` and
-/// `<triple>/<profile>/deps`.
-fn deps_dirs(target: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(target) else {
-        return out;
-    };
-    for e in rd.flatten() {
-        let p = e.path();
-        if !p.is_dir() {
-            continue;
+fn child_dirs(parent: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
+fn is_profile_dir(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("debug" | "release")
+    ) || ["deps", "build", "examples", "incremental", ".fingerprint"]
+        .iter()
+        .any(|name| path.join(name).is_dir())
+}
+
+/// Compiler artifact directories in host and cross-target profiles. Also
+/// inspect Cargo's example and unit output locations without recursively
+/// searching generated files or incremental caches.
+fn library_dirs(target: &Path) -> Vec<PathBuf> {
+    let mut profiles = Vec::new();
+    if is_profile_dir(target) {
+        profiles.push(target.to_path_buf());
+    } else {
+        for root in child_dirs(target) {
+            if is_profile_dir(&root) {
+                profiles.push(root);
+            } else {
+                profiles.extend(child_dirs(&root).into_iter().filter(|p| is_profile_dir(p)));
+            }
         }
-        if p.join("deps").is_dir() {
-            out.push(p.join("deps"));
-        } else if let Ok(inner) = std::fs::read_dir(&p) {
-            for i in inner.flatten() {
-                if i.path().join("deps").is_dir() {
-                    out.push(i.path().join("deps"));
+    }
+
+    let mut out = Vec::new();
+    for profile in profiles {
+        for location in ["", "deps", "examples", "examples/deps"] {
+            let artifacts = profile.join(location);
+            if artifacts.is_dir() {
+                out.push(artifacts);
+            }
+        }
+        for krate in child_dirs(&profile.join("build")) {
+            for unit in child_dirs(&krate) {
+                // `build/<crate-hash>/out` belongs to a build script. Rustc
+                // unit artifacts have the extra `<crate>/<unit-hash>` level.
+                if unit.file_name().is_some_and(|name| name == "out") {
+                    continue;
+                }
+                for location in ["", "deps", "out", "out/deps"] {
+                    let artifacts = unit.join(location);
+                    if artifacts.is_dir() {
+                        out.push(artifacts);
+                    }
                 }
             }
         }
     }
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -60,7 +100,7 @@ pub fn scan_libs(target: &Path, graph: &crate::depgraph::DepGraph) -> Libs {
         dir: target.to_path_buf(),
         ..Libs::default()
     };
-    for d in deps_dirs(target) {
+    for d in library_dirs(target) {
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };
