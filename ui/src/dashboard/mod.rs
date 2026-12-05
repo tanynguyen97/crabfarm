@@ -52,6 +52,8 @@ pub(super) enum Action {
     Diagnostics,
     Theme(ThemeChoice),
     Accent(AccentChoice),
+    #[cfg(windows)]
+    MinimizeToTray(bool),
     BuildMode(crabfarm::config::BuildMode),
     AcceptRemote(bool),
     ApplyCapacity,
@@ -116,6 +118,8 @@ pub(super) enum Block {
         size: f32,
         height: f32,
     },
+    #[cfg(windows)]
+    MinimizeToTray(bool),
     Buttons(Vec<(&'static str, Action, bool)>),
     Input(Input, &'static str),
     Chart,
@@ -305,10 +309,7 @@ impl Dashboard {
                         "tray_unavailable"
                     });
                     if self.tray.is_some() {
-                        return window::run(id, |w| {
-                            crate::minimize_to_tray::install(w);
-                        })
-                        .map(|_| Message::Noop);
+                        return self.sync_minimize_to_tray();
                     }
                 }
                 Task::none()
@@ -356,10 +357,16 @@ impl Dashboard {
                         crate::tray::TrayAction::Open => tasks.push(self.restore()),
                     }
                 }
+                #[cfg(windows)]
+                let previous_minimize_to_tray = self.state.minimize_to_tray;
                 let changed = self.state.tick(
                     self.active,
                     self.state.tab == Tab::Cache && self.state.dialog.is_none(),
                 );
+                #[cfg(windows)]
+                if previous_minimize_to_tray != self.state.minimize_to_tray {
+                    tasks.push(self.sync_minimize_to_tray());
+                }
                 if changed || !tasks.is_empty() {
                     if !self.state.busy
                         && let Some(snapshot) = &self.state.snapshot
@@ -545,6 +552,18 @@ impl Dashboard {
     }
 
     #[cfg(windows)]
+    fn sync_minimize_to_tray(&self) -> Task<Message> {
+        if self.tray.is_none() {
+            return Task::none();
+        }
+        let enabled = self.state.minimize_to_tray;
+        window::run(self.window, move |window| {
+            crate::minimize_to_tray::install(window, enabled);
+        })
+        .map(|_| Message::Noop)
+    }
+
+    #[cfg(windows)]
     fn restore(&mut self) -> Task<Message> {
         crate::diagnostics::event("restore_from_tray");
         self.active = true;
@@ -572,7 +591,12 @@ impl Dashboard {
         if self.state.dialog.is_some() && !dialog_action {
             return Task::none();
         }
+        #[cfg(windows)]
+        let local_preference = matches!(action, Action::MinimizeToTray(_));
+        #[cfg(not(windows))]
+        let local_preference = false;
         if self.state.busy
+            && !local_preference
             && !matches!(
                 action,
                 Action::Tab(_)
@@ -620,6 +644,12 @@ impl Dashboard {
                 }
                 self.state.theme = theme;
                 self.state.appearance_changed();
+            }
+            #[cfg(windows)]
+            Action::MinimizeToTray(enabled) => {
+                self.state.minimize_to_tray = enabled;
+                self.state.appearance_changed();
+                return self.sync_minimize_to_tray();
             }
             Action::Accent(accent) => {
                 self.state.accent = accent;

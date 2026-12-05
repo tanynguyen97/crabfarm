@@ -15,15 +15,17 @@ pub enum DestinationFilter {
     All,
     Local,
     Remote,
+    Serving,
     Cache,
     Pending,
 }
 
 impl DestinationFilter {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::All,
         Self::Local,
         Self::Remote,
+        Self::Serving,
         Self::Cache,
         Self::Pending,
     ];
@@ -33,6 +35,7 @@ impl DestinationFilter {
             Self::All => "All destinations",
             Self::Local => "Local",
             Self::Remote => "Remote",
+            Self::Serving => "Serving",
             Self::Cache => "Cache",
             Self::Pending => "Pending",
         }
@@ -44,6 +47,7 @@ impl DestinationFilter {
             (Self::All, _)
                 | (Self::Local, Some(JobDestination::Local))
                 | (Self::Remote, Some(JobDestination::Remote(_)))
+                | (Self::Serving, Some(JobDestination::Serving(_)))
                 | (Self::Cache, Some(JobDestination::Cache))
                 | (Self::Pending, None)
         )

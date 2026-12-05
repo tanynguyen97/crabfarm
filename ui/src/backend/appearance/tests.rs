@@ -14,13 +14,35 @@ fn appearance_round_trips_and_unknown_values_keep_defaults() {
     );
     for theme in [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark] {
         for accent in AccentChoice::ALL {
-            let value = Appearance { theme, accent };
-            save(&dir, value).unwrap();
-            let loaded = load(&dir);
-            assert!(loaded == value, "saved appearance must survive a restart");
+            for minimize_to_tray in [false, true] {
+                let value = Appearance {
+                    theme,
+                    accent,
+                    minimize_to_tray,
+                };
+                save(&dir, value).unwrap();
+                let loaded = load(&dir);
+                assert!(
+                    loaded == value,
+                    "saved UI preferences must survive a restart"
+                );
+            }
         }
     }
     std::fs::remove_file(dir.join("ui-appearance.conf")).unwrap();
     assert!(load(&dir) == Appearance::default());
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn minimize_to_tray_is_opt_in_for_existing_and_invalid_preferences() {
+    for text in [
+        "",
+        "theme=dark\naccent=blue",
+        "minimize_to_tray=false",
+        "minimize_to_tray=unknown",
+    ] {
+        assert!(!decode(text).minimize_to_tray);
+    }
+    assert!(decode("minimize_to_tray=true").minimize_to_tray);
 }

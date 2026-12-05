@@ -5,8 +5,10 @@ use crate::cas::{self, Assembler};
 use crate::ccache::{self, CacheKey, Captured, Entry, EntryOutput};
 use crate::exec::{self, ExecAborted, ExecContext, ExecEvent};
 use crate::link::Link;
-use crate::node::Node;
-use crate::proto::{BlobHash, JobId, JobSpec, Message, NodeId};
+use crate::node::{Node, lock};
+use crate::proto::{
+    BlobHash, JobActivity, JobDestination, JobId, JobSpec, JobState, Message, NodeId,
+};
 use anyhow::{Context, bail};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,6 +24,53 @@ const REQUEST_WAIT: Duration = Duration::from_secs(30);
 const BLOB_WAIT: Duration = Duration::from_secs(60);
 /// The whole upload of one job (CF-19).
 const BLOB_TOTAL: Duration = Duration::from_secs(600);
+
+/// Each accepted serving attempt has a node-local history id: peer-chosen job
+/// ids can repeat across requesters and retries. Dropped connection tasks must
+/// finish their metadata too, including when shutdown interrupts an upload.
+struct ServingActivity {
+    node: Arc<Node>,
+    id: JobId,
+    started: Instant,
+    state: JobState,
+}
+
+impl ServingActivity {
+    fn new(node: &Arc<Node>, submitter: NodeId, spec: &JobSpec) -> Self {
+        let id = JobId(rand::random());
+        lock(&node.activity).push(JobActivity {
+            job_id: id,
+            crate_name: crate::proto::log_safe(&spec.crate_name),
+            started_unix_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            elapsed_ms: 0,
+            destination: Some(JobDestination::Serving(submitter)),
+            state: JobState::Queued,
+            local_reason: None,
+        });
+        Self {
+            node: node.clone(),
+            id,
+            started: Instant::now(),
+            state: JobState::Disconnected,
+        }
+    }
+
+    fn running(&self) {
+        lock(&self.node.activity).update(self.id, |job| job.state = JobState::Running);
+    }
+}
+
+impl Drop for ServingActivity {
+    fn drop(&mut self) {
+        lock(&self.node.activity).update(self.id, |job| {
+            job.elapsed_ms = self.started.elapsed().as_millis() as u64;
+            job.state = self.state;
+        });
+    }
+}
 
 impl Node {
     /// Handle one job connection whose first frame was `Reserve`.
@@ -73,6 +122,33 @@ impl Node {
             &self.host_triple,
             &self.data_dir.join("jobs"),
         )?;
+        let mut activity = ServingActivity::new(self, submitter, &spec);
+        let result = self
+            .serve_validated(submitter, link, spec, blob_key, &activity)
+            .await;
+        activity.state = match &result {
+            Ok(state) => *state,
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<ExecAborted>(),
+                    Some(ExecAborted::Cancelled)
+                ) =>
+            {
+                JobState::Disconnected
+            }
+            Err(_) => JobState::Failed,
+        };
+        result.map(|_| ())
+    }
+
+    async fn serve_validated(
+        self: &Arc<Self>,
+        submitter: NodeId,
+        link: &mut Link,
+        spec: JobSpec,
+        blob_key: [u8; 32],
+        activity: &ServingActivity,
+    ) -> anyhow::Result<JobState> {
         // From here on no other job's cleanup or an eviction may delete a blob
         // this job needs, including the ones still to be uploaded.
         let _pin = self
@@ -138,6 +214,7 @@ impl Node {
         // rustc may be silent for long; the job timeout bounds this phase.
         link.set_idle(None);
         let mut peer_gone = false;
+        let mut receiving = true;
         let mut exit_code: Option<i32> = None;
         // What this job produced, for the farm's compile cache (DESIGN
         // section 16): never for a job the submitter marked `no_retain` and
@@ -149,7 +226,10 @@ impl Node {
                 ev = erx.recv() => {
                     let Some(ev) = ev else { break };
                     let sent = match ev {
-                        ExecEvent::Started => link.send(Message::Started).await,
+                        ExecEvent::Started => {
+                            activity.running();
+                            link.send(Message::Started).await
+                        },
                         ExecEvent::Stderr(line) => {
                             if let Some(r) = rec.as_mut() {
                                 r.line(false, &line);
@@ -180,10 +260,15 @@ impl Node {
                         peer_gone = true;
                     }
                 }
-                m = link.recv(), if !peer_gone => match m {
+                m = link.recv(), if receiving && !peer_gone => match m {
                     Some(Message::Cancel) | None => {
-                        peer_gone = true;
-                        cancel.cancel();
+                        receiving = false;
+                        // The submitter normally closes after receiving Exit.
+                        // That must not turn a finished compile into a disconnect.
+                        if exit_code.is_none() {
+                            peer_gone = true;
+                            cancel.cancel();
+                        }
                     }
                     Some(_) => {}
                 },
@@ -210,11 +295,18 @@ impl Node {
                     ms = started.elapsed().as_millis() as u64,
                     "served job"
                 );
-                Ok(())
+                Ok(if peer_gone {
+                    JobState::Disconnected
+                } else if exit_code == Some(0) {
+                    JobState::Succeeded
+                } else {
+                    JobState::Failed
+                })
             }
             Err(e) => match e.downcast_ref::<ExecAborted>() {
+                Some(ExecAborted::Cancelled) => Ok(JobState::Disconnected),
                 // The submitter was told (`Tainted`) and reruns the job itself.
-                Some(ExecAborted::Cancelled | ExecAborted::Tainted) => Ok(()),
+                Some(ExecAborted::Tainted) => Ok(JobState::Failed),
                 Some(ExecAborted::Timeout) => bail!("job timed out"),
                 None => Err(e),
             },
@@ -312,7 +404,7 @@ async fn receive_blobs_into(
                     asm.remove(&hash);
                 }
             }
-            Some(Message::Cancel) | None => bail!("submitter went away during upload"),
+            Some(Message::Cancel) | None => return Err(ExecAborted::Cancelled.into()),
             Some(_) => bail!("unexpected message during blob upload"),
         }
     }

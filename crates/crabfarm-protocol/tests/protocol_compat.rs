@@ -3,7 +3,7 @@ use crabfarm_protocol::proto::{ClientPath, JobId, LocalReason, Message, PROTO_VE
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 8);
+    assert_eq!(PROTO_VERSION, 9);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
         (Message::ReloadSettings, vec![37]),
@@ -139,5 +139,26 @@ fn protocol7_observation_responses_keep_their_wire_encoding() {
     for (message, bytes) in [(status, status_bytes), (activity, activity_bytes)] {
         assert_eq!(postcard::to_stdvec(&message).unwrap(), bytes);
         assert_eq!(postcard::from_bytes::<Message>(&bytes).unwrap(), message);
+    }
+}
+
+#[test]
+fn activity_destinations_preserve_existing_tags_and_round_trip_serving() {
+    use crabfarm_protocol::proto::{JobDestination, NodeId};
+    for (destination, tag, peer) in [
+        (JobDestination::Local, 0, None),
+        (JobDestination::Remote(NodeId([4; 16])), 1, Some([4; 16])),
+        (JobDestination::Cache, 2, None),
+        (JobDestination::Serving(NodeId([5; 16])), 3, Some([5; 16])),
+    ] {
+        let mut bytes = vec![tag];
+        if let Some(peer) = peer {
+            bytes.extend_from_slice(&peer);
+        }
+        assert_eq!(postcard::to_stdvec(&destination).unwrap(), bytes);
+        assert_eq!(
+            postcard::from_bytes::<JobDestination>(&bytes).unwrap(),
+            destination
+        );
     }
 }

@@ -1,4 +1,4 @@
-//! Bounded metadata-only history of jobs submitted to this node.
+//! Bounded metadata-only history of jobs submitted to or served by this node.
 use crate::proto::{JobActivity, JobId};
 use std::{
     collections::VecDeque,

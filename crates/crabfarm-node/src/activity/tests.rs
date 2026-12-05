@@ -11,7 +11,9 @@ fn history_survives_restart_and_marks_unfinished_jobs_disconnected() {
             crate_name: "persisted".into(),
             started_unix_ms: now_ms(),
             elapsed_ms: 12,
-            destination: Some(crate::proto::JobDestination::Local),
+            destination: Some(crate::proto::JobDestination::Serving(crate::proto::NodeId(
+                [3; 16],
+            ))),
             state: JobState::Running,
             local_reason: None,
         });
@@ -20,6 +22,12 @@ fn history_survives_restart_and_marks_unfinished_jobs_disconnected() {
     let jobs = history.snapshot();
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].crate_name, "persisted");
+    assert_eq!(
+        jobs[0].destination,
+        Some(crate::proto::JobDestination::Serving(crate::proto::NodeId(
+            [3; 16]
+        )))
+    );
     assert_eq!(jobs[0].state, JobState::Disconnected);
 }
 

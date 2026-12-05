@@ -365,7 +365,9 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
                     crate_name: format!("fixture_{i}"),
                     started_unix_ms: i,
                     elapsed_ms: 0,
-                    destination: None,
+                    destination: Some(crabfarm::proto::JobDestination::Serving(
+                        crabfarm::proto::NodeId([2; 16]),
+                    )),
                     state: crabfarm::proto::JobState::Queued,
                     local_reason: None,
                 })
@@ -389,7 +391,21 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             .collect();
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
         assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
+        assert_eq!(rows[1][1].text(), "Serving · 02020202");
     }
+    ui.filters.destination = DestinationFilter::Serving;
+    ui.rebuild();
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::JobRow(_))));
+    ui.filters.destination = DestinationFilter::Remote;
+    ui.rebuild();
+    assert_eq!(
+        ui.blocks
+            .iter()
+            .filter(|b| matches!(b, Block::JobRow(_)))
+            .count(),
+        1,
+        "only the header remains for outgoing remote jobs"
+    );
 }
 
 #[test]
@@ -772,5 +788,58 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
         ui.cache_settings.enabled,
         Some(false),
         "modal must block background cache edits"
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.state.tab = Tab::Settings;
+    ui.rebuild();
+    assert!(!ui.state.minimize_to_tray);
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::MinimizeToTray(false)))
+    );
+    ui.state.send(Request::Snapshot);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
+    assert!(ui.state.minimize_to_tray);
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::MinimizeToTray(true)))
+    );
+    assert!(requests.try_recv().is_err());
+    replies
+        .send(Ok(backend::Reply::Message("fixture")))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(crate::model::Appearance {
+            minimize_to_tray: true,
+            ..
+        }))
+    ));
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(false)));
+    assert!(!ui.state.minimize_to_tray);
+    replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(crate::model::Appearance {
+            minimize_to_tray: false,
+            ..
+        }))
+    ));
+    ui.state.dialog = Some(Dialog::Setup);
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
+    assert!(
+        !ui.state.minimize_to_tray,
+        "modal background must stay blocked"
     );
 }

@@ -155,8 +155,8 @@ use are retained
 until their processes exit. Build diagnostics overwrite `latest.build.log`; watcher messages do not print
 compiler diagnostics. Archived sources have no Git identity and report UI channel
 `dev`, even when main is tagged. The build channel does not choose a different
-farm data home. A protocol-8 dev UI can read live status and activity from a
-protocol-7 stable node through the restricted authenticated observer; compiler
+farm data home. A protocol-9 dev UI can read live status and activity from a
+protocol-7 or protocol-8 node through the restricted authenticated observer; compiler
 submissions and Stop/Restart still require matching protocols. Other protocol
 pairs remain incompatible. The watcher builds committed main, so fixes in a
 worktree appear in its output only after they reach main. The Startup launcher runs
@@ -249,10 +249,11 @@ also defaults to `dev`. The channel is captured at build time.
   this node. Uses three-second focused status polling, stores at most 60 samples
   in memory, and leaves missing samples blank. Short jobs between polls can be missed.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
-- Activity: recent submitted jobs with local/remote destination, cache reuse,
-  status, UTC submission date/time, elapsed time and local fallback reason.
+- Activity: recent submitted and served jobs with local/remote destination, cache reuse,
+  status, UTC start date/time, elapsed time and local fallback reason. Served jobs
+  show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
-   `activity.json` in the node data directory; the UI shows 100 jobs per page in
+   `activity.json` in the node data directory; the UI shows 25 jobs per page in
    a compact, column-aligned table (scroll horizontally in narrow windows).
    Crate-name search is case-insensitive; destination and status filters apply
    to all retained jobs before pagination. Changing filters returns to the newest
@@ -307,7 +308,10 @@ also defaults to `dev`. The channel is captured at build time.
   opens a modal with **Stop**, **Restart**, and **Cancel**. Restart waits for
   authenticated shutdown to finish before requesting a start. Cancel leaves the
   node running, and these controls do not change startup settings.
-- Windows: closing or minimizing hides the app to a tray icon. Left-click opens
+- Windows: closing hides the app to a tray icon. Minimizing uses normal window
+  behavior by default. Settings has a **Minimize to tray** checkbox, off by default;
+  checking it makes minimizing hide the app to the tray. The choice applies
+  immediately and is saved for next time alongside theme and color. Left-click opens
   the UI; only right-click shows the menu. The menu includes Open, shortcuts to
   Overview, Machines, Cargo routing, Activity, Cache and Settings, Refresh status,
   and Quit app (keep node running). Page shortcuts preserve any open dialog.
@@ -368,8 +372,9 @@ Renderer-backed layout tests cover all pages/dialogs at 640×520, 1080×760 and
 Existing state and transport checks retain worker disconnection, focus-only polling, cache cadence
 and invitation expiry/cancellation policies. Time-policy tests use explicit
 timestamps instead of sleeping. A Windows adapter regression checks that direct
-minimization and the system Minimize command request close-to-tray, while normal
-resize/maximize events do not. Native tray/icons, OS clipboard/IME, screen readers,
+minimization and the system Minimize command request close-to-tray only when
+enabled; disabled minimization and normal resize/maximize events do not. Native
+tray/icons, OS clipboard/IME, screen readers,
 software-rendering quality, macOS/Linux runtime and fleet DPI/CPU behavior need
 desktop acceptance; automated compilation/tests alone do not validate them.
 
