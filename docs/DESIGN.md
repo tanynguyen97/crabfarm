@@ -340,8 +340,11 @@ samples local compiles, delegated jobs and this node's serving slots from each
 status reply, using the existing three-second focused polling interval. It keeps
 at most 60 samples in memory, coalesces rapid refreshes, and leaves unsampled
 intervals blank rather than inventing zero counts. Missing status clears the
-chart; inactive windows do not collect samples. Counts are instantaneous, so
-jobs shorter than the polling interval can be missed. This is this node's work,
+chart; inactive windows do not collect samples. Hovering a nonempty bar shows
+that sample's Local, Delegated and Serving counts in a theme-aware tooltip,
+omitting zero-count series. Zero-count baselines, missing samples and gaps
+between bars show no tooltip. Counts are instantaneous, so jobs shorter than
+the polling interval can be missed. This is this node's work,
 not farm-wide utilization. Machines, Cargo routing, Activity, Cache and Settings carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.

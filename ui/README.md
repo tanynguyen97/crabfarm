@@ -247,7 +247,9 @@ also defaults to `dev`. The channel is captured at build time.
 - Overview: readiness, available remote capacity, one attention indicator, and a
   live three-minute stacked chart of local, delegated and serving-peer jobs on
   this node. Uses three-second focused status polling, stores at most 60 samples
-  in memory, and leaves missing samples blank. Short jobs between polls can be missed.
+  in memory, and leaves missing samples blank. Hover a nonempty bar to see its
+  Local, Delegated and Serving counts; zero-count series are omitted. Short jobs
+  between polls can be missed.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
 - Activity: recent submitted and served jobs with local/remote destination, cache reuse,
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs

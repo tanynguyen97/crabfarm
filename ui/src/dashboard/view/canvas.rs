@@ -1,7 +1,8 @@
 //! Navigation icons and activity chart canvas programs.
 
 use super::super::{Message, Tab, style};
-use iced::{Theme, widget};
+use crate::activity::Counts;
+use iced::{Point, Rectangle, Size, Theme, mouse, widget};
 
 pub(super) struct NavIcon(pub(super) Tab, pub(super) bool);
 impl widget::canvas::Program<Message> for NavIcon {
@@ -73,16 +74,72 @@ impl widget::canvas::Program<Message> for NavIcon {
     }
 }
 
-pub(super) struct Chart(pub(super) [Option<crate::activity::Counts>; crate::activity::SAMPLES]);
+pub(super) struct Chart(pub(super) [Option<Counts>; crate::activity::SAMPLES]);
+
+impl Chart {
+    fn peak(&self) -> f32 {
+        self.0
+            .iter()
+            .flatten()
+            .map(|c| c.total())
+            .max()
+            .unwrap_or(0)
+            .max(1) as f32
+    }
+
+    fn hovered(&self, bounds: Rectangle, cursor: mouse::Cursor) -> Option<usize> {
+        let position = cursor.position_in(bounds)?;
+        if bounds.width <= 0. || bounds.height <= 2. {
+            return None;
+        }
+        let width = bounds.width / self.0.len() as f32;
+        let index = (position.x / width) as usize;
+        let counts = self.0.get(index).copied().flatten()?;
+        if counts.total() == 0 {
+            return None;
+        }
+        let height = (bounds.height - 2.) * counts.total() as f32 / self.peak();
+        (position.x < index as f32 * width + (width - 1.).max(1.)
+            && position.y >= bounds.height - height)
+            .then_some(index)
+    }
+}
+
+fn tooltip_rows(counts: Counts) -> impl Iterator<Item = (&'static str, u64, style::Series)> {
+    [
+        ("Local", counts.local, style::Series::Local),
+        ("Delegated", counts.remote, style::Series::Delegated),
+        ("Serving", counts.serving, style::Series::Serving),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count > 0)
+}
+
 impl widget::canvas::Program<Message> for Chart {
-    type State = ();
+    type State = Option<usize>;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        _: &iced::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<widget::Action<Message>> {
+        let hovered = self.hovered(bounds, cursor);
+        if *state != hovered {
+            *state = hovered;
+            Some(widget::Action::request_redraw())
+        } else {
+            None
+        }
+    }
     fn draw(
         &self,
-        _: &(),
+        _: &Self::State,
         renderer: &iced::Renderer,
         theme: &Theme,
         bounds: iced::Rectangle,
-        _: iced::mouse::Cursor,
+        cursor: iced::mouse::Cursor,
     ) -> Vec<widget::canvas::Geometry> {
         let mut frame = widget::canvas::Frame::new(renderer, bounds.size());
         let palette = style::colors(theme);
@@ -98,14 +155,7 @@ impl widget::canvas::Program<Message> for Chart {
                     .with_width(1.),
             );
         }
-        let peak = self
-            .0
-            .iter()
-            .flatten()
-            .map(|c| c.total())
-            .max()
-            .unwrap_or(0)
-            .max(1) as f32;
+        let peak = self.peak();
         let width = bounds.width / self.0.len() as f32;
         for (i, counts) in self.0.iter().enumerate() {
             if let Some(c) = counts {
@@ -132,6 +182,58 @@ impl widget::canvas::Program<Message> for Chart {
                 }
             }
         }
+        if let Some(index) = self.hovered(bounds, cursor)
+            && let Some(counts) = self.0[index]
+        {
+            let rows: Vec<_> = tooltip_rows(counts).collect();
+            let tooltip_width = rows
+                .iter()
+                .map(|(label, count, _)| format!("{label}: {count}").len())
+                .max()
+                .unwrap_or(0) as f32
+                * 7.
+                + 30.;
+            let tooltip_size = Size::new(
+                tooltip_width.min(bounds.width),
+                16. + rows.len() as f32 * 18.,
+            );
+            let bar_x = index as f32 * width;
+            let x = if bar_x + width + 8. + tooltip_size.width <= bounds.width {
+                bar_x + width + 8.
+            } else {
+                (bar_x - tooltip_size.width - 8.).max(0.)
+            };
+            let bar_y = bounds.height - (bounds.height - 2.) * counts.total() as f32 / peak;
+            let position = Point::new(x, bar_y.min((bounds.height - tooltip_size.height).max(0.)));
+            let background =
+                widget::canvas::Path::rounded_rectangle(position, tooltip_size, 6.into());
+            frame.fill(&background, palette.surface);
+            frame.stroke(
+                &background,
+                widget::canvas::Stroke::default()
+                    .with_color(palette.line)
+                    .with_width(1.),
+            );
+            for (row, (label, count, series)) in rows.into_iter().enumerate() {
+                let y = position.y + 8. + row as f32 * 18.;
+                frame.fill_rectangle(
+                    Point::new(x + 8., y + 5.),
+                    Size::new(7., 7.),
+                    series.color(palette),
+                );
+                frame.fill_text(widget::canvas::Text {
+                    content: format!("{label}: {count}"),
+                    position: Point::new(x + 22., y),
+                    color: palette.text,
+                    size: style::CAPTION_SIZE.into(),
+                    font: style::BODY,
+                    ..Default::default()
+                });
+            }
+        }
         vec![frame.into_geometry()]
     }
 }
+
+#[cfg(test)]
+mod tests;
