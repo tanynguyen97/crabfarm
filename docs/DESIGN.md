@@ -297,7 +297,11 @@ Appearance (theme, main color and window behavior), Builds (capacity and schedul
 Cargo routing (maintenance and optional repository setup), Cache (policy, storage,
 reuse and clearing), and Startup (sign-in controls). Appearance is the initial
 subtab; the selected subtab and unapplied edits survive navigation within the session.
-Subtab navigation stays available while work is busy and is blocked by modal dialogs.
+The Settings heading and subtab navigation stay fixed above the scrolling section
+content, so switching between sections of different heights does not move them.
+Subtabs follow the heading directly, without a description line, to keep the header compact.
+Status refreshes preserve the section content's scroll position. Subtab navigation
+stays available while work is busy and is blocked by modal dialogs.
 Overview's setup shortcut opens Settings > Cargo routing directly.
 Cargo routing has a single primary Run maintenance action that gathers checks,
 starts a stopped farm node when an identity exists, clears a temporary unresponsive

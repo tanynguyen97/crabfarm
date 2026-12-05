@@ -183,7 +183,34 @@ impl Dashboard {
             text_color: Some(style::colors(theme).text),
             ..Default::default()
         });
-        let page = container(
+        let page_content: Element<'_, Message> = if s.tab == Tab::Settings {
+            let header = container(self.render_blocks(&self.blocks[..2], false))
+                .max_width(940)
+                .padding(iced::Padding {
+                    top: 24.,
+                    right: 24.,
+                    bottom: 16.,
+                    left: 24.,
+                })
+                .center_x(Length::Fill);
+            let body = scrollable(
+                container(self.render_blocks_at(&self.blocks[2..], false, 2))
+                    .max_width(940)
+                    .padding(iced::Padding {
+                        right: 24.,
+                        bottom: 24.,
+                        left: 24.,
+                        ..iced::Padding::ZERO
+                    })
+                    .center_x(Length::Fill),
+            )
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(6).scroller_width(6),
+            ))
+            .style(style::scroll);
+            column![header, body].height(Length::Fill).into()
+        } else {
             scrollable(
                 container(self.render_blocks(&self.blocks, false))
                     .max_width(940)
@@ -194,15 +221,17 @@ impl Dashboard {
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(6).scroller_width(6),
             ))
-            .style(style::scroll),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(|theme| container::Style {
-            background: Some(style::colors(theme).background.into()),
-            text_color: Some(style::colors(theme).text),
-            ..Default::default()
-        });
+            .style(style::scroll)
+            .into()
+        };
+        let page = container(page_content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|theme| container::Style {
+                background: Some(style::colors(theme).background.into()),
+                text_color: Some(style::colors(theme).text),
+                ..Default::default()
+            });
         let mut status = text_editor(&self.status)
             .size(style::CAPTION_SIZE)
             .style(style::metadata)
