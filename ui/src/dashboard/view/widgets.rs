@@ -8,6 +8,7 @@ use iced::{
     Element, Length, Theme,
     widget::{
         self, Space, button, column, container, row, scrollable, text, text_editor, text_input,
+        tooltip,
     },
 };
 use zeroize::Zeroizing;
@@ -172,6 +173,7 @@ impl Dashboard {
                         message,
                     )
                 }
+                Block::ActivityFilters => self.activity_filters(interactive),
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
@@ -200,10 +202,27 @@ impl Dashboard {
                                 .spacing(7)
                                 .align_y(iced::Alignment::Center)
                                 .into()
+                            } else if matches!(action, Action::ActivityPage(_)) {
+                                container(
+                                    text(if *label == "Previous page" {
+                                        "‹"
+                                    } else {
+                                        "›"
+                                    })
+                                    .size(24)
+                                    .line_height(1.)
+                                    .font(style::BODY),
+                                )
+                                .center_x(Length::Fill)
+                                .center_y(Length::Fill)
+                                .into()
                             } else {
                                 label_text.into()
                             };
                         let mut control = button(button_content).padding([8, 12]);
+                        if matches!(action, Action::ActivityPage(_)) {
+                            control = control.width(36).height(36).padding(0);
+                        }
                         let selected = match action {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
@@ -227,8 +246,6 @@ impl Dashboard {
                                 .snapshot
                                 .as_ref()
                                 .is_some_and(|s| s.settings.build_mode() == *mode),
-                            Action::Destination(filter) => *filter == self.filters.destination,
-                            Action::Status(filter) => *filter == self.filters.status,
                             _ => false,
                         };
                         let role = match action {
@@ -238,9 +255,7 @@ impl Dashboard {
                             | Action::BuildMode(_)
                             | Action::AcceptRemote(_)
                             | Action::CacheEnabled(_)
-                            | Action::RetainBlobs(_)
-                            | Action::Destination(_)
-                            | Action::Status(_) => style::Role::Choice(selected),
+                            | Action::RetainBlobs(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
@@ -262,14 +277,26 @@ impl Dashboard {
                         if let Some(message) = &message {
                             control = control.on_press(message.clone());
                         }
-                        items = items.push(super::super::keyboard_button::wrap(
+                        let control = super::super::keyboard_button::wrap(
                             control,
                             format!(
                                 "{dialog}-{}-{index}-{button_index}-{label}",
                                 self.state.tab.title()
                             ),
                             message,
-                        ));
+                        );
+                        items = items.push(if matches!(action, Action::ActivityPage(_)) {
+                            tooltip(
+                                control,
+                                text(*label).size(style::CAPTION_SIZE).font(style::BODY),
+                                tooltip::Position::Bottom,
+                            )
+                            .padding(8)
+                            .style(style::card)
+                            .into()
+                        } else {
+                            control
+                        });
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
