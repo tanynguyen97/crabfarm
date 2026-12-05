@@ -121,6 +121,11 @@ pub(super) enum Block {
     #[cfg(windows)]
     MinimizeToTray(bool),
     Buttons(Vec<(&'static str, Action, bool)>),
+    CollapsibleHeading {
+        label: &'static str,
+        action: Action,
+        expanded: bool,
+    },
     Input(Input, &'static str),
     Chart,
     Secret,

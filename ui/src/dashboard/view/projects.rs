@@ -161,20 +161,12 @@ impl Dashboard {
                 "Run crabfarm route install in your terminal to see the PATH line for your shell profile.",
             );
         }
-        buttons(
-            b,
-            vec![(
-                if self.advanced_setup {
-                    "Hide advanced controls"
-                } else {
-                    "Advanced controls"
-                },
-                Action::AdvancedSetup,
-                true,
-            )],
-        );
+        b.push(Block::CollapsibleHeading {
+            label: "Advanced controls",
+            action: Action::AdvancedSetup,
+            expanded: self.advanced_setup,
+        });
         if self.advanced_setup {
-            heading(b, "Cargo routing controls");
             buttons(
                 b,
                 vec![
