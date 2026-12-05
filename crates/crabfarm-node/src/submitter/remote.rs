@@ -350,8 +350,7 @@ impl Node {
                                 // The compile cache keeps what it can verify later.
                                 let kept = keep
                                     && node
-                                        .ccache
-                                        .as_ref()
+                                        .active_cache()
                                         .is_some_and(|c| c.put_blob(&hash, &plain).is_ok());
                                 let dep = (keep && to.extension().is_some_and(|e| e == "d"))
                                     .then(|| String::from_utf8(plain).ok())

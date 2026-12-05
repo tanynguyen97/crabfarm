@@ -20,11 +20,12 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
 mod admission;
 mod cache;
+mod capacity;
 mod control;
 mod dialing;
 mod listeners;
@@ -32,6 +33,8 @@ mod logging;
 mod maintenance;
 mod peers;
 mod runtime;
+mod settings;
+pub(crate) use settings::RuntimeSettings;
 mod status;
 
 use admission::RateLimitedLog;
@@ -98,13 +101,17 @@ pub struct Node {
     pub(crate) cleanup: crate::cleanup::Cleanup,
     pub data_dir: PathBuf,
     pub cfg: Config,
+    pub(crate) live_settings: Mutex<RuntimeSettings>,
+    settings_reload: Mutex<()>,
+    pub(crate) settings_changed: Notify,
+    pub(crate) cache_maintenance: Notify,
     pub id: Identity,
     pub tls: TlsContext,
     pub host_triple: String,
     pub store: BlobStore,
-    /// The compile cache (DESIGN section 16); `None` when off or without the
-    /// farm's cache key.
-    pub ccache: Option<Ccache>,
+    /// Lazily opened compile cache, retained across policy changes. The live
+    /// policy gates new operations; readers keep an Arc during disk I/O.
+    pub(crate) ccache: std::sync::RwLock<Option<Arc<Ccache>>>,
     /// Cache questions this node has in flight / cache entries it serves at once.
     pub cache_ask_sem: Arc<Semaphore>,
     pub cache_serve_sem: Arc<Semaphore>,
@@ -121,7 +128,7 @@ pub struct Node {
     pub depgraph: Mutex<DepGraph>,
     pub hashes: Mutex<HashCache>,
     /// FIFO permits for local rustc runs (`config.local_slots`).
-    pub local_sem: Arc<Semaphore>,
+    pub(crate) local_sem: Arc<capacity::Capacity>,
     pub(crate) resources: crate::resources::Resources,
     pub(crate) queued_local: AtomicU32,
     /// Remote jobs currently reserved or running on this node.

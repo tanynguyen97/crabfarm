@@ -700,6 +700,98 @@ fn focusing_own_window_refreshes_stale_system_appearance() {
 }
 
 #[test]
+fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
+    let (mut ui, requests) = fixture();
+    let mut status = snapshot();
+    status.settings.slots = 4;
+    status.settings.local_slots = 6;
+    ui.state.snapshot = Some(Box::new(status));
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Settings)));
+    let _ = ui.update(Message::Input(
+        Input::ServingSlots,
+        Zeroizing::new("8".into()),
+    ));
+    let _ = ui.update(Message::Input(
+        Input::LocalSlots,
+        Zeroizing::new("3".into()),
+    ));
+    let _ = ui.update(Message::Act(Action::AcceptRemote(false)));
+    assert!(requests.try_recv().is_err());
+    assert_eq!(ui.state.snapshot.as_ref().unwrap().settings.slots, 4);
+    // Polling must not overwrite a draft.
+    ui.rebuild();
+    assert_eq!(ui.capacity_values(), Some((8, 3, false)));
+    let _ = ui.update(Message::Act(Action::ApplyCapacity));
+    assert!(matches!(
+        requests.try_recv().unwrap(),
+        Request::Capacity {
+            slots: 8,
+            local_slots: 3,
+            accepting: false
+        }
+    ));
+    ui.state.busy = false;
+    let _ = ui.update(Message::Input(
+        Input::LocalSlots,
+        Zeroizing::new("0".into()),
+    ));
+    let _ = ui.update(Message::Act(Action::ApplyCapacity));
+    assert!(requests.try_recv().is_err());
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::ApplyCapacity) && !enabled))));
+}
+
+#[test]
+fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Cache)));
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|b| matches!(b, Block::Input(Input::CacheResultsLimit, _)))
+    );
+    let _ = ui.update(Message::Act(Action::CacheEnabled(false)));
+    let _ = ui.update(Message::Act(Action::RetainBlobs(false)));
+    let _ = ui.update(Message::Input(
+        Input::CacheResultsLimit,
+        Zeroizing::new("5".into()),
+    ));
+    let _ = ui.update(Message::Input(
+        Input::CacheInputsLimit,
+        Zeroizing::new("0".into()),
+    ));
+    ui.rebuild();
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+    assert!(matches!(
+        requests.try_recv().unwrap(),
+        Request::CacheSettings(crabfarm::settings::CacheSettings {
+            cache: false,
+            retain_blobs: false,
+            cache_entries_max_gb: 5,
+            cache_max_gb: 0,
+        })
+    ));
+    ui.state.busy = false;
+    for invalid in ["-1", "1.5", "abc", "18446744073709551615"] {
+        let _ = ui.update(Message::Input(
+            Input::CacheResultsLimit,
+            Zeroizing::new(invalid.into()),
+        ));
+        let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+        assert!(requests.try_recv().is_err());
+        assert!(ui.cache_settings_values().is_none());
+    }
+    ui.state.dialog = Some(Dialog::NodeControl);
+    let _ = ui.update(Message::Act(Action::CacheEnabled(true)));
+    assert_eq!(
+        ui.cache_settings.enabled,
+        Some(false),
+        "modal must block background cache edits"
+    );
+}
+
+#[test]
 #[cfg(windows)]
 fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     let (state, requests, replies) = State::for_test();

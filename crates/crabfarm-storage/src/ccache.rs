@@ -300,7 +300,12 @@ impl Ccache {
     /// Least-recently-used eviction of the blobs (the size limit) and of the
     /// index.
     pub fn evict(&self) -> anyhow::Result<u64> {
-        let freed = self.blobs.evict()?;
+        self.evict_to(self.blobs.max_bytes)
+    }
+
+    /// Evict using a runtime blob limit, keeping the existing cache and keys.
+    pub fn evict_to(&self, max_bytes: u64) -> anyhow::Result<u64> {
+        let freed = self.blobs.evict_to(max_bytes)?;
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let mut total = 0u64;
         for f in walkdir::WalkDir::new(self.root.join("entries"))

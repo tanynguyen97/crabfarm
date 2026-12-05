@@ -11,13 +11,25 @@ use std::path::PathBuf;
 
 /// Node-wide jobserver shared by all rustc processes on this peer.
 pub struct NodeJobserver {
-    pub client: jobserver::Client,
+    client: std::sync::Mutex<jobserver::Client>,
 }
 
 impl NodeJobserver {
+    pub fn resize(&self, slots: u32) -> anyhow::Result<()> {
+        let client = jobserver::Client::new(slots.max(1) as usize).context("resize jobserver")?;
+        *crate::node::lock(&self.client) = client;
+        Ok(())
+    }
+    /// Keep the selected jobserver alive through spawn and process completion.
+    pub fn snapshot(&self) -> jobserver::Client {
+        crate::node::lock(&self.client).clone()
+    }
+
     pub fn new(slots: u32) -> anyhow::Result<NodeJobserver> {
         let client = jobserver::Client::new(slots.max(1) as usize).context("create jobserver")?;
-        Ok(NodeJobserver { client })
+        Ok(NodeJobserver {
+            client: std::sync::Mutex::new(client),
+        })
     }
 }
 

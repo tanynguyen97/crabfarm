@@ -219,10 +219,24 @@ impl BlobStore {
     /// Delete least recently used blobs until total size <= max_bytes.
     /// Returns the number of bytes freed.
     pub fn evict(&self) -> anyhow::Result<u64> {
-        self.evict_before_delete(|| {})
+        self.evict_to(self.max_bytes)
     }
 
+    /// Apply a runtime limit while preserving this store's active pins.
+    pub fn evict_to(&self, max_bytes: u64) -> anyhow::Result<u64> {
+        self.evict_to_before_delete(max_bytes, || {})
+    }
+
+    #[cfg(test)]
     fn evict_before_delete(&self, before_delete: impl FnOnce()) -> anyhow::Result<u64> {
+        self.evict_to_before_delete(self.max_bytes, before_delete)
+    }
+
+    fn evict_to_before_delete(
+        &self,
+        max_bytes: u64,
+        before_delete: impl FnOnce(),
+    ) -> anyhow::Result<u64> {
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let mut total = 0u64;
         let now = SystemTime::now();
@@ -257,7 +271,7 @@ impl BlobStore {
         before_delete();
         let mut freed = 0u64;
         for (_, len, path) in files {
-            if total <= self.max_bytes {
+            if total <= max_bytes {
                 break;
             }
             let pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());

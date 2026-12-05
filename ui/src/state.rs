@@ -13,6 +13,9 @@ use zeroize::{Zeroize, Zeroizing};
 /// scan walks the cache directory, so it stays off the three-second status
 /// polling loop and runs silently instead of disabling controls.
 const CACHE_REFRESH: Duration = Duration::from_secs(15);
+const STATUS_NOTICE_DURATION: Duration = Duration::from_secs(8);
+const STATUS_ERROR_DURATION: Duration = Duration::from_secs(15);
+const NODE_START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
 pub enum Dialog {
@@ -52,6 +55,9 @@ pub struct State {
     pub maintenance_message: String,
     pub busy: bool,
     pub message: String,
+    status_expires: Option<Instant>,
+    status_progress: bool,
+    node_starting: Option<bool>,
     pub dialog: Option<Dialog>,
     pub invite: Zeroizing<String>,
     pub reveal: bool,
@@ -73,6 +79,9 @@ impl State {
 
     pub(crate) fn next_wake(&self, active: bool, cache_visible: bool) -> Option<Instant> {
         let mut deadline = self.invite_expires;
+        if let Some(status) = self.status_expires {
+            deadline = Some(deadline.map_or(status, |d| d.min(status)));
+        }
         if self.worker_available
             && self.appearance_loaded
             && self.pending_appearance.is_some()
@@ -82,10 +91,14 @@ impl State {
         {
             deadline = Some(Instant::now());
         }
-        if active && self.worker_available && !self.busy && !self.background_poll {
+        if (active || self.node_starting.is_some())
+            && self.worker_available
+            && !self.busy
+            && !self.background_poll
+        {
             let poll = self.last_poll + Duration::from_secs(3);
             deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
-            if cache_visible && !self.cache_poll {
+            if active && cache_visible && !self.cache_poll {
                 let cache = self
                     .cache_sampled_at
                     .map_or_else(Instant::now, |at| at + CACHE_REFRESH);
@@ -118,6 +131,9 @@ impl State {
             maintenance_message: String::new(),
             busy: false,
             message: String::new(),
+            status_expires: None,
+            status_progress: false,
+            node_starting: None,
             dialog: None,
             invite: Zeroizing::new(String::new()),
             reveal: false,
@@ -159,6 +175,20 @@ impl State {
         self.maintenance_message.clear();
     }
 
+    pub(crate) fn set_message(&mut self, message: impl Into<String>, now: Instant) {
+        self.message = message.into();
+        self.status_expires = (!self.message.is_empty()).then_some(now + STATUS_NOTICE_DURATION);
+        self.status_progress = false;
+        self.node_starting = None;
+    }
+
+    pub(crate) fn set_progress_message(&mut self, message: impl Into<String>) {
+        self.message = message.into();
+        self.status_expires = None;
+        self.status_progress = true;
+        self.node_starting = None;
+    }
+
     pub fn send(&mut self, request: Request) {
         self.try_send(request);
     }
@@ -182,17 +212,17 @@ impl State {
                 true
             }
             Err(TrySendError::Full(_)) => {
-                self.message = "Another operation is queued. Try again.".into();
+                self.set_error_message("Another operation is queued. Try again.", Instant::now());
                 false
             }
             Err(TrySendError::Disconnected(_)) => {
-                self.worker_disconnected();
+                self.worker_disconnected(Instant::now());
                 false
             }
         }
     }
 
-    fn worker_disconnected(&mut self) {
+    fn worker_disconnected(&mut self, now: Instant) {
         self.worker_available = false;
         self.busy = false;
         self.background_poll = false;
@@ -200,7 +230,10 @@ impl State {
         self.accept_invite = false;
         self.snapshot = None;
         self.job_history.clear();
-        self.message = "Background worker stopped. Restart the companion to try again.".into();
+        self.set_error_message(
+            "Background worker stopped. Restart the companion to try again.",
+            now,
+        );
     }
 
     /// Returns whether visible state changed; also polls when the window is active.
@@ -218,7 +251,7 @@ impl State {
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     if self.busy || self.background_poll || self.cache_poll {
-                        self.worker_disconnected();
+                        self.worker_disconnected(now);
                         changed = true;
                     }
                     break;
@@ -229,6 +262,11 @@ impl State {
             let cache_poll = std::mem::take(&mut self.cache_poll);
             if !background && !cache_poll {
                 self.busy = false;
+                if self.status_progress {
+                    // Every foreground reply ends the progress notice, even if
+                    // that reply has no replacement text of its own.
+                    self.set_message(self.message.clone(), now);
+                }
             }
             if !cache_poll {
                 // A cache scan is not a status poll and must not delay the next one.
@@ -248,15 +286,28 @@ impl State {
                 Ok(Reply::AppearanceSaved) => {}
                 Ok(Reply::Route(status)) => {
                     self.reset_checks();
-                    self.message = status.summary().into();
+                    self.set_message(status.summary(), now);
                     self.routing = Some(status);
                 }
                 Ok(Reply::RouteMessage(message)) => {
                     self.reset_checks();
-                    self.message = message;
+                    self.set_message(message, now);
                     self.routing = None;
                 }
                 Ok(Reply::Snapshot(s)) => {
+                    if s.running
+                        && s.local.is_some()
+                        && let Some(restart) = self.node_starting
+                    {
+                        self.set_message(
+                            if restart {
+                                "Node restarted."
+                            } else {
+                                "Node started."
+                            },
+                            now,
+                        );
+                    }
                     if let Some(local) = &s.local {
                         self.job_history.record(
                             now,
@@ -279,9 +330,9 @@ impl State {
                 Ok(Reply::Cleared(usage)) => {
                     self.cache = Some(usage);
                     self.cache_sampled_at = Some(now);
-                    self.message = "Local compile cache cleared.".into();
+                    self.set_message("Local compile cache cleared.", now);
                 }
-                Ok(Reply::Message(message)) => self.message = message.into(),
+                Ok(Reply::Message(message)) => self.set_message(message, now),
                 Ok(Reply::Diagnostics { findings, routing }) => {
                     self.findings = findings;
                     self.routing = routing;
@@ -296,7 +347,7 @@ impl State {
                         "Maintenance complete · {} fixes applied · {} repairs failed",
                         result.repaired, result.failed
                     );
-                    self.message = self.maintenance_message.clone();
+                    self.set_message(self.maintenance_message.clone(), now);
                     self.send(Request::Snapshot);
                 }
                 Ok(Reply::Invite(code)) => {
@@ -306,8 +357,21 @@ impl State {
                         self.reveal = false;
                     }
                 }
+                Ok(Reply::NodeStarting { restart }) => {
+                    self.set_message(
+                        if restart {
+                            "Node restart requested."
+                        } else {
+                            "Node start requested."
+                        },
+                        now,
+                    );
+                    self.node_starting = Some(restart);
+                    self.status_expires = Some(now + NODE_START_CONFIRM_TIMEOUT);
+                    self.send(Request::Snapshot);
+                }
                 Ok(Reply::Done(message)) => {
-                    self.message = message.into();
+                    self.set_message(message, now);
                     self.cache = None;
                     self.cache_sampled_at = None;
                     self.send(Request::Snapshot);
@@ -317,9 +381,10 @@ impl State {
                     self.send(Request::Snapshot);
                 }
                 Err(Failure::SaveAppearance) => {
-                    self.message =
-                        "UI preferences apply now, but could not be saved. Choose them again to retry."
-                            .into();
+                    self.set_error_message(
+                        "UI preferences apply now, but could not be saved. Choose them again to retry.",
+                        now,
+                    );
                 }
                 Err(failure) => {
                     if cache_poll {
@@ -332,20 +397,27 @@ impl State {
                         self.snapshot = None;
                         self.job_history.clear();
                     }
-                    self.message =
-                        "Operation failed. Run crabfarm doctor for setup details.".into();
+                    if background
+                        || (matches!(failure, Failure::Snapshot) && self.node_starting.is_some())
+                    {
+                        continue;
+                    }
+                    self.set_error_message(
+                        "Operation failed. Run crabfarm doctor for setup details.",
+                        now,
+                    );
                     if matches!(failure, Failure::CacheLocation) {
-                        self.message = "Cache folder change failed. Stop the node and choose an empty, writable folder outside the current cache and node data. The original cache and saved location are unchanged; the destination may contain a verified copy.".into();
+                        self.set_error_message("Cache folder change failed. Stop the node and choose an empty, writable folder outside the current cache and node data. The original cache and saved location are unchanged; the destination may contain a verified copy.", now);
                     }
                     if matches!(failure, Failure::Maintenance | Failure::Diagnostics) {
                         self.reset_checks();
                         self.maintenance_message = "Could not finish. Check the repository folder and Crabfarm installation, then retry.".into();
-                        self.message = self.maintenance_message.clone();
+                        self.set_error_message(self.maintenance_message.clone(), now);
                     }
                     if matches!(failure, Failure::JoinFarm) {
                         self.snapshot = None;
                         self.job_history.clear();
-                        self.message = "Joining failed. Check the code and that the inviting node is running. If the old farm was left, its identity is backed up under left-farms.".into();
+                        self.set_error_message("Joining failed. Check the code and that the inviting node is running. If the old farm was left, its identity is backed up under left-farms.", now);
                         self.send(Request::Snapshot);
                     }
                 }
@@ -364,10 +436,22 @@ impl State {
             self.clear_invite();
             changed = true;
         }
+        if self.status_expires.is_some_and(|deadline| now >= deadline) {
+            if self.node_starting.is_some() {
+                self.set_error_message(
+                    "Node startup was not confirmed. Check node status or run crabfarm doctor.",
+                    now,
+                );
+            } else {
+                self.message.clear();
+                self.status_expires = None;
+            }
+            changed = true;
+        }
         if self.worker_available
             && !self.busy
             && !self.background_poll
-            && active
+            && (active || self.node_starting.is_some())
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
             if self.try_send(Request::Snapshot) {
@@ -424,6 +508,13 @@ impl State {
         self.invite.zeroize();
         self.invite_expires = None;
         self.reveal = false;
+    }
+
+    pub(crate) fn set_error_message(&mut self, message: impl Into<String>, now: Instant) {
+        self.message = message.into();
+        self.status_expires = (!self.message.is_empty()).then_some(now + STATUS_ERROR_DURATION);
+        self.status_progress = false;
+        self.node_starting = None;
     }
 }
 

@@ -177,6 +177,22 @@ impl Node {
                         break;
                     }
                 }
+                Message::ReloadSettings => {
+                    let node = self.clone();
+                    let result = self.tasks.blocking(move || node.reload_settings()).await;
+                    let reply = if matches!(result, Ok(Ok(()))) {
+                        Message::SettingsReloaded
+                    } else {
+                        Message::Error {
+                            message:
+                                "Settings could not be reloaded; the active settings were retained."
+                                    .into(),
+                        }
+                    };
+                    if link.send(reply).await.is_err() {
+                        break;
+                    }
+                }
                 Message::QueryStatus => {
                     let reply = Message::FarmStatus {
                         local: self.own_status(),
@@ -363,21 +379,23 @@ impl Node {
         }
         // Under pressure keep looking for newly available remote capacity,
         // rather than committing a remote-eligible job to a blocked local run.
-        if self.cfg.build_mode() == crate::config::BuildMode::Adaptive {
+        if self.settings().build_mode == crate::config::BuildMode::Adaptive {
             let _queued = QueuedGuard::new(self);
-            while self.peer_views(&spec).0.is_empty()
-                && (self.local_sem.available_permits() == 0
-                    || !crate::resources::allows(
-                        *lock(&self.resources.sample),
-                        self.running_local
-                            .load(Ordering::Relaxed)
-                            .saturating_add(self.serving.load(Ordering::Relaxed)),
-                        &self.cfg,
-                        Instant::now(),
-                    ))
-            {
+            loop {
+                let changed = self.settings_changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let settings = self.settings();
+                if settings.build_mode != crate::config::BuildMode::Adaptive
+                    || !self.peer_views(&spec).0.is_empty()
+                    || (self.local_sem.available_permits() > 0
+                        && self.resources_allow_start(&settings, Instant::now()))
+                {
+                    break;
+                }
                 tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                    _ = changed => {},
+                    _ = tokio::time::sleep(crate::resources::SAMPLE_INTERVAL) => {},
                     _ = wrapper.recv() => {
                         lock(&self.depgraph).finish(&info.produces, false);
                         return;
@@ -473,7 +491,11 @@ impl Node {
                     let _ = self
                         .tasks
                         .blocking(move || {
-                            if node.ccache.as_ref().is_some_and(|cc| cc.remove(&key)) {
+                            if node
+                                .cache_store()
+                                .as_ref()
+                                .is_some_and(|cc| cc.remove(&key))
+                            {
                                 node.count("cache_rejected_removed", 1);
                             }
                         })
@@ -523,9 +545,30 @@ impl Node {
             // A separate FIFO head lock keeps resource waits from admitting a
             // burst when several Cargo invocations share this node.
             let _head = self.resources.admission.lock().await;
-            let permit = self.local_sem.clone().acquire_owned().await.ok()?;
-            self.wait_for_resources().await;
-            Some((permit, RunningGuard::new(self, false)))
+            loop {
+                self.local_sem.wait_until_available().await;
+                let changed = self.settings_changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let now = Instant::now();
+                {
+                    let settings = lock(&self.live_settings);
+                    if self.resources_allow_start(&settings, now) {
+                        if let Some(permit) = self.local_sem.try_acquire() {
+                            if settings.build_mode == crate::config::BuildMode::Adaptive {
+                                *lock(&self.resources.last_start) = Some(now);
+                            }
+                            break Some((permit, RunningGuard::new(self, false)));
+                        }
+                        // A reload lowered capacity while this job was waking up.
+                        continue;
+                    }
+                }
+                tokio::select! {
+                    _ = changed => {},
+                    _ = tokio::time::sleep(crate::resources::SAMPLE_INTERVAL) => {},
+                }
+            }
         };
         let permit = tokio::select! {
             permit = admission => permit,

@@ -125,7 +125,7 @@ impl Node {
         }
         let sensitive = roots.iter().any(|p| under_prefix(&self.cfg.sensitive, p));
 
-        let local_free = self.local_sem.available_permits() as u32;
+        let local_free = self.local_sem.available_permits();
         let (views, any) = self.peer_views(&spec);
         if views.is_empty() {
             return Err(if any {
@@ -143,7 +143,7 @@ impl Node {
                 bandwidth_bps: v.bandwidth,
             })
             .collect();
-        if scheduler::choose(local_free, self.cfg.build_mode(), &cands) == Choice::Local {
+        if scheduler::choose(local_free, self.settings().build_mode, &cands) == Choice::Local {
             return Err(LocalReason::LocalSlotFree);
         }
 
@@ -194,7 +194,7 @@ impl Node {
                 })
                 .collect()
         };
-        let first = match scheduler::choose(local_free, self.cfg.build_mode(), &cands) {
+        let first = match scheduler::choose(local_free, self.settings().build_mode, &cands) {
             Choice::Local => return Err(LocalReason::LocalSlotFree),
             Choice::Peer(i) => i,
         };

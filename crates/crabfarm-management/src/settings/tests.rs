@@ -48,3 +48,141 @@ fn missing_config_is_created_and_invalid_config_is_not_overwritten() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 }
+
+#[test]
+fn capacity_preserves_comments_and_unknown_fields_and_rejects_zero_local_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "slots = 4 # worker\nlocal_slots = 6 # local\nfuture_setting = 'keep'\n",
+    )
+    .unwrap();
+    set_capacity(dir.path(), 0, 2, false).unwrap();
+    let cfg = Config::load(dir.path()).unwrap();
+    assert_eq!(
+        (cfg.slots, cfg.local_slots, cfg.accept_remote_jobs),
+        (0, 2, false)
+    );
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# worker"));
+    assert!(saved.contains("# local"));
+    assert!(saved.contains("future_setting = 'keep'"));
+    assert!(set_capacity(dir.path(), 4, 0, true).is_err());
+    assert!(set_capacity(dir.path(), 129, 1, true).is_err());
+    assert!(set_capacity(dir.path(), 1, 129, true).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+    assert_eq!(apply(dir.path()).unwrap(), ApplyOutcome::SavedForNextStart);
+}
+
+#[test]
+fn cache_policy_round_trips_preserves_capacity_and_refuses_invalid_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "slots = 4\ncache = false # reuse\ncache_max_gb = 20 # inputs\nfuture_setting = 'keep'\n",
+    )
+    .unwrap();
+    let settings = CacheSettings {
+        cache: true,
+        retain_blobs: false,
+        cache_entries_max_gb: 5,
+        cache_max_gb: 0,
+    };
+    set_cache(dir.path(), settings).unwrap();
+    let config = Config::load(dir.path()).unwrap();
+    assert_eq!(CacheSettings::from(&config), settings);
+    assert_eq!(config.slots, 4);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    for preserved in ["# reuse", "# inputs", "future_setting = 'keep'"] {
+        assert!(saved.contains(preserved));
+    }
+    assert!(
+        set_cache(
+            dir.path(),
+            CacheSettings {
+                cache_max_gb: u64::MAX,
+                ..settings
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    std::fs::write(&path, "cache = 'invalid'\n").unwrap();
+    assert!(set_cache(dir.path(), settings).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "cache = 'invalid'\n"
+    );
+}
+
+#[test]
+fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
+    use crate::proto::{Message, NodeId, Status};
+    for reports_cache_settings in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let _lock = crate::node::NodeLock::acquire(dir.path()).unwrap();
+        let expected = CacheSettings {
+            cache: true,
+            retain_blobs: true,
+            cache_entries_max_gb: 7,
+            cache_max_gb: 9,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (listener, token) = runtime.block_on(crate::ipc::bind(dir.path())).unwrap();
+        let server = std::thread::spawn(move || {
+            runtime.block_on(async move {
+                for request in [Message::ReloadSettings, Message::QueryStatus] {
+                    let (tcp, _) =
+                        tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut conn = crate::transport::FramedConn::new(tcp);
+                    assert_eq!(
+                        crate::ipc::authenticate(&mut conn, &token).await,
+                        crate::ipc::Auth::Accepted
+                    );
+                    assert_eq!(conn.recv().await.unwrap(), Some(request.clone()));
+                    let reply = if request == Message::ReloadSettings {
+                        Message::SettingsReloaded
+                    } else {
+                        Message::FarmStatus {
+                            local: Status {
+                                node_id: NodeId([1; 16]),
+                                node_name: "fixture".into(),
+                                host_triple: "host".into(),
+                                slots_total: 2,
+                                slots_busy: 0,
+                                queue_len: 0,
+                                speed: 100,
+                                toolchains: vec![],
+                                targets: vec![],
+                                accepting: true,
+                            },
+                            peers: vec![],
+                            counters: if reports_cache_settings {
+                                vec![
+                                    ("cache_configured".into(), 1),
+                                    ("retain_blobs".into(), 1),
+                                    ("cache_entries_max_gb".into(), 7),
+                                    ("cache_max_gb".into(), 9),
+                                ]
+                            } else {
+                                vec![("cache_enabled".into(), 1)]
+                            },
+                        }
+                    };
+                    conn.send(&reply).await.unwrap();
+                }
+            })
+        });
+        let applied = apply_cache(dir.path(), expected);
+        assert_eq!(applied.is_ok(), reports_cache_settings);
+        server.join().unwrap();
+    }
+}

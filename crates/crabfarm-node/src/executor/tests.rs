@@ -165,6 +165,47 @@ async fn a_prompt_upload_completes() {
     assert_eq!(got, vec![(hash, data)]);
 }
 
+#[test]
+fn retention_change_removes_completed_job_inputs_after_the_last_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "worker", "peer");
+    let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+    let owner = node.id.node_id;
+    let hash = BlobHash::of(b"active input");
+    node.store
+        .put(owner, &node.id.blob_key, &hash, b"active input")
+        .unwrap();
+    let inputs = [crate::proto::InputFile {
+        path: crate::proto::ClientPath::parse(crate::proto::PathStyle::Posix, "/input.rs").unwrap(),
+        hash,
+        size: 12,
+        executable: false,
+    }];
+    let pin = node.store.pin(owner, [hash]);
+    let retention = InputRetention {
+        node: &node,
+        owner,
+        inputs: &inputs,
+        no_retain: false,
+    };
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "cache = false\nretain_blobs = false\n",
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    drop(retention);
+    assert!(
+        node.store.has(owner, &hash),
+        "active input must survive until the final pin is released"
+    );
+    drop(pin);
+    assert!(
+        !node.store.has(owner, &hash),
+        "job completion must obey the new retention setting"
+    );
+}
+
 struct ServingFixture {
     _dir: tempfile::TempDir,
     node: Arc<Node>,

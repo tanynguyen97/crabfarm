@@ -638,3 +638,31 @@ fn minimize_to_tray_checkbox_supports_keyboard_activation_and_blocks_modal_backg
         );
     }
 }
+
+#[test]
+fn empty_status_strip_collapses_and_a_notice_restores_it() {
+    let mut ui = fixture();
+    let renderer = styled_renderer();
+    let size = iced::Size::new(640., 520.);
+    let strip_height = |ui: &Dashboard| {
+        let mut element = ui.view(ui.window);
+        let mut tree = Tree::new(element.as_widget());
+        let node =
+            element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+        size.height - node.children()[0].size().height
+    };
+    assert_eq!(
+        strip_height(&ui),
+        0.,
+        "empty status must not reserve a blank bar"
+    );
+    ui.state
+        .set_message("Node restarted.", std::time::Instant::now());
+    ui.rebuild();
+    assert!(strip_height(&ui) > 0.);
+    ui.state.set_message("", std::time::Instant::now());
+    ui.rebuild();
+    assert_eq!(strip_height(&ui), 0.);
+}

@@ -1,9 +1,9 @@
 //! Machine-wide pressure sampling and paced FIFO local admission.
-use crate::node::{Node, lock};
+use crate::node::{Node, RuntimeSettings, lock};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_SAMPLE_AGE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
@@ -27,7 +27,7 @@ pub(crate) struct Resources {
 pub(crate) fn allows(
     sample: Option<Sample>,
     active: u32,
-    cfg: &crate::config::Config,
+    cfg: &RuntimeSettings,
     now: Instant,
 ) -> bool {
     let Some(sample) = sample.filter(|s| {
@@ -52,9 +52,6 @@ pub(crate) fn allows(
 
 impl Node {
     pub(crate) fn start_resource_monitor(self: &Arc<Self>) {
-        if self.cfg.build_mode() != crate::config::BuildMode::Adaptive {
-            return;
-        }
         let node = self.clone();
         // One tracked blocking worker; no process enumeration or per-job
         // collectors, and shutdown joins it before releasing node.lock.
@@ -75,24 +72,17 @@ impl Node {
         });
     }
 
-    pub(crate) async fn wait_for_resources(&self) {
-        if self.cfg.build_mode() != crate::config::BuildMode::Adaptive {
-            return;
+    pub(crate) fn resources_allow_start(&self, settings: &RuntimeSettings, now: Instant) -> bool {
+        if settings.build_mode != crate::config::BuildMode::Adaptive {
+            return true;
         }
-        loop {
-            let now = Instant::now();
-            let active = self
-                .running_local
-                .load(std::sync::atomic::Ordering::Relaxed)
-                .saturating_add(self.serving.load(std::sync::atomic::Ordering::Relaxed));
-            let paced = lock(&self.resources.last_start)
-                .is_none_or(|last| now.saturating_duration_since(last) >= SAMPLE_INTERVAL);
-            if paced && allows(*lock(&self.resources.sample), active, &self.cfg, now) {
-                *lock(&self.resources.last_start) = Some(now);
-                return;
-            }
-            tokio::time::sleep(SAMPLE_INTERVAL).await;
-        }
+        let active = self
+            .running_local
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .saturating_add(self.serving.load(std::sync::atomic::Ordering::Relaxed));
+        let paced = lock(&self.resources.last_start)
+            .is_none_or(|last| now.saturating_duration_since(last) >= SAMPLE_INTERVAL);
+        paced && allows(*lock(&self.resources.sample), active, settings, now)
     }
 }
 

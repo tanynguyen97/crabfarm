@@ -165,8 +165,9 @@ impl Dashboard {
         if s.dialog.is_none() {
             status = status.on_action(|a| Message::Text(usize::MAX, a));
         }
-        let base: Element<'_, Message> = column![
-            row![sidebar, page].height(Length::Fill),
+        let status_strip: Element<'_, Message> = if s.message.is_empty() {
+            Space::new().height(0).into()
+        } else {
             container(status)
                 .padding([4, 14])
                 .width(Length::Fill)
@@ -179,9 +180,12 @@ impl Dashboard {
                     },
                     ..Default::default()
                 })
-        ]
-        .height(Length::Fill)
-        .into();
+                .into()
+        };
+        let base: Element<'_, Message> =
+            column![row![sidebar, page].height(Length::Fill), status_strip,]
+                .height(Length::Fill)
+                .into();
         if let Some(dialog) = s.dialog {
             let stopped = s.snapshot.as_ref().is_some_and(|s| !s.running);
             let label = match dialog {

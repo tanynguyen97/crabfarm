@@ -3,6 +3,7 @@ mod dialogs;
 mod keyboard_button;
 #[cfg(test)]
 mod layout_tests;
+mod settings;
 mod style;
 #[cfg(windows)]
 mod system_theme;
@@ -54,6 +55,11 @@ pub(super) enum Action {
     #[cfg(windows)]
     MinimizeToTray(bool),
     BuildMode(crabfarm::config::BuildMode),
+    AcceptRemote(bool),
+    ApplyCapacity,
+    CacheEnabled(bool),
+    RetainBlobs(bool),
+    ApplyCacheSettings,
     CloseDialog,
     Submit,
     GenerateInvite,
@@ -63,6 +69,10 @@ pub(super) enum Action {
 
 #[derive(Clone, Copy)]
 pub(super) enum Input {
+    CacheResultsLimit,
+    CacheInputsLimit,
+    ServingSlots,
+    LocalSlots,
     Project,
     CachePath,
     Search,
@@ -122,6 +132,10 @@ pub(crate) struct Dashboard {
     window: window::Id,
     active: bool,
     system_dark: bool,
+    cache_settings: settings::CacheDraft,
+    serving_slots: Option<String>,
+    local_slots: Option<String>,
+    accepting: Option<bool>,
     project: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
@@ -158,6 +172,10 @@ impl Dashboard {
             system_dark: system_theme::is_dark(),
             #[cfg(not(windows))]
             system_dark: false,
+            cache_settings: Default::default(),
+            serving_slots: None,
+            local_slots: None,
+            accepting: None,
             project: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
@@ -180,6 +198,24 @@ impl Dashboard {
         };
         this.rebuild();
         this
+    }
+
+    fn capacity_values(&self) -> Option<(u32, u32, bool)> {
+        let settings = &self.state.snapshot.as_ref()?.settings;
+        let slots = self
+            .serving_slots
+            .as_ref()
+            .map_or(Some(settings.slots), |v| v.trim().parse().ok())?;
+        let local = self
+            .local_slots
+            .as_ref()
+            .map_or(Some(settings.local_slots), |v| v.trim().parse().ok())?;
+        (slots <= crabfarm::proto::MAX_JOBS && (1..=crabfarm::proto::MAX_JOBS).contains(&local))
+            .then_some((
+                slots,
+                local,
+                self.accepting.unwrap_or(settings.accept_remote_jobs),
+            ))
     }
 
     fn selected_repository(&self) -> Option<std::path::PathBuf> {
@@ -332,6 +368,26 @@ impl Dashboard {
                     tasks.push(self.sync_minimize_to_tray());
                 }
                 if changed || !tasks.is_empty() {
+                    if !self.state.busy
+                        && let Some(snapshot) = &self.state.snapshot
+                        && self.capacity_values()
+                            == Some((
+                                snapshot.settings.slots,
+                                snapshot.settings.local_slots,
+                                snapshot.settings.accept_remote_jobs,
+                            ))
+                    {
+                        self.serving_slots = None;
+                        self.local_slots = None;
+                        self.accepting = None;
+                    }
+                    if !self.state.busy
+                        && let Some(snapshot) = &self.state.snapshot
+                        && self.cache_settings_values()
+                            == Some(crabfarm::settings::CacheSettings::from(&snapshot.settings))
+                    {
+                        self.cache_settings = Default::default();
+                    }
                     if self.name.is_empty()
                         && self.state.dialog.is_none()
                         && let Some(s) = &self.state.snapshot
@@ -369,6 +425,24 @@ impl Dashboard {
                             if matches!(self.state.dialog, Some(Dialog::ChangeCache)) =>
                         {
                             self.cache_destination = value.to_string();
+                            changed = true;
+                        }
+                        Input::CacheResultsLimit | Input::CacheInputsLimit
+                            if self.state.dialog.is_none() =>
+                        {
+                            if matches!(input, Input::CacheResultsLimit) {
+                                self.cache_settings.results = Some(value.to_string());
+                            } else {
+                                self.cache_settings.inputs = Some(value.to_string());
+                            }
+                            changed = true;
+                        }
+                        Input::ServingSlots | Input::LocalSlots if self.state.dialog.is_none() => {
+                            if matches!(input, Input::ServingSlots) {
+                                self.serving_slots = Some(value.to_string());
+                            } else {
+                                self.local_slots = Some(value.to_string());
+                            }
                             changed = true;
                         }
                         Input::Project if self.state.dialog.is_none() => {
@@ -580,6 +654,32 @@ impl Dashboard {
             Action::Accent(accent) => {
                 self.state.accent = accent;
                 self.state.appearance_changed();
+            }
+            Action::CacheEnabled(value) => self.cache_settings.enabled = Some(value),
+            Action::RetainBlobs(value) => self.cache_settings.retain = Some(value),
+            Action::ApplyCacheSettings => {
+                if let Some(settings) = self.cache_settings_values()
+                    && self.state.try_send(Request::CacheSettings(settings))
+                {
+                    self.cache_settings.enabled = Some(settings.cache);
+                    self.cache_settings.retain = Some(settings.retain_blobs);
+                    self.cache_settings.results = Some(settings.cache_entries_max_gb.to_string());
+                    self.cache_settings.inputs = Some(settings.cache_max_gb.to_string());
+                }
+            }
+            Action::AcceptRemote(accepting) => self.accepting = Some(accepting),
+            Action::ApplyCapacity => {
+                if let Some((slots, local_slots, accepting)) = self.capacity_values()
+                    && self.state.try_send(Request::Capacity {
+                        slots,
+                        local_slots,
+                        accepting,
+                    })
+                {
+                    self.serving_slots = Some(slots.to_string());
+                    self.local_slots = Some(local_slots.to_string());
+                    self.accepting = Some(accepting);
+                }
             }
             Action::BuildMode(mode) => {
                 if self

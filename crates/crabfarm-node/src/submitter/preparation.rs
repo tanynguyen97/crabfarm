@@ -228,7 +228,7 @@ impl Node {
             .map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
 
         spec.needs_host |= built.has_proc_macro;
-        spec.no_retain = !self.cfg.retain_blobs || sensitive;
+        spec.no_retain = !self.settings().retain_blobs || sensitive;
         let mut dirs: Vec<ClientPath> = vec![spec.out_dir.clone()];
         dirs.extend(info.search_dirs.iter().map(|(_, p)| p.clone()));
         dirs.extend(env_path(&spec, "OUT_DIR"));
