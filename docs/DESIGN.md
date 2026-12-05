@@ -461,7 +461,13 @@ inherited PATH, not terminal aliases or absolute IDE Cargo paths. On Unix, insta
 the dispatcher leaves shell profiles unchanged; details explain how to obtain the
 required PATH line. Settings links to this flow, and Overview surfaces it when a
 job connection needs attention.
-On Windows, closing or minimizing the window hides it to the tray if available.
+On Windows, closing the window hides it to the tray if available. Minimizing
+uses normal OS behavior by default. Settings provides a **Minimize to tray**
+checkbox, off by default; when enabled and a tray is available, both the system
+Minimize command and direct native minimization hide the window to the tray.
+The preference applies immediately and is saved alongside theme/accent in the
+current data home's `ui-appearance.conf` by the background worker. Existing
+preference files without this setting default to normal minimization.
 Left-clicking the tray icon restores and activates the UI. Only right-click
 opens its menu, which offers Open, shortcuts to all pages, Refresh status,
 and Quit app (keep node running). Page shortcuts restore the window without

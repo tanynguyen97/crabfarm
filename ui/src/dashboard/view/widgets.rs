@@ -164,6 +164,23 @@ impl Dashboard {
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
+                #[cfg(windows)]
+                Block::MinimizeToTray(checked) => {
+                    let mut control = widget::checkbox(*checked)
+                        .label("Minimize to tray")
+                        .size(18)
+                        .text_size(style::BODY_SIZE)
+                        .font(style::BODY);
+                    if interactive {
+                        control = control
+                            .on_toggle(|enabled| Message::Act(Action::MinimizeToTray(enabled)));
+                    }
+                    super::super::keyboard_button::wrap(
+                        control,
+                        "minimize-to-tray".into(),
+                        interactive.then_some(Message::Act(Action::MinimizeToTray(!checked))),
+                    )
+                }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
                         Input::Project => (self.project.as_str(), "project".into()),

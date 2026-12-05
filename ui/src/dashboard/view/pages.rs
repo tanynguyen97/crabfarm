@@ -291,6 +291,15 @@ impl Dashboard {
                         .collect(),
                 );
                 note(&mut b, "Orange is the default.");
+                #[cfg(windows)]
+                {
+                    heading(&mut b, "Window behavior");
+                    b.push(Block::MinimizeToTray(s.minimize_to_tray));
+                    note(
+                        &mut b,
+                        "Off by default. When enabled, minimizing hides the window to the tray. Changes apply immediately and are saved for next time.",
+                    );
+                }
                 heading(&mut b, "Node capacity");
                 if let Some(snapshot) = &s.snapshot {
                     note(

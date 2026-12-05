@@ -572,3 +572,69 @@ fn real_pointer_events_navigate_and_modal_blocks_the_same_background_control() {
             .all(|m| !matches!(m, Message::Act(Action::Tab(_))))
     );
 }
+
+#[test]
+#[cfg(windows)]
+fn minimize_to_tray_checkbox_supports_keyboard_activation_and_blocks_modal_background() {
+    use iced::advanced::{
+        Layout,
+        widget::{Id, Operation, operation::Focusable},
+    };
+    struct FocusCheckbox;
+    impl Operation for FocusCheckbox {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, _: iced::Rectangle, state: &mut dyn Focusable) {
+            if id == Some(&Id::new("minimize-to-tray")) {
+                state.focus();
+            }
+        }
+    }
+    let mut ui = fixture();
+    ui.state.tab = Tab::Settings;
+    let renderer = styled_renderer();
+    for modal in [false, true] {
+        ui.state.dialog = modal.then_some(Dialog::Setup);
+        ui.rebuild();
+        let mut element = ui.render_blocks(&ui.blocks, false);
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(600., 2000.)),
+        );
+        element.as_widget_mut().operate(
+            &mut tree,
+            Layout::new(&node),
+            &renderer,
+            &mut FocusCheckbox,
+        );
+        let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Space),
+            location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::default(),
+            text: None,
+            repeat: false,
+        });
+        let mut messages = Vec::new();
+        element.as_widget_mut().update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            iced::mouse::Cursor::Unavailable,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut iced::advanced::Shell::new(&mut messages),
+            &node.bounds(),
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .any(|message| matches!(message, Message::Act(Action::MinimizeToTray(true)))),
+            !modal
+        );
+    }
+}

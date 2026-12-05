@@ -14,8 +14,7 @@ impl Drop for TestWindow {
     }
 }
 
-#[test]
-fn direct_minimize_requests_close_to_tray() {
+fn test_window() -> TestWindow {
     let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
     // SAFETY: the built-in class and all pointers remain valid for this call.
     let window = TestWindow(unsafe {
@@ -35,10 +34,16 @@ fn direct_minimize_requests_close_to_tray() {
         )
     });
     assert!(!window.0.is_null());
+    window
+}
+
+#[test]
+fn direct_minimize_requests_close_to_tray() {
+    let window = test_window();
     // SAFETY: this thread owns the window; no borrowed state is installed.
     unsafe {
         assert_ne!(
-            SetWindowSubclass(window.0, Some(window_proc), SUBCLASS_ID, 0),
+            SetWindowSubclass(window.0, Some(window_proc), SUBCLASS_ID, 1),
             0
         );
         let mut message: MSG = std::mem::zeroed();
@@ -58,6 +63,30 @@ fn direct_minimize_requests_close_to_tray() {
         );
         SendMessageW(window.0, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
         assert_ne!(
+            PeekMessageW(&mut message, window.0, WM_CLOSE, WM_CLOSE, PM_REMOVE),
+            0
+        );
+    }
+}
+
+#[test]
+fn disabled_minimize_to_tray_keeps_native_minimization() {
+    let window = test_window();
+    // SAFETY: this thread owns the hidden window and the subclass has no borrowed state.
+    unsafe {
+        assert_ne!(
+            SetWindowSubclass(window.0, Some(window_proc), SUBCLASS_ID, 0),
+            0
+        );
+        let mut message: MSG = std::mem::zeroed();
+        SendMessageW(window.0, WM_SIZE, SIZE_MINIMIZED as usize, 0);
+        assert_eq!(
+            PeekMessageW(&mut message, window.0, WM_CLOSE, WM_CLOSE, PM_REMOVE),
+            0,
+            "disabled minimize-to-tray must not post a close request"
+        );
+        SendMessageW(window.0, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
+        assert_eq!(
             PeekMessageW(&mut message, window.0, WM_CLOSE, WM_CLOSE, PM_REMOVE),
             0
         );
