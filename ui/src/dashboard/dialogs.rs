@@ -40,8 +40,10 @@ impl Dashboard {
             }
             let destination = std::path::Path::new(self.cache_destination.trim());
             if !destination.is_absolute() {
-                self.state.message =
-                    "Choose an empty folder using Browse or enter its absolute path.".into();
+                self.state.set_error_message(
+                    "Choose an empty folder using Browse or enter its absolute path.",
+                    std::time::Instant::now(),
+                );
                 return false;
             }
             self.cache_destination = self.cache_destination.trim().to_string();
@@ -52,7 +54,10 @@ impl Dashboard {
             if crabfarm::farm::validate_node_name(self.name.trim()).is_err()
                 || crabfarm::farm::JoinCode::parse(self.code.trim()).is_err()
             {
-                self.state.message = "Enter a valid machine name and join code.".into();
+                self.state.set_error_message(
+                    "Enter a valid machine name and join code.",
+                    std::time::Instant::now(),
+                );
                 return false;
             }
             if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
@@ -94,7 +99,7 @@ impl Dashboard {
             return false;
         }
         if changing_cache {
-            self.state.message = "Preparing the new cache folder; copying and verifying results if selected. Keep the node stopped until this finishes.".into();
+            self.state.set_progress_message("Preparing the new cache folder; copying and verifying results if selected. Keep the node stopped until this finishes.");
         }
         self.close_dialog();
         true

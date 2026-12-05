@@ -395,3 +395,199 @@ fn saved_minimize_preference_loads_and_survives_appearance_changes() {
         }))
     ));
 }
+
+#[test]
+fn status_notices_expire_while_inactive_without_refresh_extending_them() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    state.send(Request::Restart);
+    assert!(matches!(requests.try_recv(), Ok(Request::Restart)));
+    replies
+        .send(Ok(Reply::Done("Node restart requested.")))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(2));
+    assert!(!state.message.is_empty());
+    assert_eq!(
+        state.next_wake(false, false),
+        Some(now + Duration::from_secs(8))
+    );
+    assert!(!state.tick_at(false, false, now + Duration::from_secs(7)));
+    assert!(state.tick_at(false, false, now + Duration::from_secs(8)));
+    assert!(state.message.is_empty());
+    assert_eq!(state.next_wake(false, false), None);
+}
+
+#[test]
+fn replacement_status_gets_its_own_reading_window() {
+    let (mut state, _requests, replies) = State::for_test();
+    let now = state.last_poll;
+    replies.send(Ok(Reply::Message("First notice"))).unwrap();
+    state.tick_at(false, false, now);
+    replies.send(Ok(Reply::Message("Second notice"))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(7));
+    assert!(!state.tick_at(false, false, now + Duration::from_secs(8)));
+    assert_eq!(state.message, "Second notice");
+    assert!(state.tick_at(false, false, now + Duration::from_secs(15)));
+    assert!(state.message.is_empty());
+}
+
+#[test]
+fn status_errors_have_a_longer_reading_window_and_expire_without_a_worker() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    state.send(Request::Stop);
+    assert!(matches!(requests.try_recv(), Ok(Request::Stop)));
+    drop(replies);
+    assert!(state.tick_at(false, false, now));
+    assert!(!state.message.is_empty());
+    assert!(!state.tick_at(false, false, now + Duration::from_secs(14)));
+    assert!(state.tick_at(false, false, now + Duration::from_secs(15)));
+    assert!(state.message.is_empty());
+    assert_eq!(state.next_wake(false, false), None);
+}
+
+#[test]
+fn every_status_reply_and_error_has_an_expiry() {
+    let notices = [
+        Reply::Route(Default::default()),
+        Reply::RouteMessage("Routing changed".into()),
+        Reply::Cleared(Default::default()),
+        Reply::Message("Folder opened"),
+        Reply::Done("Configuration saved"),
+        Reply::Maintenance(crabfarm::doctor::Maintenance {
+            findings: vec![],
+            routing: None,
+            repaired: 0,
+            failed: 0,
+        }),
+    ];
+    for reply in notices {
+        let (mut state, _requests, replies) = State::for_test();
+        let now = state.last_poll;
+        replies.send(Ok(reply)).unwrap();
+        state.tick_at(false, false, now);
+        assert!(!state.message.is_empty());
+        assert!(state.tick_at(false, false, now + Duration::from_secs(8)));
+        assert!(state.message.is_empty());
+    }
+    for failure in [
+        Failure::Operation,
+        Failure::Snapshot,
+        Failure::SaveAppearance,
+        Failure::CacheLocation,
+        Failure::Maintenance,
+        Failure::Diagnostics,
+        Failure::JoinFarm,
+    ] {
+        let (mut state, _requests, replies) = State::for_test();
+        let now = state.last_poll;
+        replies.send(Err(failure)).unwrap();
+        state.tick_at(false, false, now);
+        assert!(!state.message.is_empty());
+        assert!(state.tick_at(false, false, now + Duration::from_secs(15)));
+        assert!(state.message.is_empty());
+    }
+}
+
+#[test]
+fn failed_background_status_poll_does_not_replace_a_notice() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    replies.send(Ok(Reply::Message("Node stopped."))).unwrap();
+    state.tick_at(false, false, now);
+    state.tick_at(true, false, now + Duration::from_secs(3));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Err(Failure::Snapshot)).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(4));
+    assert_eq!(state.message, "Node stopped.");
+    assert!(state.tick_at(false, false, now + Duration::from_secs(8)));
+    assert!(state.message.is_empty());
+}
+
+#[test]
+fn node_status_confirms_start_and_restart_then_expires_the_completion_notice() {
+    for restart in [false, true] {
+        let (mut state, requests, replies) = State::for_test();
+        let now = state.last_poll;
+        replies.send(Ok(Reply::NodeStarting { restart })).unwrap();
+        state.tick_at(false, false, now);
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        let mut live = snapshot();
+        live.running = true;
+        // A running process alone is not proof that authenticated IPC is ready.
+        replies.send(Ok(Reply::Snapshot(live))).unwrap();
+        state.tick_at(false, false, now + Duration::from_secs(1));
+        assert!(state.message.contains("requested"));
+        let mut live = snapshot();
+        live.running = true;
+        live.local = Some(crabfarm::proto::Status {
+            node_id: crabfarm::proto::NodeId([1; 16]),
+            node_name: "fixture".into(),
+            host_triple: "x86_64-pc-windows-msvc".into(),
+            slots_total: 1,
+            slots_busy: 0,
+            queue_len: 0,
+            speed: 100,
+            toolchains: vec![],
+            targets: vec![],
+            accepting: true,
+        });
+        replies.send(Ok(Reply::Snapshot(live))).unwrap();
+        state.tick_at(false, false, now + Duration::from_secs(2));
+        assert_eq!(
+            state.message,
+            if restart {
+                "Node restarted."
+            } else {
+                "Node started."
+            }
+        );
+        state.tick_at(false, false, now + Duration::from_secs(9));
+        assert!(!state.message.is_empty());
+        state.tick_at(false, false, now + Duration::from_secs(10));
+        assert!(state.message.is_empty());
+    }
+}
+
+#[test]
+fn unconfirmed_node_start_times_out_then_expires_its_warning() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    replies
+        .send(Ok(Reply::NodeStarting { restart: true }))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(1));
+    assert!(state.tick_at(false, false, now + Duration::from_secs(30)));
+    assert!(state.message.contains("not confirmed"));
+    assert!(state.tick_at(false, false, now + Duration::from_secs(45)));
+    assert!(state.message.is_empty());
+}
+
+#[test]
+fn failed_initial_node_status_keeps_waiting_for_start_confirmation() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    replies
+        .send(Ok(Reply::NodeStarting { restart: true }))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Err(Failure::Snapshot)).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(1));
+    assert_eq!(state.message, "Node restart requested.");
+    assert_eq!(
+        state.next_wake(false, false),
+        Some(now + Duration::from_secs(4))
+    );
+    state.tick_at(false, false, now + Duration::from_secs(4));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Snapshot)),
+        "pending startup must still check readiness while the window is hidden"
+    );
+}
