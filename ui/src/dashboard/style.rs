@@ -349,5 +349,32 @@ pub(super) fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::S
     }
 }
 
+/// Role colors are shared by machine cards, badges and the farm diagram.
+pub(super) fn machine_colors(theme: &Theme, role: super::MachineRole) -> (Color, Color, Color) {
+    let c = colors(theme);
+    match role {
+        super::MachineRole::Owner => (c.primary_fill, c.on_primary, c.accent),
+        super::MachineRole::Member => (c.secondary_soft, c.text, c.secondary),
+        super::MachineRole::Unknown | super::MachineRole::NoFarm => (c.surface, c.muted, c.line),
+    }
+}
+
+pub(super) fn machine_card(theme: &Theme, role: Option<super::MachineRole>) -> container::Style {
+    let Some(role) = role else { return card(theme) };
+    let (_, _, outline) = machine_colors(theme, role);
+    container::Style {
+        background: Some(
+            if role == super::MachineRole::Owner {
+                colors(theme).accent_soft
+            } else {
+                colors(theme).surface
+            }
+            .into(),
+        ),
+        border: border(outline, 12.),
+        ..card(theme)
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 //! Render typed metadata blocks into interactive iced widgets.
 
-use super::super::{Action, Block, Dashboard, Input, Message, SettingsSection, style};
+use super::super::{Action, Badge, Block, Dashboard, Input, Message, SettingsSection, style};
 use super::canvas::{Chart, NavIcon};
 use super::chrome::page_description;
 use crate::state::Confirmation;
@@ -21,6 +21,7 @@ impl Dashboard {
         let mut content = column![].spacing(16).width(Length::Fill);
         let mut section = column![].spacing(12).width(Length::Fill);
         let mut section_len = 0;
+        let mut section_role = None;
         let mut table = None;
         for (index, block) in blocks.iter().enumerate() {
             if !matches!(block, Block::JobRow(_))
@@ -38,10 +39,11 @@ impl Dashboard {
                     container(section)
                         .padding(20)
                         .width(Length::Fill)
-                        .style(style::card),
+                        .style(move |theme| style::machine_card(theme, section_role)),
                 );
                 section = column![].spacing(12).width(Length::Fill);
                 section_len = 0;
+                section_role = None;
             }
             let interactive = dialog || self.state.dialog.is_none();
             let element: Element<'a, Message> = match block {
@@ -113,23 +115,38 @@ impl Dashboard {
                 }
                 Block::Badges(labels) => {
                     let mut badges = row![].spacing(8);
-                    for label in labels {
+                    for badge in labels {
+                        let role = match badge {
+                            Badge::Farm(role) => {
+                                section_role = Some(*role);
+                                Some(*role)
+                            }
+                            Badge::Neutral(_) => None,
+                        };
                         badges = badges.push(
-                            container(text(*label).size(style::CAPTION_SIZE).font(style::LABEL))
-                                .padding([5, 9])
-                                .style(|theme: &Theme| {
-                                    let c = style::colors(theme);
-                                    container::Style {
-                                        text_color: Some(c.text),
-                                        background: Some(c.surface.into()),
-                                        border: iced::Border {
-                                            color: c.line,
-                                            width: 1.,
-                                            radius: 6.into(),
-                                        },
-                                        ..Default::default()
-                                    }
-                                }),
+                            container(
+                                text(badge.label())
+                                    .size(style::CAPTION_SIZE)
+                                    .font(style::LABEL),
+                            )
+                            .padding([5, 9])
+                            .style(move |theme: &Theme| {
+                                let c = style::colors(theme);
+                                let (fill, foreground, outline) = role
+                                    .map_or((c.surface, c.text, c.line), |role| {
+                                        style::machine_colors(theme, role)
+                                    });
+                                container::Style {
+                                    text_color: Some(foreground),
+                                    background: Some(fill.into()),
+                                    border: iced::Border {
+                                        color: outline,
+                                        width: 1.,
+                                        radius: 6.into(),
+                                    },
+                                    ..Default::default()
+                                }
+                            }),
                         );
                     }
                     badges.wrap().vertical_spacing(6).into()
@@ -358,6 +375,7 @@ impl Dashboard {
                     .spacing(6)
                     .into()
                 }
+                Block::FarmMap(machines) => super::farm_map::view(machines),
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();
@@ -506,7 +524,7 @@ impl Dashboard {
                 container(section)
                     .padding(20)
                     .width(Length::Fill)
-                    .style(style::card)
+                    .style(move |theme| style::machine_card(theme, section_role))
                     .into()
             };
             content = content.push(section);

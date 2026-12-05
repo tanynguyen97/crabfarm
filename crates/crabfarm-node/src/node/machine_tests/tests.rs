@@ -136,3 +136,44 @@ async fn zero_exit_without_verified_metadata_is_a_failed_test() {
     );
     fake.await.unwrap();
 }
+
+#[tokio::test]
+async fn failed_dedicated_role_query_preserves_known_role() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir_a = tmp.path().join("a");
+    let (id_a, id_b) = test_farm_identities(&dir_a, "owner", "worker");
+    let node = make_test_node(&dir_a, id_a, 1);
+    let tls = crate::transport::TlsContext::new(&id_b).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut peer = crate::node::PeerState::new(crate::proto::PeerInfo {
+        node_id: id_b.node_id,
+        node_name: id_b.node_name.clone(),
+        addrs: vec![listener.local_addr().unwrap().to_string()],
+        last_seen: 0,
+    });
+    peer.conns = 1;
+    peer.farm_host = Some(false);
+    let peer_id = id_b.node_id;
+    lock(&node.peers).insert(peer_id, peer);
+    let responder = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let crate::transport::Accepted::Peer { mut conn, .. } =
+            crate::transport::accept(&tls, &id_b, tcp).await.unwrap()
+        else {
+            panic!("expected authenticated peer");
+        };
+        assert!(matches!(
+            conn.recv().await.unwrap(),
+            Some(Message::QueryMachineInfo)
+        ));
+        // A failed optional request must not erase a previously valid role.
+        conn.send(&Message::Error {
+            message: "unsupported request".into(),
+        })
+        .await
+        .unwrap();
+    });
+    node.discover_machine_role(peer_id).await;
+    responder.await.unwrap();
+    assert_eq!(lock(&node.peers)[&peer_id].farm_host, Some(false));
+}

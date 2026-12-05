@@ -25,7 +25,13 @@ fn page_text(ui: &Dashboard) -> String {
         .iter()
         .filter_map(|block| match block {
             Block::Text { content, .. } => Some(content.text()),
-            Block::Badges(labels) => Some(labels.join(" · ")),
+            Block::Badges(labels) => Some(
+                labels
+                    .iter()
+                    .map(Badge::label)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            ),
             _ => None,
         })
         .collect::<Vec<_>>()
@@ -48,7 +54,13 @@ fn blocked_farm_switch_explains_how_to_reach_stop_control() {
             .iter()
             .filter_map(|b| match b {
                 Block::Text { content, .. } => Some(content.text()),
-                Block::Badges(labels) => Some(labels.join(" · ")),
+                Block::Badges(labels) => Some(
+                    labels
+                        .iter()
+                        .map(Badge::label)
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -956,7 +968,7 @@ fn machines_identifies_farm_host_even_when_node_is_stopped() {
     ui.rebuild();
     let text = page_text(&ui);
     assert!(text.contains("Garden PC"));
-    assert!(text.contains("Farm host"));
+    assert!(text.contains("Farm owner"));
     assert!(text.contains("Node stopped"));
 }
 
@@ -1000,7 +1012,7 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     ui.state.snapshot = Some(Box::new(status));
     ui.state.tab = Tab::Machines;
     ui.rebuild();
-    assert!(page_text(&ui).contains("Farm host"));
+    assert!(page_text(&ui).contains("Farm owner"));
     for reverse in [false, true] {
         assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::MachineTest(peer, direction) if *peer == id && *direction == reverse) && *enabled))));
         let _ = ui.update(Message::Act(Action::MachineTest(id, reverse)));
@@ -1041,5 +1053,24 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
         }
     }));
     let _ = ui.update(Message::Act(Action::MachineTest(id, false)));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn machines_starts_with_farm_diagram_before_individual_cards() {
+    let (mut ui, requests) = fixture();
+    let mut status = snapshot();
+    status.in_farm = true;
+    status.can_invite = true;
+    status.settings.node_name = "legion-5-pro".into();
+    ui.state.snapshot = Some(Box::new(status));
+    ui.state.tab = Tab::Machines;
+    ui.rebuild();
+    let text = page_text(&ui);
+    let diagram = text
+        .find("Farm map")
+        .expect("Machines must start with a farm diagram");
+    let machine = text.find("legion-5-pro").unwrap();
+    assert!(diagram < machine);
     assert!(requests.try_recv().is_err());
 }

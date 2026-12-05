@@ -11,7 +11,6 @@ mod preparation;
 mod remote;
 
 pub(crate) use cache::{CACHE_ASK_CONCURRENCY, CACHE_FETCH_CONCURRENCY};
-#[cfg(test)]
 pub(crate) use connection::DialBackOutcome;
 pub(crate) use connection::{UNREACHABLE_PAUSE, record_connect_failure};
 pub use outputs::{MAX_OUTPUT_BYTES, MAX_OUTPUT_FILES, output_allowed};

@@ -12,13 +12,35 @@ use std::time::{Duration, Instant};
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(90);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+const ROLE_RETRY: Duration = Duration::from_secs(30);
 const SOURCE: &[u8] = b"#![no_std]\npub const CRABFARM_MACHINE_TEST: u32 = 42;\n";
 static OUTPUT_BUDGET: AssemblyBudget = AssemblyBudget::new(8, 8 * 1024 * 1024);
 
 impl Node {
+    pub(super) fn start_machine_role_discovery(self: &Arc<Self>, peer: NodeId) {
+        let now = Instant::now();
+        {
+            let mut peers = lock(&self.peers);
+            let Some(p) = peers.get_mut(&peer) else {
+                return;
+            };
+            if p.conns == 0
+                || p.farm_host.is_some()
+                || p.farm_role_retry_at.is_some_and(|retry| retry > now)
+            {
+                return;
+            }
+            p.farm_role_retry_at = Some(now + ROLE_RETRY);
+        }
+        let node = self.clone();
+        self.tasks.spawn(async move {
+            node.discover_machine_role(peer).await;
+        });
+    }
+
     pub(super) async fn discover_machine_role(self: &Arc<Self>, peer: NodeId) {
         let deadline = tokio::time::Instant::now() + OPEN_TIMEOUT;
-        let Some(mut link) = self.open_conn(peer, deadline).await else {
+        let Some(mut link) = self.open_machine_info_link(peer, deadline).await else {
             return;
         };
         let role = tokio::time::timeout_at(deadline, async {
@@ -31,11 +53,40 @@ impl Node {
         .await
         .ok()
         .flatten();
-        if let Some(p) = lock(&self.peers).get_mut(&peer)
+        if let Some(role) = role
+            && let Some(p) = lock(&self.peers).get_mut(&peer)
             && p.conns > 0
         {
-            p.farm_host = role;
+            p.farm_host = Some(role);
         }
+    }
+
+    /// Optional metadata has its own retry limit; it must neither honor nor
+    /// change the job path's five-minute direct-connection pause.
+    async fn open_machine_info_link(
+        self: &Arc<Self>,
+        peer: NodeId,
+        deadline: tokio::time::Instant,
+    ) -> Option<Link> {
+        let can_dial_back = !lock(&self.peers).get(&peer)?.ctrl.is_empty();
+        let direct_deadline = if can_dial_back {
+            let now = tokio::time::Instant::now();
+            now + deadline.saturating_duration_since(now) / 2
+        } else {
+            deadline
+        };
+        if let Some(mut race) = self.connect_peer(peer, direct_deadline).await
+            && let Some((_, conn)) = race.next().await
+        {
+            return Some(Link::new(conn));
+        }
+        if can_dial_back
+            && let crate::submitter::DialBackOutcome::Connected(link) =
+                self.dial_back_link(peer, deadline).await
+        {
+            return Some(link);
+        }
+        None
     }
 
     pub(crate) async fn respond_machine_test(
