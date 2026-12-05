@@ -247,13 +247,8 @@ fn library_scan_covers_additional_profile_and_unit_artifact_locations() {
             std::fs::write(artifacts.join("libunknown-3.rlib"), b"library").unwrap();
             std::fs::write(artifacts.join("libtest-4.rmeta"), b"").unwrap();
         }
-        // Do not recursively discover arbitrary generated files or incremental caches.
-        for location in [
-            "build/example-hash/out",
-            "build/example/unit-hash/out/generated",
-            "incremental/example/unit-hash",
-            "unrelated/nested",
-        ] {
+        // The bounded walk finds nested libraries, but prunes these trees.
+        for location in ["build/example-hash/out", "incremental/example/unit-hash"] {
             let generated = target.join(profile).join(location);
             std::fs::create_dir_all(&generated).unwrap();
             std::fs::write(generated.join("libgenerated.rlib"), b"generated").unwrap();
@@ -287,6 +282,215 @@ fn library_scan_accepts_a_profile_as_its_root_without_counting_directories_twice
         (libs.total, libs.unrecorded, libs.changed),
         (5, 5, 0),
         "{libs:?}"
+    );
+}
+
+fn write_scan_file(root: &Path, relative: &str, contents: &[u8]) -> PathBuf {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, contents).unwrap();
+    path
+}
+
+#[test]
+fn library_scan_walks_profiles_and_nested_outputs_without_layout_markers() {
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("target");
+    let mut graph = crate::depgraph::DepGraph::default();
+    for profile in [
+        "debug",
+        "release",
+        "custom-profile",
+        "aarch64-unknown-linux-gnu/custom-profile",
+    ] {
+        for location in [
+            "",
+            "examples/nested/deps",
+            "unit-output/nested",
+            "build/example/unit-hash/out/generated",
+        ] {
+            let dir = target.join(profile).join(location);
+            let recorded = write_scan_file(&dir, "librecorded.rmeta", b"library");
+            let changed = write_scan_file(&dir, "libchanged.rlib", b"library");
+            write_scan_file(&dir, "libunknown.rlib", b"library");
+            let cp = |p: &Path| crate::proto::ClientPath::from_local(p, Path::new(".")).unwrap();
+            graph.record(&[cp(&recorded), cp(&changed)], &[]);
+            std::fs::write(&changed, b"rebuilt elsewhere").unwrap();
+        }
+    }
+    let libs = scan_libs(&target, &graph);
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (48, 16, 16),
+        "{libs:?}"
+    );
+
+    // A custom profile consisting only of direct libraries needs no marker directory.
+    let profile = d.path().join("standalone-profile");
+    write_scan_file(&profile, "libdirect.rlib", b"library");
+    let libs = scan_libs(&profile, &graph);
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (1, 1, 0),
+        "{libs:?}"
+    );
+}
+
+#[test]
+fn library_scan_selects_only_regular_lib_artifacts() {
+    let d = tempfile::tempdir().unwrap();
+    let profile = d.path().join("debug");
+    for (name, contents) in [
+        ("libempty.rlib", b"".as_slice()),
+        ("libmetadata.rmeta", b"metadata".as_slice()),
+        ("libempty.rmeta", b"".as_slice()),
+        ("example.rlib", b"not a compiler library".as_slice()),
+        ("example.rmeta", b"not a compiler library".as_slice()),
+        ("libnative.a", b"native library".as_slice()),
+        ("libmacro.dll", b"proc macro".as_slice()),
+        ("libinfo.d", b"dep-info".as_slice()),
+    ] {
+        write_scan_file(&profile, name, contents);
+    }
+    std::fs::create_dir(profile.join("libdirectory.rlib")).unwrap();
+    let libs = scan_libs(&profile, &crate::depgraph::DepGraph::default());
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (2, 2, 0),
+        "{libs:?}"
+    );
+}
+
+#[test]
+fn library_scan_prunes_build_script_outputs_and_incremental_trees_at_any_depth() {
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("target");
+    for profile in ["debug", "cross/custom-profile"] {
+        let root = target.join(profile);
+        for location in [
+            "build/example-hash/out",
+            "build/example-hash/out/nested/deps",
+            "incremental",
+            "incremental/crate/session",
+            "examples/incremental",
+            "build/example/unit-hash/incremental",
+            "build/example/unit-hash/out/incremental",
+        ] {
+            write_scan_file(
+                &root.join(location),
+                "libexcluded.rlib",
+                b"generated or cached",
+            );
+        }
+        for location in [
+            "build/example/unit-hash/out",
+            "build/example/unit-hash/out/deps",
+            "examples/build/example-hash/outside",
+            "out",
+        ] {
+            write_scan_file(&root.join(location), "libincluded.rlib", b"library");
+        }
+        // A nested build-script-shaped output is excluded as well.
+        write_scan_file(
+            &root,
+            "examples/build/example-hash/out/libexcluded.rlib",
+            b"generated",
+        );
+    }
+    let libs = scan_libs(&target, &crate::depgraph::DepGraph::default());
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (8, 8, 0),
+        "{libs:?}"
+    );
+}
+
+#[test]
+fn library_scan_stops_at_eight_directory_levels() {
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("target");
+    let boundary = target.join("debug/one/two/three/four/five/six/seven");
+    write_scan_file(&boundary, "libboundary.rlib", b"library");
+    write_scan_file(
+        &boundary,
+        "deeper/libexcluded.rlib",
+        b"beyond the depth bound",
+    );
+    let libs = scan_libs(&target, &crate::depgraph::DepGraph::default());
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (1, 1, 0),
+        "{libs:?}"
+    );
+}
+
+#[test]
+fn library_scan_bounds_entries_in_wide_directories() {
+    let d = tempfile::tempdir().unwrap();
+    for index in 0..12 {
+        write_scan_file(d.path(), &format!("lib{index}.rlib"), b"library");
+    }
+    assert!(gather::library_paths(d.path(), 0).is_empty());
+    assert_eq!(gather::library_paths(d.path(), 5).len(), 5);
+    assert_eq!(gather::library_paths(d.path(), 12).len(), 12);
+
+    // Non-candidates and directories consume the same global budget.
+    let nested = d.path().join("nested");
+    for index in 0..12 {
+        write_scan_file(&nested, &format!("lib{index}.rlib"), b"library");
+    }
+    assert_eq!(gather::library_paths(&nested, 5).len(), 5);
+    let only_child = d.path().join("only-child");
+    write_scan_file(&only_child, "child/libhidden.rlib", b"library");
+    assert!(gather::library_paths(&only_child, 1).is_empty());
+    assert_eq!(gather::library_paths(&only_child, 2).len(), 1);
+    let non_library = d.path().join("non-library");
+    write_scan_file(&non_library, "not-a-library.txt", b"ignored");
+    assert!(gather::library_paths(&non_library, 1).is_empty());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn library_scan_skips_file_directory_and_root_symlinks() {
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("target");
+    let profile = target.join("debug");
+    let file = write_scan_file(&profile, "deps/libreal.rlib", b"library");
+    let external = d.path().join("external");
+    write_scan_file(&external, "liboutside.rlib", b"outside the scan");
+    #[cfg(unix)]
+    let file_link = std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    let file_link = std::os::windows::fs::symlink_file;
+    #[cfg(unix)]
+    let dir_link = std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    let dir_link = std::os::windows::fs::symlink_dir;
+    if let Err(error) = file_link(&file, profile.join("libalias.rlib")) {
+        #[cfg(windows)]
+        if error.kind() == std::io::ErrorKind::PermissionDenied
+            || error.raw_os_error() == Some(1314)
+        {
+            eprintln!("symlinks unavailable: {error}");
+            return;
+        }
+        panic!("cannot create file symlink: {error}");
+    }
+    dir_link(&external, profile.join("examples")).unwrap();
+    dir_link(&profile, target.join("linked-profile")).unwrap();
+    dir_link(&target, profile.join("deps/cycle")).unwrap();
+    file_link(&d.path().join("missing"), profile.join("libbroken.rmeta")).unwrap();
+    let graph = crate::depgraph::DepGraph::default();
+    let libs = scan_libs(&target, &graph);
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (1, 1, 0),
+        "{libs:?}"
+    );
+    let libs = scan_libs(&target.join("linked-profile"), &graph);
+    assert_eq!(
+        libs.total, 0,
+        "a symlink scan root must be skipped: {libs:?}"
     );
 }
 
