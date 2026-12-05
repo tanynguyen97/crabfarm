@@ -63,7 +63,7 @@ impl Finding {
 pub struct Libs {
     pub dir: PathBuf,
     pub total: usize,
-    /// Never built through crabfarm.
+    /// No current crabfarm dependency record.
     pub unrecorded: usize,
     /// Built through crabfarm, changed on disk since.
     pub changed: usize,

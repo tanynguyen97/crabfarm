@@ -698,3 +698,56 @@ fn focusing_own_window_refreshes_stale_system_appearance() {
     assert!(ui.active);
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+#[cfg(windows)]
+fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.state.tab = Tab::Settings;
+    ui.rebuild();
+    assert!(!ui.state.minimize_to_tray);
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::MinimizeToTray(false)))
+    );
+    ui.state.send(Request::Snapshot);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
+    assert!(ui.state.minimize_to_tray);
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::MinimizeToTray(true)))
+    );
+    assert!(requests.try_recv().is_err());
+    replies
+        .send(Ok(backend::Reply::Message("fixture")))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(crate::model::Appearance {
+            minimize_to_tray: true,
+            ..
+        }))
+    ));
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(false)));
+    assert!(!ui.state.minimize_to_tray);
+    replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(crate::model::Appearance {
+            minimize_to_tray: false,
+            ..
+        }))
+    ));
+    ui.state.dialog = Some(Dialog::Setup);
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
+    assert!(
+        !ui.state.minimize_to_tray,
+        "modal background must stay blocked"
+    );
+}

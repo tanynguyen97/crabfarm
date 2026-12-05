@@ -39,6 +39,7 @@ pub struct State {
     pub tab: Tab,
     pub theme: ThemeChoice,
     pub accent: AccentChoice,
+    pub minimize_to_tray: bool,
     pending_appearance: Option<Appearance>,
     appearance_loaded: bool,
     pub snapshot: Option<Box<Snapshot>>,
@@ -106,6 +107,7 @@ impl State {
             tab: Tab::Overview,
             theme: ThemeChoice::System,
             accent: AccentChoice::default(),
+            minimize_to_tray: false,
             pending_appearance: None,
             appearance_loaded: true,
             snapshot: None,
@@ -146,6 +148,7 @@ impl State {
         self.pending_appearance = Some(Appearance {
             theme: self.theme,
             accent: self.accent,
+            minimize_to_tray: self.minimize_to_tray,
         });
     }
 
@@ -237,6 +240,7 @@ impl State {
                     if self.pending_appearance.is_none() {
                         self.theme = value.theme;
                         self.accent = value.accent;
+                        self.minimize_to_tray = value.minimize_to_tray;
                     }
                     self.appearance_loaded = true;
                     self.send(Request::Snapshot);
@@ -314,7 +318,7 @@ impl State {
                 }
                 Err(Failure::SaveAppearance) => {
                     self.message =
-                        "Appearance applies now, but could not be saved. Choose it again to retry."
+                        "UI preferences apply now, but could not be saved. Choose them again to retry."
                             .into();
                 }
                 Err(failure) => {

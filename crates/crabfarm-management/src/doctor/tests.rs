@@ -131,7 +131,10 @@ fn unknown_libraries_in_the_project_point_at_a_clean_build() {
     let f = diagnose(&x);
     let r = render(&f);
     assert!(
-        r.contains("123 of 300 libraries") && r.contains("cargo clean"),
+        r.contains("123 of 300 libraries")
+            && r.contains("lack a current crabfarm dependency record")
+            && r.contains("changed since being recorded (3 of them)")
+            && r.contains("cargo clean"),
         "{r}"
     );
     assert_eq!(worst(&f), Level::Warn, "{r}");
@@ -159,6 +162,132 @@ fn the_library_scan_tells_recorded_changed_and_unknown_apart() {
     std::fs::write(&chg, b"rebuilt elsewhere").unwrap();
     let l = scan_libs(&d.path().join("target"), &g);
     assert_eq!((l.total, l.unrecorded, l.changed), (3, 1, 1), "{l:?}");
+}
+
+#[test]
+fn library_scan_covers_cargo_unit_outputs_without_a_deps_directory() {
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("target");
+    let mut graph = crate::depgraph::DepGraph::default();
+    let cp = |p: &Path| crate::proto::ClientPath::from_local(p, Path::new(".")).unwrap();
+    for profile in [
+        "debug",
+        "x86_64-unknown-linux-gnu/release",
+        "custom-profile",
+    ] {
+        let out = target.join(profile).join("build/example/unit-hash/out");
+        std::fs::create_dir_all(&out).unwrap();
+        let recorded = out.join("librecorded-1.rmeta");
+        let changed = out.join("libchanged-2.rlib");
+        let unknown = out.join("libunknown-3.rmeta");
+        for path in [&recorded, &changed, &unknown] {
+            std::fs::write(path, b"library").unwrap();
+        }
+        graph.record(&[cp(&recorded), cp(&changed)], &[]);
+        std::fs::write(&changed, b"rebuilt elsewhere").unwrap();
+        std::fs::write(out.join("libtest-4.rmeta"), b"").unwrap();
+        std::fs::write(out.join("example.d"), b"dep-info").unwrap();
+        // Build-script outputs are not compiler artifact directories.
+        let generated = target.join(profile).join("build/example-hash/out");
+        std::fs::create_dir_all(&generated).unwrap();
+        std::fs::write(generated.join("libgenerated.rlib"), b"generated").unwrap();
+    }
+    let libs = scan_libs(&target, &graph);
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (9, 3, 3),
+        "{libs:?}"
+    );
+
+    // Both layouts may coexist during a toolchain upgrade.
+    for profile in [
+        "debug",
+        "x86_64-unknown-linux-gnu/release",
+        "custom-profile",
+    ] {
+        let deps = target.join(profile).join("deps");
+        std::fs::create_dir_all(&deps).unwrap();
+        std::fs::write(deps.join("liblegacy-5.rlib"), b"legacy").unwrap();
+    }
+    let libs = scan_libs(&target, &graph);
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (12, 6, 3),
+        "{libs:?}"
+    );
+}
+
+#[test]
+fn library_scan_covers_additional_profile_and_unit_artifact_locations() {
+    let d = tempfile::tempdir().unwrap();
+    let target = d.path().join("target");
+    let mut graph = crate::depgraph::DepGraph::default();
+    let cp = |p: &Path| crate::proto::ClientPath::from_local(p, Path::new(".")).unwrap();
+    for profile in [
+        "debug",
+        "x86_64-unknown-linux-gnu/release",
+        "custom-profile",
+    ] {
+        for location in [
+            "",
+            "examples",
+            "examples/deps",
+            "build/example/unit-hash",
+            "build/example/unit-hash/deps",
+            "build/example/unit-hash/out/deps",
+        ] {
+            let artifacts = target.join(profile).join(location);
+            std::fs::create_dir_all(&artifacts).unwrap();
+            let recorded = artifacts.join("librecorded-1.rmeta");
+            let changed = artifacts.join("libchanged-2.rlib");
+            std::fs::write(&recorded, b"library").unwrap();
+            std::fs::write(&changed, b"library").unwrap();
+            graph.record(&[cp(&recorded), cp(&changed)], &[]);
+            std::fs::write(&changed, b"rebuilt elsewhere").unwrap();
+            std::fs::write(artifacts.join("libunknown-3.rlib"), b"library").unwrap();
+            std::fs::write(artifacts.join("libtest-4.rmeta"), b"").unwrap();
+        }
+        // Do not recursively discover arbitrary generated files or incremental caches.
+        for location in [
+            "build/example-hash/out",
+            "build/example/unit-hash/out/generated",
+            "incremental/example/unit-hash",
+            "unrelated/nested",
+        ] {
+            let generated = target.join(profile).join(location);
+            std::fs::create_dir_all(&generated).unwrap();
+            std::fs::write(generated.join("libgenerated.rlib"), b"generated").unwrap();
+        }
+    }
+    let libs = scan_libs(&target, &graph);
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (54, 18, 18),
+        "{libs:?}"
+    );
+}
+
+#[test]
+fn library_scan_accepts_a_profile_as_its_root_without_counting_directories_twice() {
+    let d = tempfile::tempdir().unwrap();
+    let profile = d.path().join("custom-profile");
+    for location in [
+        "",
+        "deps",
+        "examples",
+        "examples/deps",
+        "build/example/unit-hash/out",
+    ] {
+        let artifacts = profile.join(location);
+        std::fs::create_dir_all(&artifacts).unwrap();
+        std::fs::write(artifacts.join("libexample-1.rlib"), b"library").unwrap();
+    }
+    let libs = scan_libs(&profile, &crate::depgraph::DepGraph::default());
+    assert_eq!(
+        (libs.total, libs.unrecorded, libs.changed),
+        (5, 5, 0),
+        "{libs:?}"
+    );
 }
 
 /// CF-44: `cargo clippy --all-targets` writes 0-byte `.rmeta` files for

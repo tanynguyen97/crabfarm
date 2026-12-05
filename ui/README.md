@@ -308,7 +308,10 @@ also defaults to `dev`. The channel is captured at build time.
   opens a modal with **Stop**, **Restart**, and **Cancel**. Restart waits for
   authenticated shutdown to finish before requesting a start. Cancel leaves the
   node running, and these controls do not change startup settings.
-- Windows: closing or minimizing hides the app to a tray icon. Left-click opens
+- Windows: closing hides the app to a tray icon. Minimizing uses normal window
+  behavior by default. Settings has a **Minimize to tray** checkbox, off by default;
+  checking it makes minimizing hide the app to the tray. The choice applies
+  immediately and is saved for next time alongside theme and color. Left-click opens
   the UI; only right-click shows the menu. The menu includes Open, shortcuts to
   Overview, Machines, Cargo routing, Activity, Cache and Settings, Refresh status,
   and Quit app (keep node running). Page shortcuts preserve any open dialog.
@@ -369,8 +372,9 @@ Renderer-backed layout tests cover all pages/dialogs at 640×520, 1080×760 and
 Existing state and transport checks retain worker disconnection, focus-only polling, cache cadence
 and invitation expiry/cancellation policies. Time-policy tests use explicit
 timestamps instead of sleeping. A Windows adapter regression checks that direct
-minimization and the system Minimize command request close-to-tray, while normal
-resize/maximize events do not. Native tray/icons, OS clipboard/IME, screen readers,
+minimization and the system Minimize command request close-to-tray only when
+enabled; disabled minimization and normal resize/maximize events do not. Native
+tray/icons, OS clipboard/IME, screen readers,
 software-rendering quality, macOS/Linux runtime and fleet DPI/CPU behavior need
 desktop acceptance; automated compilation/tests alone do not validate them.
 

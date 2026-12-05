@@ -364,3 +364,34 @@ fn appearance_changes_wait_for_work_and_save_the_latest_selection() {
         "a failed save must not retry forever"
     );
 }
+
+#[test]
+fn saved_minimize_preference_loads_and_survives_appearance_changes() {
+    let (worker, requests, replies) = Worker::for_test();
+    let mut state = State::new(worker);
+    assert!(!state.minimize_to_tray);
+    assert!(matches!(requests.try_recv(), Ok(Request::LoadAppearance)));
+    replies
+        .send(Ok(Reply::Appearance(Appearance {
+            theme: ThemeChoice::Dark,
+            accent: AccentChoice::Blue,
+            minimize_to_tray: true,
+        })))
+        .unwrap();
+    state.tick(false, false);
+    assert!(state.minimize_to_tray);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Message("fixture"))).unwrap();
+    state.tick(false, false);
+    state.accent = AccentChoice::Teal;
+    state.appearance_changed();
+    state.tick(false, false);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(Appearance {
+            theme: ThemeChoice::Dark,
+            accent: AccentChoice::Teal,
+            minimize_to_tray: true,
+        }))
+    ));
+}
