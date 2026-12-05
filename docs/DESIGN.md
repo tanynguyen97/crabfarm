@@ -347,9 +347,16 @@ Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
-restart for summary counters, not a per-build timeline. Its primary view lists submitted
-jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
-UTC submission time, elapsed time and local fallback reason. Metadata is persisted
+restart for summary counters, not a per-build timeline. Its primary view lists
+submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
+UTC start time, elapsed time and local fallback reason. Accepted inbound jobs show
+`Serving` and the requesting machine, with a separate destination filter. They
+are recorded after spec validation: queued while receiving inputs, running when
+rustc starts, then succeeded, failed, or disconnected on cancellation, peer loss
+or shutdown. Each serving attempt gets a node-local history id, so retries and
+peer-chosen job ids cannot overwrite another record. Bare reservations and
+invalid requests have no history entry; cache transfers remain aggregate counters.
+Metadata is persisted
 in owner-only `activity.json` in the node data directory, retaining the last seven
 days capped at 10,000 jobs. A dedicated writer coalesces updates and atomically
 replaces the file off the job-handling thread. Unfinished jobs are marked
@@ -370,7 +377,9 @@ the history is dropped; an abrupt termination may lose the latest updates.
 Arguments, paths, environment and
 job contents are never retained in history. Jobs bypassing the node are not shown.
 `QueryActivity`/`RecentActivity` are appended authenticated-local-IPC-only messages;
-existing wire encodings and peer protocol version remain unchanged. Older nodes
+existing message tags and destination encodings remain unchanged. Protocol 9
+appends `JobDestination::Serving(requester)`; matching protocols are required for
+peer jobs, submissions and controls. Older nodes
 show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
 and capacity. Status is refreshed serially every three seconds while focused;
 Doctor checks run on demand, not in the polling loop. The Cache page scans local
@@ -652,9 +661,9 @@ No peer messages, transport rules or protocol version change.
 
 - **Farm CA**: `farm create` generates an Ed25519 CA key and self-signed CA certificate (rcgen). CA key file stays on the creating node (`ca.key`, file permissions owner-only). The farm id is the SHA-256 of the CA certificate DER; its first 16 bytes in lowercase hex are the *short farm id*.
 - **Node identity**: each node has an Ed25519 key and a certificate signed by the CA. Subject CN = node name (default: hostname); SAN contains the node id (random 128-bit, hex). Validity 10 years in P1. Revocation (P2): CA-signed revocation list gossiped between peers.
-- **Join code** format: `cf1-<token>-<fp>@<host>:<port>`, where `<token>` is 16 random bytes and `<fp>` is the first 16 bytes of the inviter node's **certificate** SHA-256, both in unpadded lowercase base32 (RFC 4648 alphabet, `data-encoding` `BASE32_NOPAD` lowercased). The joiner connects with TLS, pins the inviter's cert by `<fp>` (it has no CA yet), sends `JoinRequest { token, node_name, public_key }` (the raw Ed25519 public key; there is no CSR); the inviter checks the token (single use, 10-minute expiry, constant-time compare), **generates the node id itself** (random 128-bit, never equal to an existing member's; the joiner cannot choose it), signs a node certificate with that id, and returns `JoinAccepted { node_id, node_cert, ca_cert, known_peers, cache_key }`. The joiner checks that the certificate carries the returned id and its own key. `PROTO_VERSION` is 7 (7 added `DialBack`/`Dialed` (CF-34); 6 added `JoinAccepted.cache_key`, `LocalDone.capture` and the cache messages `CacheQuery`, `CacheHave`, `CacheMiss`, `CacheFetch` (CF-28, section 16); 2 added the CA-chosen node id, 3 added `Submit.force_local` (CF-18) and `Message::Keepalive` (CF-19), 4 added `JobSpec.build_env` (CF-21), 5 lets the executor send `Keepalive` on a job connection (CF-25)). Only a node holding the CA key can issue invites in P1. Invites live in `farm/invites.toml` as SHA-256 hashes of the tokens (so the CLI process and the node process share them without the file holding a redeemable token). Every connection's `Hello` must carry the node id of the certificate it arrived under; only a `JoinRequest` first frame is accepted without a client certificate.
+- **Join code** format: `cf1-<token>-<fp>@<host>:<port>`, where `<token>` is 16 random bytes and `<fp>` is the first 16 bytes of the inviter node's **certificate** SHA-256, both in unpadded lowercase base32 (RFC 4648 alphabet, `data-encoding` `BASE32_NOPAD` lowercased). The joiner connects with TLS, pins the inviter's cert by `<fp>` (it has no CA yet), sends `JoinRequest { token, node_name, public_key }` (the raw Ed25519 public key; there is no CSR); the inviter checks the token (single use, 10-minute expiry, constant-time compare), **generates the node id itself** (random 128-bit, never equal to an existing member's; the joiner cannot choose it), signs a node certificate with that id, and returns `JoinAccepted { node_id, node_cert, ca_cert, known_peers, cache_key }`. The joiner checks that the certificate carries the returned id and its own key. `PROTO_VERSION` is 9 (9 adds served-job activity, 8 adds local admission reasons; 7 added `DialBack`/`Dialed` (CF-34); 6 added `JoinAccepted.cache_key`, `LocalDone.capture` and the cache messages `CacheQuery`, `CacheHave`, `CacheMiss`, `CacheFetch` (CF-28, section 16); 2 added the CA-chosen node id, 3 added `Submit.force_local` (CF-18) and `Message::Keepalive` (CF-19), 4 added `JobSpec.build_env` (CF-21), 5 lets the executor send `Keepalive` on a job connection (CF-25)). Only a node holding the CA key can issue invites in P1. Invites live in `farm/invites.toml` as SHA-256 hashes of the tokens (so the CLI process and the node process share them without the file holding a redeemable token). Every connection's `Hello` must carry the node id of the certificate it arrived under; only a `JoinRequest` first frame is accepted without a client certificate.
 - **Transport**: TCP + rustls, **TLS 1.3 only**, ring provider, mutual authentication. Both sides require a peer certificate chaining to the farm CA (custom verifier: single-level chain, CA pinned by DER equality, validity checked, ignores hostnames). There is no plaintext or anonymous mode.
-- **Local IPC**: TCP on `127.0.0.1:<ipc_port>` with a 32-byte random token from `ipc.token` in the node data directory (owner-only permissions, regenerated at each node start). The first frame on an IPC connection must carry the token and the protocol version of the caller (`IpcAuth { token, proto }`); otherwise the node closes the connection. A caller with the right token and another protocol version (an older wrapper binary, say, whose frame has no version) gets one `Error` frame that says to install the same version everywhere, and the connection is closed: the wrapper then builds the crate itself, at once, and never misreads the node's later frames. The token is checked first, so a process without it learns nothing, not even the version. The restricted read-only protocol-8 observer can reconnect to protocol 7 as described under Adaptive local admission; the node still authenticates every connection and rejects mismatched submissions and controls. The node logs the refusal once per start; the wrapper prints it only with `CRABFARM_LOG` set.
+- **Local IPC**: TCP on `127.0.0.1:<ipc_port>` with a 32-byte random token from `ipc.token` in the node data directory (owner-only permissions, regenerated at each node start). The first frame on an IPC connection must carry the token and the protocol version of the caller (`IpcAuth { token, proto }`); otherwise the node closes the connection. A caller with the right token and another protocol version (an older wrapper binary, say, whose frame has no version) gets one `Error` frame that says to install the same version everywhere, and the connection is closed: the wrapper then builds the crate itself, at once, and never misreads the node's later frames. The token is checked first, so a process without it learns nothing, not even the version. The restricted read-only protocol-9 observer can reconnect to protocols 7 and 8 as described under Adaptive local admission; the node still authenticates every connection and rejects mismatched submissions and controls. The node logs the refusal once per start; the wrapper prints it only with `CRABFARM_LOG` set.
 - **At rest on the executing peer**: blobs a peer keeps for later jobs are encrypted with the *submitting* node's blob key (`blob.key`, 32 random bytes, never written on other peers; sent inside the TLS session with each job). XChaCha20-Poly1305, random 24-byte nonce per blob, the blob hash as associated data. Plaintext exists only in the job sandbox while rustc runs; the sandbox is deleted when the job ends (success or failure). Nodes may set `retain_blobs = false` and per-path `sensitive` prefixes (config) so blobs from those submissions are deleted after the job. Recommendation for the owner: BitLocker/FileVault/LUKS on every farm machine, because rustc must read plaintext sources during the job.
 - **Resource limits against misbehaving peers**: a node serves at most 256 inbound connections at once and at most 8 that have not yet proved to be farm members (TLS handshake and first frame pending, or a join in progress); more are dropped at accept. A job connection with no frame in either direction for 10 minutes is closed (the executor lifts this while rustc runs; the job timeout bounds that phase, and the executor's 5 s keepalive plus the submitter's 30 s idle limit detect a vanished peer, section 4). At most 128 local IPC connections may wait for their `IpcAuth` at once (2 s each; matching `MAX_JOBS = 128`, CF-44); more are dropped at accept and logged at `warn` (CF-19). The blob upload of one job has an overall deadline of 10 minutes on both sides, in addition to the per-frame wait (executor: `receive_blobs`; submitter: every chunk send), so a slow trickle cannot hold a reserved slot. A `Link` that is dropped aborts its reader task, so a silent peer cannot keep the socket open. `JobSpec.crate_name` must be a valid crate name (letters, digits, `_`, at most 128 characters) equal to the `--crate-name` argument, and is logged only through `log_safe`. Blob reassembly accepts only full `CHUNK_SIZE` chunks before the last one, at most 256 MiB per blob, and at most 64 blobs / 1 GiB in flight per node. `invites.toml` changes run under an exclusive lock on `farm/invites.lock`. Peer-supplied text (node names, `Error.message`) is escaped and cut to 200 characters before it is logged, and `Debug` output of join codes and messages redacts tokens, blob keys and environment values.
 - **Trust model**: any farm member can run arbitrary code on any other member via proc macros. Only join machines you own.
@@ -715,10 +724,10 @@ Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
 variants; existing message discriminants and existing reason encodings stay
 stable. Wrappers and nodes must use matching protocol versions; a mismatched node
 rejects IPC and the wrapper retains direct local fallback. Read-only management
-observers may query a protocol-7 node from protocol 8: `FarmStatus` and
-`RecentActivity` retain their protocol-7 encodings, including all old local
-reasons. After the exact authenticated protocol-7 rejection, the observer
-reconnects with the same owner-only token and protocol 7. Its connection is
+observers may query protocol-7/8 nodes from protocol 9: `FarmStatus` and
+existing `RecentActivity` records retain their protocol-7 encodings, including all old local
+reasons. After the exact authenticated protocol-7 or protocol-8 rejection, the observer
+reconnects with the same owner-only token and that older protocol. Its connection is
 private and exposes only status/activity queries; submissions, node controls,
 other errors and all other version pairs retain strict version checks. Persistent
 CLI status observations reuse this connection and rediscover it on node restart. Old activity records remain readable but their lost reasons cannot
@@ -749,8 +758,8 @@ during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
 
-The current `PROTO_VERSION` is 8; references to protocol 7 in the historical
-dial-back and join descriptions above describe when those features were added.
+The current `PROTO_VERSION` is 9 (9 appends the serving activity destination);
+references to protocol 7 in the historical dial-back and join descriptions above describe when those features were added.
 
 ## 5. Classifying a rustc invocation (wrapper)
 

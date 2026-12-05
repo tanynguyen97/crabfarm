@@ -82,3 +82,27 @@ fn history_coalesces_rapid_refreshes_and_stays_bounded() {
         999
     );
 }
+
+#[test]
+fn serving_filter_excludes_outgoing_remote_jobs() {
+    use crabfarm::proto::{JobId, NodeId};
+    let mut jobs = vec![JobActivity {
+        job_id: JobId([1; 16]),
+        crate_name: "serde".into(),
+        started_unix_ms: 1,
+        elapsed_ms: 0,
+        destination: Some(JobDestination::Serving(NodeId([2; 16]))),
+        state: JobState::Running,
+        local_reason: None,
+    }];
+    let mut outgoing = jobs[0].clone();
+    outgoing.destination = Some(JobDestination::Remote(NodeId([2; 16])));
+    jobs.push(outgoing);
+    let filters = JobFilters {
+        destination: DestinationFilter::Serving,
+        status: StatusFilter::Active,
+    };
+    assert_eq!(filters.apply(&jobs, "SERDE"), vec![&jobs[0]]);
+    assert!(!DestinationFilter::Remote.matches(jobs[0].destination));
+    assert_eq!(JobFilters::default().apply(&jobs, "").len(), 2);
+}
