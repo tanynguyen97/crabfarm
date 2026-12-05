@@ -2,27 +2,23 @@ use super::*;
 use crabfarm::proto::{NodeId, Status};
 
 #[test]
-fn custom_home_never_reads_or_changes_default_startup() {
+fn process_only_home_never_changes_sign_in_startup() {
     let mut called = false;
-    let result = with_startup_home(Some(std::ffi::OsStr::new("fixture-home")), || {
+    let result = with_startup_home(false, || {
         called = true;
         Ok(true)
     });
     assert!(
         !called,
-        "custom home accessed default startup configuration"
+        "process-only home accessed sign-in startup configuration"
     );
     assert!(result.is_err());
 }
 
 #[test]
-fn default_home_allows_startup_and_propagates_results() {
-    for home in [None, Some(std::ffi::OsStr::new(""))] {
-        assert!(with_startup_home(home, || Ok(true)).unwrap());
-        assert!(
-            with_startup_home(home, || Err::<(), _>(anyhow::anyhow!("fixture failure"))).is_err()
-        );
-    }
+fn covered_home_allows_startup_and_propagates_results() {
+    assert!(with_startup_home(true, || Ok(true)).unwrap());
+    assert!(with_startup_home(true, || Err::<(), _>(anyhow::anyhow!("fixture failure"))).is_err());
 }
 
 fn snapshot() -> Snapshot {
@@ -30,7 +26,7 @@ fn snapshot() -> Snapshot {
         in_farm: true,
         can_invite: true,
         running: true,
-        autostart: None,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: Some(Status {
             node_id: NodeId([1; 16]),
             node_name: "local".into(),

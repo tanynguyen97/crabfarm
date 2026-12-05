@@ -5,7 +5,7 @@ fn snapshot() -> Box<Snapshot> {
         in_farm: true,
         can_invite: true,
         running: false,
-        autostart: None,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: None,
         peers: vec![],
         counters: vec![],

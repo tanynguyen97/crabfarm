@@ -368,7 +368,7 @@ impl Dashboard {
                     );
                     heading(&mut b, "Startup at sign-in");
                     match snapshot.autostart {
-                        Some(on) => {
+                        Ok(on) => {
                             note(&mut b, if on { "Enabled" } else { "Disabled" });
                             buttons(
                                 &mut b,
@@ -383,7 +383,7 @@ impl Dashboard {
                                 )],
                             );
                         }
-                        None => note(&mut b, "Unavailable for this data home"),
+                        Err(reason) => note(&mut b, reason.message()),
                     }
                 } else {
                     note(
