@@ -407,7 +407,9 @@ disconnected on restart. Retention is applied on load, updates and reads;
 the UI presents compact, column-aligned rows with one shared horizontal scroller
 for the header and all rows in narrow windows. Headers are distinguished from
 data, and failed/disconnected states use the danger color as well as explicit text.
-Case-insensitive crate-name search and destination/status filters apply
+Crate-name search, destination and status dropdowns, and Clear filters share
+one horizontal row, which scrolls in narrow windows. Case-insensitive search
+and destination/status filters apply
 to all retained history before pagination (25 rows per page); changing a filter
 returns to the newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at

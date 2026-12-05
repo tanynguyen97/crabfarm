@@ -20,6 +20,12 @@ pub enum DestinationFilter {
     Pending,
 }
 
+impl std::fmt::Display for DestinationFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
 impl DestinationFilter {
     pub const ALL: [Self; 6] = [
         Self::All,
@@ -62,6 +68,12 @@ pub enum StatusFilter {
     Succeeded,
     Failed,
     Disconnected,
+}
+
+impl std::fmt::Display for StatusFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
 }
 
 impl StatusFilter {
