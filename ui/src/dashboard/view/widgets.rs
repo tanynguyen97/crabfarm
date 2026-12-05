@@ -1,6 +1,6 @@
 //! Render typed metadata blocks into interactive iced widgets.
 
-use super::super::{Action, Block, Dashboard, Input, Message, SettingsSection, style};
+use super::super::{Action, Block, Dashboard, Input, Message, SettingsSection, Tab, style};
 use super::canvas::{Chart, NavIcon};
 use super::chrome::page_description;
 use crate::state::Confirmation;
@@ -18,11 +18,22 @@ impl Dashboard {
         blocks: &'a [Block],
         dialog: bool,
     ) -> Element<'a, Message> {
+        self.render_blocks_at(blocks, dialog, 0)
+    }
+
+    pub(in crate::dashboard) fn render_blocks_at<'a>(
+        &'a self,
+        blocks: &'a [Block],
+        dialog: bool,
+        first_index: usize,
+    ) -> Element<'a, Message> {
         let mut content = column![].spacing(16).width(Length::Fill);
         let mut section = column![].spacing(12).width(Length::Fill);
         let mut section_len = 0;
         let mut table = None;
-        for (index, block) in blocks.iter().enumerate() {
+        for (offset, block) in blocks.iter().enumerate() {
+            // Split Settings header/body views still address the original metadata blocks.
+            let index = first_index + offset;
             if !matches!(block, Block::JobRow(_))
                 && let Some(rows) = table.take()
             {
@@ -480,7 +491,7 @@ impl Dashboard {
             };
             if index == 0 {
                 content = content.push(element);
-                if !dialog {
+                if !dialog && self.state.tab != Tab::Settings {
                     content = content.push(
                         text(page_description(self.state.tab))
                             .size(style::LABEL_SIZE)

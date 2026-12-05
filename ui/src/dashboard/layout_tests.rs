@@ -63,14 +63,123 @@ fn every_page_title_has_an_icon_beside_selectable_text() {
         assert_eq!(title.children()[0].size(), iced::Size::new(24., 24.));
         assert!(title.children()[1].size().width > 0.);
         if tab == Tab::Settings {
-            let subtabs = &node.children()[2];
+            let subtabs = &node.children()[1];
             assert!(subtabs.size().width <= 392.);
             assert!(
                 subtabs.size().height > 40.,
-                "subtabs must wrap at compact widths"
+                "subtabs must follow the title directly and wrap at compact widths"
             );
         }
     }
+}
+
+#[test]
+fn settings_subtabs_stay_put_across_scrolling_and_section_changes() {
+    use iced::advanced::{
+        Layout, Shell,
+        widget::{Id, Operation, operation::Focusable},
+    };
+    use iced::{Event, Point, Rectangle, mouse};
+
+    #[derive(Default)]
+    struct Navigation {
+        offset: iced::Vector,
+        pending_offset: iced::Vector,
+        bounds: Vec<Rectangle>,
+        scroll_offsets: Vec<iced::Vector>,
+    }
+    impl Operation for Navigation {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            let offset = self.offset;
+            self.offset += std::mem::take(&mut self.pending_offset);
+            visit(self);
+            self.offset = offset;
+        }
+        fn scrollable(
+            &mut self,
+            _: Option<&Id>,
+            _: Rectangle,
+            _: Rectangle,
+            translation: iced::Vector,
+            _: &mut dyn iced::advanced::widget::operation::Scrollable,
+        ) {
+            self.pending_offset = translation;
+            self.scroll_offsets.push(translation);
+        }
+        fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn Focusable) {
+            if SettingsSection::ALL
+                .into_iter()
+                .any(|section| id == Some(&Id::from(format!("settings-nav-{}", section.label()))))
+            {
+                self.bounds.push(bounds - self.offset);
+            }
+        }
+    }
+
+    let mut ui = fixture();
+    let renderer = styled_renderer();
+    ui.state.tab = Tab::Settings;
+    let mut scrolled = false;
+    for size in [
+        iced::Size::new(640., 520.),
+        iced::Size::new(1080., 760.),
+        iced::Size::new(1440., 900.),
+    ] {
+        ui.rebuild();
+        let mut tree = Tree::new(ui.view(ui.window).as_widget());
+        let mut baseline = None;
+        for section in SettingsSection::ALL.into_iter().cycle().take(10) {
+            let _ = ui.update(Message::Act(Action::SettingsSection(section)));
+            let mut element = ui.view(ui.window);
+            tree.diff(element.as_widget());
+            let node = element.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(size, size),
+            );
+            for scroll in [false, true] {
+                if scroll {
+                    element.as_widget_mut().update(
+                        &mut tree,
+                        &Event::Mouse(mouse::Event::WheelScrolled {
+                            delta: mouse::ScrollDelta::Pixels { x: 0., y: -60. },
+                        }),
+                        Layout::new(&node),
+                        mouse::Cursor::Available(Point::new(size.width - 60., size.height - 80.)),
+                        &renderer,
+                        &mut iced::advanced::clipboard::Null,
+                        &mut Shell::new(&mut Vec::new()),
+                        &Rectangle::with_size(size),
+                    );
+                }
+                let mut navigation = Navigation::default();
+                element.as_widget_mut().operate(
+                    &mut tree,
+                    Layout::new(&node),
+                    &renderer,
+                    &mut navigation,
+                );
+                assert_eq!(navigation.bounds.len(), SettingsSection::ALL.len());
+                if scroll {
+                    scrolled |= navigation.scroll_offsets.iter().any(|offset| offset.y > 0.);
+                }
+                if let Some(expected) = &baseline {
+                    assert_eq!(
+                        &navigation.bounds,
+                        expected,
+                        "Settings subtabs must stay put for {} at {size:?} (scroll={scroll})",
+                        section.label(),
+                    );
+                } else {
+                    baseline = Some(navigation.bounds);
+                }
+            }
+        }
+    }
+    assert!(
+        scrolled,
+        "overflowing section content must remain scrollable"
+    );
 }
 
 #[test]
