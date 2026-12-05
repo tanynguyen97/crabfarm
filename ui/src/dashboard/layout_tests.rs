@@ -594,6 +594,18 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                 pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
                 "page must not be a blank surface"
             );
+            // The sidebar crab must use the same main color as controls, including when
+            // settings changes the accent or the light/dark palette without restarting.
+            let accent_color = style::colors(&theme).accent.into_rgba8();
+            if dialog.is_none() {
+                assert!(
+                    (22..56).any(|y| (18..52).any(|x| {
+                        let offset = (y * width as usize + x) * 4;
+                        pixels[offset..offset + 4] == accent_color
+                    })),
+                    "header crab must contain the selected main color ({theme})"
+                );
+            }
             // Optional review output contains synthetic fixtures only, never farm data.
             if let Some(directory) = std::env::var_os("CRABFARM_UI_PREVIEW_DIR") {
                 let path = std::path::PathBuf::from(directory).join(format!(
