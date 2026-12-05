@@ -498,6 +498,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             Dialog::Invite,
             Dialog::NodeControl,
             Dialog::Confirm(Confirmation::ClearCache),
+            Dialog::Confirm(Confirmation::Startup(false)),
+            Dialog::Confirm(Confirmation::Startup(true)),
         ]
         .into_iter()
         .filter(|_| accent == AccentChoice::Orange)
@@ -604,6 +606,15 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         pixels[offset..offset + 4] == accent_color
                     })),
                     "header crab must contain the selected main color ({theme})"
+                );
+            }
+            if matches!(dialog, Some(Dialog::Confirm(Confirmation::Startup(_)))) {
+                // The upper-right page margin is outside the centered dialog and its shadow.
+                let offset = ((10 * width + width - 10) * 4) as usize;
+                assert_eq!(
+                    &pixels[offset..offset + 4],
+                    &style::colors(&theme).background.into_rgba8(),
+                    "startup confirmation must preserve the page brightness ({theme})"
                 );
             }
             // Optional review output contains synthetic fixtures only, never farm data.

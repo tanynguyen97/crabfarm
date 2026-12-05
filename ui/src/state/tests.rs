@@ -591,3 +591,27 @@ fn failed_initial_node_status_keeps_waiting_for_start_confirmation() {
         "pending startup must still check readiness while the window is hidden"
     );
 }
+
+#[test]
+fn startup_completion_updates_displayed_status_before_the_full_refresh() {
+    for enabled in [false, true] {
+        let (mut state, requests, replies) = State::for_test();
+        let mut old = snapshot();
+        old.autostart = Ok(!enabled);
+        state.snapshot = Some(old);
+        assert!(state.try_send(Request::Startup(enabled)));
+        assert!(matches!(requests.try_recv(), Ok(Request::Startup(on)) if on == enabled));
+        replies.send(Ok(Reply::StartupConfigured(enabled))).unwrap();
+        state.tick(false, false);
+        assert_eq!(state.snapshot.as_ref().unwrap().autostart, Ok(enabled));
+        assert_eq!(state.message, "Startup configuration updated.");
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        assert!(requests.try_recv().is_err());
+        let mut refreshed = snapshot();
+        refreshed.autostart = Ok(enabled);
+        replies.send(Ok(Reply::Snapshot(refreshed))).unwrap();
+        state.tick(false, false);
+        assert_eq!(state.snapshot.as_ref().unwrap().autostart, Ok(enabled));
+        assert!(!state.busy);
+    }
+}

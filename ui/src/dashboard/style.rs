@@ -2,7 +2,7 @@
 use crate::model::AccentChoice;
 use iced::{
     Border, Color, Font, Theme, Vector,
-    widget::{button, container, scrollable, text_editor, text_input},
+    widget::{button, container, overlay::menu, pick_list, scrollable, text_editor, text_input},
 };
 
 // Bundled static weights avoid system-font substitution across platforms.
@@ -300,6 +300,36 @@ pub(super) fn input(theme: &Theme, status: text_input::Status) -> text_input::St
         placeholder: c.muted,
         value: c.text,
         selection: c.accent_soft,
+    }
+}
+
+pub(super) fn dropdown(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let c = colors(theme);
+    pick_list::Style {
+        text_color: c.text,
+        placeholder_color: c.muted,
+        handle_color: c.muted,
+        background: c.surface.into(),
+        border: border(
+            if matches!(status, pick_list::Status::Active) {
+                c.line
+            } else {
+                c.accent
+            },
+            8.,
+        ),
+    }
+}
+
+pub(super) fn dropdown_menu(theme: &Theme) -> menu::Style {
+    let c = colors(theme);
+    menu::Style {
+        background: c.surface.into(),
+        border: border(c.line, 8.),
+        text_color: c.text,
+        selected_text_color: c.text,
+        selected_background: c.accent_soft.into(),
+        ..menu::default(theme)
     }
 }
 

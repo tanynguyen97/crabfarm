@@ -125,6 +125,7 @@ pub(super) enum Block {
     Badges(Vec<&'static str>),
     Buttons(Vec<(&'static str, Action, bool)>),
     SettingsNavigation,
+    ActivityFilters,
     CollapsibleHeading {
         label: &'static str,
         action: Action,

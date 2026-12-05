@@ -141,6 +141,7 @@ pub enum Reply {
     Invite(Zeroizing<String>),
     Message(&'static str),
     Done(&'static str),
+    StartupConfigured(bool),
     NodeStarting {
         restart: bool,
     },
@@ -368,12 +369,8 @@ fn startup(dir: &std::path::Path, enabled: bool) -> anyhow::Result<Reply> {
         || {
             let target = service::current_target()?;
             let mut host = service::RealHost::new(dir.to_path_buf());
-            if enabled {
-                service::install(&mut host, &target)?;
-            } else {
-                service::uninstall(&mut host, &target)?;
-            }
-            Ok(Reply::Done("Startup configuration updated."))
+            service::set_autostart(&mut host, &target, enabled)?;
+            Ok(Reply::StartupConfigured(enabled))
         },
     )
 }
