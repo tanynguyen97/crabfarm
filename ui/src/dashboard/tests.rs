@@ -925,13 +925,24 @@ fn startup_settings_offer_confirmed_actions_and_explain_unavailability() {
                 _ => None,
             })
             .flatten()
-            .filter_map(|(_, action, enabled)| match action {
-                Action::Confirm(Confirmation::Startup(on)) => Some((*on, *enabled)),
+            .filter_map(|(label, action, enabled)| match action {
+                Action::Confirm(Confirmation::Startup(on)) => Some((*label, *on, *enabled)),
                 _ => None,
             })
             .collect();
         match startup {
-            Ok(on) => assert_eq!(actions, vec![(!on, true)]),
+            Ok(on) => assert_eq!(
+                actions,
+                vec![(
+                    if on {
+                        "Disable startup"
+                    } else {
+                        "Enable startup"
+                    },
+                    !on,
+                    true
+                )]
+            ),
             Err(reason) => {
                 assert!(actions.is_empty());
                 assert!(page_text(&ui).contains(reason.message()));

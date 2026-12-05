@@ -1,15 +1,88 @@
 //! Filtered, pageable activity metadata composition.
 
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Block, Dashboard, Input};
+use super::super::{Action, Block, Dashboard, Input, Message, style};
 use super::pages::{buttons, utc};
 use crate::activity::{DestinationFilter, StatusFilter};
-use iced::widget::text_editor;
+use iced::{
+    Element, Length,
+    widget::{button, pick_list, row, scrollable, text, text_editor, text_input},
+};
+use zeroize::Zeroizing;
 
 // Bound layout/event work for selectable cells; all retained jobs remain pageable.
 pub(super) const ACTIVITY_PAGE_SIZE: usize = 25;
 
 impl Dashboard {
+    pub(super) fn activity_filters(&self, interactive: bool) -> Element<'_, Message> {
+        let mut search = text_input("Search crate name", &self.search)
+            .id("search")
+            .size(style::BODY_SIZE)
+            .padding([10, 12])
+            .style(style::input)
+            .width(190);
+        if interactive {
+            search = search.on_input(|value| Message::Input(Input::Search, Zeroizing::new(value)));
+        }
+        let destinations = if interactive {
+            &DestinationFilter::ALL[..]
+        } else {
+            &[]
+        };
+        let statuses = if interactive {
+            &StatusFilter::ALL[..]
+        } else {
+            &[]
+        };
+        let destination = pick_list(destinations, Some(self.filters.destination), |filter| {
+            Message::Act(Action::Destination(filter))
+        })
+        .text_size(style::BODY_SIZE)
+        .font(style::BODY)
+        .padding([10, 12])
+        .width(166)
+        .style(style::dropdown)
+        .menu_style(style::dropdown_menu);
+        let status = pick_list(statuses, Some(self.filters.status), |filter| {
+            Message::Act(Action::Status(filter))
+        })
+        .text_size(style::BODY_SIZE)
+        .font(style::BODY)
+        .padding([10, 12])
+        .width(150)
+        .style(style::dropdown)
+        .menu_style(style::dropdown_menu);
+        let message = interactive.then_some(Message::Act(Action::ClearFilters));
+        let clear = button(
+            text("Clear filters")
+                .size(style::LABEL_SIZE)
+                .font(style::LABEL),
+        )
+        .padding([10, 12])
+        .style(|theme, status| style::control(theme, status, style::Role::Secondary))
+        .on_press_maybe(message.clone());
+        scrollable(
+            row![
+                search,
+                destination,
+                status,
+                super::super::keyboard_button::wrap(
+                    clear,
+                    "clear-activity-filters".into(),
+                    message
+                )
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        )
+        .width(Length::Fill)
+        .style(style::scroll)
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new().width(6).scroller_width(6),
+        ))
+        .into()
+    }
+
     pub(super) fn compose_activity(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         if let Some(jobs) = s
@@ -18,22 +91,7 @@ impl Dashboard {
             .filter(|s| s.local.is_some())
             .and_then(|s| s.jobs.as_ref())
         {
-            b.push(Block::Input(Input::Search, "Search crate name"));
-            buttons(
-                b,
-                DestinationFilter::ALL
-                    .into_iter()
-                    .map(|f| (f.label(), Action::Destination(f), true))
-                    .collect(),
-            );
-            buttons(
-                b,
-                StatusFilter::ALL
-                    .into_iter()
-                    .map(|f| (f.label(), Action::Status(f), true))
-                    .collect(),
-            );
-            buttons(b, vec![("Clear filters", Action::ClearFilters, true)]);
+            b.push(Block::ActivityFilters);
             let filtered = self.filters.apply(jobs, &self.search);
             let pages = filtered.len().div_ceil(ACTIVITY_PAGE_SIZE).max(1);
             let index = self.activity_page.min(pages - 1);
@@ -50,11 +108,15 @@ impl Dashboard {
                 b,
                 vec![
                     (
-                        "Newer",
+                        "Previous page",
                         Action::ActivityPage(index.saturating_sub(1)),
                         index > 0,
                     ),
-                    ("Older", Action::ActivityPage(index + 1), index + 1 < pages),
+                    (
+                        "Next page",
+                        Action::ActivityPage(index + 1),
+                        index + 1 < pages,
+                    ),
                 ],
             );
             b.push(Block::JobRow {

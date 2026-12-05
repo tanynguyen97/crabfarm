@@ -9,6 +9,7 @@ struct Fake {
     started: Vec<PathBuf>,
     running: bool,
     fail_command: Option<&'static str>,
+    retain_run_key: bool,
 }
 
 impl Host for Fake {
@@ -20,6 +21,9 @@ impl Host for Fake {
         Ok(())
     }
     fn run_key_delete(&mut self) -> anyhow::Result<bool> {
+        if self.retain_run_key {
+            return Ok(false);
+        }
         Ok(self.run_key.take().is_some())
     }
     fn write_file(&mut self, p: &Path, c: &str) -> anyhow::Result<()> {
@@ -284,4 +288,44 @@ fn startup_home_comparison_accepts_default_and_equivalent_absolute_paths() {
         Some(OsStr::new("relative-node")),
         Some(OsStr::new("relative-node")),
     ));
+}
+
+#[test]
+fn confirmed_startup_disable_removes_another_installs_entry_without_stopping_node() {
+    let t = target(Os::Windows);
+    let mut h = Fake {
+        run_key: Some(run_value(Path::new(r"D:\elsewhere\crabfarmd.exe"))),
+        running: true,
+        ..Default::default()
+    };
+    set_autostart(&mut h, &t, false).unwrap();
+    assert!(!status(&h, &t).unwrap().autostart);
+    assert!(h.running);
+    assert!(h.started.is_empty());
+    assert!(h.commands.is_empty());
+    set_autostart(&mut h, &t, false).unwrap();
+}
+
+#[test]
+fn confirmed_startup_reports_failure_if_the_entry_remains_enabled() {
+    let t = target(Os::Windows);
+    let mut h = Fake {
+        run_key: Some(run_value(&t.daemon)),
+        retain_run_key: true,
+        ..Default::default()
+    };
+    assert!(set_autostart(&mut h, &t, false).is_err());
+    assert!(status(&h, &t).unwrap().autostart);
+}
+
+#[test]
+fn confirmed_startup_verifies_enable_and_disable_on_every_platform() {
+    for os in [Os::Windows, Os::MacOs, Os::Linux] {
+        let t = target(os);
+        let mut h = Fake::default();
+        set_autostart(&mut h, &t, true).unwrap();
+        assert!(status(&h, &t).unwrap().autostart);
+        set_autostart(&mut h, &t, false).unwrap();
+        assert!(!status(&h, &t).unwrap().autostart);
+    }
 }
