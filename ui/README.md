@@ -155,8 +155,8 @@ use are retained
 until their processes exit. Build diagnostics overwrite `latest.build.log`; watcher messages do not print
 compiler diagnostics. Archived sources have no Git identity and report UI channel
 `dev`, even when main is tagged. The build channel does not choose a different
-farm data home. A protocol-8 dev UI can read live status and activity from a
-protocol-7 stable node through the restricted authenticated observer; compiler
+farm data home. A protocol-9 dev UI can read live status and activity from a
+protocol-7 or protocol-8 node through the restricted authenticated observer; compiler
 submissions and Stop/Restart still require matching protocols. Other protocol
 pairs remain incompatible. The watcher builds committed main, so fixes in a
 worktree appear in its output only after they reach main. The Startup launcher runs
@@ -256,10 +256,11 @@ also defaults to `dev`. The channel is captured at build time.
   this node. Uses three-second focused status polling, stores at most 60 samples
   in memory, and leaves missing samples blank. Short jobs between polls can be missed.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
-- Activity: recent submitted jobs with local/remote destination, cache reuse,
-  status, UTC submission date/time, elapsed time and local fallback reason.
+- Activity: recent submitted and served jobs with local/remote destination, cache reuse,
+  status, UTC start date/time, elapsed time and local fallback reason. Served jobs
+  show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
-   `activity.json` in the node data directory; the UI shows 100 jobs per page in
+   `activity.json` in the node data directory; the UI shows 25 jobs per page in
    a compact, column-aligned table (scroll horizontally in narrow windows).
    Crate-name search is case-insensitive; destination and status filters apply
    to all retained jobs before pagination. Changing filters returns to the newest

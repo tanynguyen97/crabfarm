@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Retain jobs served for peers in Activity with requester, status, timing and a
+  Serving filter. Record interrupted attempts as disconnected and preserve
+  separate records for retries. Protocol 9 adds the serving destination; the
+  read-only observer continues to support protocol-7/8 nodes.
+
 ## 1.0.5
 
 - Restore orange as the companion's default accent and add saved theme and
