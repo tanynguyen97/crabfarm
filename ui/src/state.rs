@@ -400,6 +400,13 @@ impl State {
                     self.status_expires = Some(now + NODE_START_CONFIRM_TIMEOUT);
                     self.send(Request::Snapshot);
                 }
+                Ok(Reply::StartupConfigured(enabled)) => {
+                    if let Some(snapshot) = self.snapshot.as_mut() {
+                        snapshot.autostart = Ok(enabled);
+                    }
+                    self.set_message("Startup configuration updated.", now);
+                    self.send(Request::Snapshot);
+                }
                 Ok(Reply::Done(message)) => {
                     self.set_message(message, now);
                     self.cache = None;

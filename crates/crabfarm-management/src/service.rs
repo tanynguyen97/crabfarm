@@ -262,6 +262,26 @@ pub fn uninstall(host: &mut dyn Host, t: &Target) -> anyhow::Result<Vec<String>>
     Ok(out)
 }
 
+/// Explicitly configure per-user startup from the UI after confirmation.
+/// The caller must first check that the selected data home matches sign-in.
+pub fn set_autostart(host: &mut dyn Host, t: &Target, enabled: bool) -> anyhow::Result<()> {
+    if enabled {
+        install(host, t)?;
+    } else if t.os == Os::Windows {
+        // The confirmed UI control manages sign-in startup for this data home,
+        // including an entry installed by a different Crabfarm executable.
+        // CLI/uninstaller cleanup retains uninstall's install-ownership guard.
+        host.run_key_delete()?;
+    } else {
+        uninstall(host, t)?;
+    }
+    anyhow::ensure!(
+        status(host, t)?.autostart == enabled,
+        "startup configuration did not change"
+    );
+    Ok(())
+}
+
 pub struct Status {
     pub autostart: bool,
     /// The entry exists but points at a different crabfarmd than this one.
