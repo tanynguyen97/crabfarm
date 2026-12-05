@@ -515,10 +515,22 @@ fn details_and_advanced_controls_expand_without_backend_operations() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Settings;
     ui.settings_section = SettingsSection::CargoRouting;
+    ui.rebuild();
+    assert!(!ui.advanced_setup, "advanced controls must start collapsed");
+    let routing_controls = |ui: &Dashboard| {
+        ui.blocks.iter().any(|block| {
+            matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::RouteEnable(_))))
+        })
+    };
+    assert!(!routing_controls(&ui));
     let _ = ui.update(Message::Act(Action::DiagnosticDetails));
     let _ = ui.update(Message::Act(Action::AdvancedSetup));
     assert!(ui.diagnostic_details && ui.advanced_setup);
     assert!(page_text(&ui).contains("Diagnostic details"));
+    assert!(routing_controls(&ui));
+    let _ = ui.update(Message::Act(Action::AdvancedSetup));
+    assert!(!ui.advanced_setup);
+    assert!(!routing_controls(&ui));
     assert!(requests.try_recv().is_err());
 }
 

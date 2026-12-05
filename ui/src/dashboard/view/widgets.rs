@@ -29,7 +29,10 @@ impl Dashboard {
                 section = section.push(activity_scroller(rows));
             }
             let heading = matches!(block, Block::Text { size, .. } if *size == 20.);
-            if !dialog && index > 0 && (heading || matches!(block, Block::Chart)) && section_len > 0
+            if !dialog
+                && index > 0
+                && (heading || matches!(block, Block::Chart | Block::CollapsibleHeading { .. }))
+                && section_len > 0
             {
                 content = content.push(
                     container(section)
@@ -107,6 +110,33 @@ impl Dashboard {
                         ));
                     }
                     tabs.wrap().vertical_spacing(8).into()
+                }
+                Block::CollapsibleHeading {
+                    label,
+                    action,
+                    expanded,
+                } => {
+                    let mut control = button(
+                        row![
+                            text(*label).size(style::HEADING_SIZE).font(style::HEADING),
+                            Space::new().width(Length::Fill),
+                            text(if *expanded { "▾" } else { "▸" }).size(style::HEADING_SIZE)
+                        ]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding([4, 0])
+                    .style(|theme, status| style::control(theme, status, style::Role::Section));
+                    let message = interactive.then_some(Message::Act(*action));
+                    if let Some(message) = &message {
+                        control = control.on_press(message.clone());
+                    }
+                    super::super::keyboard_button::wrap(
+                        control,
+                        format!("section-{}-{label}", self.state.tab.title()),
+                        message,
+                    )
                 }
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);

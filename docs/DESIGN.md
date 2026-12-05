@@ -282,7 +282,9 @@ remain under Settings, including repair of a stale startup entry.
 The page shows an unchecked state until checks complete, then a compact summary,
 repair counts and remaining problems/warnings. Healthy checks and detailed repair
 hints expand under Show details; installation/removal and repository opt-in/out
-controls expand under Advanced controls and retain their existing confirmations.
+controls live in a separate Advanced controls section, collapsed by default. Its
+full-width heading toggles the section with a direction indicator and supports
+keyboard activation; the controls retain their existing confirmations.
 Check only performs the same selected-project diagnosis without repairs. Diagnostics
 are part of this page, not a separate navigation or tray tab. Changing the selected
 folder invalidates prior results. Failed maintenance clears stale readiness and

@@ -123,6 +123,11 @@ pub(super) enum Block {
     MinimizeToTray(bool),
     Buttons(Vec<(&'static str, Action, bool)>),
     SettingsNavigation,
+    CollapsibleHeading {
+        label: &'static str,
+        action: Action,
+        expanded: bool,
+    },
     Input(Input, &'static str),
     Chart,
     Secret,

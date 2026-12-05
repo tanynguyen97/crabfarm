@@ -64,9 +64,9 @@ supported node/connection fixes, and recheck. Select a trusted repository to use
 **Set up & repair**, which also installs missing Cargo routing and enables that
 repository and its worktrees. The page states PATH changes before this opt-in.
 **Check only** is read-only. Healthy checks and repair hints live under **Show
-details**, and manual enable/disable/install/remove actions under **Advanced
-controls**. Startup has its own Settings subtab. Farm creation/joining
-still uses its dedicated dialog. All maintenance runs on the background worker;
+details**, and manual enable/disable/install/remove actions live in a separate
+**Advanced controls** section, collapsed by default. Click its heading or activate
+it with Enter/Space to expand or collapse it. Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous check results.
 
 ## Run
