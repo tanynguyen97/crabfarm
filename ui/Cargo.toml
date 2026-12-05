@@ -13,7 +13,7 @@ iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia",
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 tokio = { version = "1", features = ["time"] }
 zeroize = "1"
-time = "0.3"
+time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
