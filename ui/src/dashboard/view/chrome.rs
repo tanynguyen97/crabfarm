@@ -2,27 +2,73 @@
 
 use super::super::{Action, Dashboard, Message, Tab, style};
 use super::canvas::NavIcon;
-use crate::state::{Confirmation, Dialog};
+use crate::{
+    model::AccentChoice,
+    state::{Confirmation, Dialog},
+};
 use iced::{
     Color, Element, Length,
     widget::{self, Space, button, column, container, image, row, scrollable, text, text_editor},
     window,
 };
 
-// Share the embedded pixels and renderer handle across dashboard refreshes.
-static BRAND_LOGO: std::sync::LazyLock<image::Handle> = std::sync::LazyLock::new(|| {
-    image::Handle::from_rgba(
-        64,
-        64,
-        include_bytes!("../../../icons/crab-logo.rgba").to_vec(),
-    )
+// Share the embedded pixels and renderer handles across dashboard refreshes. The crab body is
+// recolored from the selected main color while the seedling, eyes and transparency stay intact.
+static BRAND_LOGOS: std::sync::LazyLock<[image::Handle; 8]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|index| {
+        let choice = AccentChoice::ALL[index / 2];
+        let dark = index % 2 == 1;
+        image::Handle::from_rgba(64, 64, recolor_logo(style::accent_colors(choice, dark).0))
+    })
 });
+
+fn brand_logo(choice: AccentChoice, dark: bool) -> image::Handle {
+    let choice_index = AccentChoice::ALL
+        .iter()
+        .position(|candidate| *candidate == choice)
+        .expect("every accent must have a logo variant");
+    BRAND_LOGOS[choice_index * 2 + usize::from(dark)].clone()
+}
+
+fn recolor_logo(accent: Color) -> Vec<u8> {
+    // The artwork's central fold is #c3501a. Preserve each fold's lightness relative
+    // to this base, blending toward white for highlights and black for shadows.
+    const BASE_LIGHTNESS: f32 = (195. + 26.) / 510.;
+    let mut pixels = include_bytes!("../../../icons/crab-logo.rgba").to_vec();
+    let target = accent.into_rgba8();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let [r, g, b, _] = pixel;
+        // Warm, saturated pixels belong to the body. Keep neutral eyes and the
+        // green seedling unchanged, including the existing antialiased edges.
+        if *r > g.saturating_add(20) && *g > b.saturating_add(8) {
+            let lightness = (f32::from(*r) + f32::from(*b)) / 510.;
+            let difference = lightness - BASE_LIGHTNESS;
+            let blend = if difference > 0. {
+                difference / (1. - BASE_LIGHTNESS)
+            } else {
+                difference / BASE_LIGHTNESS
+            };
+            for (channel, accent_channel) in pixel[..3].iter_mut().zip(target) {
+                let base = f32::from(accent_channel);
+                *channel = if blend > 0. {
+                    base + (255. - base) * blend
+                } else {
+                    base * (1. + blend)
+                }
+                .round() as u8;
+            }
+        }
+    }
+    pixels
+}
 
 impl Dashboard {
     pub(crate) fn view(&self, _: window::Id) -> Element<'_, Message> {
         let s = &self.state;
         let brand = row![
-            image(BRAND_LOGO.clone()).width(34).height(34),
+            image(brand_logo(s.accent, s.theme.is_dark(self.system_dark)))
+                .width(34)
+                .height(34),
             text("crabfarm").size(21).font(style::HEADING)
         ]
         .spacing(10)
@@ -289,15 +335,16 @@ impl Dashboard {
             let backdrop = container(Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(Color::from_rgba(0., 0., 0., 0.45).into()),
+                .style(move |_| container::Style {
+                    background: (!matches!(dialog, Dialog::Confirm(Confirmation::Startup(_))))
+                        .then_some(Color::from_rgba(0., 0., 0., 0.45).into()),
                     ..Default::default()
                 });
             let overlay = container(modal)
                 .padding(20)
                 .center_x(Length::Fill)
                 .center_y(Length::Fill);
-            // Keep the scrim on its own layer below all dialog surfaces and controls.
+            // Keep the backdrop below dialog surfaces; startup leaves it transparent.
             widget::stack![
                 super::super::keyboard_button::wrap(base, "modal-background".into(), None),
                 backdrop,

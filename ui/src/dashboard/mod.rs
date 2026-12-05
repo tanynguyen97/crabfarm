@@ -1,4 +1,5 @@
 //! iced controller. Backend work remains in the bounded, injected worker.
+mod activity_animation;
 mod dialogs;
 mod keyboard_button;
 #[cfg(test)]
@@ -98,6 +99,7 @@ impl Input {
 #[derive(Clone)]
 pub(crate) enum Message {
     Tick,
+    AnimationFrame(std::time::Instant),
     #[cfg(not(windows))]
     SystemTheme(iced::theme::Mode),
     Opened(window::Id),
@@ -125,6 +127,7 @@ pub(super) enum Block {
     Badges(Vec<&'static str>),
     Buttons(Vec<(&'static str, Action, bool)>),
     SettingsNavigation,
+    ActivityFilters,
     CollapsibleHeading {
         label: &'static str,
         action: Action,
@@ -133,7 +136,10 @@ pub(super) enum Block {
     Input(Input, &'static str),
     Chart,
     Secret,
-    JobRow([text_editor::Content; 6]),
+    JobRow {
+        id: Option<crabfarm::proto::JobId>,
+        cells: [text_editor::Content; 6],
+    },
 }
 
 pub(crate) struct Dashboard {
@@ -157,6 +163,8 @@ pub(crate) struct Dashboard {
     code: Zeroizing<String>,
     code_generation: usize,
     activity_page: usize,
+    activity_animation: activity_animation::Animations,
+    animation_now: std::time::Instant,
     filters: JobFilters,
     expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
     blocks: Vec<Block>,
@@ -228,6 +236,8 @@ impl Dashboard {
             code: Zeroizing::new(String::new()),
             code_generation: 0,
             activity_page: 0,
+            activity_animation: Default::default(),
+            animation_now: std::time::Instant::now(),
             filters: JobFilters::default(),
             expanded: Default::default(),
             blocks: vec![],
@@ -313,6 +323,11 @@ impl Dashboard {
             iced::time::every(std::time::Duration::from_millis(100))
                 .with(self.wake.clone())
                 .filter_map(|(gate, now)| gate.due(now).then_some(Message::Tick)),
+            if self.activity_animation_running() {
+                iced::time::every(std::time::Duration::from_millis(16)).map(Message::AnimationFrame)
+            } else {
+                Subscription::none()
+            },
             window::events().filter_map(|(id, event)| {
                 matches!(
                     event,
@@ -380,6 +395,11 @@ impl Dashboard {
                     _ => {}
                 }
                 Task::none()
+            }
+            Message::AnimationFrame(now) => {
+                self.animation_now = now;
+                self.activity_animation.expire(now);
+                return Task::none();
             }
             Message::Tick => {
                 #[allow(unused_mut)] // Only the Windows tray adds window tasks.
@@ -560,7 +580,7 @@ impl Dashboard {
             Message::Cell(index, cell, action) => {
                 if self.state.dialog.is_none()
                     && !action.is_edit()
-                    && let Some(Block::JobRow(cells)) = self.blocks.get_mut(index)
+                    && let Some(Block::JobRow { cells, .. }) = self.blocks.get_mut(index)
                     && let Some(content) = cells.get_mut(cell)
                 {
                     content.perform(action);

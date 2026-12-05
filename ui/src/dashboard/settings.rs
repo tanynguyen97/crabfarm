@@ -232,9 +232,9 @@ impl Dashboard {
                         b,
                         vec![(
                             if on {
-                                "Disable startup…"
+                                "Disable startup"
                             } else {
-                                "Enable startup…"
+                                "Enable startup"
                             },
                             Action::Confirm(Confirmation::Startup(!on)),
                             enabled,

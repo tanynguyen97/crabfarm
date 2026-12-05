@@ -259,8 +259,8 @@ folder selection uses rfd.
 The companion uses theme-aware read-only metadata and controls,
 a narrow labeled navigation rail and distinct sections for each page's task.
 The rail displays a 64-pixel RGBA rendering of the bundled `assets/logo.svg`
-crab artwork beside the crabfarm name, preserving its colors in both light and
-dark themes.
+crab artwork beside the crabfarm name. Its body follows the selected main color
+and light/dark palette, preserving folded shading, eyes, seedling and transparency.
 Cool neutral light/dark surfaces, orange default accents, outlined navigation icons,
 bundled Inter regular/medium/semibold typography and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
@@ -336,8 +336,8 @@ Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
 outline and activate with Enter or Space (not key-repeat or command shortcuts).
 Each sidebar tab label and its selectable page title share a matching outlined
 icon, rendered at the appropriate navigation/header size.
-The desktop palette uses a selectable main color for primary actions, selected
-navigation/choices, input highlights and keyboard focus, with quiet neutral
+The desktop palette uses a selectable main color for the rail crab, primary actions,
+selected navigation/choices, input highlights and keyboard focus, with quiet neutral
 secondary actions. Settings > Appearance offers Orange (default), Blue, Teal and
 Violet, independently of System/Light/Dark. Each color has light/dark tokens that
 retain 4.5:1 enabled-control contrast, including hover and press. System mode
@@ -410,10 +410,20 @@ disconnected on restart. Retention is applied on load, updates and reads;
 the UI presents compact, column-aligned rows with one shared horizontal scroller
 for the header and all rows in narrow windows. Headers are distinguished from
 data, and failed/disconnected states use the danger color as well as explicit text.
-Case-insensitive crate-name search and destination/status filters apply
+New jobs fade in with an accent highlight over 450 ms; jobs becoming succeeded
+receive a green highlight that fades over 900 ms, with success-colored status text.
+Effects follow job identity and do not replay on unchanged snapshots or filter/page
+changes. Initial retained history is static. Animation frames run only while the
+Activity page is focused, unobscured and has visible effects, and stop when the
+effects finish; they do not recompose selectable metadata or request backend work.
+Crate-name search, destination and status dropdowns, and Clear filters share
+one horizontal row, which scrolls in narrow windows. Case-insensitive search
+and destination/status filters apply
 to all retained history before pagination (25 rows per page); changing a filter
-returns to the newest matching page. Filters are presentation-only and do not
-affect retention or node-wide summary counters. Search remains editable during
+returns to the newest matching page. Compact left/right chevron buttons page
+through history, with Previous page/Next page tooltips and disabled controls at
+the first and last pages. Filters are presentation-only and do not affect retention
+or node-wide summary counters. Search remains editable during
 background operations, but an open dialog blocks background search and controls.
 Tray page shortcuts change the underlying page without dismissing an open dialog
 or clearing its inputs. Write failures emit a
@@ -550,6 +560,7 @@ than extending outside the minimum-size window. Submit/confirmation and Cancel
 stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
+Startup confirmation dialogs preserve the background brightness.
 The sidebar keeps setup/node controls pinned above the status bar; status
 refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from
@@ -570,9 +581,15 @@ Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside
 the UI, so Cargo setup and maintenance have their required executables.
-Settings shows only Enable when startup is off or Disable when it is on, with
-confirmation required before changing the entry. When startup status is
-unavailable, no startup action is offered; Settings distinguishes a data-home
+Settings shows only **Enable startup** when startup is off or **Disable startup**
+when it is on, without an ellipsis, with confirmation required before changing the
+entry. The confirmed UI action manages per-user sign-in startup for the selected
+data home. On Windows, disabling removes the Crabfarm Run entry even if it points
+at another install; CLI `service uninstall` and installer cleanup retain their
+install-ownership guard. The worker reads startup status after the operation and
+reports success only if it matches the requested value. Settings updates that
+value immediately on completion, then refreshes the full snapshot. When startup
+status is unavailable, no startup action is offered; Settings distinguishes a data-home
 mismatch, a missing companion daemon and a failed status read. On Windows,
 startup eligibility compares the selected data home with the persistent per-user
 `CRABFARM_HOME` in `HKCU\Environment` (expanding `REG_EXPAND_SZ`), or the default

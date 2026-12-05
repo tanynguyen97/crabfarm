@@ -205,9 +205,10 @@ fn activity_rows_share_one_horizontal_scroll_region() {
     let ui = fixture();
     let mut blocks = vec![];
     dialogs::heading(&mut blocks, "Activity");
-    for _ in 0..3 {
-        blocks.push(Block::JobRow(
-            [
+    for i in 0..3 {
+        blocks.push(Block::JobRow {
+            id: (i > 0).then_some(crabfarm::proto::JobId([i; 16])),
+            cells: [
                 "crate",
                 "Local",
                 "Succeeded",
@@ -216,7 +217,7 @@ fn activity_rows_share_one_horizontal_scroll_region() {
                 "—",
             ]
             .map(text_editor::Content::with_text),
-        ));
+        });
     }
     let renderer = styled_renderer();
     let mut element = ui.render_blocks(&blocks, false);
@@ -435,8 +436,9 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     let ui = fixture();
     let mut blocks = vec![];
     dialogs::heading(&mut blocks, "Activity");
-    blocks.push(Block::JobRow(
-        [
+    blocks.push(Block::JobRow {
+        id: None,
+        cells: [
             "Crate",
             "Destination",
             "Status",
@@ -445,19 +447,23 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
             "Reason",
         ]
         .map(text_editor::Content::with_text),
-    ));
-    for status in ["Succeeded", "Failed", "Disconnected", "Running"] {
-        blocks.push(Block::JobRow(
-            [
+    });
+    for (i, status) in ["Succeeded", "Failed", "Disconnected", "Running"]
+        .into_iter()
+        .enumerate()
+    {
+        blocks.push(Block::JobRow {
+            id: Some(crabfarm::proto::JobId([i as u8; 16])),
+            cells: [
                 "fixture",
                 "Local",
                 status,
-                "2026-12-05 12:34:56 UTC-03:30",
+                "2026-12-05 12:34:56 UTC+07:00",
                 "1s",
                 "—",
             ]
             .map(text_editor::Content::with_text),
-        ));
+        });
     }
     for theme in [Theme::Light, Theme::Dark] {
         let mut renderer = styled_renderer();
@@ -514,6 +520,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             Dialog::Invite,
             Dialog::NodeControl,
             Dialog::Confirm(Confirmation::ClearCache),
+            Dialog::Confirm(Confirmation::Startup(false)),
+            Dialog::Confirm(Confirmation::Startup(true)),
         ]
         .into_iter()
         .filter(|_| accent == AccentChoice::Orange)
@@ -610,6 +618,27 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                 pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
                 "page must not be a blank surface"
             );
+            // The sidebar crab must use the same main color as controls, including when
+            // settings changes the accent or the light/dark palette without restarting.
+            let accent_color = style::colors(&theme).accent.into_rgba8();
+            if dialog.is_none() {
+                assert!(
+                    (22..56).any(|y| (18..52).any(|x| {
+                        let offset = (y * width as usize + x) * 4;
+                        pixels[offset..offset + 4] == accent_color
+                    })),
+                    "header crab must contain the selected main color ({theme})"
+                );
+            }
+            if matches!(dialog, Some(Dialog::Confirm(Confirmation::Startup(_)))) {
+                // The upper-right page margin is outside the centered dialog and its shadow.
+                let offset = ((10 * width + width - 10) * 4) as usize;
+                assert_eq!(
+                    &pixels[offset..offset + 4],
+                    &style::colors(&theme).background.into_rgba8(),
+                    "startup confirmation must preserve the page brightness ({theme})"
+                );
+            }
             // Optional review output contains synthetic fixtures only, never farm data.
             if let Some(directory) = std::env::var_os("CRABFARM_UI_PREVIEW_DIR") {
                 let path = std::path::PathBuf::from(directory).join(format!(
