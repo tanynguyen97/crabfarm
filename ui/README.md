@@ -303,7 +303,7 @@ also defaults to `dev`. The channel is captured at build time.
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the
   creator node; it must be running when the other machine joins.
-- Node controls: **Start node** when stopped; **Stop/Restart node…** when running
+- Node controls: **Start node** when stopped; **Stop/Restart node** when running
   opens a modal with **Stop**, **Restart**, and **Cancel**. Restart waits for
   authenticated shutdown to finish before requesting a start. Cancel leaves the
   node running, and these controls do not change startup settings.

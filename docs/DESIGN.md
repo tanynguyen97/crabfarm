@@ -241,12 +241,14 @@ the running-jobs chart pairs its series colors with labeled counts (a dash when
 live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
 an empty full-height dialog for a short warning. A running node exposes a
-**Stop/Restart node…** sidebar control whose modal offers **Stop**, **Restart**,
-and **Cancel**. Stop uses authenticated shutdown; Restart waits for shutdown
+**Stop/Restart node** sidebar control whose modal offers **Stop**, **Restart**,
+and **Cancel**. Dialog panels render on a separate foreground layer above the
+dimmed page backdrop. Stop uses authenticated shutdown; Restart waits for shutdown
 to complete before requesting a start through the existing daemon launcher.
 A failed shutdown prevents starting a replacement. Both operations run on the
 background worker and refresh status on completion; Cancel sends no request.
-Startup configuration is unchanged.
+Startup configuration is unchanged. The sidebar shows “Node running” in green
+when the node is running and no operation is in progress.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
 Above the chart, “View machines” and “Invite machines” share an action row;

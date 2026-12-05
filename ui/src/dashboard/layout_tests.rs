@@ -493,13 +493,25 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::Setup) => "Setup".into(),
                         Some(Dialog::JoinFarm) => "Join".into(),
                         Some(Dialog::Invite) => "Invite".into(),
+                        Some(Dialog::NodeControl) => "NodeControl".into(),
                         Some(_) => "Confirmation".into(),
                         None => tab.title().replace(' ', "-"),
                     },
                     if dark { "dark" } else { "light" },
                     accent.label().to_lowercase(),
                 ));
-                std::fs::write(path, pixels).expect("write requested software-rendered preview");
+                std::fs::write(path, &pixels).expect("write requested software-rendered preview");
+            }
+            if matches!(dialog, Some(Dialog::NodeControl)) {
+                // Sample the panel's blank left padding, away from text, borders and shadow.
+                // The backdrop must dim the page without dimming the dialog surface.
+                let offset = ((height / 2 * width + width / 2 - 228) * 4) as usize;
+                let expected = style::colors(&theme).surface.into_rgba8();
+                assert_eq!(
+                    &pixels[offset..offset + 4],
+                    &expected,
+                    "node dialog must stay opaque above its backdrop ({theme})"
+                );
             }
         }
     }

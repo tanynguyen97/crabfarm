@@ -83,7 +83,7 @@ impl Dashboard {
                 add("Start node", Action::Start);
             }
             if snapshot.running {
-                add("Stop/Restart node…", Action::NodeControl);
+                add("Stop/Restart node", Action::NodeControl);
             }
         }
         let sidebar = container(
@@ -106,7 +106,13 @@ impl Dashboard {
                 )
                 .padding([8, 4])
                 .style(|theme| container::Style {
-                    text_color: Some(style::colors(theme).muted),
+                    text_color: Some(
+                        if !s.busy && s.snapshot.as_ref().is_some_and(|s| s.running) {
+                            style::colors(theme).success
+                        } else {
+                            style::colors(theme).muted
+                        }
+                    ),
                     ..Default::default()
                 }),
                 actions,
@@ -276,16 +282,21 @@ impl Dashboard {
                 _ => 480,
             })
             .style(style::modal);
-            let overlay = container(modal)
-                .padding(20)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
+            let backdrop = container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
                 .style(|_| container::Style {
                     background: Some(Color::from_rgba(0., 0., 0., 0.45).into()),
                     ..Default::default()
                 });
+            let overlay = container(modal)
+                .padding(20)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill);
+            // Keep the scrim on its own layer below all dialog surfaces and controls.
             widget::stack![
                 super::super::keyboard_button::wrap(base, "modal-background".into(), None),
+                backdrop,
                 widget::opaque(overlay)
             ]
             .into()
