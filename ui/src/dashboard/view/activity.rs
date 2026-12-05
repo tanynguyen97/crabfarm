@@ -50,11 +50,15 @@ impl Dashboard {
                 b,
                 vec![
                     (
-                        "Newer",
+                        "Previous page",
                         Action::ActivityPage(index.saturating_sub(1)),
                         index > 0,
                     ),
-                    ("Older", Action::ActivityPage(index + 1), index + 1 < pages),
+                    (
+                        "Next page",
+                        Action::ActivityPage(index + 1),
+                        index + 1 < pages,
+                    ),
                 ],
             );
             b.push(Block::JobRow(

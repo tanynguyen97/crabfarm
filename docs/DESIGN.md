@@ -409,8 +409,10 @@ for the header and all rows in narrow windows. Headers are distinguished from
 data, and failed/disconnected states use the danger color as well as explicit text.
 Case-insensitive crate-name search and destination/status filters apply
 to all retained history before pagination (25 rows per page); changing a filter
-returns to the newest matching page. Filters are presentation-only and do not
-affect retention or node-wide summary counters. Search remains editable during
+returns to the newest matching page. Compact left/right chevron buttons page
+through history, with Previous page/Next page tooltips and disabled controls at
+the first and last pages. Filters are presentation-only and do not affect retention
+or node-wide summary counters. Search remains editable during
 background operations, but an open dialog blocks background search and controls.
 Tray page shortcuts change the underlying page without dismissing an open dialog
 or clearing its inputs. Write failures emit a
