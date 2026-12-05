@@ -259,8 +259,8 @@ folder selection uses rfd.
 The companion uses theme-aware read-only metadata and controls,
 a narrow labeled navigation rail and distinct sections for each page's task.
 The rail displays a 64-pixel RGBA rendering of the bundled `assets/logo.svg`
-crab artwork beside the crabfarm name, preserving its colors in both light and
-dark themes.
+crab artwork beside the crabfarm name. Its body follows the selected main color
+and light/dark palette, preserving folded shading, eyes, seedling and transparency.
 Cool neutral light/dark surfaces, orange default accents, outlined navigation icons,
 bundled Inter regular/medium/semibold typography and bordered section cards
 establish visual hierarchy. Primary actions use the accent; inverse/destructive
@@ -340,8 +340,8 @@ Enabled buttons participate in Tab/Shift+Tab traversal, display a themed focus
 outline and activate with Enter or Space (not key-repeat or command shortcuts).
 Each sidebar tab label and its selectable page title share a matching outlined
 icon, rendered at the appropriate navigation/header size.
-The desktop palette uses a selectable main color for primary actions, selected
-navigation/choices, input highlights and keyboard focus, with quiet neutral
+The desktop palette uses a selectable main color for the rail crab, primary actions,
+selected navigation/choices, input highlights and keyboard focus, with quiet neutral
 secondary actions. Settings > Appearance offers Orange (default), Blue, Teal and
 Violet, independently of System/Light/Dark. Each color has light/dark tokens that
 retain 4.5:1 enabled-control contrast, including hover and press. System mode

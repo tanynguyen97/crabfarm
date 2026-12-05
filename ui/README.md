@@ -11,9 +11,10 @@ orange default primary actions and selected navigation, ink light-mode text, sec
 cards, outlined navigation icons and shared control/input styles. Bundled Inter
 4.1 supplies regular body text, medium control labels and semibold headings in
 both themes. **Settings > Appearance > Main color** offers Orange (default),
-Blue, Teal and Violet. The main color updates actions, selected navigation,
-choices, input highlights and keyboard focus. Both the main color and
-System/Light/Dark choice apply immediately and are saved for next time in the
+Blue, Teal and Violet. The main color updates the crab beside the crabfarm name,
+actions, selected navigation, choices, input highlights and keyboard focus. The
+crab retains its folded shading, eyes and green seedling in both themes. Both the
+main color and System/Light/Dark choice apply immediately and are saved for next time in the
 current data home's `ui-appearance.conf`, separately from node configuration.
 Instances sharing a data home share the saved preference; an open instance keeps
 its current selection. System follows OS theme changes. Typography remains

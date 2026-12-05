@@ -713,6 +713,18 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                 pixels.as_chunks::<4>().0.iter().any(|p| p != &pixels[..4]),
                 "page must not be a blank surface"
             );
+            // The sidebar crab must use the same main color as controls, including when
+            // settings changes the accent or the light/dark palette without restarting.
+            let accent_color = style::colors(&theme).accent.into_rgba8();
+            if dialog.is_none() {
+                assert!(
+                    (22..56).any(|y| (18..52).any(|x| {
+                        let offset = (y * width as usize + x) * 4;
+                        pixels[offset..offset + 4] == accent_color
+                    })),
+                    "header crab must contain the selected main color ({theme})"
+                );
+            }
             if matches!(dialog, Some(Dialog::Confirm(Confirmation::Startup(_)))) {
                 // The upper-right page margin is outside the centered dialog and its shadow.
                 let offset = ((10 * width + width - 10) * 4) as usize;
