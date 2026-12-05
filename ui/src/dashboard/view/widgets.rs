@@ -161,6 +161,7 @@ impl Dashboard {
                         message,
                     )
                 }
+                Block::ActivityFilters => self.activity_filters(interactive),
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
@@ -216,8 +217,6 @@ impl Dashboard {
                                 .snapshot
                                 .as_ref()
                                 .is_some_and(|s| s.settings.build_mode() == *mode),
-                            Action::Destination(filter) => *filter == self.filters.destination,
-                            Action::Status(filter) => *filter == self.filters.status,
                             _ => false,
                         };
                         let role = match action {
@@ -227,9 +226,7 @@ impl Dashboard {
                             | Action::BuildMode(_)
                             | Action::AcceptRemote(_)
                             | Action::CacheEnabled(_)
-                            | Action::RetainBlobs(_)
-                            | Action::Destination(_)
-                            | Action::Status(_) => style::Role::Choice(selected),
+                            | Action::RetainBlobs(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
