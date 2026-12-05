@@ -1,6 +1,8 @@
-//! Cache settings drafts survive polling until the node reports their values.
+//! Settings sections and cache drafts that survive polling until the node reports their values.
 use super::dialogs::{heading, note};
-use super::{Action, Block, Dashboard, Input};
+use super::view::{buttons, display_path};
+use super::{AccentChoice, Action, Block, Dashboard, Input, SettingsSection, ThemeChoice};
+use crate::state::Confirmation;
 use crabfarm::settings::CacheSettings;
 
 #[derive(Default)]
@@ -94,5 +96,223 @@ impl Dashboard {
                 "Compile caching is configured on but unavailable. Check the node's farm cache key and storage folder.",
             );
         }
+    }
+
+    pub(super) fn compose_settings(&self, b: &mut Vec<Block>) {
+        b.push(Block::SettingsNavigation);
+        match self.settings_section {
+            SettingsSection::Appearance => self.compose_appearance(b),
+            SettingsSection::Builds => self.compose_builds(b),
+            SettingsSection::CargoRouting => self.compose_projects(b),
+            SettingsSection::Cache => self.compose_cache(b),
+            SettingsSection::Startup => self.compose_startup(b),
+        }
+    }
+
+    fn compose_appearance(&self, b: &mut Vec<Block>) {
+        heading(b, "Appearance");
+        note(b, "Theme");
+        buttons(
+            b,
+            vec![
+                ("System", Action::Theme(ThemeChoice::System), true),
+                ("Light", Action::Theme(ThemeChoice::Light), true),
+                ("Dark", Action::Theme(ThemeChoice::Dark), true),
+            ],
+        );
+        note(
+            b,
+            "System follows your OS. Appearance changes apply immediately and are saved for next time.",
+        );
+        note(b, "Main color");
+        buttons(
+            b,
+            AccentChoice::ALL
+                .into_iter()
+                .map(|choice| (choice.label(), Action::Accent(choice), true))
+                .collect(),
+        );
+        note(b, "Orange is the default.");
+        #[cfg(windows)]
+        {
+            heading(b, "Window behavior");
+            b.push(Block::MinimizeToTray(self.state.minimize_to_tray));
+            note(
+                b,
+                "Off by default. When enabled, minimizing hides the window to the tray. Changes apply immediately and are saved for next time.",
+            );
+        }
+    }
+
+    fn compose_builds(&self, b: &mut Vec<Block>) {
+        let s = &self.state;
+        let enabled = !s.busy;
+        heading(b, "Node capacity");
+        if let Some(snapshot) = &s.snapshot {
+            note(
+                b,
+                format!(
+                    "Serving slots: {} · Local slots: {} · Accept remote jobs: {}",
+                    snapshot.settings.slots,
+                    snapshot.settings.local_slots,
+                    snapshot.settings.accept_remote_jobs
+                ),
+            );
+            b.push(Block::Input(Input::ServingSlots, "Serving slots"));
+            b.push(Block::Input(Input::LocalSlots, "Local slots"));
+            note(b, "Accept remote jobs");
+            buttons(
+                b,
+                vec![
+                    ("Yes", Action::AcceptRemote(true), enabled),
+                    ("No", Action::AcceptRemote(false), enabled),
+                    (
+                        "Apply",
+                        Action::ApplyCapacity,
+                        enabled && self.capacity_values().is_some(),
+                    ),
+                ],
+            );
+            note(
+                b,
+                "Apply updates the running node immediately. Active jobs finish normally; lower limits delay new starts. Serving slots: 0 to 128. Local slots: 1 to 128.",
+            );
+            heading(b, "Build scheduling");
+            note(
+                b,
+                format!("Build mode: {:?}", snapshot.settings.build_mode()),
+            );
+            use crabfarm::config::BuildMode;
+            buttons(
+                b,
+                vec![
+                    (
+                        "Automatic",
+                        Action::BuildMode(BuildMode::Automatic),
+                        enabled,
+                    ),
+                    (
+                        "Prefer remote",
+                        Action::BuildMode(BuildMode::PreferRemote),
+                        enabled,
+                    ),
+                    (
+                        "Prefer local",
+                        Action::BuildMode(BuildMode::PreferLocal),
+                        enabled,
+                    ),
+                    ("Adaptive", Action::BuildMode(BuildMode::Adaptive), enabled),
+                ],
+            );
+            note(
+                b,
+                "Automatic compares free slots and upload cost; ties go local. Prefer remote uses eligible peers. Prefer local fills local slots then spills to peers. Adaptive prefers peers and gates local starts on CPU/RAM headroom.",
+            );
+            note(
+                b,
+                "Selecting a mode saves it and applies it immediately. Active builds continue.",
+            );
+        } else {
+            note(
+                b,
+                "Farm status unavailable; capacity and scheduling are not shown.",
+            );
+        }
+    }
+
+    fn compose_startup(&self, b: &mut Vec<Block>) {
+        let s = &self.state;
+        let enabled = !s.busy;
+        heading(b, "Startup at sign-in");
+        if let Some(snapshot) = &s.snapshot {
+            match snapshot.autostart {
+                Some(on) => {
+                    note(b, if on { "Enabled" } else { "Disabled" });
+                    buttons(
+                        b,
+                        vec![(
+                            if on {
+                                "Disable startup…"
+                            } else {
+                                "Enable startup…"
+                            },
+                            Action::Confirm(Confirmation::Startup(!on)),
+                            enabled,
+                        )],
+                    );
+                }
+                None => note(b, "Unavailable for this data home"),
+            }
+        } else {
+            note(
+                b,
+                "Farm status unavailable; startup controls are not shown.",
+            );
+        }
+        note(b, "Quitting this app leaves the node running.");
+    }
+
+    fn compose_cache(&self, b: &mut Vec<Block>) {
+        let s = &self.state;
+        let enabled = !s.busy;
+        self.compose_cache_settings(b);
+        heading(b, "Local storage");
+        note(
+            b,
+            s.snapshot.as_ref().map_or_else(
+                || "Storage folder: unavailable".into(),
+                |snapshot| format!("Storage folder: {}", display_path(&snapshot.cache_path)),
+            ),
+        );
+        note(
+            b,
+            s.cache.map_or_else(
+                || "Not measured".into(),
+                |u| {
+                    format!(
+                        "{:.2} GB · {} cached results",
+                        u.bytes as f64 / 1_073_741_824.,
+                        u.entries
+                    )
+                },
+            ),
+        );
+        buttons(
+            b,
+            vec![
+                ("Open cache folder", Action::OpenCache, enabled),
+                ("Change cache folder…", Action::ChangeCache, enabled),
+            ],
+        );
+        note(b, "Usage refreshes automatically while this page is open.");
+        heading(b, "Result reuse");
+        note(
+            b,
+            format!(
+                "Hits since node restart: {}",
+                if s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
+                    (s.counter("cache_hit_local") + s.counter("cache_hit_farm")).to_string()
+                } else {
+                    "—".into()
+                }
+            ),
+        );
+        note(
+            b,
+            "A miss is normal when compiler, inputs, arguments or paths change.",
+        );
+        heading(b, "Clear local cache");
+        note(
+            b,
+            "Removes results on this machine only. Future builds repopulate it.",
+        );
+        buttons(
+            b,
+            vec![(
+                "Clear cache…",
+                Action::Confirm(Confirmation::ClearCache),
+                enabled,
+            )],
+        );
     }
 }

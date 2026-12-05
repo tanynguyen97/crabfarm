@@ -40,18 +40,14 @@ pub enum Tab {
     Overview,
     Machines,
     Activity,
-    Cache,
-    Projects,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 4] = [
         Self::Overview,
         Self::Machines,
-        Self::Projects,
         Self::Activity,
-        Self::Cache,
         Self::Settings,
     ];
     pub fn title(self) -> &'static str {
@@ -59,8 +55,6 @@ impl Tab {
             Self::Overview => "Overview",
             Self::Machines => "Machines",
             Self::Activity => "Activity",
-            Self::Cache => "Cache",
-            Self::Projects => "Cargo routing",
             Self::Settings => "Settings",
         }
     }

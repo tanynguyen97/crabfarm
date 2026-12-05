@@ -31,6 +31,15 @@ fn fixture() -> Dashboard {
     Dashboard::with_state(state, window::Id::unique())
 }
 
+fn page_destinations() -> impl Iterator<Item = (Tab, SettingsSection)> {
+    Tab::ALL.into_iter().flat_map(|tab| {
+        SettingsSection::ALL
+            .into_iter()
+            .filter(move |section| tab == Tab::Settings || *section == SettingsSection::Appearance)
+            .map(move |section| (tab, section))
+    })
+}
+
 #[test]
 fn every_page_title_has_an_icon_beside_selectable_text() {
     let mut ui = fixture();
@@ -53,6 +62,14 @@ fn every_page_title_has_an_icon_beside_selectable_text() {
         );
         assert_eq!(title.children()[0].size(), iced::Size::new(24., 24.));
         assert!(title.children()[1].size().width > 0.);
+        if tab == Tab::Settings {
+            let subtabs = &node.children()[2];
+            assert!(subtabs.size().width <= 392.);
+            assert!(
+                subtabs.size().height > 40.,
+                "subtabs must wrap at compact widths"
+            );
+        }
     }
 }
 
@@ -74,6 +91,7 @@ fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
     }
     let mut ui = fixture();
     let renderer = styled_renderer();
+    ui.state.tab = Tab::Settings;
     for modal in [false, true] {
         ui.state.dialog = modal.then_some(Dialog::NodeControl);
         ui.rebuild();
@@ -93,6 +111,14 @@ fn keyboard_navigation_registers_buttons_and_excludes_the_modal_background() {
                 stops
                     .0
                     .contains(&Some(Id::from(format!("nav-{}", tab.title())))),
+                !modal
+            );
+        }
+        for section in SettingsSection::ALL {
+            assert_eq!(
+                stops
+                    .0
+                    .contains(&Some(Id::from(format!("settings-nav-{}", section.label())))),
                 !modal
             );
         }
@@ -210,8 +236,9 @@ fn all_pages_and_dialogs_layout_with_software_renderer_at_supported_sizes() {
         iced::Size::new(1080., 760.),
         iced::Size::new(1440., 900.),
     ] {
-        for tab in Tab::ALL {
+        for (tab, section) in page_destinations() {
             ui.state.tab = tab;
+            ui.settings_section = section;
             for dialog in [
                 None,
                 Some(Dialog::Setup),
@@ -420,15 +447,15 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             ThemeChoice::Light
         };
         let theme = ui.theme(ui.window).unwrap();
-        let include = |tab: &Tab| accent == AccentChoice::Orange || *tab == Tab::Settings;
-        let pages = Tab::ALL
-            .into_iter()
+        let include = |(tab, _): &(Tab, SettingsSection)| {
+            accent == AccentChoice::Orange || *tab == Tab::Settings
+        };
+        let pages = page_destinations()
             .filter(include)
-            .map(|tab| (tab, None, 1080, 760));
-        let compact = Tab::ALL
-            .into_iter()
+            .map(|(tab, section)| (tab, section, None, 1080, 760));
+        let compact = page_destinations()
             .filter(include)
-            .map(|tab| (tab, None, 640, 520));
+            .map(|(tab, section)| (tab, section, None, 640, 520));
         let dialogs = [
             Dialog::Setup,
             Dialog::JoinFarm,
@@ -440,10 +467,19 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
         ]
         .into_iter()
         .filter(|_| accent == AccentChoice::Orange)
-        .map(|dialog| (Tab::Overview, Some(dialog), 640, 520));
-        for (tab, dialog, width, height) in pages.chain(compact).chain(dialogs) {
+        .map(|dialog| {
+            (
+                Tab::Overview,
+                SettingsSection::Appearance,
+                Some(dialog),
+                640,
+                520,
+            )
+        });
+        for (tab, section, dialog, width, height) in pages.chain(compact).chain(dialogs) {
             let size = iced::Size::new(width as f32, height as f32);
             ui.state.tab = tab;
+            ui.settings_section = section;
             ui.state.dialog = dialog;
             ui.rebuild();
             let mut renderer = styled_renderer();
@@ -495,6 +531,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::Invite) => "Invite".into(),
                         Some(Dialog::NodeControl) => "NodeControl".into(),
                         Some(_) => "Confirmation".into(),
+                        None if tab == Tab::Settings =>
+                            format!("Settings-{}", section.label().replace(' ', "-")),
                         None => tab.title().replace(' ', "-"),
                     },
                     if dark { "dark" } else { "light" },

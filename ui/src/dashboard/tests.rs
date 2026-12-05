@@ -99,7 +99,8 @@ fn overview_restores_contextual_guidance_and_prominent_invitation() {
 fn diagnostics_restore_attention_summary_and_human_severity_labels() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Projects;
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
     ui.state.checked = true;
     ui.diagnostic_details = true;
     ui.state.findings = vec![
@@ -161,9 +162,9 @@ fn tray_page_shortcuts_preserve_open_dialog_and_inputs() {
     let _ = ui.update(Message::Act(Action::Setup));
     ui.code = Zeroizing::new("secret".into());
     let generation = ui.code_generation;
-    ui.tray_page(Tab::Cache);
+    ui.tray_page(Tab::Settings);
     ui.rebuild();
-    assert!(ui.state.tab == Tab::Cache);
+    assert!(ui.state.tab == Tab::Settings);
     assert!(matches!(ui.state.dialog, Some(Dialog::Setup)));
     assert_eq!(ui.code.as_str(), "secret");
     assert_eq!(ui.code_generation, generation);
@@ -178,6 +179,39 @@ fn every_page_composes_without_farm_operations() {
         assert!(!ui.blocks.is_empty());
         let _ = ui.view(ui.window);
     }
+    let headings = [
+        "Appearance",
+        "Node capacity",
+        "Keep your setup ready",
+        "Cache settings",
+        "Startup at sign-in",
+    ];
+    ui.serving_slots = Some("7".into());
+    ui.cache_settings.results = Some("3".into());
+    ui.project = "selected-repository".into();
+    for busy in [false, true] {
+        ui.state.busy = busy;
+        for (section, heading) in SettingsSection::ALL.into_iter().zip(headings) {
+            let _ = ui.update(Message::Act(Action::SettingsSection(section)));
+            assert!(ui.state.tab == Tab::Settings);
+            assert!(ui.settings_section == section);
+            assert!(matches!(ui.blocks.get(1), Some(Block::SettingsNavigation)));
+            let text = page_text(&ui);
+            assert!(
+                text.contains(heading),
+                "selected subtab must show its controls"
+            );
+            for other in headings.into_iter().filter(|other| *other != heading) {
+                assert!(!text.contains(other), "other subtabs must stay hidden");
+            }
+            let _ = ui.update(Message::Act(Action::Tab(Tab::Machines)));
+            let _ = ui.update(Message::Act(Action::Tab(Tab::Settings)));
+            assert!(ui.settings_section == section);
+        }
+    }
+    assert_eq!(ui.serving_slots.as_deref(), Some("7"));
+    assert_eq!(ui.cache_settings.results.as_deref(), Some("3"));
+    assert_eq!(ui.project, "selected-repository");
     assert!(requests.try_recv().is_err());
 }
 
@@ -190,6 +224,10 @@ fn dialogs_block_background_actions_and_clear_secrets() {
         Zeroizing::new("private-code".into()),
     ));
     let _ = ui.update(Message::Act(Action::Start));
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Cache,
+    )));
+    assert!(ui.settings_section == SettingsSection::Appearance);
     assert!(requests.try_recv().is_err());
     assert_eq!(ui.code.as_str(), "private-code");
     let _ = ui.update(Message::Act(Action::CloseDialog));
@@ -412,7 +450,8 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
 fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Projects;
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
     ui.state.findings = vec![Finding {
         level: Level::Ok,
         text: "Healthy internal check".into(),
@@ -474,7 +513,8 @@ fn changing_repository_clears_previous_readiness_and_findings() {
 #[test]
 fn details_and_advanced_controls_expand_without_backend_operations() {
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Projects;
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
     let _ = ui.update(Message::Act(Action::DiagnosticDetails));
     let _ = ui.update(Message::Act(Action::AdvancedSetup));
     assert!(ui.diagnostic_details && ui.advanced_setup);
@@ -486,7 +526,8 @@ fn details_and_advanced_controls_expand_without_backend_operations() {
 fn local_storage_shows_absolute_location_and_change_action() {
     let (mut ui, _) = fixture();
     ui.state.snapshot = Some(Box::new(snapshot()));
-    ui.state.tab = Tab::Cache;
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::Cache;
     ui.rebuild();
     let location = ui.state.snapshot.as_ref().unwrap().cache_path.clone();
     assert!(location.is_absolute());
@@ -702,6 +743,7 @@ fn focusing_own_window_refreshes_stale_system_appearance() {
 #[test]
 fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
     let (mut ui, requests) = fixture();
+    ui.settings_section = SettingsSection::Builds;
     let mut status = snapshot();
     status.settings.slots = 4;
     status.settings.local_slots = 6;
@@ -744,7 +786,9 @@ fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
 fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
     let (mut ui, requests) = fixture();
     ui.state.snapshot = Some(Box::new(snapshot()));
-    let _ = ui.update(Message::Act(Action::Tab(Tab::Cache)));
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Cache,
+    )));
     assert!(
         ui.blocks
             .iter()

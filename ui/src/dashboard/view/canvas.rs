@@ -50,15 +50,6 @@ impl widget::canvas::Program<Message> for NavIcon {
                 });
                 frame.stroke(&path, stroke);
             }
-            Tab::Cache => {
-                for y in [2., 7., 12.] {
-                    frame.stroke(&rectangle(2., y, 14., 4.), stroke);
-                }
-            }
-            Tab::Projects => {
-                frame.stroke(&rectangle(2., 5., 14., 11.), stroke);
-                frame.stroke(&rectangle(2., 2., 6., 3.), stroke);
-            }
             Tab::Settings => {
                 for (y, x) in [(4., 6.), (9., 12.), (14., 7.)] {
                     frame.stroke(

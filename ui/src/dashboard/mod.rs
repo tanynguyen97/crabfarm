@@ -26,6 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Tab(Tab),
+    SettingsSection(SettingsSection),
     PeerDetails(crabfarm::proto::NodeId),
     ActivityPage(usize),
     Destination(DestinationFilter),
@@ -121,6 +122,7 @@ pub(super) enum Block {
     #[cfg(windows)]
     MinimizeToTray(bool),
     Buttons(Vec<(&'static str, Action, bool)>),
+    SettingsNavigation,
     Input(Input, &'static str),
     Chart,
     Secret,
@@ -129,6 +131,7 @@ pub(super) enum Block {
 
 pub(crate) struct Dashboard {
     state: State,
+    settings_section: SettingsSection,
     window: window::Id,
     active: bool,
     system_dark: bool,
@@ -157,6 +160,36 @@ pub(crate) struct Dashboard {
     tray: Option<crate::tray::Tray>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum SettingsSection {
+    #[default]
+    Appearance,
+    Builds,
+    CargoRouting,
+    Cache,
+    Startup,
+}
+
+impl SettingsSection {
+    const ALL: [Self; 5] = [
+        Self::Appearance,
+        Self::Builds,
+        Self::CargoRouting,
+        Self::Cache,
+        Self::Startup,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Builds => "Builds",
+            Self::CargoRouting => "Cargo routing",
+            Self::Cache => "Cache",
+            Self::Startup => "Startup",
+        }
+    }
+}
+
 impl Dashboard {
     fn with_state(state: State, window: window::Id) -> Self {
         let wake = wake::Gate {
@@ -166,6 +199,7 @@ impl Dashboard {
         };
         let mut this = Self {
             state,
+            settings_section: SettingsSection::default(),
             window,
             active: true,
             #[cfg(windows)]
@@ -261,7 +295,9 @@ impl Dashboard {
         if let Ok(mut deadline) = self.wake.deadline.lock() {
             *deadline = self.state.next_wake(
                 self.active,
-                self.state.tab == Tab::Cache && self.state.dialog.is_none(),
+                self.state.tab == Tab::Settings
+                    && self.settings_section == SettingsSection::Cache
+                    && self.state.dialog.is_none(),
             );
         }
         Subscription::batch([
@@ -361,7 +397,9 @@ impl Dashboard {
                 let previous_minimize_to_tray = self.state.minimize_to_tray;
                 let changed = self.state.tick(
                     self.active,
-                    self.state.tab == Tab::Cache && self.state.dialog.is_none(),
+                    self.state.tab == Tab::Settings
+                        && self.settings_section == SettingsSection::Cache
+                        && self.state.dialog.is_none(),
                 );
                 #[cfg(windows)]
                 if previous_minimize_to_tray != self.state.minimize_to_tray {
@@ -600,6 +638,7 @@ impl Dashboard {
             && !matches!(
                 action,
                 Action::Tab(_)
+                    | Action::SettingsSection(_)
                     | Action::CloseDialog
                     | Action::RevealInvite
                     | Action::CopyInvite
@@ -618,6 +657,10 @@ impl Dashboard {
         }
         match action {
             Action::Tab(tab) => self.state.tab = tab,
+            Action::SettingsSection(section) => {
+                self.state.tab = Tab::Settings;
+                self.settings_section = section;
+            }
             Action::PeerDetails(id) => {
                 if !self.expanded.remove(&id) {
                     self.expanded.insert(id);

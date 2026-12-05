@@ -70,3 +70,11 @@ fn empty_and_overcommitted_farms_are_safe() {
     };
     assert_eq!(overview(&[peer], true).slots, 0);
 }
+
+#[test]
+fn main_navigation_keeps_configuration_under_settings() {
+    assert_eq!(
+        Tab::ALL.into_iter().map(Tab::title).collect::<Vec<_>>(),
+        vec!["Overview", "Machines", "Activity", "Settings"]
+    );
+}

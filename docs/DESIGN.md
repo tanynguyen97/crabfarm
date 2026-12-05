@@ -99,6 +99,7 @@ Large implementation modules also delegate along responsibility boundaries:
   `submission.rs` own forwarding/learning, compiler identity, local diagnostic
   capture and the wrapper job exchange. These remain application code.
 - The UI's `dashboard/view.rs` delegates page metadata to `view/pages.rs`,
+  Settings sections and cache drafts to `dashboard/settings.rs`,
   project setup to `projects.rs`, pageable activity metadata to `activity.rs`,
   block rendering to `widgets.rs`,
   window/navigation/modal composition to `chrome.rs`, and canvas drawing to
@@ -236,7 +237,7 @@ dialogs and the status strip share presentation tokens; enabled text/control
 colors meet 4.5:1 contrast, including hovered and pressed actions. Action groups
 wrap within compact cards with consistent spacing between rows.
 Slim, rounded scrollbars use the same theme tokens, leave tracks transparent
-and hide non-overflowing rails. Compact navigation keeps all six links visible;
+and hide non-overflowing rails. Compact navigation keeps all four main links visible;
 the running-jobs chart pairs its series colors with labeled counts (a dash when
 live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
@@ -255,13 +256,18 @@ Above the chart, “View machines” and “Invite machines” share an action r
 the invitation appears while no peers are connected.
 Machine cards show identity, capacity
 and connection health first; connection method, toolchains and targets expand
-on demand without worker requests. Cache separates storage, reuse and clearing;
+on demand without worker requests. Settings > Cache separates storage, reuse and clearing;
 local usage is measured automatically while the page is open and can be opened
 in the file manager; unavailable live hit counts show a dash rather than a
-fabricated zero. Settings
- groups appearance, editable capacity, build scheduling, startup and Cargo integration. Cargo routing
-appears immediately below Machines in the navigation and includes maintenance and
-optional repository setup. A single primary Run maintenance action gathers checks,
+fabricated zero. The main navigation and tray expose only Overview, Machines,
+Activity and Settings. Settings has a wrapping subtab navigation beneath its heading:
+Appearance (theme, main color and window behavior), Builds (capacity and scheduling),
+Cargo routing (maintenance and optional repository setup), Cache (policy, storage,
+reuse and clearing), and Startup (sign-in controls). Appearance is the initial
+subtab; the selected subtab and unapplied edits survive navigation within the session.
+Subtab navigation stays available while work is busy and is blocked by modal dialogs.
+Overview's setup shortcut opens Settings > Cargo routing directly.
+Cargo routing has a single primary Run maintenance action that gathers checks,
 starts a stopped farm node when an identity exists, clears a temporary unresponsive
 marker only when the node answers, and gathers fresh checks after repairs.
 Selecting a repository changes the action to Set up & repair: that explicit opt-in
@@ -345,7 +351,7 @@ that sample's Local, Delegated and Serving counts in a theme-aware tooltip,
 omitting zero-count series. Zero-count baselines, missing samples and gaps
 between bars show no tooltip. Counts are instantaneous, so jobs shorter than
 the polling interval can be missed. This is this node's work,
-not farm-wide utilization. Machines, Cargo routing, Activity, Cache and Settings carry detail.
+not farm-wide utilization. Machines, Activity and the Settings subtabs carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
@@ -385,7 +391,7 @@ appends `JobDestination::Serving(requester)`; matching protocols are required fo
 peer jobs, submissions and controls. Older nodes
 show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
 and capacity. Status is refreshed serially every three seconds while focused;
-Doctor checks run on demand, not in the polling loop. The Cache page scans local
+Doctor checks run on demand, not in the polling loop. Settings > Cache scans local
 cache usage silently on a fixed fifteen-second cadence while it is focused and
 visible (and immediately on first show), outside the status polling loop and
 without disabling controls; a queued status poll takes precedence. The page also
@@ -465,7 +471,7 @@ responses from a dismissed invitation dialog are discarded even if another
 invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
-the node or install a service. Capacity settings are editable in the UI and applied through authenticated IPC. Settings exposes `build_mode` as four mutually exclusive, selected-state buttons:
+the node or install a service. Capacity settings are editable under Settings > Builds and applied through authenticated IPC. That subtab exposes `build_mode` as four mutually exclusive, selected-state buttons:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot
 first and spills eligible jobs to the best peer when local capacity is full.
@@ -482,7 +488,7 @@ Repository selection uses a native folder picker or typed absolute path. Checks
 and repairs run on the bounded background worker. Routing checks use the app's
 inherited PATH, not terminal aliases or absolute IDE Cargo paths. On Unix, installing
 the dispatcher leaves shell profiles unchanged; details explain how to obtain the
-required PATH line. Settings links to this flow, and Overview surfaces it when a
+required PATH line. Settings > Cargo routing contains this flow, and Overview surfaces it when a
 job connection needs attention.
 On Windows, closing the window hides it to the tray if available. Minimizing
 uses normal OS behavior by default. Settings provides a **Minimize to tray**
@@ -984,7 +990,7 @@ The cost is deliberate: a node without any peer, or a crate that always runs loc
 
 **Commands and counters.** `crabfarm cache stats` prints the entries, files and bytes on disk and, when the node runs, its hit counters; `crabfarm cache clear` deletes everything the cache holds on this machine (safe while the node runs). `crabfarm status` has a line `compile cache: N hits (L local, F farm), M misses, X of rustc output reused, S stored, V served to peers, U unusable, P local results not cached: they may depend on more than the key covers` (the same line is in `crabfarm cache stats`). Counters (`cache_hit_local`, `cache_hit_farm`, `cache_miss`, `cache_bytes_saved`, `cache_stored`, `cache_served`, `cache_corrupt`, `cache_error`, `cache_rejected`, `cache_farm_asks`, `cache_local_skipped`, `cache_rejected_removed`) are per node start. A miss is counted only for jobs that were eligible and had a key.
 
-**Configuration.** `cache = true` and `cache_entries_max_gb = 10` (section 12). `cache = false` stops starting cache lookups, writes and replays on that node. Cache operations already holding a store snapshot may finish; active compiler jobs are not cancelled. The Cache page exposes compile caching, job-input retention, compiled-results size and job-input size, with a single Apply button. Settings links to this page. Whole-GB limits use 1,073,741,824 bytes, may be zero, and must fit into a byte count. Apply validates and persists these four fields while preserving comments/unrelated settings, then uses the authenticated live-reload acknowledgement and checks the active cache-policy counters; a scheduling-only older node cannot falsely report cache settings applied. A stopped node reports saved-for-next-start; a failed cache open retains the previous policy and admission limits. Runtime counters report configured cache state, effective availability, retention and both size limits, so the UI uses active values. Enabling opens a cache lazily when the farm has a cache key; missing keys leave it unavailable, explained in the UI. Disabling the compile cache preserves existing encrypted entries and re-enabling reuses the opened store. Disabling retention also gates compile caching; new submissions carry `no_retain` and served jobs run without retention. It requests cleanup of unused input blobs, preserving active pins. Turning caching off is not Clear cache and does not delete stored results.
+**Configuration.** `cache = true` and `cache_entries_max_gb = 10` (section 12). `cache = false` stops starting cache lookups, writes and replays on that node. Cache operations already holding a store snapshot may finish; active compiler jobs are not cancelled. Settings > Cache exposes compile caching, job-input retention, compiled-results size and job-input size, with a single Apply button. Whole-GB limits use 1,073,741,824 bytes, may be zero, and must fit into a byte count. Apply validates and persists these four fields while preserving comments/unrelated settings, then uses the authenticated live-reload acknowledgement and checks the active cache-policy counters; a scheduling-only older node cannot falsely report cache settings applied. A stopped node reports saved-for-next-start; a failed cache open retains the previous policy and admission limits. Runtime counters report configured cache state, effective availability, retention and both size limits, so the UI uses active values. Enabling opens a cache lazily when the farm has a cache key; missing keys leave it unavailable, explained in the UI. Disabling the compile cache preserves existing encrypted entries and re-enabling reuses the opened store. Disabling retention also gates compile caching; new submissions carry `no_retain` and served jobs run without retention. It requests cleanup of unused input blobs, preserving active pins. Turning caching off is not Clear cache and does not delete stored results.
 
 Changing a storage limit or retention wakes a single tracked background maintenance task immediately after publishing the policy; Apply does not wait for a disk scan. It applies the current limits through the existing blob stores (never reopening the job-input store or losing its pins). Maintenance otherwise runs every ten minutes. Zero trims unpinned blobs on that pass, and pinned excess is reclaimed after jobs release it on a subsequent pass. Compiled-result indices keep their existing 512 MiB bound; entries with evicted blobs are discarded on lookup. Cache-folder relocation retains its stopped-node review/migration flow and is not part of live reload.
 

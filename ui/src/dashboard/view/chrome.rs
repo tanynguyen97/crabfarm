@@ -314,9 +314,7 @@ pub(super) fn page_description(tab: Tab) -> &'static str {
     match tab {
         Tab::Overview => "Your build farm, at a glance.",
         Tab::Machines => "Trusted machines and the capacity they share.",
-        Tab::Projects => "Set up once. Keep building with your usual Cargo commands.",
         Tab::Activity => "Follow builds, destinations and recent results.",
-        Tab::Cache => "Local storage and reusable compilation results.",
-        Tab::Settings => "Appearance, build preferences and startup controls.",
+        Tab::Settings => "Appearance, builds, Cargo routing, cache and startup.",
     }
 }

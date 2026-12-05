@@ -1,6 +1,6 @@
 //! Render typed metadata blocks into interactive iced widgets.
 
-use super::super::{Action, Block, Dashboard, Input, Message, style};
+use super::super::{Action, Block, Dashboard, Input, Message, SettingsSection, style};
 use super::canvas::{Chart, NavIcon};
 use super::chrome::page_description;
 use crate::state::Confirmation;
@@ -81,6 +81,32 @@ impl Dashboard {
                     } else {
                         editor.into()
                     }
+                }
+                Block::SettingsNavigation => {
+                    let mut tabs = row![].spacing(6);
+                    for section in SettingsSection::ALL {
+                        let selected = self.settings_section == section;
+                        let message =
+                            interactive.then_some(Message::Act(Action::SettingsSection(section)));
+                        let mut control = button(
+                            text(section.label())
+                                .size(style::LABEL_SIZE)
+                                .font(style::LABEL),
+                        )
+                        .padding([9, 12])
+                        .style(move |theme, status| {
+                            style::control(theme, status, style::Role::Navigation(selected))
+                        });
+                        if let Some(message) = &message {
+                            control = control.on_press(message.clone());
+                        }
+                        tabs = tabs.push(super::super::keyboard_button::wrap(
+                            control,
+                            format!("settings-nav-{}", section.label()),
+                            message,
+                        ));
+                    }
+                    tabs.wrap().vertical_spacing(8).into()
                 }
                 Block::Buttons(actions) => {
                     let mut items = widget::Row::new().spacing(6);
@@ -410,6 +436,8 @@ impl Dashboard {
                             }),
                     );
                 }
+            } else if matches!(block, Block::SettingsNavigation) {
+                content = content.push(element);
             } else {
                 section = section.push(element);
                 section_len += 1;

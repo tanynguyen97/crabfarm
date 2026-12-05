@@ -6,7 +6,7 @@ use super::pages::buttons;
 use crate::state::Confirmation;
 
 impl Dashboard {
-    pub(super) fn compose_projects(&self, b: &mut Vec<Block>) {
+    pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
         let issues = s

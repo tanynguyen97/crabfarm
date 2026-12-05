@@ -6,4 +6,4 @@ mod pages;
 mod projects;
 mod widgets;
 
-pub(super) use pages::display_path;
+pub(super) use pages::{buttons, display_path};

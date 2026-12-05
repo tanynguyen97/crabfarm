@@ -26,9 +26,9 @@ title, as in the legacy GPUI layout. Contrast tests cover enabled text and contr
 Action groups wrap with consistent row
 spacing so routing, scheduling and filtering controls fit compact cards.
 Slim theme-aware scrollbars have transparent tracks and disappear when content
-fits. Compact navigation keeps all six links visible; the chart's labeled color
+fits. Compact navigation keeps all four main links visible; the chart's labeled color
 legend shows a dash rather than inventing counts when live status is unavailable.
-The headless software-rendering test draws all six pages in both themes. Set a
+The headless software-rendering test draws all main pages and Settings subtabs in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture
 1080×760 and 640×520 RGBA previews (four bytes per pixel), including compact
@@ -65,7 +65,7 @@ supported node/connection fixes, and recheck. Select a trusted repository to use
 repository and its worktrees. The page states PATH changes before this opt-in.
 **Check only** is read-only. Healthy checks and repair hints live under **Show
 details**, and manual enable/disable/install/remove actions under **Advanced
-controls**. Startup remains an independent Settings choice. Farm creation/joining
+controls**. Startup has its own Settings subtab. Farm creation/joining
 still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous check results.
 
@@ -226,8 +226,12 @@ configuration.
 Pages use compact theme-aware cards and quieter secondary metadata. Overview
 keeps readiness and its live chart visible at the minimum 640×520 size. Machines
 prioritizes capacity and health, with connection/toolchain details expanded on
-demand. Cache separates storage, reuse and clearing; Settings groups appearance,
-capacity, startup and Cargo integration. Cargo routing appears directly below Machines,
+demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
+**Cargo routing**, **Cache**, and **Startup**. Appearance contains theme, main color
+and window behavior; Builds contains capacity and scheduling. Cargo routing and
+Cache are available only inside Settings. The sidebar and tray list Overview,
+Machines, Activity and Settings. Subtabs wrap in compact windows and remember the
+selected section and unapplied edits during the session. Cargo routing
 groups its three explicit steps with setup diagnostics, and keeps inverse actions
 beside the action they undo. A compact readiness summary and setup-check action stay
 above the fold; verification results sit with their action, and diagnostic findings
@@ -269,7 +273,7 @@ also defaults to `dev`. The channel is captured at build time.
    matching page; Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
   Jobs bypassing the node are not recorded.
-- Cache: local usage measured automatically while the page is open, an
+- Settings > Cache: local usage measured automatically while the page is open, an
   **Open cache folder** action, the selectable absolute storage path, live hits,
   and confirmed local cache clearing. **Change cache folder…** lets you browse
   for an empty folder or enter an absolute path to a new one, then review the
@@ -281,7 +285,7 @@ also defaults to `dev`. The channel is captured at build time.
   free space for the full cache, and remove the original manually only after
   confirming the new cache works. This relocates compile results, not farm data,
   sandboxes or other compiler caches.
-- Cargo routing: three steps (install dispatcher, enable a repository, check
+- Settings > Cargo routing: three steps (install dispatcher, enable a repository, check
   routing). Choose a repository/worktree directory with the native folder picker,
   or type an absolute path. Install/remove and repository enable/disable require
   confirmation and run on the background worker.
@@ -291,9 +295,12 @@ also defaults to `dev`. The channel is captured at build time.
   IDE Cargo paths were verified. Restart this app after PATH setup, then check in
   the agent's terminal with `crabfarm route status` too. The Diagnostics section
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
-- Settings: editable capacity with **Apply**, a **Build mode** radio group (**Automatic**,
-  **Prefer remote**, **Prefer local**, or **Adaptive**), explicit startup enable/disable, and light/dark/system theme
-  controls with an Orange (default), Blue, Teal or Violet main color. Appearance is saved across restarts. Prefer remote sends eligible jobs to the best peer with a free slot;
+- Settings > Appearance: light/dark/system themes, an Orange (default), Blue, Teal
+  or Violet main color, and window behavior. Appearance is saved across restarts.
+- Settings > Startup: explicit sign-in startup enable/disable.
+- Settings > Builds: editable capacity with **Apply** and a **Build mode** radio group
+  (**Automatic**, **Prefer remote**, **Prefer local**, or **Adaptive**).
+  Prefer remote sends eligible jobs to the best peer with a free slot;
   Automatic scores free slots and upload cost (ties go local). Prefer local uses
   a free local slot first, then spills eligible jobs to peers when local slots
   are full. Existing `prefer_remote` configuration remains supported when no
@@ -322,7 +329,7 @@ also defaults to `dev`. The channel is captured at build time.
   checking it makes minimizing hide the app to the tray. The choice applies
   immediately and is saved for next time alongside theme and color. Left-click opens
   the UI; only right-click shows the menu. The menu includes Open, shortcuts to
-  Overview, Machines, Cargo routing, Activity, Cache and Settings, Refresh status,
+  Overview, Machines, Activity and Settings, Refresh status,
   and Quit app (keep node running). Page shortcuts preserve any open dialog.
   If the tray cannot be created, both buttons behave normally.
   On macOS/Linux closing exits normally; tray support there is not implemented.
@@ -349,7 +356,7 @@ the app does not clear or overwrite the user's clipboard afterwards.
 
 - `main.rs` boots the iced daemon. `dashboard/mod.rs` opens the window, owns
   inputs, typed messages/actions, subscriptions and native tray integration.
-- `dashboard/view.rs` composes all six pages, read-only text editors and charts.
+- `dashboard/view.rs` composes the four main pages, Settings subtabs, read-only text editors and charts.
   Presentation blocks carry typed actions, never backend calls.
 - `dashboard/dialogs.rs` owns modal layout and dialog open/submit/close handling,
   including focus and clearing/removal of the secure join-code editor.
@@ -434,7 +441,7 @@ empty farms, overcommitted slot reports, explicit/system theme selection and
 tray-versus-Quit policy. No node is started or farm joined
 by launching these tests or merely opening the UI.
 
-Settings allows editing **Serving slots**, **Local slots**, and **Accept remote jobs**.
+Settings > Builds allows editing **Serving slots**, **Local slots**, and **Accept remote jobs**.
 Press **Apply** to save and update the running node. Increases admit waiting jobs;
 decreases let active jobs finish and delay new starts. Serving slots range from 0 to 128; local slots range from 1 to 128. Build-mode buttons apply immediately as well.
 When the node is stopped, settings are saved for its next start. If reload is not
@@ -442,9 +449,9 @@ acknowledged (including by an older node), the status message says the values we
 saved but could not be applied; update the node and retry Apply. Other configuration
 fields still require a restart.
 
-The **Cache** page also has live settings for **Compile cache**, **Retain job inputs**,
+The **Settings > Cache** subtab has live settings for **Compile cache**, **Retain job inputs**,
 **Compiled results limit (GB)** and **Job inputs limit (GB)**. Edit them, then press
-**Apply**. Settings has a **Configure cache** shortcut. Changes persist in `config.toml`
+**Apply**. Changes persist in `config.toml`
 and apply immediately to a running updated node, without interrupting builds.
 Limits use whole GB (1,073,741,824 bytes). A zero limit removes unused blobs during
 background cleanup; active job inputs remain pinned until the job releases them.
