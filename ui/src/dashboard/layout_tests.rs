@@ -205,10 +205,12 @@ fn activity_rows_share_one_horizontal_scroll_region() {
     let ui = fixture();
     let mut blocks = vec![];
     dialogs::heading(&mut blocks, "Activity");
-    for _ in 0..3 {
-        blocks.push(Block::JobRow(
-            ["crate", "Local", "Succeeded", "UTC", "1s", "—"].map(text_editor::Content::with_text),
-        ));
+    for i in 0..3 {
+        blocks.push(Block::JobRow {
+            id: (i > 0).then_some(crabfarm::proto::JobId([i; 16])),
+            cells: ["crate", "Local", "Succeeded", "UTC", "1s", "—"]
+                .map(text_editor::Content::with_text),
+        });
     }
     let renderer = styled_renderer();
     let mut element = ui.render_blocks(&blocks, false);
@@ -427,8 +429,9 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     let ui = fixture();
     let mut blocks = vec![];
     dialogs::heading(&mut blocks, "Activity");
-    blocks.push(Block::JobRow(
-        [
+    blocks.push(Block::JobRow {
+        id: None,
+        cells: [
             "Crate",
             "Destination",
             "Status",
@@ -437,11 +440,16 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
             "Reason",
         ]
         .map(text_editor::Content::with_text),
-    ));
-    for status in ["Succeeded", "Failed", "Disconnected", "Running"] {
-        blocks.push(Block::JobRow(
-            ["fixture", "Local", status, "UTC", "1s", "—"].map(text_editor::Content::with_text),
-        ));
+    });
+    for (i, status) in ["Succeeded", "Failed", "Disconnected", "Running"]
+        .into_iter()
+        .enumerate()
+    {
+        blocks.push(Block::JobRow {
+            id: Some(crabfarm::proto::JobId([i as u8; 16])),
+            cells: ["fixture", "Local", status, "UTC", "1s", "—"]
+                .map(text_editor::Content::with_text),
+        });
     }
     for theme in [Theme::Light, Theme::Dark] {
         let mut renderer = styled_renderer();
