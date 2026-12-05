@@ -276,12 +276,12 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
                     f(
                         if unknown_jobs > 0 { Level::Warn } else { Level::Note },
                         format!(
-                            "{} of {} libraries in {} were built without crabfarm{}. Crates that depend on them build locally (UnknownDependency).",
+                            "{} of {} libraries in {} lack a current crabfarm dependency record{}. Crates that depend on them build locally (UnknownDependency).",
                             unknown,
                             l.total,
                             l.dir.display(),
                             if l.changed > 0 {
-                                format!(" or changed since ({} of them)", l.changed)
+                                format!(" or changed since being recorded ({} of them)", l.changed)
                             } else {
                                 String::new()
                             }
