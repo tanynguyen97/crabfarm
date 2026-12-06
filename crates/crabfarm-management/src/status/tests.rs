@@ -538,3 +538,56 @@ fn strict_proc_macro_policy_explains_the_coverage_cost() {
     );
     assert!(!format_status(&st("me", 8, 0), &[], &[], 1000).contains("proc-macro policy"));
 }
+
+#[test]
+fn local_guidance_ranks_blockers_and_explains_intentional_work_in_status_and_watch() {
+    let counters = [
+        ("local.Linking".into(), 2),
+        ("local.Incremental".into(), 9),
+        ("local.NoPeer".into(), 4),
+        ("local.RemoteFailed".into(), 1),
+        ("local.EnvDependency".into(), 0),
+    ];
+    let local = st("me", 8, 0);
+    let status = format_status(&local, &[], &counters, 1000);
+    let watch = format_watch_frame(
+        &local,
+        &[],
+        &counters,
+        1000,
+        Duration::from_secs(1),
+        Duration::ZERO,
+        &WatchDelta::default(),
+        None,
+        false,
+        false,
+    );
+    for output in [status, watch] {
+        assert!(
+            output.contains("Incremental 9 · intentional local work"),
+            "{output}"
+        );
+        assert!(
+            output.contains("[profile.dev] incremental = false"),
+            "{output}"
+        );
+        assert!(
+            output.contains("remote_incremental = \"strip\""),
+            "{output}"
+        );
+        assert!(output.contains("loss of incremental reuse"), "{output}");
+        assert!(output.contains("NoPeer 4 · delegation blocked"), "{output}");
+        assert!(output.contains("rustup target add"), "{output}");
+        assert!(
+            output.contains("Linking 2 · intentional local work"),
+            "{output}"
+        );
+        assert!(output.contains("RemoteFailed 1 · local retry"), "{output}");
+        assert!(!output.contains("EnvDependency 0"), "{output}");
+        assert!(output.find("Incremental 9").unwrap() < output.find("NoPeer 4").unwrap());
+        assert!(
+            output.contains("Jobs bypassing this node are not recorded"),
+            "{output}"
+        );
+    }
+}

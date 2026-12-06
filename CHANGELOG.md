@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Rank the reasons builds stayed local in build reports, status/watch and UI
+  Activity. Show what to check and distinguish intentional local work from
+  blocked delegation and retries.
+
 ## 1.1.0
 
 - Show retained-input reuse separately from compiled-result hits in Settings >

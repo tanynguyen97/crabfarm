@@ -358,13 +358,7 @@ pub fn format_watch_frame(
         running_remote,
     ));
 
-    let reasons: Vec<String> = counters
-        .iter()
-        .filter_map(|(k, v)| k.strip_prefix("local.").map(|r| format!("{r} {v}")))
-        .collect();
-    if !reasons.is_empty() {
-        out.push_str(&format!("local because: {}\n", reasons.join(", ")));
-    }
+    out.push_str(&crate::local_guidance::format(counters));
     let (unrecorded, changed) = (
         counter(counters, "unknown_dep.not_recorded"),
         counter(counters, "unknown_dep.changed"),

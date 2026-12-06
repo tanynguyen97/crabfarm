@@ -30,4 +30,5 @@ pub mod node {
             .unwrap_or(0)
     }
 }
+pub mod local_guidance;
 pub mod machine_tests;

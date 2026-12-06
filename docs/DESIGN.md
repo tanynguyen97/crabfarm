@@ -1069,6 +1069,31 @@ Management can sample authenticated status and activity over one connection. Nod
 - Logs: `tracing` to stderr and appended to `<data>/logs/node.log` (**rotation is P2**), level from `CRABFARM_LOG` (default `info`; the wrapper prints its local-classification reasons to stderr when `CRABFARM_LOG` is set). Info level logs crate names, sizes, timings, failed job-connection causes, `TooLarge`, embedded local paths in `OUT_DIR`, and the first 64 distinct `UnknownDependency` paths per node run — never stderr contents, environment values, keys or tokens (CF-45).
 - `status` also shows peers that are known but offline, and a one-line summary first. While the `node-unresponsive` marker (section 10, CF-25) is live it starts with a warning line saying how long wrappers still skip the node, also when the node does not answer the status query. The counter `wrapper_gone` counts remote jobs dropped because their wrapper had left. `crabfarm doctor` walks the resolved Cargo target directory (or a supplied profile directory) without requiring profile names or layout markers. It collects regular `lib*.rlib` and nonempty `lib*.rmeta` files directly from every visited directory, covering host, cross-target and custom profiles, examples, `deps/`, and unit outputs such as `build/<crate>/<unit-hash>/out`, including nested output directories. Normalized absolute paths are counted once. The walk skips symlinks (including a symlink root), prunes directories named `incremental` and build-script output trees shaped as `build/<crate-hash>/out`, and visits at most eight directory levels below the root and 100,000 directory entries in total. Deeper or excess entries are omitted, so counts describe only the visited portion when either limit is reached. Discovery uses names, file types and metadata rather than reading arbitrary file contents; each candidate is compared with the dependency graph using its existing stamp/hash validation to distinguish recorded, changed and unrecorded libraries. Empty `.rmeta` placeholders from `clippy --all-targets` `--test` targets are ignored (CF-44). Doctor notes online peers with `accept_remote_jobs = false`, and prints a `CRABFARM_LOG=debug` + `node.log` note whenever it reports a warning or problem (CF-45). `crabfarm doctor --dump` (optional `--out <PATH>` and `--log-lines <N>`, default 200, conflicts with `--fix`) emits a strictly read-only, secret-free diagnostic bundle covering findings, effective `config.toml`, cargo/wrapper env & global/project configs, local and peer toolchains/targets with compatibility checks, all counters, on-disk metadata (never reading keys, `ipc.token`, or `invites.toml`), and the last `N` lines (capped at 256 KiB from EOF) of `logs/node.log` (CF-47).
 
+**Actionable local decisions.** Management supplies the same guidance for
+`crabfarm status`, status watch, build reports and UI Activity. Positive
+`local.*` counters are ranked by count (name breaks ties), with an explanation
+and a next step. Intentional compiler/output restrictions and placement choices
+are distinguished from blocked delegation and local retries. Guidance covers
+incremental profile settings and the explicit incremental-strip option (including
+lost reuse), toolchain/target checks, unrecorded or changed dependency artifacts,
+generated/native input coverage, and explicit non-secret environment declarations
+and forwarding. It offers no unsupported arbitrary file-input setting and never
+suggests weakening authentication, input validation or the strict macro safeguard.
+`NoPeer` remains an aggregate compatibility/availability reason, not a diagnosis
+of a particular missing compiler or target. Unknown future reasons stay visible
+as unclassified, with control characters removed and names limited to 64 characters.
+
+When `proc_macro_strict_local` is observed alongside `local.NotEligible`, at most
+that many decisions are split out as intentional `StrictProcMacro` work; their
+count is subtracted from the generic category, so totals do not grow. Neither
+absent counters nor a strict-policy setting alone manufacture historical jobs.
+The activity table labels the intent of recorded reasons where known; a per-job
+`NotEligible` keeps its raw label because the wire reason is aggregate.
+Status and UI counts cover this node since restart; build-report guidance uses
+before/after deltas and is withheld when the node interval is unavailable or
+changes. These are observed decisions, not complete job history: wrappers that
+bypass the node are invisible, and build scripts run outside the rustc boundary.
+
 **Build timing report.** Reports are enabled by default for build-capable `crabfarm cargo`
 invocations (also through `cargo crabfarm` or the enabled Cargo dispatcher).
 Help/version and non-build commands do not produce a report. Set the process-local

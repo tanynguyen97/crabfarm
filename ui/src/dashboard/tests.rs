@@ -468,6 +468,66 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
 }
 
 #[test]
+fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Activity;
+    ui.state.snapshot = Some(Box::new(backend::Snapshot {
+        in_farm: true,
+        can_invite: false,
+        running: true,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
+        local: Some(crabfarm::proto::Status {
+            node_id: crabfarm::proto::NodeId([1; 16]),
+            node_name: "fixture".into(),
+            host_triple: "fixture".into(),
+            slots_total: 1,
+            slots_busy: 0,
+            queue_len: 0,
+            speed: 100,
+            toolchains: vec![],
+            targets: vec![],
+            accepting: true,
+        }),
+        peers: vec![],
+        counters: vec![
+            ("local.RemoteFailed".into(), 1),
+            ("local.Incremental".into(), 9),
+            ("local.NotEligible".into(), 3),
+            ("proc_macro_strict_local".into(), 3),
+        ],
+        settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
+        jobs: Some(vec![crabfarm::proto::JobActivity {
+            job_id: crabfarm::proto::JobId([2; 16]),
+            crate_name: "fixture".into(),
+            started_unix_ms: 1,
+            elapsed_ms: 1,
+            destination: Some(crabfarm::proto::JobDestination::Local),
+            state: crabfarm::proto::JobState::Succeeded,
+            local_reason: Some(crabfarm::proto::LocalReason::Incremental),
+        }]),
+    }));
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("[profile.dev] incremental = false"), "{text}");
+    assert!(
+        text.contains("StrictProcMacro 3 · intentional local work"),
+        "{text}"
+    );
+    assert!(text.contains("RemoteFailed 1 · local retry"), "{text}");
+    assert!(!text.contains("NotEligible 3"), "{text}");
+    assert!(text.find("Incremental 9").unwrap() < text.find("RemoteFailed 1").unwrap());
+    assert!(
+        text.contains("Jobs bypassing this node are not recorded"),
+        "{text}"
+    );
+    assert!(ui.blocks.iter().any(|b| matches!(
+        b, Block::JobRow { id: Some(_), cells, .. }
+        if cells[5].text() == "Incremental · intentional local work"
+    )));
+}
+
+#[test]
 fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();

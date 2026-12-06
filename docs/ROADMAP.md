@@ -1,7 +1,8 @@
 # Build delegation and performance roadmap
 
-Status: Batch 1 is in progress. The proc-macro input safeguard and build
-reports are implemented; actionable fallback guidance is the next item.
+Status: Batch 1 is complete. The proc-macro input safeguard, build reports
+and actionable fallback guidance are implemented. Broader library eligibility
+is the next item in Batch 2.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -33,7 +34,7 @@ priority over broad cache and input optimizations.
 
 | Batch | Status | Work | Dependency and purpose |
 | --- | --- | --- | --- |
-| 1 | Safeguard and reports done; fallback guidance next | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
+| 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
 | 2 | Planned | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
 | 3 | Planned | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
@@ -97,15 +98,19 @@ do not predict LAN speedups.
 
 ### Actionable fallback guidance
 
-Next: turn the existing reason counts into specific next steps in management,
-CLI and UI: incremental profile settings, missing toolchains/targets, dependency
-artifacts not recorded through the wrapper, declared input requirements and
-explicit environment forwarding where permitted. Distinguish intentional local
-work from failed delegation; do not suggest weakening security checks.
-
-Acceptance: users can identify the largest blocker and its remedy, with an
-explanation when the invocation is intentionally unsupported. Existing counters
-must not be presented as a complete history of jobs that bypassed the node.
+Implemented: shared management guidance ranks observed local decisions by count
+in status, status watch, default build reports and UI Activity. Each reason has
+an explanation and next step, distinguishing intentional local restrictions and
+placement from blocked delegation and local retries. Remedies cover incremental
+profiles, the explicit strip option and its reuse cost, toolchain/target inspection
+and installation, wrapper dependency recording, generated/native input coverage,
+and explicit permitted environment forwarding. Arbitrary extra input declarations
+remain unsupported; strict macro inputs and security/equivalence checks remain
+in force. Counted strict-policy decisions are split from generic `NotEligible`
+without double-counting. `NoPeer` does not claim a particular missing toolchain.
+Build reports use interval deltas; all surfaces explain that node bypasses and
+build scripts are outside the observed rustc history. See
+[DESIGN.md section 13](DESIGN.md#13-observability).
 
 ## Batch 2: more crates without final linking
 

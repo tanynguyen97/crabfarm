@@ -111,22 +111,14 @@ pub(super) fn format(
     for (ms, label, samples) in stages {
         let _ = writeln!(text, "  {label}: {ms} ms ({samples} samples)");
     }
-    let mut reasons = after
+    let interval_counters = after
         .keys()
-        .filter_map(|key| {
-            let reason = key.strip_prefix("local.")?;
-            let n = delta(key);
-            (n > 0).then_some((n, reason))
-        })
+        .map(|key| ((*key).to_string(), delta(key)))
         .collect::<Vec<_>>();
-    reasons.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-    if !reasons.is_empty() {
-        let reasons = reasons
-            .iter()
-            .map(|(n, name)| format!("{name} {n}"))
-            .collect::<Vec<_>>();
-        let _ = writeln!(text, "  local decisions: {}", reasons.join(", "));
-    }
-    text.push_str("  Node totals include concurrent work, omit compiler calls that bypass the node, and can overlap; stage totals are not wall time.\n");
+    text.push_str(&crate::local_guidance::format(&interval_counters));
+    text.push_str("  Node totals include concurrent work; stages can overlap and their totals are not wall time.\n");
     text
 }
+
+#[cfg(test)]
+mod tests;
