@@ -207,6 +207,7 @@ fn keepalive_to_the_wrapper_needs_a_live_job() {
     // Age the last frame by hand: 31 s ago.
     let aged = Liveness {
         job: std::sync::Mutex::new(None),
+        package_root: None,
         base: Instant::now() - Duration::from_secs(40),
         last_ms: AtomicU64::new(9_000),
         remote: AtomicBool::new(true),
@@ -300,4 +301,79 @@ async fn live_mode_change_releases_resource_wait_without_holding_a_slot() {
         .unwrap()
         .unwrap();
     assert_eq!(node.local_sem.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn compile_timing_local_counts_only_successful_completed_runs() {
+    for code in [Some(0), Some(1), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "timing", "peer");
+        let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+        let (a, b) = tokio::io::duplex(4096);
+        let mut wrapper = Link::new(crate::transport::FramedConn::new(a));
+        let mut client = crate::transport::FramedConn::new(b);
+        let package = dir.path().join("package");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("lib.rs"), vec![b' '; 96 * 1024]).unwrap();
+        std::fs::write(package.join("notes.md"), vec![b' '; 512 * 1024]).unwrap();
+        let live = Liveness {
+            base: Instant::now() - Duration::from_secs(60),
+            package_root: Some(package),
+            job: std::sync::Mutex::new(None),
+            last_ms: AtomicU64::new(0),
+            remote: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+        };
+        let info = SubmitInfo {
+            produces: vec![],
+            externs: vec![],
+            input: ClientPath::parse(PathStyle::Posix, "/src/lib.rs").unwrap(),
+            search_dirs: vec![],
+            link_libs: vec![],
+        };
+        let client_task = tokio::spawn(async move {
+            assert!(matches!(
+                client.recv().await.unwrap(),
+                Some(Message::RunLocal { .. })
+            ));
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            if let Some(code) = code {
+                client
+                    .send(&Message::LocalDone {
+                        code,
+                        produces: vec![],
+                        capture: None,
+                    })
+                    .await
+                    .unwrap();
+            }
+        });
+        node.local_phase(&mut wrapper, LocalReason::NoPeer, &info, &live, None)
+            .await;
+        client_task.await.unwrap();
+        let counters = node.counters_snapshot();
+        let count = |name: &str| {
+            counters
+                .iter()
+                .find(|(key, _)| key == name)
+                .map_or(0, |(_, v)| *v)
+        };
+        assert_eq!(count("compile_local_samples"), u64::from(code == Some(0)));
+        assert_eq!(
+            count("compile_local_source.medium.samples"),
+            u64::from(code == Some(0))
+        );
+        assert_eq!(
+            count("compile_local_source.medium.bytes"),
+            if code == Some(0) { 96 * 1024 } else { 0 }
+        );
+        if code == Some(0) {
+            assert!(
+                (20..60_000).contains(&count("compile_local_ms")),
+                "queue/setup time must be excluded"
+            );
+        } else {
+            assert_eq!(count("compile_local_ms"), 0);
+        }
+    }
 }

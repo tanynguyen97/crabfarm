@@ -1132,3 +1132,64 @@ fn machines_starts_with_farm_diagram_before_individual_cards() {
     assert!(diagram < machine);
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Activity;
+    let mut snapshot = snapshot();
+    snapshot.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([0; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    snapshot.jobs = None;
+    snapshot.counters = vec![
+        ("remote_ok".into(), 100),
+        ("compile_remote_samples".into(), 2),
+        ("compile_remote_ms".into(), 2500),
+        ("compile_local_samples".into(), 4),
+        ("compile_local_ms".into(), 37_500),
+        ("compile_remote_source.small.samples".into(), 2),
+        ("compile_remote_source.small.ms".into(), 2500),
+        ("compile_remote_source.small.bytes".into(), 8192),
+        ("compile_local_source.small.samples".into(), 1),
+        ("compile_local_source.small.ms".into(), 1500),
+        ("compile_local_source.small.bytes".into(), 6144),
+        ("compile_local_source.1mib.samples".into(), 1),
+        ("compile_local_source.1mib.ms".into(), 6000),
+        ("compile_local_source.1mib.bytes".into(), 2 << 20),
+        ("compile_local_source.4gib.samples".into(), 1),
+        ("compile_local_source.4gib.ms".into(), 30_000),
+        ("compile_local_source.4gib.bytes".into(), 6 << 30),
+    ];
+    ui.state.snapshot = Some(Box::new(snapshot));
+    ui.search = "no matching jobs".into();
+    ui.filters.destination = DestinationFilter::Serving;
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("Under 64 KiB"));
+    assert!(text.contains("Remote: 1.25 s/job · 4.0 KiB average · 2 jobs"));
+    assert!(text.contains("Local: 1.50 s/job · 6.0 KiB average · 1 job"));
+    assert!(text.contains("1 MiB to under 16 MiB"));
+    assert!(text.contains("4 GiB to under 16 GiB"));
+    assert!(text.contains("Local: 30.00 s/job · 6.0 GiB average · 1 job"));
+    assert!(text.contains("Local: 6.00 s/job · 2.0 MiB average · 1 job"));
+    assert!(text.contains("Source size unavailable: 1 local job"));
+    assert!(!text.contains("3.00 s/job"));
+    ui.state.snapshot.as_mut().unwrap().counters.clear();
+    ui.rebuild();
+    assert!(page_text(&ui).contains("No successful jobs with measured source size yet."));
+    ui.state.snapshot.as_mut().unwrap().local = None;
+    ui.rebuild();
+    assert!(!page_text(&ui).contains("s/job average"));
+    assert!(page_text(&ui).contains("No live counters available."));
+    assert!(requests.try_recv().is_err());
+}

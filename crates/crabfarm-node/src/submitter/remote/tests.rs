@@ -101,3 +101,111 @@ async fn a_peer_that_trickles_frames_cannot_outlive_the_job_deadline() {
     );
     assert!(Instant::now() < deadline + Duration::from_secs(2));
 }
+
+#[tokio::test]
+async fn compile_timing_remote_excludes_failed_unstarted_and_cached_jobs() {
+    use crate::proto::{JobId, PathStyle, ToolchainId};
+    for (code, started, cache) in [
+        (0, true, false),
+        (1, true, false),
+        (0, false, false),
+        (0, true, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "timing", "peer");
+        let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+        let path = |s: &str| ClientPath::parse(PathStyle::Posix, s).unwrap();
+        let spec = JobSpec {
+            job_id: JobId([1; 16]),
+            toolchain: ToolchainId {
+                release: "fixture".into(),
+                commit_hash: "fixture".into(),
+                commit_date: "fixture".into(),
+                host: "fixture".into(),
+            },
+            target: "fixture".into(),
+            crate_name: "fixture".into(),
+            args: vec![],
+            cwd: path("/src"),
+            env: vec![],
+            extra_env: vec![],
+            build_env: vec![],
+            inputs: vec![],
+            dirs: vec![],
+            out_dir: path("/out"),
+            no_retain: true,
+            needs_host: false,
+            cache_paths: vec![],
+            shared_cache: false,
+        };
+        let info = SubmitInfo {
+            produces: vec![],
+            externs: vec![],
+            input: path("/src/lib.rs"),
+            search_dirs: vec![],
+            link_libs: vec![],
+        };
+        let plan = Plan {
+            spec: spec.clone(),
+            targets: vec![],
+            files: Default::default(),
+            pending: Default::default(),
+        };
+        let source = if cache {
+            Source::Cache(Origin::Local)
+        } else {
+            Source::Job {
+                plan: &plan,
+                target: NodeId([2; 16]),
+            }
+        };
+        let (mut link, mut peer) = duplex_link();
+        let (mut wrapper, _client) = duplex_link();
+        let peer_task = tokio::spawn(async move {
+            if !cache {
+                assert!(matches!(
+                    peer.recv().await.unwrap(),
+                    Some(Message::JobRequest { .. })
+                ));
+            }
+            if started {
+                peer.send(&Message::Started).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+            peer.send(&Message::Exit { code }).await.unwrap();
+        });
+        let package = dir.path().join("package");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("lib.rs"), b"pub fn test() {}").unwrap();
+        let live = Liveness::with_package_root(Some(package));
+        assert!(matches!(
+            node.drive_remote_inner(&mut wrapper, &mut link, &spec, &info, source, false, &live)
+                .await
+                .unwrap(),
+            RemoteEnd::Done(_)
+        ));
+        peer_task.await.unwrap();
+        let counters = node.counters_snapshot();
+        let count = |name: &str| {
+            counters
+                .iter()
+                .find(|(key, _)| key == name)
+                .map_or(0, |(_, v)| *v)
+        };
+        let measured = code == 0 && started && !cache;
+        assert_eq!(count("compile_remote_samples"), u64::from(measured));
+        assert_eq!(
+            count("compile_remote_source.small.samples"),
+            u64::from(measured)
+        );
+        assert_eq!(
+            count("compile_remote_source.small.bytes"),
+            if measured { 16 } else { 0 }
+        );
+        if measured {
+            assert!(count("compile_remote_ms") >= 20);
+        } else {
+            assert_eq!(count("compile_remote_ms"), 0);
+        }
+    }
+}

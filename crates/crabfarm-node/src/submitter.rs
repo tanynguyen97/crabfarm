@@ -4,6 +4,7 @@
 //! wrapper a local slot.
 
 mod cache;
+mod compile_timing;
 mod connection;
 mod outputs;
 mod planning;
@@ -21,6 +22,7 @@ use crate::link::Link;
 use crate::node::{Node, lock};
 use crate::proto::{ClientPath, JobSpec, LocalReason, Message};
 use cache::{CacheCtx, Origin, stores_local_result};
+use compile_timing::CompileDestination;
 use preparation::{PrepError, Prepared, covers_input};
 use remote::{DoneInfo, RemoteEnd};
 use std::sync::Arc;
@@ -95,6 +97,7 @@ impl Drop for RunningGuard {
 pub(crate) struct Liveness {
     job: std::sync::Mutex<Option<crate::proto::JobId>>,
     base: Instant,
+    package_root: Option<std::path::PathBuf>,
     last_ms: AtomicU64,
     /// A remote attempt is in flight (waiting on a peer).
     remote: AtomicBool,
@@ -104,9 +107,14 @@ pub(crate) struct Liveness {
 
 impl Liveness {
     pub(crate) fn new() -> Arc<Liveness> {
+        Self::with_package_root(None)
+    }
+
+    fn with_package_root(package_root: Option<std::path::PathBuf>) -> Arc<Liveness> {
         Arc::new(Liveness {
             job: std::sync::Mutex::new(None),
             base: Instant::now(),
+            package_root,
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -284,7 +292,9 @@ impl Node {
                     // "the job is alive" (a frame came from the peer in the last
                     // 30 s), so a dead peer reaches the wrapper's own fallback
                     // instead of being papered over (CF-25).
-                    let live = Liveness::new();
+                    let live = Liveness::with_package_root(
+                        preparation::env_path(&spec, "CARGO_MANIFEST_DIR").map(|p| p.to_local()),
+                    );
                     *lock(&live.job) = Some(spec.job_id);
                     lock(&self.activity).push(crate::proto::JobActivity {
                         job_id: spec.job_id,
@@ -591,6 +601,7 @@ impl Node {
         // race onto the socket behind `RunLocal` and cause a Windows TCP reset
         // when the wrapper closes after `LocalDone` (CF-44).
         live.stopped.store(true, Ordering::Release);
+        let compile_started = Instant::now();
         if wrapper.send(Message::RunLocal { reason }).await.is_err() {
             lock(&self.depgraph).finish(&info.produces, false);
             return;
@@ -598,12 +609,13 @@ impl Node {
         // Files older than this are not outputs of this run.
         let started = std::time::SystemTime::now();
         let mut capture = None;
-        let ok = loop {
+        let elapsed = loop {
             match wrapper.recv().await {
                 Some(Message::LocalDone {
                     code, capture: c, ..
                 }) => {
                     capture = c;
+                    let elapsed = compile_started.elapsed();
                     self.note_activity(live, |job| {
                         job.state = if code == 0 {
                             crate::proto::JobState::Succeeded
@@ -611,15 +623,20 @@ impl Node {
                             crate::proto::JobState::Failed
                         }
                     });
-                    break code == 0;
+                    break (code == 0).then_some(elapsed);
                 }
                 Some(_) => continue,
-                None => break false,
+                None => break None,
             }
         };
+        let ok = elapsed.is_some();
         lock(&self.depgraph).finish(&info.produces, ok);
         drop(permit);
         drop(running);
+        if let Some(elapsed) = elapsed {
+            self.record_compile_timing(CompileDestination::Local, live, elapsed)
+                .await;
+        }
         if ok && let (Some(c), Some(cap)) = (ctx, capture) {
             if c.local_ok && stores_local_result(reason) {
                 self.store_local(c, info, cap, started).await;

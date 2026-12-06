@@ -1,6 +1,7 @@
 //! Remote job protocol, bounded transfers and result application.
 
 use super::cache::Origin;
+use super::compile_timing::CompileDestination;
 use super::connection::OPEN_DEADLINE;
 use super::outputs::{OutputBudget, Relay, output_allowed, write_temp};
 use super::planning::Plan;
@@ -252,6 +253,7 @@ impl Node {
         // The first `error` diagnostic of the job, for the log when it exits
         // nonzero: a remote failure that a local run then cures needs a cause.
         let mut first_error: Option<String> = None;
+        let mut compile_started = None;
         loop {
             let m = next_frame(link, job_deadline).await?;
             live.touch();
@@ -271,6 +273,7 @@ impl Node {
                 // The executor's heartbeat: the job is alive, nothing to apply.
                 Message::Started => {
                     if let Some(inputs) = inputs.take() {
+                        compile_started = Some(Instant::now());
                         self.count_many(&inputs.counters());
                     }
                 }
@@ -408,6 +411,8 @@ impl Node {
                     if pending.is_some() {
                         bail!("exit inside an output transfer");
                     }
+                    // Measure through returned outputs, excluding preparation and input upload.
+                    let compile_elapsed = compile_started.map(|started| started.elapsed());
                     // Files first, then the lines that announce them, then `Exit`.
                     if self.wrapper_gone(wrapper).await {
                         let _ = link.send(Message::Cancel).await;
@@ -468,11 +473,18 @@ impl Node {
                             p.sent.extend(spec.inputs.iter().map(|i| i.hash));
                         }
                     }
-                    wrapper.send(Message::Exit { code }).await.ok();
+                    let delivered = wrapper.send(Message::Exit { code }).await.is_ok();
                     // The wrapper has its answer; it speaks again only to ask
                     // for a local retry, and `handle_submit` resumes the
                     // keepalives then.
                     live.stopped.store(true, Ordering::Release);
+                    if delivered
+                        && ok
+                        && let Some(elapsed) = compile_elapsed
+                    {
+                        self.record_compile_timing(CompileDestination::Remote, live, elapsed)
+                            .await;
+                    }
                     return Ok(RemoteEnd::Done(DoneInfo {
                         capture: (record && code == 0).then_some(capture),
                         bytes: applied,

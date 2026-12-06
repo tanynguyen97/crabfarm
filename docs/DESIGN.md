@@ -407,7 +407,26 @@ Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
-restart for summary counters, not a per-build timeline. Its primary view lists
+restart for summary counters, not a per-build timeline. It compares local and remote
+average seconds per successful job, average source size and sample count within
+size bands split at 64 KiB, 1 MiB, 16 MiB, 256 MiB, 1 GiB, 4 GiB and 16 GiB.
+Each split marks the lower bound of the next band. The UI can also display a
+combined 1 MiB and up band from nodes that report the older counters.
+Size estimates sum regular `.rs` file sizes under Cargo's package directory,
+excluding hidden entries, the root `target` directory and symlinks. This reads
+file metadata only; no source content, generated inputs outside the package or
+compiled dependencies are counted. Measurements stop at 10,000 visited entries
+and use an available preparation permit, after releasing the local slot or
+notifying the wrapper of remote completion. Unavailable sizes (including
+admission-only local jobs without a package directory) count separately. Local
+timing runs from `RunLocal` to `LocalDone`; remote timing spans `Started` to
+`Exit`, including returned outputs but excluding preparation, reservation and
+input upload. Size collection itself is outside the timed interval. Failed,
+disconnected, unstarted and cache-replayed runs are excluded. Equal source size
+can still entail different compiler work. Counters reset on node restart and are
+independent of job history and its filters. The bands do not change remote job
+eligibility or input size limits. No wire message layout changes are required.
+The primary Activity view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
 local start time with its UTC offset, elapsed time and local fallback reason.
 The `Start time (Local)` column uses the UI machine's timezone at each job's start,

@@ -287,6 +287,12 @@ also defaults to `dev`. The channel is captured at build time.
    to all retained jobs before pagination. Changing filters returns to the newest
    matching page; Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
+  Remote and local averages are grouped by estimated Rust source size, with bands
+  split at 64 KiB, 1 MiB, 16 MiB, 256 MiB, 1 GiB, 4 GiB and 16 GiB. Each reports seconds
+  per successful job, average source size and sample count. Jobs without a
+  size estimate are counted separately. Remote timing includes returned outputs;
+  queueing, input upload, failed jobs and cache replays are excluded. Size bands
+  help compare similar jobs, though file size does not measure compiler complexity.
   Jobs bypassing the node are not recorded.
 - Settings > Cache: local usage measured automatically while the page is open, an
   **Open cache folder** action, the selectable absolute storage path, live hits,
