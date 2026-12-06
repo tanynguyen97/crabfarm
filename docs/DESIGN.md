@@ -288,9 +288,10 @@ live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
 an empty full-height dialog for a short warning. A running node exposes a
 **Stop/Restart node** sidebar control whose modal offers **Stop**, **Restart**,
-and **Cancel**. Dialog panels render on a separate foreground layer above the
-dimmed page backdrop. Stop uses authenticated shutdown; Restart waits for shutdown
-to complete before requesting a start through the existing daemon launcher.
+and **Cancel**. Dialog panels render on a separate foreground layer while the
+page background keeps its normal brightness. Stop uses authenticated shutdown;
+Restart waits for shutdown to complete before requesting a start through the
+existing daemon launcher.
 A failed shutdown prevents starting a replacement. Both operations run on the
 background worker and refresh status on completion; Cancel sends no request.
 Startup configuration is unchanged. The sidebar shows “Node running” in green
@@ -428,10 +429,16 @@ independent of job history and its filters. The bands do not change remote job
 eligibility or input size limits. No wire message layout changes are required.
 The primary Activity view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
-local start time with its UTC offset, elapsed time and local fallback reason.
-The `Start time (Local)` column uses the UI machine's timezone at each job's start,
-including daylight-saving changes; if timezone lookup fails, it shows a time
-explicitly labeled UTC. Accepted inbound jobs show
+relative start time, elapsed time and local fallback reason.
+The `Start time` column shows compact ages such as `30s ago`, `1m23s ago`,
+`1h23m ago` or `1d1h ago`, refreshed with the activity metadata. Ages use whole
+seconds below a minute, minutes and seconds below an hour, hours and minutes
+below a day, and days and hours thereafter; zero lower units are omitted.
+Future start times caused by clock skew show `0s ago`. Only hovering a job's
+start-time cell reveals its exact local timestamp with the UTC offset. The tooltip
+uses the UI machine's timezone at each job's start, including daylight-saving
+changes; if timezone lookup fails, it shows a time explicitly labeled UTC.
+Accepted inbound jobs show
 `Serving` and the requesting machine, with a separate destination filter. They
 are recorded after spec validation: queued while receiving inputs, running when
 rustc starts, then succeeded, failed, or disconnected on cancellation, peer loss
@@ -554,7 +561,13 @@ responses from a dismissed invitation dialog are discarded even if another
 invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
-the node or install a service. Capacity settings are editable under Settings > Builds and applied through authenticated IPC. That subtab exposes `build_mode` as four mutually exclusive, selected-state buttons:
+the node or install a service. Boolean settings use a checkbox and its label on
+one row: Accept remote jobs, Compile cache, Retain job inputs for reuse, Share
+registry results across worktrees, Minimize to tray (Windows), and Startup at sign-in.
+Capacity and cache checkboxes show unapplied drafts independently of numeric-input
+validation and remain disabled during background operations. Capacity settings are
+editable under Settings > Builds and applied through authenticated IPC. That
+subtab exposes `build_mode` as four mutually exclusive, selected-state buttons:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot
 first and spills eligible jobs to the best peer when local capacity is full.
@@ -596,7 +609,8 @@ than extending outside the minimum-size window. Submit/confirmation and Cancel
 stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
-Startup confirmation dialogs preserve the background brightness.
+Every dialog preserves the page and sidebar brightness in both themes; the opaque
+panel and its shadow distinguish it from the blocked background.
 The sidebar keeps setup/node controls pinned above the status bar; status
 refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from
@@ -617,10 +631,10 @@ Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside
 the UI, so Cargo setup and maintenance have their required executables.
-Settings shows only **Enable startup** when startup is off or **Disable startup**
-when it is on, without an ellipsis, with confirmation required before changing the
-entry. The confirmed UI action manages per-user sign-in startup for the selected
-data home. On Windows, disabling removes the Crabfarm Run entry even if it points
+Settings shows a **Startup at sign-in** checkbox reflecting the reported startup
+state. Toggling opens a confirmation dialog before changing the entry; canceling
+leaves the checkbox unchanged, and it updates after the worker confirms success.
+The confirmed UI action manages per-user sign-in startup for the selected data home. On Windows, disabling removes the Crabfarm Run entry even if it points
 at another install; CLI `service uninstall` and installer cleanup retain their
 install-ownership guard. The worker reads startup status after the operation and
 reports success only if it matches the requested value. Settings updates that

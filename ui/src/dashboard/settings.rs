@@ -60,28 +60,34 @@ impl Dashboard {
                 if config.retain_blobs { "yes" } else { "no" }
             ),
         );
-        note(blocks, "Compile cache");
-        blocks.push(Block::Buttons(vec![
-            ("On", Action::CacheEnabled(true), enabled),
-            ("Off", Action::CacheEnabled(false), enabled),
-        ]));
-        note(blocks, "Retain job inputs for reuse");
+        let cache = self.cache_settings.enabled.unwrap_or(config.cache);
+        blocks.push(Block::Checkbox {
+            label: "Compile cache",
+            checked: cache,
+            action: Action::CacheEnabled(!cache),
+            enabled,
+        });
+        let retain = self.cache_settings.retain.unwrap_or(config.retain_blobs);
+        blocks.push(Block::Checkbox {
+            label: "Retain job inputs for reuse",
+            checked: retain,
+            action: Action::RetainBlobs(!retain),
+            enabled,
+        });
         note(
             blocks,
             "Retained inputs avoid uploads to peers. The peer still compiles the crate; its retention policy also applies.",
         );
-        blocks.push(Block::Buttons(vec![
-            ("Yes", Action::RetainBlobs(true), enabled),
-            ("No", Action::RetainBlobs(false), enabled),
-        ]));
-        note(
-            blocks,
-            "Share registry results across worktrees (stable compiler paths)",
-        );
-        blocks.push(Block::Buttons(vec![
-            ("On", Action::CacheWorktrees(true), enabled),
-            ("Off", Action::CacheWorktrees(false), enabled),
-        ]));
+        let worktrees = self
+            .cache_settings
+            .worktrees
+            .unwrap_or(config.cache_worktrees);
+        blocks.push(Block::Checkbox {
+            label: "Share registry results across worktrees",
+            checked: worktrees,
+            action: Action::CacheWorktrees(!worktrees),
+            enabled,
+        });
         note(
             blocks,
             "On by default for eligible registry libraries on Windows x64 MSVC with Rust 1.100+. Stable paths can change what appears in compiler artifacts and debug information. Source locations stay unchanged. Proc macros, generated inputs and native libraries use exact-path caching. Local fallback uses the same path policy, including when the node is stopped. Rebuild Cargo-fresh artifacts to apply a changed policy.",
@@ -157,7 +163,12 @@ impl Dashboard {
         #[cfg(windows)]
         {
             heading(b, "Window behavior");
-            b.push(Block::MinimizeToTray(self.state.minimize_to_tray));
+            b.push(Block::Checkbox {
+                label: "Minimize to tray",
+                checked: self.state.minimize_to_tray,
+                action: Action::MinimizeToTray(!self.state.minimize_to_tray),
+                enabled: true,
+            });
             note(
                 b,
                 "Off by default. When enabled, minimizing hides the window to the tray. Changes apply immediately and are saved for next time.",
@@ -181,18 +192,22 @@ impl Dashboard {
             );
             b.push(Block::Input(Input::ServingSlots, "Serving slots"));
             b.push(Block::Input(Input::LocalSlots, "Local slots"));
-            note(b, "Accept remote jobs");
+            let accepting = self
+                .accepting
+                .unwrap_or(snapshot.settings.accept_remote_jobs);
+            b.push(Block::Checkbox {
+                label: "Accept remote jobs",
+                checked: accepting,
+                action: Action::AcceptRemote(!accepting),
+                enabled,
+            });
             buttons(
                 b,
-                vec![
-                    ("Yes", Action::AcceptRemote(true), enabled),
-                    ("No", Action::AcceptRemote(false), enabled),
-                    (
-                        "Apply",
-                        Action::ApplyCapacity,
-                        enabled && self.capacity_values().is_some(),
-                    ),
-                ],
+                vec![(
+                    "Apply",
+                    Action::ApplyCapacity,
+                    enabled && self.capacity_values().is_some(),
+                )],
             );
             note(
                 b,
@@ -247,21 +262,12 @@ impl Dashboard {
         heading(b, "Startup at sign-in");
         if let Some(snapshot) = &s.snapshot {
             match snapshot.autostart {
-                Ok(on) => {
-                    note(b, if on { "Enabled" } else { "Disabled" });
-                    buttons(
-                        b,
-                        vec![(
-                            if on {
-                                "Disable startup"
-                            } else {
-                                "Enable startup"
-                            },
-                            Action::Confirm(Confirmation::Startup(!on)),
-                            enabled,
-                        )],
-                    );
-                }
+                Ok(on) => b.push(Block::Checkbox {
+                    label: "Startup at sign-in",
+                    checked: on,
+                    action: Action::Confirm(Confirmation::Startup(!on)),
+                    enabled,
+                }),
                 Err(reason) => note(b, reason.message()),
             }
         } else {

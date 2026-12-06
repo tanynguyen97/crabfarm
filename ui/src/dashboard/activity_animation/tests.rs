@@ -173,6 +173,7 @@ fn frames_leave_selectable_metadata_intact_and_only_visible_rows_drive_frames() 
             Block::JobRow {
                 id: Some(JobId([1, ..])),
                 cells,
+                ..
             } => Some(cells),
             _ => None,
         })

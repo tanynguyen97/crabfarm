@@ -244,23 +244,6 @@ impl Dashboard {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
-                            Action::CacheEnabled(value) => self
-                                .cache_settings_values()
-                                .is_some_and(|s| s.cache == *value),
-                            Action::CacheWorktrees(value) => self
-                                .cache_settings_values()
-                                .is_some_and(|s| s.cache_worktrees == *value),
-                            Action::RetainBlobs(value) => self
-                                .cache_settings_values()
-                                .is_some_and(|s| s.retain_blobs == *value),
-                            Action::AcceptRemote(value) => {
-                                self.accepting.or_else(|| {
-                                    self.state
-                                        .snapshot
-                                        .as_ref()
-                                        .map(|s| s.settings.accept_remote_jobs)
-                                }) == Some(*value)
-                            }
                             Action::BuildMode(mode) => self
                                 .state
                                 .snapshot
@@ -272,11 +255,7 @@ impl Dashboard {
                             Action::Theme(_)
                             | Action::Accent(_)
                             | Action::CacheMode(_)
-                            | Action::BuildMode(_)
-                            | Action::AcceptRemote(_)
-                            | Action::CacheEnabled(_)
-                            | Action::CacheWorktrees(_)
-                            | Action::RetainBlobs(_) => style::Role::Choice(selected),
+                            | Action::BuildMode(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
@@ -321,22 +300,22 @@ impl Dashboard {
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
-                #[cfg(windows)]
-                Block::MinimizeToTray(checked) => {
+                Block::Checkbox {
+                    label,
+                    checked,
+                    action,
+                    enabled,
+                } => {
                     let mut control = widget::checkbox(*checked)
-                        .label("Minimize to tray")
+                        .label(*label)
                         .size(18)
                         .text_size(style::BODY_SIZE)
                         .font(style::BODY);
-                    if interactive {
-                        control = control
-                            .on_toggle(|enabled| Message::Act(Action::MinimizeToTray(enabled)));
+                    let message = (*enabled && interactive).then_some(Message::Act(*action));
+                    if let Some(message) = message.clone() {
+                        control = control.on_toggle(move |_| message.clone());
                     }
-                    super::super::keyboard_button::wrap(
-                        control,
-                        "minimize-to-tray".into(),
-                        interactive.then_some(Message::Act(Action::MinimizeToTray(!checked))),
-                    )
+                    super::super::keyboard_button::wrap(control, (*label).into(), message)
                 }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
@@ -489,7 +468,11 @@ impl Dashboard {
                 .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
-                Block::JobRow { id, cells } => {
+                Block::JobRow {
+                    id,
+                    cells,
+                    started_at,
+                } => {
                     let header = id.is_none();
                     let effect = id.map_or(Default::default(), |id| {
                         self.activity_animation.effect(id, self.animation_now)
@@ -497,7 +480,7 @@ impl Dashboard {
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
                         .iter()
-                        .zip([180., 150., 110., 248., 72., 200.])
+                        .zip([180., 150., 110., 120., 72., 200.])
                         .enumerate()
                     {
                         // iced mutably borrows Content while drawing the editor.
@@ -525,6 +508,20 @@ impl Dashboard {
                         if interactive {
                             editor = editor.on_action(move |a| Message::Cell(index, cell, a));
                         }
+                        let editor: Element<'a, Message> = if cell == 3
+                            && let Some(timestamp) = started_at
+                        {
+                            tooltip(
+                                editor,
+                                text(timestamp).size(style::CAPTION_SIZE).font(style::BODY),
+                                tooltip::Position::Bottom,
+                            )
+                            .padding(8)
+                            .style(style::card)
+                            .into()
+                        } else {
+                            editor.into()
+                        };
                         cells_row = cells_row.push(editor);
                     }
                     let row = container(cells_row).style(move |theme| {

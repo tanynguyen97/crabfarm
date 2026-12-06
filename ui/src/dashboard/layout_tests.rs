@@ -317,15 +317,9 @@ fn activity_rows_share_one_horizontal_scroll_region() {
     for i in 0..3 {
         blocks.push(Block::JobRow {
             id: (i > 0).then_some(crabfarm::proto::JobId([i; 16])),
-            cells: [
-                "crate",
-                "Local",
-                "Succeeded",
-                "2026-12-05 12:34:56 UTC+07:00",
-                "1s",
-                "—",
-            ]
-            .map(text_editor::Content::with_text),
+            started_at: (i > 0).then(|| "2026-12-05 12:34:56 UTC+07:00".into()),
+            cells: ["crate", "Local", "Succeeded", "1h23m ago", "1s", "—"]
+                .map(text_editor::Content::with_text),
         });
     }
     let renderer = styled_renderer();
@@ -547,11 +541,12 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     dialogs::heading(&mut blocks, "Activity");
     blocks.push(Block::JobRow {
         id: None,
+        started_at: None,
         cells: [
             "Crate",
             "Destination",
             "Status",
-            "Start time (Local)",
+            "Start time",
             "Elapsed",
             "Reason",
         ]
@@ -563,15 +558,9 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     {
         blocks.push(Block::JobRow {
             id: Some(crabfarm::proto::JobId([i as u8; 16])),
-            cells: [
-                "fixture",
-                "Local",
-                status,
-                "2026-12-05 12:34:56 UTC+07:00",
-                "1s",
-                "—",
-            ]
-            .map(text_editor::Content::with_text),
+            started_at: Some("2026-12-05 12:34:56 UTC+07:00".into()),
+            cells: ["fixture", "Local", status, "1h23m ago", "1s", "—"]
+                .map(text_editor::Content::with_text),
         });
     }
     for theme in [Theme::Light, Theme::Dark] {
@@ -622,26 +611,43 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             .filter(include)
             .map(|(tab, section)| (tab, section, None, 640, 520));
         let dialogs = [
-            Dialog::Setup,
-            Dialog::JoinFarm,
-            Dialog::ChangeCache,
-            Dialog::ChangeCacheConfirm,
-            Dialog::Invite,
-            Dialog::NodeControl,
-            Dialog::Confirm(Confirmation::ClearCache),
-            Dialog::Confirm(Confirmation::Startup(false)),
-            Dialog::Confirm(Confirmation::Startup(true)),
+            (Dialog::Setup, SettingsSection::CargoRouting),
+            (Dialog::JoinFarm, SettingsSection::CargoRouting),
+            (Dialog::JoinFarmConfirm, SettingsSection::CargoRouting),
+            (Dialog::RouteEnable(true), SettingsSection::CargoRouting),
+            (Dialog::RouteEnable(false), SettingsSection::CargoRouting),
+            (
+                Dialog::Confirm(Confirmation::RouteInstall(true)),
+                SettingsSection::CargoRouting,
+            ),
+            (
+                Dialog::Confirm(Confirmation::RouteInstall(false)),
+                SettingsSection::CargoRouting,
+            ),
+            (Dialog::ChangeCache, SettingsSection::Cache),
+            (Dialog::ChangeCacheConfirm, SettingsSection::Cache),
+            (
+                Dialog::Confirm(Confirmation::ClearCache),
+                SettingsSection::Cache,
+            ),
+            (
+                Dialog::Confirm(Confirmation::Startup(false)),
+                SettingsSection::Startup,
+            ),
+            (
+                Dialog::Confirm(Confirmation::Startup(true)),
+                SettingsSection::Startup,
+            ),
+            (Dialog::Invite, SettingsSection::Builds),
+            (Dialog::NodeControl, SettingsSection::Builds),
         ]
         .into_iter()
+        // Modal surfaces and background brightness are accent-independent. Keep the
+        // complete dialog matrix on the default accent; Settings above covers all four.
         .filter(|_| accent == AccentChoice::Orange)
-        .map(|dialog| {
-            (
-                Tab::Overview,
-                SettingsSection::Appearance,
-                Some(dialog),
-                640,
-                520,
-            )
+        .flat_map(|(dialog, section)| {
+            [(1080, 760), (640, 520)]
+                .map(move |(width, height)| (Tab::Settings, section, Some(dialog), width, height))
         });
         for (tab, section, dialog, width, height) in pages.chain(compact).chain(dialogs) {
             let size = iced::Size::new(width as f32, height as f32);
@@ -739,13 +745,28 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                     "header crab must contain the selected main color ({theme})"
                 );
             }
-            if matches!(dialog, Some(Dialog::Confirm(Confirmation::Startup(_)))) {
-                // The upper-right page margin is outside the centered dialog and its shadow.
-                let offset = ((10 * width + width - 10) * 4) as usize;
+            if dialog.is_some() {
+                // Blank margins are outside the centered dialog and its shadow. Background
+                // controls stay blocked, but neither the page nor sidebar should darken.
+                for (x, y, expected) in [
+                    (width - 10, 10, style::colors(&theme).background),
+                    (8, height / 2, style::colors(&theme).sidebar),
+                ] {
+                    let offset = ((y * width + x) * 4) as usize;
+                    assert_eq!(
+                        &pixels[offset..offset + 4],
+                        &expected.into_rgba8(),
+                        "dialog must preserve background brightness ({theme}, {} at {x},{y})",
+                        section.label(),
+                    );
+                }
+                // Sample the panel's blank left padding, away from text, borders and shadow.
+                let offset = ((height / 2 * width + width / 2 - 228) * 4) as usize;
                 assert_eq!(
                     &pixels[offset..offset + 4],
-                    &style::colors(&theme).background.into_rgba8(),
-                    "startup confirmation must preserve the page brightness ({theme})"
+                    &style::colors(&theme).surface.into_rgba8(),
+                    "dialog panel must stay opaque ({theme}, {})",
+                    section.label(),
                 );
             }
             // Optional review output contains synthetic fixtures only, never farm data.
@@ -757,7 +778,15 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::JoinFarm) => "Join".into(),
                         Some(Dialog::Invite) => "Invite".into(),
                         Some(Dialog::NodeControl) => "NodeControl".into(),
-                        Some(_) => "Confirmation".into(),
+                        Some(Dialog::JoinFarmConfirm) => "JoinConfirm".into(),
+                        Some(Dialog::ChangeCache) => "ChangeCache".into(),
+                        Some(Dialog::ChangeCacheConfirm) => "ChangeCacheConfirm".into(),
+                        Some(Dialog::RouteEnable(enabled)) => format!("RouteEnable-{enabled}"),
+                        Some(Dialog::Confirm(Confirmation::RouteInstall(enabled))) =>
+                            format!("RouteInstall-{enabled}"),
+                        Some(Dialog::Confirm(Confirmation::ClearCache)) => "ClearCache".into(),
+                        Some(Dialog::Confirm(Confirmation::Startup(enabled))) =>
+                            format!("Startup-{enabled}"),
                         None if tab == Tab::Settings =>
                             format!("Settings-{}", section.label().replace(' ', "-")),
                         None => tab.title().replace(' ', "-"),
@@ -770,17 +799,6 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             drop(element);
             if let Some(saved) = saved_snapshot {
                 ui.state.snapshot = saved;
-            }
-            if matches!(dialog, Some(Dialog::NodeControl)) {
-                // Sample the panel's blank left padding, away from text, borders and shadow.
-                // The backdrop must dim the page without dimming the dialog surface.
-                let offset = ((height / 2 * width + width / 2 - 228) * 4) as usize;
-                let expected = style::colors(&theme).surface.into_rgba8();
-                assert_eq!(
-                    &pixels[offset..offset + 4],
-                    &expected,
-                    "node dialog must stay opaque above its backdrop ({theme})"
-                );
             }
         }
     }
@@ -843,19 +861,18 @@ fn real_pointer_events_navigate_and_modal_blocks_the_same_background_control() {
 }
 
 #[test]
-#[cfg(windows)]
-fn minimize_to_tray_checkbox_supports_keyboard_activation_and_blocks_modal_background() {
+fn settings_checkboxes_stay_in_one_row_and_support_keyboard_without_modal_actions() {
     use iced::advanced::{
         Layout,
         widget::{Id, Operation, operation::Focusable},
     };
-    struct FocusCheckbox;
+    struct FocusCheckbox(&'static str);
     impl Operation for FocusCheckbox {
         fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
             visit(self);
         }
         fn focusable(&mut self, id: Option<&Id>, _: iced::Rectangle, state: &mut dyn Focusable) {
-            if id == Some(&Id::new("minimize-to-tray")) {
+            if id == Some(&Id::new(self.0)) {
                 state.focus();
             }
         }
@@ -863,49 +880,77 @@ fn minimize_to_tray_checkbox_supports_keyboard_activation_and_blocks_modal_backg
     let mut ui = fixture();
     ui.state.tab = Tab::Settings;
     let renderer = styled_renderer();
-    for modal in [false, true] {
-        ui.state.dialog = modal.then_some(Dialog::Setup);
-        ui.rebuild();
-        let mut element = ui.render_blocks(&ui.blocks, false);
-        let mut tree = Tree::new(element.as_widget());
-        let node = element.as_widget_mut().layout(
-            &mut tree,
-            &renderer,
-            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(600., 2000.)),
-        );
-        element.as_widget_mut().operate(
-            &mut tree,
-            Layout::new(&node),
-            &renderer,
-            &mut FocusCheckbox,
-        );
-        let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Space),
-            location: iced::keyboard::Location::Standard,
-            modifiers: iced::keyboard::Modifiers::default(),
-            text: None,
-            repeat: false,
-        });
-        let mut messages = Vec::new();
-        element.as_widget_mut().update(
-            &mut tree,
-            &event,
-            Layout::new(&node),
-            iced::mouse::Cursor::Unavailable,
-            &renderer,
-            &mut iced::advanced::clipboard::Null,
-            &mut iced::advanced::Shell::new(&mut messages),
-            &node.bounds(),
-        );
-        assert_eq!(
-            messages
-                .iter()
-                .any(|message| matches!(message, Message::Act(Action::MinimizeToTray(true)))),
-            !modal
-        );
+    let mut checkbox_count = 0;
+    for section in SettingsSection::ALL {
+        ui.settings_section = section;
+        for modal in [false, true] {
+            for busy in [false, true] {
+                ui.state.dialog = modal.then_some(Dialog::Setup);
+                ui.state.busy = busy;
+                ui.rebuild();
+                for block in &ui.blocks {
+                    let Block::Checkbox {
+                        label,
+                        action,
+                        enabled,
+                        ..
+                    } = block
+                    else {
+                        continue;
+                    };
+                    if !modal && !busy {
+                        checkbox_count += 1;
+                    }
+                    let mut element = ui.render_blocks(std::slice::from_ref(block), false);
+                    let mut tree = Tree::new(element.as_widget());
+                    // At the 640px minimum window width, the sidebar, page padding
+                    // and section padding leave 352px for a settings control.
+                    let node = element.as_widget_mut().layout(
+                        &mut tree,
+                        &renderer,
+                        &layout::Limits::new(iced::Size::ZERO, iced::Size::new(352., 2000.)),
+                    );
+                    assert!(node.size().height <= 22., "{label} must fit in one row");
+                    element.as_widget_mut().operate(
+                        &mut tree,
+                        Layout::new(&node),
+                        &renderer,
+                        &mut FocusCheckbox(label),
+                    );
+                    let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+                        modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+                        physical_key: iced::keyboard::key::Physical::Code(
+                            iced::keyboard::key::Code::Space,
+                        ),
+                        location: iced::keyboard::Location::Standard,
+                        modifiers: iced::keyboard::Modifiers::default(),
+                        text: None,
+                        repeat: false,
+                    });
+                    let mut messages = Vec::new();
+                    element.as_widget_mut().update(
+                        &mut tree,
+                        &event,
+                        Layout::new(&node),
+                        iced::mouse::Cursor::Unavailable,
+                        &renderer,
+                        &mut iced::advanced::clipboard::Null,
+                        &mut iced::advanced::Shell::new(&mut messages),
+                        &node.bounds(),
+                    );
+                    assert_eq!(
+                        messages.iter().filter(|message| matches!(message,
+                            Message::Act(actual) if std::mem::discriminant(actual) == std::mem::discriminant(action)
+                        )).count(),
+                        usize::from(*enabled && !modal),
+                        "{label}: busy={busy}, modal={modal}",
+                    );
+                }
+            }
+        }
     }
+    assert_eq!(checkbox_count, if cfg!(windows) { 6 } else { 5 });
 }
 
 #[test]
@@ -934,4 +979,84 @@ fn empty_status_strip_collapses_and_a_notice_restores_it() {
     ui.state.set_message("", std::time::Instant::now());
     ui.rebuild();
     assert_eq!(strip_height(&ui), 0.);
+}
+
+#[test]
+fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
+    use iced::advanced::{Layout, Shell};
+    use iced::{Event, Point, Rectangle, mouse};
+
+    let ui = fixture();
+    let timestamp = "2026-12-05 12:34:56 UTC+07:00";
+    let blocks = [Block::JobRow {
+        id: Some(crabfarm::proto::JobId([1; 16])),
+        started_at: Some(timestamp.into()),
+        cells: ["fixture", "Local", "Succeeded", "1h23m ago", "1s", "—"]
+            .map(text_editor::Content::with_text),
+    }];
+    let renderer = styled_renderer();
+    let mut element = ui.render_blocks(&blocks, false);
+    let mut tree = Tree::new(element.as_widget());
+    let size = iced::Size::new(1080., 200.);
+    let viewport = Rectangle::with_size(size);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, size),
+    );
+    assert!(
+        element
+            .as_widget_mut()
+            .overlay(
+                &mut tree,
+                Layout::new(&node),
+                &renderer,
+                &viewport,
+                iced::Vector::ZERO,
+            )
+            .is_none(),
+        "exact timestamp must be hidden before hovering"
+    );
+
+    fn start_cell(node: &layout::Node, offset: iced::Vector) -> Option<Point> {
+        let bounds = node.bounds();
+        if bounds.width == 120. && bounds.height == 32. {
+            return Some(bounds.center() + offset);
+        }
+        node.children()
+            .iter()
+            .find_map(|child| start_cell(child, offset + iced::Vector::new(bounds.x, bounds.y)))
+    }
+    let point = start_cell(&node, iced::Vector::ZERO).expect("start-time cell");
+    let mut messages = Vec::new();
+    for position in [point, Point::new(1., 1.)] {
+        element.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::CursorMoved { position }),
+            Layout::new(&node),
+            mouse::Cursor::Available(position),
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &viewport,
+        );
+        let overlay = element.as_widget_mut().overlay(
+            &mut tree,
+            Layout::new(&node),
+            &renderer,
+            &viewport,
+            iced::Vector::ZERO,
+        );
+        if position == point {
+            let mut overlay = overlay.expect("hovering start time must reveal its timestamp");
+            let node = overlay.as_overlay_mut().layout(&renderer, size);
+            assert!(
+                node.size().width > 120.,
+                "tooltip must fit the full timestamp"
+            );
+            assert!(node.size().height > 0.);
+        } else {
+            assert!(overlay.is_none(), "moving away must hide the timestamp");
+        }
+    }
 }

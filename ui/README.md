@@ -32,8 +32,13 @@ legend shows a dash rather than inventing counts when live status is unavailable
 The headless software-rendering test draws all main pages and Settings subtabs in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture
-1080×760 and 640×520 RGBA previews (four bytes per pixel), including compact
-dialogs; filenames include dimensions, theme and main color. Settings previews cover all four main colors. No live farm data is included.
+1080×760 and 640×520 RGBA previews (four bytes per pixel), including every
+dialog variant in both sizes; filenames include the dialog/action, dimensions,
+theme and main color. Settings previews cover all four main colors; the full dialog
+matrix uses the default Orange accent.
+Dialogs keep the page and sidebar at their normal brightness while blocking
+background mouse and keyboard input. Rendering tests check background brightness
+and opaque dialog surfaces in both themes. No live farm data is included.
 
 The feature-parity audit against the final GPUI implementation (`ee69576^`)
 restores a shared horizontal Activity table scroller (not one per row), contextual
@@ -318,7 +323,8 @@ also defaults to `dev`. The channel is captured at build time.
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
 - Settings > Appearance: light/dark/system themes, an Orange (default), Blue, Teal
   or Violet main color, and window behavior. Appearance is saved across restarts.
-- Settings > Startup: explicit sign-in startup enable/disable.
+- Settings > Startup: a **Startup at sign-in** checkbox with confirmation before
+  enabling or disabling startup. Canceling keeps the current state.
 - Settings > Builds: editable capacity with **Apply** and a **Build mode** radio group
   (**Automatic**, **Prefer remote**, **Prefer local**, or **Adaptive**).
   Prefer remote sends eligible jobs to the best peer with a free slot;
@@ -465,7 +471,10 @@ empty farms, overcommitted slot reports, explicit/system theme selection and
 tray-versus-Quit policy. No node is started or farm joined
 by launching these tests or merely opening the UI.
 
-Settings > Builds allows editing **Serving slots**, **Local slots**, and **Accept remote jobs**.
+Boolean settings use single-row checkboxes with the label beside the tick box,
+including **Minimize to tray** and **Startup at sign-in**.
+Settings > Builds allows editing **Serving slots**, **Local slots**, and the
+**Accept remote jobs** checkbox.
 Press **Apply** to save and update the running node. Increases admit waiting jobs;
 decreases let active jobs finish and delay new starts. Serving slots range from 0 to 128; local slots range from 1 to 128. Build-mode buttons apply immediately as well.
 When the node is stopped, settings are saved for its next start. If reload is not

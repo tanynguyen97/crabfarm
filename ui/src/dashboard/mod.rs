@@ -156,8 +156,12 @@ pub(super) enum Block {
         size: f32,
         height: f32,
     },
-    #[cfg(windows)]
-    MinimizeToTray(bool),
+    Checkbox {
+        label: &'static str,
+        checked: bool,
+        action: Action,
+        enabled: bool,
+    },
     Badges(Vec<Badge>),
     FarmMap(Vec<view::farm_map::FarmMachine>),
     Buttons(Vec<(&'static str, Action, bool)>),
@@ -174,6 +178,7 @@ pub(super) enum Block {
     JobRow {
         id: Option<crabfarm::proto::JobId>,
         cells: [text_editor::Content; 6],
+        started_at: Option<String>,
     },
 }
 

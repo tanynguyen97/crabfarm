@@ -361,22 +361,13 @@ impl Dashboard {
                 _ => 480,
             })
             .style(style::modal);
-            let backdrop = container(Space::new())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| container::Style {
-                    background: (!matches!(dialog, Dialog::Confirm(Confirmation::Startup(_))))
-                        .then_some(Color::from_rgba(0., 0., 0., 0.45).into()),
-                    ..Default::default()
-                });
             let overlay = container(modal)
                 .padding(20)
                 .center_x(Length::Fill)
                 .center_y(Length::Fill);
-            // Keep the backdrop below dialog surfaces; startup leaves it transparent.
+            // Block background input without changing the page or sidebar brightness.
             widget::stack![
                 super::super::keyboard_button::wrap(base, "modal-background".into(), None),
-                backdrop,
                 widget::opaque(overlay)
             ]
             .into()

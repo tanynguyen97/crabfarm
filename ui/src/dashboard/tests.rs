@@ -444,6 +444,13 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
         assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
         assert_eq!(rows[1][1].text(), "Serving · 02020202");
+        assert_eq!(rows[0][3].text(), "Start time");
+        assert!(rows[1][3].text().ends_with(" ago"));
+        assert!(ui.blocks.iter().any(|block| matches!(
+            block,
+            Block::JobRow { id: Some(_), started_at: Some(timestamp), .. }
+                if timestamp.contains("UTC") && !timestamp.ends_with(" ago")
+        )));
     }
     ui.filters.destination = DestinationFilter::Serving;
     ui.rebuild();
@@ -789,6 +796,15 @@ fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
     // Polling must not overwrite a draft.
     ui.rebuild();
     assert_eq!(ui.capacity_values(), Some((8, 3, false)));
+    assert!(ui.blocks.iter().any(|block| matches!(
+        block,
+        Block::Checkbox {
+            label: "Accept remote jobs",
+            checked: false,
+            action: Action::AcceptRemote(true),
+            enabled: true
+        }
+    )));
     let _ = ui.update(Message::Act(Action::ApplyCapacity));
     assert!(matches!(
         requests.try_recv().unwrap(),
@@ -852,7 +868,21 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
         ));
         let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
         assert!(requests.try_recv().is_err());
+        let _ = ui.update(Message::Act(Action::CacheEnabled(true)));
+        assert!(
+            ui.blocks.iter().any(|block| matches!(
+                block,
+                Block::Checkbox {
+                    label: "Compile cache",
+                    checked: true,
+                    action: Action::CacheEnabled(false),
+                    enabled: true
+                }
+            )),
+            "invalid numeric limits must not clear a checkbox's draft"
+        );
         assert!(ui.cache_settings_values().is_none());
+        let _ = ui.update(Message::Act(Action::CacheEnabled(false)));
     }
     ui.state.dialog = Some(Dialog::NodeControl);
     let _ = ui.update(Message::Act(Action::CacheEnabled(true)));
@@ -871,20 +901,26 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     ui.state.tab = Tab::Settings;
     ui.rebuild();
     assert!(!ui.state.minimize_to_tray);
-    assert!(
-        ui.blocks
-            .iter()
-            .any(|block| matches!(block, Block::MinimizeToTray(false)))
-    );
+    assert!(ui.blocks.iter().any(|block| matches!(
+        block,
+        Block::Checkbox {
+            label: "Minimize to tray",
+            checked: false,
+            ..
+        }
+    )));
     ui.state.send(Request::Snapshot);
     assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
     assert!(ui.state.minimize_to_tray);
-    assert!(
-        ui.blocks
-            .iter()
-            .any(|block| matches!(block, Block::MinimizeToTray(true)))
-    );
+    assert!(ui.blocks.iter().any(|block| matches!(
+        block,
+        Block::Checkbox {
+            label: "Minimize to tray",
+            checked: true,
+            ..
+        }
+    )));
     assert!(requests.try_recv().is_err());
     replies
         .send(Ok(backend::Reply::Message("fixture")))
@@ -935,28 +971,17 @@ fn startup_settings_offer_confirmed_actions_and_explain_unavailability() {
             .blocks
             .iter()
             .filter_map(|block| match block {
-                Block::Buttons(actions) => Some(actions),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|(label, action, enabled)| match action {
-                Action::Confirm(Confirmation::Startup(on)) => Some((*label, *on, *enabled)),
+                Block::Checkbox {
+                    label,
+                    checked,
+                    action: Action::Confirm(Confirmation::Startup(on)),
+                    enabled,
+                } => Some((*label, *checked, *on, *enabled)),
                 _ => None,
             })
             .collect();
         match startup {
-            Ok(on) => assert_eq!(
-                actions,
-                vec![(
-                    if on {
-                        "Disable startup"
-                    } else {
-                        "Enable startup"
-                    },
-                    !on,
-                    true
-                )]
-            ),
+            Ok(on) => assert_eq!(actions, vec![("Startup at sign-in", on, !on, true)]),
             Err(reason) => {
                 assert!(actions.is_empty());
                 assert!(page_text(&ui).contains(reason.message()));
@@ -967,6 +992,23 @@ fn startup_settings_offer_confirmed_actions_and_explain_unavailability() {
         requests.try_recv().is_err(),
         "rendering must not read or change startup"
     );
+    for on in [false, true] {
+        ui.state.snapshot.as_mut().unwrap().autostart = Ok(on);
+        let _ = ui.update(Message::Act(Action::Confirm(Confirmation::Startup(!on))));
+        assert!(
+            matches!(ui.state.dialog, Some(Dialog::Confirm(Confirmation::Startup(value))) if value == !on)
+        );
+        assert!(requests.try_recv().is_err());
+        let _ = ui.update(Message::Act(Action::CloseDialog));
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::Checkbox { label: "Startup at sign-in", checked, .. } if *checked == on
+        )));
+        let _ = ui.update(Message::Act(Action::Confirm(Confirmation::Startup(!on))));
+        let _ = ui.update(Message::Act(Action::Submit));
+        assert!(matches!(requests.try_recv(), Ok(Request::Startup(value)) if value == !on));
+        assert!(requests.try_recv().is_err());
+        ui.state.busy = false;
+    }
 }
 
 #[test]
