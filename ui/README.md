@@ -312,7 +312,8 @@ also defaults to `dev`. The channel is captured at build time.
   runs existing Doctor checks explicitly and shows findings and hints without repairs.
 - Settings > Appearance: light/dark/system themes, an Orange (default), Blue, Teal
   or Violet main color, and window behavior. Appearance is saved across restarts.
-- Settings > Startup: explicit sign-in startup enable/disable.
+- Settings > Startup: a **Startup at sign-in** checkbox with confirmation before
+  enabling or disabling startup. Canceling keeps the current state.
 - Settings > Builds: editable capacity with **Apply** and a **Build mode** radio group
   (**Automatic**, **Prefer remote**, **Prefer local**, or **Adaptive**).
   Prefer remote sends eligible jobs to the best peer with a free slot;
@@ -459,7 +460,10 @@ empty farms, overcommitted slot reports, explicit/system theme selection and
 tray-versus-Quit policy. No node is started or farm joined
 by launching these tests or merely opening the UI.
 
-Settings > Builds allows editing **Serving slots**, **Local slots**, and **Accept remote jobs**.
+Boolean settings use single-row checkboxes with the label beside the tick box,
+including **Minimize to tray** and **Startup at sign-in**.
+Settings > Builds allows editing **Serving slots**, **Local slots**, and the
+**Accept remote jobs** checkbox.
 Press **Apply** to save and update the running node. Increases admit waiting jobs;
 decreases let active jobs finish and delay new starts. Serving slots range from 0 to 128; local slots range from 1 to 128. Build-mode buttons apply immediately as well.
 When the node is stopped, settings are saved for its next start. If reload is not

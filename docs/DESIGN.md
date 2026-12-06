@@ -535,7 +535,13 @@ responses from a dismissed invitation dialog are discarded even if another
 invitation dialog has been opened in the meantime. Explicit code
 copying places it on the OS clipboard, which the app
 does not overwrite later. Setup does not automatically start
-the node or install a service. Capacity settings are editable under Settings > Builds and applied through authenticated IPC. That subtab exposes `build_mode` as four mutually exclusive, selected-state buttons:
+the node or install a service. Boolean settings use a checkbox and its label on
+one row: Accept remote jobs, Compile cache, Retain job inputs for reuse, Share
+registry results across worktrees, Minimize to tray (Windows), and Startup at sign-in.
+Capacity and cache checkboxes show unapplied drafts independently of numeric-input
+validation and remain disabled during background operations. Capacity settings are
+editable under Settings > Builds and applied through authenticated IPC. That
+subtab exposes `build_mode` as four mutually exclusive, selected-state buttons:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot
 first and spills eligible jobs to the best peer when local capacity is full.
@@ -598,10 +604,10 @@ Startup and node controls expect the companion beside
 `crabfarmd`, as does the CLI's existing service implementation.
 The worktree helper's Start and Build actions build both the CLI and daemon beside
 the UI, so Cargo setup and maintenance have their required executables.
-Settings shows only **Enable startup** when startup is off or **Disable startup**
-when it is on, without an ellipsis, with confirmation required before changing the
-entry. The confirmed UI action manages per-user sign-in startup for the selected
-data home. On Windows, disabling removes the Crabfarm Run entry even if it points
+Settings shows a **Startup at sign-in** checkbox reflecting the reported startup
+state. Toggling opens a confirmation dialog before changing the entry; canceling
+leaves the checkbox unchanged, and it updates after the worker confirms success.
+The confirmed UI action manages per-user sign-in startup for the selected data home. On Windows, disabling removes the Crabfarm Run entry even if it points
 at another install; CLI `service uninstall` and installer cleanup retain their
 install-ownership guard. The worker reads startup status after the operation and
 reports success only if it matches the requested value. Settings updates that

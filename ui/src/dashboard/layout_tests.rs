@@ -843,19 +843,18 @@ fn real_pointer_events_navigate_and_modal_blocks_the_same_background_control() {
 }
 
 #[test]
-#[cfg(windows)]
-fn minimize_to_tray_checkbox_supports_keyboard_activation_and_blocks_modal_background() {
+fn settings_checkboxes_stay_in_one_row_and_support_keyboard_without_modal_actions() {
     use iced::advanced::{
         Layout,
         widget::{Id, Operation, operation::Focusable},
     };
-    struct FocusCheckbox;
+    struct FocusCheckbox(&'static str);
     impl Operation for FocusCheckbox {
         fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
             visit(self);
         }
         fn focusable(&mut self, id: Option<&Id>, _: iced::Rectangle, state: &mut dyn Focusable) {
-            if id == Some(&Id::new("minimize-to-tray")) {
+            if id == Some(&Id::new(self.0)) {
                 state.focus();
             }
         }
@@ -863,49 +862,77 @@ fn minimize_to_tray_checkbox_supports_keyboard_activation_and_blocks_modal_backg
     let mut ui = fixture();
     ui.state.tab = Tab::Settings;
     let renderer = styled_renderer();
-    for modal in [false, true] {
-        ui.state.dialog = modal.then_some(Dialog::Setup);
-        ui.rebuild();
-        let mut element = ui.render_blocks(&ui.blocks, false);
-        let mut tree = Tree::new(element.as_widget());
-        let node = element.as_widget_mut().layout(
-            &mut tree,
-            &renderer,
-            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(600., 2000.)),
-        );
-        element.as_widget_mut().operate(
-            &mut tree,
-            Layout::new(&node),
-            &renderer,
-            &mut FocusCheckbox,
-        );
-        let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
-            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Space),
-            location: iced::keyboard::Location::Standard,
-            modifiers: iced::keyboard::Modifiers::default(),
-            text: None,
-            repeat: false,
-        });
-        let mut messages = Vec::new();
-        element.as_widget_mut().update(
-            &mut tree,
-            &event,
-            Layout::new(&node),
-            iced::mouse::Cursor::Unavailable,
-            &renderer,
-            &mut iced::advanced::clipboard::Null,
-            &mut iced::advanced::Shell::new(&mut messages),
-            &node.bounds(),
-        );
-        assert_eq!(
-            messages
-                .iter()
-                .any(|message| matches!(message, Message::Act(Action::MinimizeToTray(true)))),
-            !modal
-        );
+    let mut checkbox_count = 0;
+    for section in SettingsSection::ALL {
+        ui.settings_section = section;
+        for modal in [false, true] {
+            for busy in [false, true] {
+                ui.state.dialog = modal.then_some(Dialog::Setup);
+                ui.state.busy = busy;
+                ui.rebuild();
+                for block in &ui.blocks {
+                    let Block::Checkbox {
+                        label,
+                        action,
+                        enabled,
+                        ..
+                    } = block
+                    else {
+                        continue;
+                    };
+                    if !modal && !busy {
+                        checkbox_count += 1;
+                    }
+                    let mut element = ui.render_blocks(std::slice::from_ref(block), false);
+                    let mut tree = Tree::new(element.as_widget());
+                    // At the 640px minimum window width, the sidebar, page padding
+                    // and section padding leave 352px for a settings control.
+                    let node = element.as_widget_mut().layout(
+                        &mut tree,
+                        &renderer,
+                        &layout::Limits::new(iced::Size::ZERO, iced::Size::new(352., 2000.)),
+                    );
+                    assert!(node.size().height <= 22., "{label} must fit in one row");
+                    element.as_widget_mut().operate(
+                        &mut tree,
+                        Layout::new(&node),
+                        &renderer,
+                        &mut FocusCheckbox(label),
+                    );
+                    let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+                        modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+                        physical_key: iced::keyboard::key::Physical::Code(
+                            iced::keyboard::key::Code::Space,
+                        ),
+                        location: iced::keyboard::Location::Standard,
+                        modifiers: iced::keyboard::Modifiers::default(),
+                        text: None,
+                        repeat: false,
+                    });
+                    let mut messages = Vec::new();
+                    element.as_widget_mut().update(
+                        &mut tree,
+                        &event,
+                        Layout::new(&node),
+                        iced::mouse::Cursor::Unavailable,
+                        &renderer,
+                        &mut iced::advanced::clipboard::Null,
+                        &mut iced::advanced::Shell::new(&mut messages),
+                        &node.bounds(),
+                    );
+                    assert_eq!(
+                        messages.iter().filter(|message| matches!(message,
+                            Message::Act(actual) if std::mem::discriminant(actual) == std::mem::discriminant(action)
+                        )).count(),
+                        usize::from(*enabled && !modal),
+                        "{label}: busy={busy}, modal={modal}",
+                    );
+                }
+            }
+        }
     }
+    assert_eq!(checkbox_count, if cfg!(windows) { 6 } else { 5 });
 }
 
 #[test]

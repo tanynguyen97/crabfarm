@@ -244,23 +244,6 @@ impl Dashboard {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
-                            Action::CacheEnabled(value) => self
-                                .cache_settings_values()
-                                .is_some_and(|s| s.cache == *value),
-                            Action::CacheWorktrees(value) => self
-                                .cache_settings_values()
-                                .is_some_and(|s| s.cache_worktrees == *value),
-                            Action::RetainBlobs(value) => self
-                                .cache_settings_values()
-                                .is_some_and(|s| s.retain_blobs == *value),
-                            Action::AcceptRemote(value) => {
-                                self.accepting.or_else(|| {
-                                    self.state
-                                        .snapshot
-                                        .as_ref()
-                                        .map(|s| s.settings.accept_remote_jobs)
-                                }) == Some(*value)
-                            }
                             Action::BuildMode(mode) => self
                                 .state
                                 .snapshot
@@ -272,11 +255,7 @@ impl Dashboard {
                             Action::Theme(_)
                             | Action::Accent(_)
                             | Action::CacheMode(_)
-                            | Action::BuildMode(_)
-                            | Action::AcceptRemote(_)
-                            | Action::CacheEnabled(_)
-                            | Action::CacheWorktrees(_)
-                            | Action::RetainBlobs(_) => style::Role::Choice(selected),
+                            | Action::BuildMode(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
@@ -321,22 +300,22 @@ impl Dashboard {
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
-                #[cfg(windows)]
-                Block::MinimizeToTray(checked) => {
+                Block::Checkbox {
+                    label,
+                    checked,
+                    action,
+                    enabled,
+                } => {
                     let mut control = widget::checkbox(*checked)
-                        .label("Minimize to tray")
+                        .label(*label)
                         .size(18)
                         .text_size(style::BODY_SIZE)
                         .font(style::BODY);
-                    if interactive {
-                        control = control
-                            .on_toggle(|enabled| Message::Act(Action::MinimizeToTray(enabled)));
+                    let message = (*enabled && interactive).then_some(Message::Act(*action));
+                    if let Some(message) = message.clone() {
+                        control = control.on_toggle(move |_| message.clone());
                     }
-                    super::super::keyboard_button::wrap(
-                        control,
-                        "minimize-to-tray".into(),
-                        interactive.then_some(Message::Act(Action::MinimizeToTray(!checked))),
-                    )
+                    super::super::keyboard_button::wrap(control, (*label).into(), message)
                 }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
