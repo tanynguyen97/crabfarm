@@ -117,6 +117,39 @@ pub(crate) enum Message {
     SystemThemeChanged,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MachineRole {
+    Owner,
+    Member,
+    Unknown,
+    NoFarm,
+}
+
+impl MachineRole {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Owner => "Farm owner · node",
+            Self::Member => "Farm member · node",
+            Self::Unknown => "Farm member · role unavailable",
+            Self::NoFarm => "No farm",
+        }
+    }
+}
+
+pub(super) enum Badge {
+    Neutral(&'static str),
+    Farm(MachineRole),
+}
+
+impl Badge {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Neutral(label) => label,
+            Self::Farm(role) => role.label(),
+        }
+    }
+}
+
 pub(super) enum Block {
     Text {
         content: text_editor::Content,
@@ -125,7 +158,8 @@ pub(super) enum Block {
     },
     #[cfg(windows)]
     MinimizeToTray(bool),
-    Badges(Vec<&'static str>),
+    Badges(Vec<Badge>),
+    FarmMap(Vec<view::farm_map::FarmMachine>),
     Buttons(Vec<(&'static str, Action, bool)>),
     SettingsNavigation,
     ActivityFilters,

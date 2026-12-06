@@ -2,7 +2,7 @@
 
 use super::super::dialogs::{heading, note};
 use super::super::{Action, Block, Dashboard, Input, Message, style};
-use super::pages::{buttons, utc};
+use super::pages::{buttons, local_time};
 use crate::activity::{DestinationFilter, StatusFilter};
 use iced::{
     Element, Length,
@@ -125,7 +125,7 @@ impl Dashboard {
                     "Crate",
                     "Destination",
                     "Status",
-                    "Started (UTC)",
+                    "Start time (Local)",
                     "Elapsed",
                     "Local reason",
                 ]
@@ -169,7 +169,7 @@ impl Dashboard {
                         job.crate_name.clone(),
                         destination,
                         format!("{:?}", job.state),
-                        utc(job.started_unix_ms / 1000),
+                        local_time(job.started_unix_ms / 1000),
                         format!("{:.2}s", job.elapsed_ms as f64 / 1000.),
                         job.local_reason
                             .map_or_else(|| "—".into(), |r| format!("{r:?}")),

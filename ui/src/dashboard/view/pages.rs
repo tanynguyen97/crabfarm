@@ -148,6 +148,33 @@ pub(super) fn utc(seconds: u64) -> String {
         .unwrap_or_else(|_| "Unknown time".into())
 }
 
+pub(super) fn local_time(seconds: u64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(seconds as i64)
+        .map(
+            |datetime| match time::UtcOffset::local_offset_at(datetime) {
+                Ok(offset) => {
+                    let local = datetime.to_offset(offset);
+                    let total_seconds = offset.whole_seconds();
+                    let sign = if total_seconds < 0 { '-' } else { '+' };
+                    let absolute_seconds = total_seconds.unsigned_abs();
+                    format!(
+                        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC{sign}{:02}:{:02}",
+                        local.year(),
+                        local.month() as u8,
+                        local.day(),
+                        local.hour(),
+                        local.minute(),
+                        local.second(),
+                        absolute_seconds / 3600,
+                        (absolute_seconds % 3600) / 60,
+                    )
+                }
+                Err(_) => format!("{} UTC", utc(seconds)),
+            },
+        )
+        .unwrap_or_else(|_| "Unknown time".into())
+}
+
 /// Keep Windows canonical paths readable while retaining their absolute location.
 pub(in crate::dashboard) fn display_path(path: &std::path::Path) -> String {
     let text = path.display().to_string();

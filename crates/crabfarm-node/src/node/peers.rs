@@ -13,6 +13,8 @@ pub struct PeerState {
     pub host_triple: String,
     pub status: Option<Status>,
     pub(crate) farm_host: Option<bool>,
+    /// Earliest next optional role query, shared by live control connections.
+    pub(super) farm_role_retry_at: Option<Instant>,
     /// Live control connections (inbound and outbound).
     pub conns: u32,
     /// EWMA of upload throughput to this peer, bits per second.
@@ -100,6 +102,7 @@ impl PeerState {
             host_triple: String::new(),
             status: None,
             farm_host: None,
+            farm_role_retry_at: None,
             conns: 0,
             bandwidth_bps: crate::scheduler::DEFAULT_BANDWIDTH_BPS,
             pending: 0,

@@ -197,14 +197,27 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 
 ## Desktop companion (development)
 
-Machines shows one card per machine: name, badges for this machine/farm host/node
+Machines starts with a responsive farm diagram showing each named machine, its
+role and connection state above a shared peer-to-peer build lane. The diagram
+illustrates farm membership and each peer's connection to this machine; it does
+not infer connections between remote peers. Owner tiles and role badges use the
+selected primary accent; member tiles use secondary colors, and unknown roles
+stay neutral. Machine cards use matching role borders, with a soft primary
+background for the owner. Roles remain labeled so color is not the only cue.
+Machines shows one card per machine: name, badges for this machine/farm owner/node
 and connection state, then host triple, serving capacity, local queue and
 work-admission state. This machine remains visible while stopped. A farm host is
 the member holding the invitation CA key; it is also a compilation node, not a
 central scheduler. Remote roles are discovered on a dedicated authenticated
-connection (`QueryMachineInfo` / `MachineInfo`), exposed in status counters as
-`farm_host.<node-id>` (0 or 1); absent means unknown, including older peers and
-offline members. The local `farm_host` counter also signals diagnostic support.
+connection (`QueryMachineInfo` / `MachineInfo`) when a peer connects. While the
+role remains unknown, incoming status updates retry discovery at most once every
+30 seconds, with a 10-second request deadline. Duplicate control connections
+share that retry limit; a fully disconnected peer clears its role and retry state.
+A failed query never overwrites a known role. Role discovery uses its own retry
+timing and does not read or change the job connection backoff. Optional role
+messages stay off control connections so older peers retain their build/status
+behavior. Roles are exposed in status counters as `farm_host.<node-id>` (0 or 1);
+absent means unknown, including older peers and offline members. The local `farm_host` counter also signals diagnostic support.
 
 Each online peer offers **Test this → remote** and **Test remote → this** with
 independent last results retained for the current UI session/identity. Tests run
@@ -396,7 +409,10 @@ Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
 restart for summary counters, not a per-build timeline. Its primary view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
-UTC start time, elapsed time and local fallback reason. Accepted inbound jobs show
+local start time with its UTC offset, elapsed time and local fallback reason.
+The `Start time (Local)` column uses the UI machine's timezone at each job's start,
+including daylight-saving changes; if timezone lookup fails, it shows a time
+explicitly labeled UTC. Accepted inbound jobs show
 `Serving` and the requesting machine, with a separate destination filter. They
 are recorded after spec validation: queued while receiving inputs, running when
 rustc starts, then succeeded, failed, or disconnected on cancellation, peer loss

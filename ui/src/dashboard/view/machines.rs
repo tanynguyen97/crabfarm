@@ -1,5 +1,6 @@
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Block, Dashboard, Tab};
+use super::super::{Action, Badge, Block, Dashboard, MachineRole, Tab};
+use super::farm_map::FarmMachine;
 use super::pages::buttons;
 use crabfarm::proto::{MachineTestOutcome as Outcome, NodeId};
 
@@ -13,9 +14,45 @@ impl Dashboard {
             );
             return;
         };
+        heading(b, "Farm map");
+        let local_role = if !snapshot.in_farm {
+            MachineRole::NoFarm
+        } else if snapshot.can_invite {
+            MachineRole::Owner
+        } else {
+            MachineRole::Member
+        };
+        let mut machines = vec![FarmMachine {
+            name: snapshot
+                .local
+                .as_ref()
+                .map_or(snapshot.settings.node_name.clone(), |l| l.node_name.clone()),
+            role: local_role,
+            local: true,
+            connection: if snapshot.local.is_some() {
+                "Connected"
+            } else if snapshot.running {
+                "Node status unavailable"
+            } else {
+                "Node stopped"
+            },
+        }];
+        machines.extend(snapshot.peers.iter().map(|(info, status)| FarmMachine {
+            name: info.node_name.clone(),
+            role: peer_role(snapshot.peer_farm_host(info.node_id)),
+            local: false,
+            connection: if status.is_none() {
+                "Offline"
+            } else if snapshot.peer(info, status.as_ref()).failing {
+                "Job connections failing"
+            } else {
+                "Connected"
+            },
+        }));
+        b.push(Block::FarmMap(machines));
         note(
             b,
-            "Every machine runs a node. The farm host also manages invitations.",
+            "Any connected node can share builds. The farm owner also manages invitations.",
         );
         buttons(
             b,
@@ -37,23 +74,14 @@ impl Dashboard {
                 name
             },
         );
-        let mut badges = vec!["This machine"];
-        if snapshot.in_farm {
-            badges.push(if snapshot.can_invite {
-                "Farm host · node"
-            } else {
-                "Farm node"
-            });
-        } else {
-            badges.push("No farm");
-        }
-        badges.push(if local.is_some() {
+        let mut badges = vec![Badge::Neutral("This machine"), Badge::Farm(local_role)];
+        badges.push(Badge::Neutral(if local.is_some() {
             "Connected"
         } else if snapshot.running {
             "Node status unavailable"
         } else {
             "Node stopped"
-        });
+        }));
         b.push(Block::Badges(badges));
         if let Some(local) = local {
             note(
@@ -92,11 +120,7 @@ impl Dashboard {
         }
         for (info, status) in &snapshot.peers {
             heading(b, &info.node_name);
-            let role = match snapshot.peer_farm_host(info.node_id) {
-                Some(true) => "Farm host · node",
-                Some(false) => "Farm node",
-                None => "Farm member · role unavailable",
-            };
+            let role = peer_role(snapshot.peer_farm_host(info.node_id));
             let connection = match status {
                 None => "Offline",
                 Some(status) if snapshot.peer(info, Some(status)).failing => {
@@ -104,7 +128,10 @@ impl Dashboard {
                 }
                 Some(_) => "Connected",
             };
-            b.push(Block::Badges(vec![role, connection]));
+            b.push(Block::Badges(vec![
+                Badge::Farm(role),
+                Badge::Neutral(connection),
+            ]));
             if let Some(status) = status {
                 let peer = snapshot.peer(info, Some(status));
                 note(
@@ -266,5 +293,13 @@ impl Dashboard {
                 );
             }
         }
+    }
+}
+
+fn peer_role(host: Option<bool>) -> MachineRole {
+    match host {
+        Some(true) => MachineRole::Owner,
+        Some(false) => MachineRole::Member,
+        None => MachineRole::Unknown,
     }
 }
