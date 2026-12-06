@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 10;
+pub const PROTO_VERSION: u16 = 11;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -458,6 +458,17 @@ pub enum Message {
         outcome: MachineTestOutcome,
         elapsed_ms: u64,
     },
+    /// Executor -> submitter on a job connection (protocol 11).
+    Timing {
+        stage: TimingStage,
+        elapsed_ms: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimingStage {
+    SandboxPreparation,
+    Compiler,
 }
 
 /// Classified diagnostic results; no compiler output or arbitrary error text.
@@ -754,6 +765,11 @@ impl std::fmt::Debug for Message {
             } => f
                 .debug_struct("MachineTestResult")
                 .field("outcome", outcome)
+                .field("elapsed_ms", elapsed_ms)
+                .finish(),
+            Message::Timing { stage, elapsed_ms } => f
+                .debug_struct("Timing")
+                .field("stage", stage)
                 .field("elapsed_ms", elapsed_ms)
                 .finish(),
             Message::QueryStatus => f.write_str("QueryStatus"),

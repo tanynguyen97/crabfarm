@@ -42,6 +42,7 @@ enum RequestContext {
     Foreground { invite_generation: Option<u64> },
     Status,
     Cache,
+    AppearanceSave,
 }
 
 pub struct State {
@@ -81,6 +82,7 @@ pub struct State {
     cache_poll: bool,
     requests: std::collections::VecDeque<RequestContext>,
     dialog_generation: u64,
+    appearance_save: bool,
     last_poll: Instant,
     invite_expires: Option<Instant>,
 }
@@ -101,6 +103,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
         {
             deadline = Some(Instant::now());
         }
@@ -108,6 +111,7 @@ impl State {
             && self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.appearance_save
         {
             let poll = self.last_poll + Duration::from_secs(3);
             deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
@@ -160,6 +164,7 @@ impl State {
             cache_poll: false,
             requests: Default::default(),
             dialog_generation: 0,
+            appearance_save: false,
             last_poll: Instant::now(),
             invite_expires: None,
         }
@@ -221,12 +226,19 @@ impl State {
             return true;
         }
         let invite = matches!(request, Request::Invite(_));
+        let appearance_save = matches!(request, Request::SaveAppearance(_));
         match self.worker.try_send(request) {
             Ok(()) => {
-                self.busy = true;
-                self.requests.push_back(RequestContext::Foreground {
-                    invite_generation: invite.then_some(self.dialog_generation),
-                });
+                let context = if appearance_save {
+                    self.appearance_save = true;
+                    RequestContext::AppearanceSave
+                } else {
+                    self.busy = true;
+                    RequestContext::Foreground {
+                        invite_generation: invite.then_some(self.dialog_generation),
+                    }
+                };
+                self.requests.push_back(context);
                 true
             }
             Err(TrySendError::Full(_)) => {
@@ -248,6 +260,7 @@ impl State {
         self.background_poll = false;
         self.cache_poll = false;
         self.requests.clear();
+        self.appearance_save = false;
         self.snapshot = None;
         self.job_history.clear();
         self.set_error_message(
@@ -270,7 +283,8 @@ impl State {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy || self.background_poll || self.cache_poll {
+                    if self.busy || self.background_poll || self.cache_poll || self.appearance_save
+                    {
                         self.worker_disconnected(now);
                         changed = true;
                     }
@@ -292,7 +306,11 @@ impl State {
             if cache_poll {
                 self.cache_poll = false;
             }
-            if !background && !cache_poll {
+            let appearance_save = matches!(context, RequestContext::AppearanceSave);
+            if appearance_save {
+                self.appearance_save = false;
+            }
+            if !background && !cache_poll && !appearance_save {
                 self.busy = false;
                 if self.status_progress {
                     // Every foreground reply ends the progress notice, even if
@@ -300,8 +318,8 @@ impl State {
                     self.set_message(self.message.clone(), now);
                 }
             }
-            if !cache_poll {
-                // A cache scan is not a status poll and must not delay the next one.
+            if !cache_poll && !appearance_save {
+                // Cache scans and preference saves must not delay the next status poll.
                 self.last_poll = now;
             }
             let accept_invite = matches!(context, RequestContext::Foreground { invite_generation: Some(generation) } if generation == self.dialog_generation);
@@ -494,6 +512,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
             && let Some(value) = self.pending_appearance
             && self.try_send(Request::SaveAppearance(value))
         {
@@ -518,6 +537,7 @@ impl State {
         if self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.appearance_save
             && (active || self.node_starting.is_some())
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
@@ -533,6 +553,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
             && active
             && cache_visible
             && self

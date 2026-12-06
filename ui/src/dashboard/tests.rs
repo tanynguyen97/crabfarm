@@ -669,6 +669,58 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
 }
 
 #[test]
+fn appearance_saves_keep_start_stop_and_restart_available() {
+    let appearance_actions = [
+        Action::Theme(ThemeChoice::Dark),
+        Action::Accent(AccentChoice::Blue),
+        #[cfg(windows)]
+        Action::MinimizeToTray(true),
+    ];
+    for appearance in appearance_actions {
+        for node_action in [Action::Start, Action::Stop, Action::Restart] {
+            let (state, requests, replies) = State::for_test();
+            let mut ui = Dashboard::with_state(state, window::Id::unique());
+            let mut snapshot = snapshot();
+            snapshot.in_farm = true;
+            snapshot.running = !matches!(node_action, Action::Start);
+            ui.state.snapshot = Some(Box::new(snapshot));
+            ui.state.tab = Tab::Settings;
+            let _ = ui.update(Message::Act(appearance));
+            let _ = ui.update(Message::Tick);
+            assert!(matches!(
+                requests.try_recv(),
+                Ok(Request::SaveAppearance(_))
+            ));
+            assert!(
+                !ui.state.busy,
+                "saving appearance must not disable node controls"
+            );
+            if !matches!(node_action, Action::Start) {
+                let _ = ui.update(Message::Act(Action::NodeControl));
+                assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+            }
+            let _ = ui.update(Message::Act(node_action));
+            match node_action {
+                Action::Start => assert!(matches!(requests.try_recv(), Ok(Request::Start))),
+                Action::Stop => assert!(matches!(requests.try_recv(), Ok(Request::Stop))),
+                Action::Restart => assert!(matches!(requests.try_recv(), Ok(Request::Restart))),
+                _ => unreachable!(),
+            }
+            assert!(ui.state.busy);
+            replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(
+                ui.state.busy,
+                "save reply must not complete the node operation"
+            );
+            replies.send(Err(crate::state::Failure::Operation)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(!ui.state.busy);
+        }
+    }
+}
+
+#[test]
 fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     let (mut ui, requests) = fixture();
     assert_eq!(ui.state.accent, AccentChoice::Orange);
@@ -1378,5 +1430,35 @@ fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
     ui.rebuild();
     assert!(!page_text(&ui).contains("s/job average"));
     assert!(page_text(&ui).contains("No live counters available."));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn builds_settings_offer_strict_macro_policy_with_its_tradeoff() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    ui.settings_section = SettingsSection::Builds;
+    let mut blocks = Vec::new();
+    ui.compose_settings(&mut blocks);
+    assert!(
+        blocks
+            .iter()
+            .any(|block| matches!(block, Block::Buttons(actions)
+        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)))
+    );
+    assert!(blocks.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text().contains("Strict keeps these consumers local"))));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn strict_macro_policy_sends_typed_request_and_respects_busy_state() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let strict = crabfarm::config::ProcMacroPolicy::Strict;
+    let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
+    assert!(
+        matches!(requests.try_recv().unwrap(), Request::ProcMacroPolicy(policy) if policy == strict)
+    );
+    let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
     assert!(requests.try_recv().is_err());
 }

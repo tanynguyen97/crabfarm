@@ -220,7 +220,10 @@ impl Node {
                         output = None;
                     }
                 }
-                Message::Keepalive | Message::Stderr { .. } | Message::Stdout { .. } => {}
+                Message::Keepalive
+                | Message::Timing { .. }
+                | Message::Stderr { .. }
+                | Message::Stdout { .. } => {}
                 Message::Exit { code: 0 } if started && verified && output.is_none() => {
                     return Ok(Outcome::Passed);
                 }

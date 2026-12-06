@@ -515,3 +515,26 @@ fn input_reuse_distinguishes_unavailable_zero_and_uncompressed_savings() {
     assert!(reset.node_restarted);
     assert_eq!(reset.input_bytes_reused, 0);
 }
+
+#[test]
+fn strict_proc_macro_policy_explains_the_coverage_cost() {
+    let text = format_status(
+        &st("me", 8, 0),
+        &[],
+        &[
+            ("proc_macro_strict".into(), 1),
+            ("proc_macro_strict_local".into(), 4),
+        ],
+        1000,
+    );
+    assert!(
+        text.contains("4 proc-macro dependency jobs kept local"),
+        "{text}"
+    );
+    assert!(text.contains("unverified macro inputs"), "{text}");
+    assert!(
+        text.contains("remote execution and result reuse disabled"),
+        "{text}"
+    );
+    assert!(!format_status(&st("me", 8, 0), &[], &[], 1000).contains("proc-macro policy"));
+}

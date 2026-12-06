@@ -189,3 +189,87 @@ fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn proc_macro_apply_requires_matching_active_policy_even_when_reload_is_acknowledged() {
+    use crate::proto::{Message, NodeId, Status};
+    for reported in [None, Some(0), Some(1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let _lock = crate::node::NodeLock::acquire(dir.path()).unwrap();
+        let expected = crate::config::ProcMacroPolicy::Strict;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (listener, token) = runtime.block_on(crate::ipc::bind(dir.path())).unwrap();
+        let server = std::thread::spawn(move || {
+            runtime.block_on(async move {
+                for request in [Message::ReloadSettings, Message::QueryStatus] {
+                    let (tcp, _) =
+                        tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut conn = crate::transport::FramedConn::new(tcp);
+                    assert_eq!(
+                        crate::ipc::authenticate(&mut conn, &token).await,
+                        crate::ipc::Auth::Accepted
+                    );
+                    assert_eq!(conn.recv().await.unwrap(), Some(request.clone()));
+                    let reply = if request == Message::ReloadSettings {
+                        Message::SettingsReloaded
+                    } else {
+                        Message::FarmStatus {
+                            local: Status {
+                                node_id: NodeId([1; 16]),
+                                node_name: "fixture".into(),
+                                host_triple: "host".into(),
+                                slots_total: 2,
+                                slots_busy: 0,
+                                queue_len: 0,
+                                speed: 100,
+                                toolchains: vec![],
+                                targets: vec![],
+                                accepting: true,
+                            },
+                            peers: vec![],
+                            counters: reported
+                                .map(|value| vec![("proc_macro_strict".into(), value)])
+                                .unwrap_or_default(),
+                        }
+                    };
+                    conn.send(&reply).await.unwrap();
+                }
+            })
+        });
+        let applied = apply_proc_macro_policy(dir.path(), expected);
+        assert_eq!(applied.is_ok(), reported == Some(1));
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn proc_macro_policy_save_preserves_comments_and_is_usable_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "# retained\nslots = 3 # capacity\nproc_macro_policy = 'sandbox' # policy\n",
+    )
+    .unwrap();
+    set_proc_macro_policy(dir.path(), crate::config::ProcMacroPolicy::Strict).unwrap();
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(saved.contains("# retained"));
+    assert!(saved.contains("slots = 3 # capacity"));
+    assert!(saved.contains("# policy"));
+    assert_eq!(
+        crate::config::Config::load(dir.path())
+            .unwrap()
+            .proc_macro_policy,
+        crate::config::ProcMacroPolicy::Strict
+    );
+    assert_eq!(
+        apply_proc_macro_policy(dir.path(), crate::config::ProcMacroPolicy::Strict).unwrap(),
+        ApplyOutcome::SavedForNextStart
+    );
+}

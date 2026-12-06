@@ -129,6 +129,7 @@ impl Node {
         }
         let node = self.clone();
         let key = ctx.key;
+        let lookup = Instant::now();
         let local = self
             .tasks
             .blocking(move || {
@@ -154,7 +155,9 @@ impl Node {
                 .ok()
                 .map(|(entry, files)| (original, entry, files))
         });
+        self.time_since("cache_lookup", lookup);
         if let Some((original, entry, files)) = local {
+            let replay = Instant::now();
             let (a, b) = tokio::io::duplex(1 << 20);
             let feeder = self.tasks.spawn(async move {
                 let link = Link::new(crate::transport::FramedConn::new(a));
@@ -173,6 +176,7 @@ impl Node {
                     live,
                 )
                 .await;
+            self.time_since("cache_replay", replay);
             feeder.abort();
             let _ = feeder.await;
             if self
@@ -189,9 +193,16 @@ impl Node {
                 return true;
             }
         }
-        if self.cache_enabled()
-            && let Some(link) = self.farm_lookup(&ctx.key).await
-        {
+        let lookup = Instant::now();
+        let farm = if self.cache_enabled() {
+            let found = self.farm_lookup(&ctx.key).await;
+            self.time_since("cache_lookup", lookup);
+            found
+        } else {
+            None
+        };
+        if let Some(link) = farm {
+            let replay = Instant::now();
             let end = self
                 .drive_remote(
                     wrapper,
@@ -203,6 +214,7 @@ impl Node {
                     live,
                 )
                 .await;
+            self.time_since("cache_replay", replay);
             if self
                 .finish_hit(wrapper, info, live, ctx, end, Replay::Farm)
                 .await

@@ -34,6 +34,13 @@ impl StatusReply {
         {
             effective.build_mode = Some(mode);
         }
+        if let Some(strict) = self.counter("proc_macro_strict") {
+            effective.proc_macro_policy = if strict == 1 {
+                crate::config::ProcMacroPolicy::Strict
+            } else {
+                crate::config::ProcMacroPolicy::Sandbox
+            };
+        }
         for (key, apply) in [
             (
                 "cache_configured",

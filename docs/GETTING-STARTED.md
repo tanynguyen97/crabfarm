@@ -190,9 +190,27 @@ local because: NoPeer 2, ...
 - `remote failed`: a peer could not do a job and your machine redid it. A few are normal; many mean something is wrong (see below).
 - Slots are how many compiles a machine runs at once.
 
+### See where a build spends time
+
+Run `crabfarm cargo build --release`; the report appears automatically.
+Saved aggregate reports live in `<home>/build-reports/history.json`. History is
+pruned on each save: seven days, at most 1,000 reports, and at most 1 MiB.
+Set the process environment variable `CRABFARM_BUILD_REPORT=0` to turn off
+printing and saving for that invocation.
+
+The report prints Cargo wall time, the largest measured stages, cache hits and
+why jobs ran locally. Node totals can include other builds running at the same
+time and omit work the wrapper did not submit. Compare wall times from separate
+builds to find out which is faster; stage totals can overlap.
+
 ### The compile cache
 
 Every library crate crabfarm compiles, here or on a peer, is also kept in a cache (default limit 10 GB). The next time the same crate comes up with the same compiler, flags, source files and dependencies, the stored result is used and rustc does not run: after `cargo clean`, after switching branches back and forth, and on another machine in the farm that builds the same project at the same path. A crate that uses a proc macro is kept from a local run only after it has built successfully on a peer (proc macros can read any file while rustc runs, and only a peer's sandbox shows that they do not need one). `crabfarm status` shows a line like `compile cache: 41 hits (35 local, 6 farm), 3 misses, ...`.
+
+In the UI, **Settings > Builds > Proc-macro inputs** switches between **Sandbox**
+and **Strict**. Strict keeps crates that use proc macros local and skips crabfarm
+result reuse for those crates. Choose it when macros may read files outside
+tracked inputs. The change applies to new jobs without a node restart.
 
 ```powershell
 crabfarm cache stats    # entries and size on disk, hit counters
@@ -218,7 +236,7 @@ Run it inside a project to also check that project: whether plain `cargo build` 
 - **Everything runs locally (`NoPeer`)**: the machines do not see each other. Check the firewall (step 4), that both are on the same network, or add `peers` (step 5).
 - **`status` shows `dial-back` in the JOBS column**: fine. This machine cannot open connections to that peer (typical for a work notebook on a VPN), but the peer can reach this machine, so it opens the job connections. `FAILING` means neither direction works: check the firewall on both machines (step 4) and that one machine can reach the other's address.
 - **First build is slow**: the first time, the desktop may have to install the Rust version your project needs (via `rustup`). That can take a few minutes once.
-- **Version mismatch**: an error like `peer speaks protocol 9, this node speaks 10` means two machines run different crabfarm versions. Install the same version on both.
+- **Version mismatch**: an error like `peer speaks protocol 10, this node speaks 11` means two machines run different crabfarm versions. Install the same version on both.
 - **The log**: `%APPDATA%\renner\crabfarm\data\logs\node.log`. If the node does not start at all, the reason is the last lines of that file. It holds crate names, sizes and timings, never your code.
 - **Stop the node**: `crabfarm node --stop`.
 

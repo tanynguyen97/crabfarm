@@ -382,6 +382,10 @@ pub fn format_watch_frame(
         delta_suffix(delta.early_notices, theme),
     ));
 
+    if let Some(line) = super::proc_macro_policy_line(counters) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     out.push_str(&super::input_reuse_line(counters));
     if delta.input_bytes_reused > 0 || delta.input_jobs_reused > 0 {
         out.push_str(&format!(

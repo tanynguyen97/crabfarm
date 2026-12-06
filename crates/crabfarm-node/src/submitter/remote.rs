@@ -1,6 +1,7 @@
 //! Remote job protocol, bounded transfers and result application.
 
 use super::cache::Origin;
+use super::compile_timing::accumulate;
 use super::connection::OPEN_DEADLINE;
 use super::outputs::{OutputBudget, Relay, output_allowed, write_temp};
 use super::planning::Plan;
@@ -131,12 +132,24 @@ impl Node {
         // addresses: cargo waits for this, so it must be short.
         let deadline = tokio::time::Instant::now() + OPEN_DEADLINE;
         for target in plan.targets.iter().take(2) {
-            let Some(link) = self
+            let started = Instant::now();
+            let was_reserved = lock(&live.remote_timing).reserve.unwrap_or_default();
+            let link = self
                 .open_job_link(*target, plan.spec.job_id, live, deadline)
-                .await
-            else {
-                continue;
-            };
+                .await;
+            {
+                let mut timing = lock(&live.remote_timing);
+                let reserved = timing
+                    .reserve
+                    .unwrap_or_default()
+                    .saturating_sub(was_reserved);
+                accumulate(
+                    &mut timing.connect,
+                    started.elapsed().saturating_sub(reserved),
+                );
+            }
+            let Some(link) = link else { continue };
+
             lock(&plan.pending).take();
             self.note_activity(live, |job| {
                 job.destination = Some(crate::proto::JobDestination::Remote(*target));
@@ -246,7 +259,7 @@ impl Node {
         // is "alive" to the idle limit but cannot keep the job past this.
         let job_deadline =
             Instant::now() + Duration::from_secs(self.cfg.job_timeout_min.max(1) * 60) + JOB_SLACK;
-        let mut pending: Option<(Assembler, ClientPath, BlobHash, u64)> = None;
+        let mut pending: Option<(Assembler, ClientPath, BlobHash, u64, Instant)> = None;
         // Outputs are applied at `Exit`, except clean metadata and dep-info
         // files, which are applied at their notification line so cargo can
         // pipeline (CF-16). A tainted job leaves no other file behind.
@@ -275,8 +288,12 @@ impl Node {
                         .ok_or_else(|| anyhow::anyhow!("input request after compiler start"))?
                         .requested(&hashes)?;
                     // The upload has its own deadline; its chunks count as progress.
-                    self.upload_blobs(link, plan, *target, &hashes, upload_deadline, live)
-                        .await?
+                    let began = Instant::now();
+                    let sent = self
+                        .upload_blobs(link, plan, *target, &hashes, upload_deadline, live)
+                        .await;
+                    accumulate(&mut lock(&live.remote_timing).upload, began.elapsed());
+                    sent?;
                 }
                 // The executor's heartbeat: the job is alive, nothing to apply.
                 Message::Started => {
@@ -285,6 +302,21 @@ impl Node {
                         self.count_many(&inputs.counters());
                     }
                 }
+                Message::Timing { stage, elapsed_ms } => {
+                    // Timing is informational. Ignore duplicates, cache frames
+                    // and implausible durations; never affect job acceptance.
+                    if compile_started.is_some()
+                        && Duration::from_millis(elapsed_ms) <= live.base.elapsed()
+                    {
+                        let mut timing = lock(&live.remote_timing);
+                        let slot = match stage {
+                            crate::proto::TimingStage::SandboxPreparation => &mut timing.sandbox,
+                            crate::proto::TimingStage::Compiler => &mut timing.compiler,
+                        };
+                        slot.get_or_insert(Duration::from_millis(elapsed_ms));
+                    }
+                }
+
                 Message::Keepalive => {}
                 Message::Stderr { line } => {
                     if pending.is_some() {
@@ -346,7 +378,7 @@ impl Node {
                         bail!("output too large");
                     }
                     budget.admit(size)?;
-                    pending = Some((Assembler::default(), path, hash, size));
+                    pending = Some((Assembler::default(), path, hash, size, Instant::now()));
                 }
                 Message::BlobChunk {
                     hash,
@@ -354,7 +386,7 @@ impl Node {
                     last,
                     data,
                 } => {
-                    let Some((asm, path, want, size)) = pending.as_mut() else {
+                    let Some((asm, path, want, size, _)) = pending.as_mut() else {
                         bail!("blob chunk without an output")
                     };
                     if hash != *want || offset > *size {
@@ -404,7 +436,11 @@ impl Node {
                                 record = false;
                             }
                         }
-                        pending = None;
+                        if let Some((_, _, _, _, started)) = pending.take()
+                            && matches!(source, Source::Job { .. })
+                        {
+                            accumulate(&mut lock(&live.remote_timing).output, started.elapsed());
+                        }
                     }
                 }
                 Message::Tainted { .. } => {

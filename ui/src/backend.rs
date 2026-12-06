@@ -95,6 +95,7 @@ pub enum Request {
     Restart,
     Startup(bool),
     BuildMode(config::BuildMode),
+    ProcMacroPolicy(config::ProcMacroPolicy),
     CacheSettings(crabfarm::settings::CacheSettings),
     Capacity {
         slots: u32,
@@ -224,6 +225,12 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
             crabfarm::settings::set_build_mode(&dir, mode)?;
             Ok(settings_reply(crabfarm::settings::apply_build_mode(
                 &dir, mode,
+            )))
+        }
+        Request::ProcMacroPolicy(policy) => {
+            crabfarm::settings::set_proc_macro_policy(&dir, policy)?;
+            Ok(settings_reply(crabfarm::settings::apply_proc_macro_policy(
+                &dir, policy,
             )))
         }
         Request::CacheSettings(settings) => {

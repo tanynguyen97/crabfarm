@@ -129,6 +129,7 @@ pub async fn run(
         running_local: AtomicU32::new(0),
         running_remote: AtomicU32::new(0),
         counters: Mutex::new(BTreeMap::new()),
+        instance: rand::random(),
         activity: Mutex::new(crate::activity::History::open(&data_dir)?),
         invites: Mutex::new(Invites::load(&data_dir)?),
         prep_sem: Semaphore::new(8),

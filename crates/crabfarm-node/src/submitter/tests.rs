@@ -212,6 +212,8 @@ fn keepalive_to_the_wrapper_needs_a_live_job() {
         base: Instant::now() - Duration::from_secs(40),
         last_ms: AtomicU64::new(9_000),
         remote: AtomicBool::new(true),
+        remote_timing: Default::default(),
+        retried_result: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
     };
     assert!(!aged.keepalive_due(), "peer silent for 31 s");
@@ -324,6 +326,8 @@ async fn compile_timing_local_counts_only_successful_completed_runs() {
             job: std::sync::Mutex::new(None),
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
+            remote_timing: Default::default(),
+            retried_result: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         };
         let info = SubmitInfo {

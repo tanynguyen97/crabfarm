@@ -170,6 +170,10 @@ pub fn format_status(
         "pipelining: {} artifact notices relayed before their job ended\n",
         counter(counters, "early_notices"),
     ));
+    if let Some(line) = proc_macro_policy_line(counters) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     out.push_str(&input_reuse_line(counters));
     out.push_str(&cache_line(counters));
     out.push_str(&format!(
@@ -179,6 +183,17 @@ pub fn format_status(
         counter(counters, "served")
     ));
     out
+}
+
+/// Explain the strict policy and its coverage cost using node counters.
+/// Counts cover submitted jobs since restart, including intentional local work.
+pub fn proc_macro_policy_line(counters: &[(String, u64)]) -> Option<String> {
+    (counter(counters, "proc_macro_strict") != 0).then(|| {
+        format!(
+            "proc-macro policy: strict; {} proc-macro dependency jobs kept local since node restart: unverified macro inputs; remote execution and result reuse disabled for these jobs",
+            counter(counters, "proc_macro_strict_local")
+        )
+    })
 }
 
 fn input_bytes(bytes: u64) -> String {
