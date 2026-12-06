@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0
+
 - Show retained-input reuse separately from compiled-result hits in Settings >
   Cache, status/watch and cache stats, with unique uncompressed byte/blob counts
   committed when remote compilation starts.
@@ -9,6 +11,15 @@
   across worktrees, including authenticated local/farm replay into the current
   output directory. Sharing is on by default for eligible invocations and can
   be turned off in Settings. Protocol 10 carries the explicit policy; cache format 3 invalidates older entries.
+- Show farm machine roles and membership, and recover the farm owner role.
+- Organize Settings into fixed subtabs with single-row boolean controls and
+  collapsed advanced options; preserve background brightness across dialogs.
+- Support startup controls for persistent Windows data homes and update their
+  confirmed actions and status reliably.
+- Animate Activity updates, simplify filters and pagination, and show relative
+  start times with full local timestamps in tooltips.
+- Compare local and remote compile times by crate size, and follow the selected
+  main color in the header crab artwork.
 
 ## 1.0.6
 

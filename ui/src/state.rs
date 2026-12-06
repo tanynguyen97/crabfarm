@@ -72,6 +72,7 @@ pub struct State {
     worker_available: bool,
     background_poll: bool,
     cache_poll: bool,
+    appearance_save: bool,
     accept_invite: bool,
     last_poll: Instant,
     invite_expires: Option<Instant>,
@@ -93,6 +94,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
         {
             deadline = Some(Instant::now());
         }
@@ -100,6 +102,7 @@ impl State {
             && self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.appearance_save
         {
             let poll = self.last_poll + Duration::from_secs(3);
             deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
@@ -150,6 +153,7 @@ impl State {
             worker_available: true,
             background_poll: false,
             cache_poll: false,
+            appearance_save: false,
             accept_invite: false,
             last_poll: Instant::now(),
             invite_expires: None,
@@ -212,9 +216,14 @@ impl State {
             return true;
         }
         let invite = matches!(request, Request::Invite(_));
+        let appearance_save = matches!(request, Request::SaveAppearance(_));
         match self.worker.try_send(request) {
             Ok(()) => {
-                self.busy = true;
+                if appearance_save {
+                    self.appearance_save = true;
+                } else {
+                    self.busy = true;
+                }
                 self.accept_invite = invite;
                 true
             }
@@ -236,6 +245,7 @@ impl State {
         self.busy = false;
         self.background_poll = false;
         self.cache_poll = false;
+        self.appearance_save = false;
         self.accept_invite = false;
         self.snapshot = None;
         self.job_history.clear();
@@ -259,7 +269,8 @@ impl State {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy || self.background_poll || self.cache_poll {
+                    if self.busy || self.background_poll || self.cache_poll || self.appearance_save
+                    {
                         self.worker_disconnected(now);
                         changed = true;
                     }
@@ -269,7 +280,8 @@ impl State {
             changed = true;
             let background = std::mem::take(&mut self.background_poll);
             let cache_poll = std::mem::take(&mut self.cache_poll);
-            if !background && !cache_poll {
+            let appearance_save = std::mem::take(&mut self.appearance_save);
+            if !background && !cache_poll && !appearance_save {
                 self.busy = false;
                 if self.status_progress {
                     // Every foreground reply ends the progress notice, even if
@@ -277,11 +289,12 @@ impl State {
                     self.set_message(self.message.clone(), now);
                 }
             }
-            if !cache_poll {
-                // A cache scan is not a status poll and must not delay the next one.
+            if !cache_poll && !appearance_save {
+                // Cache scans and preference saves must not delay the next status poll.
                 self.last_poll = now;
             }
-            let accept_invite = !background && std::mem::take(&mut self.accept_invite);
+            let accept_invite =
+                !background && !appearance_save && std::mem::take(&mut self.accept_invite);
             match reply {
                 Ok(Reply::Appearance(value)) => {
                     if self.pending_appearance.is_none() {
@@ -468,6 +481,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
             && let Some(value) = self.pending_appearance
             && self.try_send(Request::SaveAppearance(value))
         {
@@ -492,6 +506,7 @@ impl State {
         if self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.appearance_save
             && (active || self.node_starting.is_some())
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
@@ -506,6 +521,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
             && active
             && cache_visible
             && self

@@ -1,6 +1,6 @@
 [package]
 name = "crabfarm-platform"
-version = "1.0.6"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Configuration and secure operating-system primitives for crabfarm"
@@ -8,7 +8,7 @@ license = "MIT"
 repository = "https://github.com/rennerdo30/crabfarm"
 
 [dependencies]
-crabfarm-protocol = { version = "=1.0.6", path = "../crabfarm-protocol" }
+crabfarm-protocol = { version = "=1.1.0", path = "../crabfarm-protocol" }
 anyhow.workspace = true
 directories.workspace = true
 serde.workspace = true

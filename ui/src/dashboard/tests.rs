@@ -669,6 +669,58 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
 }
 
 #[test]
+fn appearance_saves_keep_start_stop_and_restart_available() {
+    let appearance_actions = [
+        Action::Theme(ThemeChoice::Dark),
+        Action::Accent(AccentChoice::Blue),
+        #[cfg(windows)]
+        Action::MinimizeToTray(true),
+    ];
+    for appearance in appearance_actions {
+        for node_action in [Action::Start, Action::Stop, Action::Restart] {
+            let (state, requests, replies) = State::for_test();
+            let mut ui = Dashboard::with_state(state, window::Id::unique());
+            let mut snapshot = snapshot();
+            snapshot.in_farm = true;
+            snapshot.running = !matches!(node_action, Action::Start);
+            ui.state.snapshot = Some(Box::new(snapshot));
+            ui.state.tab = Tab::Settings;
+            let _ = ui.update(Message::Act(appearance));
+            let _ = ui.update(Message::Tick);
+            assert!(matches!(
+                requests.try_recv(),
+                Ok(Request::SaveAppearance(_))
+            ));
+            assert!(
+                !ui.state.busy,
+                "saving appearance must not disable node controls"
+            );
+            if !matches!(node_action, Action::Start) {
+                let _ = ui.update(Message::Act(Action::NodeControl));
+                assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+            }
+            let _ = ui.update(Message::Act(node_action));
+            match node_action {
+                Action::Start => assert!(matches!(requests.try_recv(), Ok(Request::Start))),
+                Action::Stop => assert!(matches!(requests.try_recv(), Ok(Request::Stop))),
+                Action::Restart => assert!(matches!(requests.try_recv(), Ok(Request::Restart))),
+                _ => unreachable!(),
+            }
+            assert!(ui.state.busy);
+            replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(
+                ui.state.busy,
+                "save reply must not complete the node operation"
+            );
+            replies.send(Err(crate::state::Failure::Operation)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(!ui.state.busy);
+        }
+    }
+}
+
+#[test]
 fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     let (mut ui, requests) = fixture();
     assert_eq!(ui.state.accent, AccentChoice::Orange);
@@ -771,6 +823,151 @@ fn focusing_own_window_refreshes_stale_system_appearance() {
     assert_eq!(ui.system_dark, system_theme::is_dark());
     assert!(ui.active);
     assert!(requests.try_recv().is_err());
+}
+
+fn assert_apply_enabled(ui: &mut Dashboard, section: SettingsSection, expected: bool) {
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = section;
+    ui.rebuild();
+    let enabled = ui.blocks.iter().find_map(|block| match block {
+        Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
+            matches!(action, Action::ApplyCapacity | Action::ApplyCacheSettings).then_some(*enabled)
+        }),
+        _ => None,
+    });
+    assert_eq!(enabled, Some(expected));
+}
+
+#[test]
+fn capacity_apply_requires_changes_and_tracks_reported_values() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let mut status = snapshot();
+    status.settings.slots = 4;
+    status.settings.local_slots = 6;
+    status.settings.accept_remote_jobs = true;
+    ui.state.snapshot = Some(Box::new(status));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    let _ = ui.update(Message::Act(Action::ApplyCapacity));
+    assert!(
+        requests.try_recv().is_err(),
+        "unchanged capacity must not be sent"
+    );
+
+    for (input, value, expected) in [
+        (Input::ServingSlots, "8", true),
+        (Input::ServingSlots, " 04 ", false),
+        (Input::LocalSlots, "3", true),
+        (Input::LocalSlots, "0", false),
+        (Input::LocalSlots, " 06 ", false),
+    ] {
+        let _ = ui.update(Message::Input(input, Zeroizing::new(value.into())));
+        assert_apply_enabled(&mut ui, SettingsSection::Builds, expected);
+    }
+    let _ = ui.update(Message::Act(Action::AcceptRemote(false)));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, true);
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    let _ = ui.update(Message::Act(Action::AcceptRemote(true)));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    let _ = ui.update(Message::Act(Action::AcceptRemote(false)));
+    ui.state.busy = true;
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::ApplyCapacity));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Capacity {
+            accepting: false,
+            ..
+        })
+    ));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+
+    // An unchanged snapshot leaves the draft available for retry.
+    let old = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    let mut status = snapshot();
+    status.settings = old;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, true);
+    let mut status = snapshot();
+    status.settings = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    status.settings.accept_remote_jobs = false;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    assert!(ui.accepting.is_none());
+}
+
+#[test]
+fn cache_apply_requires_changes_and_tracks_reported_values() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let mut status = snapshot();
+    status.settings.cache = true;
+    status.settings.retain_blobs = true;
+    status.settings.cache_worktrees = true;
+    status.settings.cache_entries_max_gb = 10;
+    status.settings.cache_max_gb = 20;
+    ui.state.snapshot = Some(Box::new(status));
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+    assert!(
+        requests.try_recv().is_err(),
+        "unchanged cache policy must not be sent"
+    );
+
+    for (input, value, expected) in [
+        (Input::CacheResultsLimit, "5", true),
+        (Input::CacheResultsLimit, " 010 ", false),
+        (Input::CacheInputsLimit, "0", true),
+        (Input::CacheInputsLimit, "abc", false),
+        (Input::CacheInputsLimit, " 020 ", false),
+    ] {
+        let _ = ui.update(Message::Input(input, Zeroizing::new(value.into())));
+        assert_apply_enabled(&mut ui, SettingsSection::Cache, expected);
+    }
+    for (change, revert) in [
+        (Action::CacheEnabled(false), Action::CacheEnabled(true)),
+        (Action::RetainBlobs(false), Action::RetainBlobs(true)),
+        (Action::CacheWorktrees(false), Action::CacheWorktrees(true)),
+    ] {
+        let _ = ui.update(Message::Act(change));
+        assert_apply_enabled(&mut ui, SettingsSection::Cache, true);
+        assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+        let _ = ui.update(Message::Act(revert));
+        assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    }
+    let _ = ui.update(Message::Act(Action::CacheWorktrees(false)));
+    ui.state.busy = true;
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::CacheSettings(settings)) if !settings.cache_worktrees)
+    );
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+
+    let mut status = snapshot();
+    status.settings = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, true);
+    let mut status = snapshot();
+    status.settings = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    status.settings.cache_worktrees = false;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    assert!(ui.cache_settings.worktrees.is_none());
 }
 
 #[test]
