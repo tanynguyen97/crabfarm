@@ -366,6 +366,94 @@ fn appearance_changes_wait_for_work_and_save_the_latest_selection() {
 }
 
 #[test]
+fn appearance_saves_coalesce_without_delaying_status_or_cache_refresh() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    state.appearance_changed();
+    state.tick_at(false, false, now);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(_))
+    ));
+    state.accent = AccentChoice::Blue;
+    state.appearance_changed();
+    state.accent = AccentChoice::Teal;
+    state.appearance_changed();
+    state.tick_at(true, true, now + Duration::from_secs(3));
+    assert!(
+        requests.try_recv().is_err(),
+        "refreshes must wait for the save reply"
+    );
+    assert_eq!(
+        state.next_wake(true, true),
+        None,
+        "wait for the worker wake signal"
+    );
+    replies.send(Ok(Reply::AppearanceSaved)).unwrap();
+    state.tick_at(true, true, now + Duration::from_secs(3));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(Appearance {
+            accent: AccentChoice::Teal,
+            ..
+        }))
+    ));
+    assert!(!state.busy, "coalesced saves must keep controls available");
+    assert_eq!(state.next_wake(true, true), None);
+    replies.send(Ok(Reply::AppearanceSaved)).unwrap();
+    state.tick_at(true, true, now + Duration::from_secs(4));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Snapshot)),
+        "saves must not reset the status poll deadline"
+    );
+    assert!(requests.try_recv().is_err());
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(true, true, now + Duration::from_secs(4));
+    assert!(matches!(requests.try_recv(), Ok(Request::Cache)));
+    assert!(!state.busy);
+}
+
+#[test]
+fn failed_appearance_save_does_not_complete_a_queued_node_operation() {
+    let (mut state, requests, replies) = State::for_test();
+    state.appearance_changed();
+    state.tick(false, false);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(_))
+    ));
+    assert!(state.try_send(Request::Stop));
+    assert!(matches!(requests.try_recv(), Ok(Request::Stop)));
+    replies.send(Err(Failure::SaveAppearance)).unwrap();
+    state.tick(false, false);
+    assert!(state.busy);
+    assert!(state.message.contains("could not be saved"));
+    replies.send(Ok(Reply::Message("Node stopped."))).unwrap();
+    state.tick(false, false);
+    assert!(!state.busy);
+    assert_eq!(state.message, "Node stopped.");
+}
+
+#[test]
+fn worker_exit_during_appearance_save_clears_readiness_and_stops_wakes() {
+    let (mut state, requests, replies) = State::for_test();
+    state.snapshot = Some(snapshot());
+    state.appearance_changed();
+    state.tick(false, false);
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(_))
+    ));
+    assert!(!state.busy);
+    drop(replies);
+    assert!(state.tick(false, false));
+    assert!(state.snapshot.is_none());
+    assert!(state.message.contains("worker stopped"));
+    state.tick_at(false, false, state.last_poll + Duration::from_secs(16));
+    assert_eq!(state.next_wake(true, true), None);
+}
+
+#[test]
 fn saved_minimize_preference_loads_and_survives_appearance_changes() {
     let (worker, requests, replies) = Worker::for_test();
     let mut state = State::new(worker);

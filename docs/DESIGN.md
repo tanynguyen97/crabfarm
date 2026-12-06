@@ -362,10 +362,12 @@ retain 4.5:1 enabled-control contrast, including hover and press. System mode
 follows OS theme changes. Appearance applies immediately and is saved by the
 background worker to `ui-appearance.conf` in the current data home, separately
 from node configuration; missing or unknown values use System and Orange.
-Saves wait for ongoing work, retain the latest choice and report failures while
-keeping the current appearance. Worktree instances using the same data home
-share the saved preference; an open instance keeps its own current selection. Light-mode content text is ink; dark-mode
-content text is near white. Primary fills pair with white labels in light mode
+Saves wait for ongoing work, run without marking the UI busy, retain the latest
+choice and report failures while keeping the current appearance. Status and cache
+refreshes wait for an in-flight save; explicit node actions can queue behind it
+and remain busy until their own reply arrives. Worktree instances using the same
+data home share the saved preference; an open instance keeps its own current
+selection. Light-mode content text is ink; dark-mode content text is near white. Primary fills pair with white labels in light mode
 and dark ink labels in dark mode. Blue local, teal delegated and amber serving
 chart marks use the same theme-aware tokens as their legend. Inter 4.1 regular,
 medium and semibold fonts are embedded under the SIL Open Font License without

@@ -669,6 +669,58 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
 }
 
 #[test]
+fn appearance_saves_keep_start_stop_and_restart_available() {
+    let appearance_actions = [
+        Action::Theme(ThemeChoice::Dark),
+        Action::Accent(AccentChoice::Blue),
+        #[cfg(windows)]
+        Action::MinimizeToTray(true),
+    ];
+    for appearance in appearance_actions {
+        for node_action in [Action::Start, Action::Stop, Action::Restart] {
+            let (state, requests, replies) = State::for_test();
+            let mut ui = Dashboard::with_state(state, window::Id::unique());
+            let mut snapshot = snapshot();
+            snapshot.in_farm = true;
+            snapshot.running = !matches!(node_action, Action::Start);
+            ui.state.snapshot = Some(Box::new(snapshot));
+            ui.state.tab = Tab::Settings;
+            let _ = ui.update(Message::Act(appearance));
+            let _ = ui.update(Message::Tick);
+            assert!(matches!(
+                requests.try_recv(),
+                Ok(Request::SaveAppearance(_))
+            ));
+            assert!(
+                !ui.state.busy,
+                "saving appearance must not disable node controls"
+            );
+            if !matches!(node_action, Action::Start) {
+                let _ = ui.update(Message::Act(Action::NodeControl));
+                assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+            }
+            let _ = ui.update(Message::Act(node_action));
+            match node_action {
+                Action::Start => assert!(matches!(requests.try_recv(), Ok(Request::Start))),
+                Action::Stop => assert!(matches!(requests.try_recv(), Ok(Request::Stop))),
+                Action::Restart => assert!(matches!(requests.try_recv(), Ok(Request::Restart))),
+                _ => unreachable!(),
+            }
+            assert!(ui.state.busy);
+            replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(
+                ui.state.busy,
+                "save reply must not complete the node operation"
+            );
+            replies.send(Err(crate::state::Failure::Operation)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(!ui.state.busy);
+        }
+    }
+}
+
+#[test]
 fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     let (mut ui, requests) = fixture();
     assert_eq!(ui.state.accent, AccentChoice::Orange);
