@@ -110,6 +110,7 @@ dependency map, [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for checks, and
 - **Native desktop companion:** an optional Rust-only iced interface with tiny-skia software rendering, farm overview, machine status, Cargo routing, activity, cache management and one-click diagnostics. It supports saved System/Light/Dark appearance, selectable accent colors, and a Windows tray. No JavaScript or WebView is required. Build it separately using [ui/README.md](ui/README.md); GitHub release archives and the Windows installer currently include the CLI, daemon and Cargo dispatcher, but not the companion.
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it works
+- [docs/ROADMAP.md](docs/ROADMAP.md): proposed build delegation and performance improvements
 - [docs/FIELD-NOTES-CCM.md](docs/FIELD-NOTES-CCM.md): one real deployment, measured, including what stays local
 - [docs/FIELD-NOTES-NETWORK.md](docs/FIELD-NOTES-NETWORK.md): the path between two machines, and why a relayed link is slow
 - [CHANGELOG.md](CHANGELOG.md): what changed
