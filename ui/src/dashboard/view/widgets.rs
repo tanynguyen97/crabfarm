@@ -489,7 +489,11 @@ impl Dashboard {
                 .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
-                Block::JobRow { id, cells } => {
+                Block::JobRow {
+                    id,
+                    cells,
+                    started_at,
+                } => {
                     let header = id.is_none();
                     let effect = id.map_or(Default::default(), |id| {
                         self.activity_animation.effect(id, self.animation_now)
@@ -497,7 +501,7 @@ impl Dashboard {
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
                         .iter()
-                        .zip([180., 150., 110., 248., 72., 200.])
+                        .zip([180., 150., 110., 120., 72., 200.])
                         .enumerate()
                     {
                         // iced mutably borrows Content while drawing the editor.
@@ -525,6 +529,20 @@ impl Dashboard {
                         if interactive {
                             editor = editor.on_action(move |a| Message::Cell(index, cell, a));
                         }
+                        let editor: Element<'a, Message> = if cell == 3
+                            && let Some(timestamp) = started_at
+                        {
+                            tooltip(
+                                editor,
+                                text(timestamp).size(style::CAPTION_SIZE).font(style::BODY),
+                                tooltip::Position::Bottom,
+                            )
+                            .padding(8)
+                            .style(style::card)
+                            .into()
+                        } else {
+                            editor.into()
+                        };
                         cells_row = cells_row.push(editor);
                     }
                     let row = container(cells_row).style(move |theme| {

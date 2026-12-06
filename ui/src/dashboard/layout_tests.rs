@@ -317,15 +317,9 @@ fn activity_rows_share_one_horizontal_scroll_region() {
     for i in 0..3 {
         blocks.push(Block::JobRow {
             id: (i > 0).then_some(crabfarm::proto::JobId([i; 16])),
-            cells: [
-                "crate",
-                "Local",
-                "Succeeded",
-                "2026-12-05 12:34:56 UTC+07:00",
-                "1s",
-                "—",
-            ]
-            .map(text_editor::Content::with_text),
+            started_at: (i > 0).then(|| "2026-12-05 12:34:56 UTC+07:00".into()),
+            cells: ["crate", "Local", "Succeeded", "1h23m ago", "1s", "—"]
+                .map(text_editor::Content::with_text),
         });
     }
     let renderer = styled_renderer();
@@ -547,11 +541,12 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     dialogs::heading(&mut blocks, "Activity");
     blocks.push(Block::JobRow {
         id: None,
+        started_at: None,
         cells: [
             "Crate",
             "Destination",
             "Status",
-            "Start time (Local)",
+            "Start time",
             "Elapsed",
             "Reason",
         ]
@@ -563,15 +558,9 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
     {
         blocks.push(Block::JobRow {
             id: Some(crabfarm::proto::JobId([i as u8; 16])),
-            cells: [
-                "fixture",
-                "Local",
-                status,
-                "2026-12-05 12:34:56 UTC+07:00",
-                "1s",
-                "—",
-            ]
-            .map(text_editor::Content::with_text),
+            started_at: Some("2026-12-05 12:34:56 UTC+07:00".into()),
+            cells: ["fixture", "Local", status, "1h23m ago", "1s", "—"]
+                .map(text_editor::Content::with_text),
         });
     }
     for theme in [Theme::Light, Theme::Dark] {
@@ -934,4 +923,84 @@ fn empty_status_strip_collapses_and_a_notice_restores_it() {
     ui.state.set_message("", std::time::Instant::now());
     ui.rebuild();
     assert_eq!(strip_height(&ui), 0.);
+}
+
+#[test]
+fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
+    use iced::advanced::{Layout, Shell};
+    use iced::{Event, Point, Rectangle, mouse};
+
+    let ui = fixture();
+    let timestamp = "2026-12-05 12:34:56 UTC+07:00";
+    let blocks = [Block::JobRow {
+        id: Some(crabfarm::proto::JobId([1; 16])),
+        started_at: Some(timestamp.into()),
+        cells: ["fixture", "Local", "Succeeded", "1h23m ago", "1s", "—"]
+            .map(text_editor::Content::with_text),
+    }];
+    let renderer = styled_renderer();
+    let mut element = ui.render_blocks(&blocks, false);
+    let mut tree = Tree::new(element.as_widget());
+    let size = iced::Size::new(1080., 200.);
+    let viewport = Rectangle::with_size(size);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, size),
+    );
+    assert!(
+        element
+            .as_widget_mut()
+            .overlay(
+                &mut tree,
+                Layout::new(&node),
+                &renderer,
+                &viewport,
+                iced::Vector::ZERO,
+            )
+            .is_none(),
+        "exact timestamp must be hidden before hovering"
+    );
+
+    fn start_cell(node: &layout::Node, offset: iced::Vector) -> Option<Point> {
+        let bounds = node.bounds();
+        if bounds.width == 120. && bounds.height == 32. {
+            return Some(bounds.center() + offset);
+        }
+        node.children()
+            .iter()
+            .find_map(|child| start_cell(child, offset + iced::Vector::new(bounds.x, bounds.y)))
+    }
+    let point = start_cell(&node, iced::Vector::ZERO).expect("start-time cell");
+    let mut messages = Vec::new();
+    for position in [point, Point::new(1., 1.)] {
+        element.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::CursorMoved { position }),
+            Layout::new(&node),
+            mouse::Cursor::Available(position),
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &viewport,
+        );
+        let overlay = element.as_widget_mut().overlay(
+            &mut tree,
+            Layout::new(&node),
+            &renderer,
+            &viewport,
+            iced::Vector::ZERO,
+        );
+        if position == point {
+            let mut overlay = overlay.expect("hovering start time must reveal its timestamp");
+            let node = overlay.as_overlay_mut().layout(&renderer, size);
+            assert!(
+                node.size().width > 120.,
+                "tooltip must fit the full timestamp"
+            );
+            assert!(node.size().height > 0.);
+        } else {
+            assert!(overlay.is_none(), "moving away must hide the timestamp");
+        }
+    }
 }

@@ -444,6 +444,13 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
         assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
         assert_eq!(rows[1][1].text(), "Serving · 02020202");
+        assert_eq!(rows[0][3].text(), "Start time");
+        assert!(rows[1][3].text().ends_with(" ago"));
+        assert!(ui.blocks.iter().any(|block| matches!(
+            block,
+            Block::JobRow { id: Some(_), started_at: Some(timestamp), .. }
+                if timestamp.contains("UTC") && !timestamp.ends_with(" ago")
+        )));
     }
     ui.filters.destination = DestinationFilter::Serving;
     ui.rebuild();
