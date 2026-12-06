@@ -32,8 +32,13 @@ legend shows a dash rather than inventing counts when live status is unavailable
 The headless software-rendering test draws all main pages and Settings subtabs in both themes. Set a
 process-local `CRABFARM_UI_PREVIEW_DIR` to an existing directory when running
 `styled_pages_render_in_light_and_dark_without_a_window` to save synthetic-fixture
-1080×760 and 640×520 RGBA previews (four bytes per pixel), including compact
-dialogs; filenames include dimensions, theme and main color. Settings previews cover all four main colors. No live farm data is included.
+1080×760 and 640×520 RGBA previews (four bytes per pixel), including every
+dialog variant in both sizes; filenames include the dialog/action, dimensions,
+theme and main color. Settings previews cover all four main colors; the full dialog
+matrix uses the default Orange accent.
+Dialogs keep the page and sidebar at their normal brightness while blocking
+background mouse and keyboard input. Rendering tests check background brightness
+and opaque dialog surfaces in both themes. No live farm data is included.
 
 The feature-parity audit against the final GPUI implementation (`ee69576^`)
 restores a shared horizontal Activity table scroller (not one per row), contextual
