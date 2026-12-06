@@ -4,7 +4,8 @@ use super::parser::{
     ALLOWED_EMIT, LINK_CRATE_TYPES, SEARCH_KINDS, Tok, codegen_key_remote_ok, looks_absolute,
     parse_flag,
 };
-use super::{ClassifyOptions, RemoteCandidate};
+use super::{ClassifyOptions, LocalClassification, RemoteCandidate};
+use crate::proto::LocalReason;
 use crate::proto::{Arg, ClientPath, PathStyle};
 
 struct Ctx<'a> {
@@ -77,7 +78,7 @@ fn push_original(out: &mut Vec<Arg>, tok: &Tok) {
 pub(super) fn classify_inner(
     args: &[String],
     opts: &ClassifyOptions,
-) -> Result<RemoteCandidate, String> {
+) -> Result<RemoteCandidate, LocalClassification> {
     let cwd_str = opts.cwd.to_str().ok_or("cwd is not UTF-8")?;
     let cwd = ClientPath::parse(opts.style, cwd_str)
         .ok_or("cwd is not an absolute path of the client style")?;
@@ -109,7 +110,12 @@ pub(super) fn classify_inner(
             "-vV" | "-V" | "--version" | "-h" | "--help" => {
                 return Err("version or help query".into());
             }
-            "--test" => return Err("test harness build".into()),
+            "--test" => {
+                return Err(LocalClassification::new(
+                    LocalReason::TestHarness,
+                    "test harness build",
+                ));
+            }
             "-" => return Err("input from stdin".into()),
             "-g" | "-O" | "-v" | "--verbose" => {
                 out.push(Arg::Plain(a.clone()));
@@ -149,7 +155,10 @@ pub(super) fn classify_inner(
                 "--target" => {
                     let v = &tok.value;
                     if v.ends_with(".json") || v.contains('/') || v.contains('\\') {
-                        return Err("custom target specification file".into());
+                        return Err(LocalClassification::new(
+                            LocalReason::CustomTarget,
+                            "custom target specification file",
+                        ));
                     }
                     target = Some(v.clone());
                     push_original(&mut out, &tok);
@@ -211,7 +220,7 @@ pub(super) fn classify_inner(
                     for it in &items {
                         let kind = it.split_once('=').map_or(*it, |(k, _)| k);
                         if !ALLOWED_EMIT.contains(&kind) {
-                            return Err(format!("--emit {kind}"));
+                            return Err(format!("--emit {kind}").into());
                         }
                         if !emits.iter().any(|e| e == kind) {
                             emits.push(kind.to_string());
@@ -270,13 +279,21 @@ pub(super) fn classify_inner(
                             if cx.opts.strip_incremental {
                                 // Dropped for the remote run; the local fallback still has it.
                             } else {
-                                return Err("-C incremental".into());
+                                return Err(LocalClassification::new(
+                                    LocalReason::Incremental,
+                                    "-C incremental",
+                                ));
                             }
                         }
                         "target-cpu" if val == "native" => {
-                            return Err("-C target-cpu=native".into());
+                            return Err(LocalClassification::new(
+                                LocalReason::NativeCpu,
+                                "-C target-cpu=native",
+                            ));
                         }
-                        "profile-generate" | "profile-use" => return Err(format!("-C {key}")),
+                        "profile-generate" | "profile-use" => {
+                            return Err(format!("-C {key}").into());
+                        }
                         "linker" if looks_absolute(cx.style, val) => {
                             let (arg, _) = cx.path_arg(&tok, "linker=", val)?;
                             push_flag_and(&mut out, &tok, arg);
@@ -292,10 +309,10 @@ pub(super) fn classify_inner(
                             push_original(&mut out, &tok);
                         }
                         _ if !codegen_key_remote_ok(key) => {
-                            return Err(format!("-C {key} is not allowed on a peer"));
+                            return Err(format!("-C {key} is not allowed on a peer").into());
                         }
                         _ if looks_absolute(cx.style, val) => {
-                            return Err(format!("-C {key} takes a path"));
+                            return Err(format!("-C {key} takes a path").into());
                         }
                         _ => push_original(&mut out, &tok),
                     }
@@ -311,13 +328,13 @@ pub(super) fn classify_inner(
             if let Some((flag, v)) = a.split_once('=')
                 && looks_absolute(cx.style, v)
             {
-                return Err(format!("unknown flag {flag} with a path value"));
+                return Err(format!("unknown flag {flag} with a path value").into());
             }
             if let Some(next) = args.get(i + 1)
                 && !next.starts_with('-')
                 && looks_absolute(cx.style, next)
             {
-                return Err(format!("unknown flag {a} followed by a path"));
+                return Err(format!("unknown flag {a} followed by a path").into());
             }
             out.push(Arg::Plain(a.clone()));
             i += 1;
@@ -351,13 +368,16 @@ pub(super) fn classify_inner(
         .iter()
         .find(|t| LINK_CRATE_TYPES.contains(&t.as_str()))
     {
-        return Err(format!("crate type {t} links"));
+        return Err(LocalClassification::new(
+            LocalReason::Linking,
+            format!("crate type {t} links"),
+        ));
     }
     if let Some(t) = crate_types
         .iter()
         .find(|t| !matches!(t.as_str(), "lib" | "rlib" | "proc-macro"))
     {
-        return Err(format!("unknown crate type {t}"));
+        return Err(format!("unknown crate type {t}").into());
     }
     let is_proc_macro = crate_types.iter().any(|t| t == "proc-macro");
     if is_proc_macro && crate_types.len() > 1 {

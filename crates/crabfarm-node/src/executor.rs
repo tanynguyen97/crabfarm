@@ -81,11 +81,11 @@ impl Node {
             return;
         };
         let result = self.serve_reserved(submitter, &mut link, job_id).await;
-        if let Err(e) = result {
-            tracing::debug!("job connection failed: {e:#}");
+        if result.is_err() {
+            tracing::debug!("job connection failed");
             let _ = link
                 .send(Message::Error {
-                    message: format!("{e:#}"),
+                    message: "job refused or execution failed".into(),
                 })
                 .await;
         }
@@ -219,8 +219,7 @@ impl Node {
         // What this job produced, for the farm's compile cache (DESIGN
         // section 16): never for a job the submitter marked `no_retain` and
         // never when this node keeps nothing (`retain_blobs = false`).
-        let mut rec = (self.cache_enabled() && !spec.no_retain)
-            .then(|| Recorder::new(ccache::cache_key(&spec)));
+        let mut rec = (self.cache_enabled() && !spec.no_retain).then(Recorder::new);
         loop {
             tokio::select! {
                 ev = erx.recv() => {
@@ -415,16 +414,14 @@ async fn receive_blobs_into(
 /// cache entry when the job ends well. Blobs go into the cache store as they
 /// arrive, so nothing but their hashes is kept in memory.
 struct Recorder {
-    key: CacheKey,
     capture: Captured,
     line_bytes: usize,
     ok: bool,
 }
 
 impl Recorder {
-    fn new(key: CacheKey) -> Recorder {
+    fn new() -> Recorder {
         Recorder {
-            key,
             capture: Captured {
                 outputs: Vec::new(),
                 lines: Vec::new(),
@@ -481,32 +478,7 @@ impl Recorder {
         if !self.ok {
             return;
         }
-        let n = node.clone();
-        let spec = spec.clone();
-        let stored = node
-            .tasks
-            .blocking(move || {
-                let cc = n.active_cache()?;
-                let mut exact = spec.clone();
-                exact.shared_cache = false;
-                let key = ccache::cache_key(&exact);
-                let entry =
-                    ccache::entry_from(&exact, &key, self.capture.clone(), ccache::Ccache::now())?;
-                cc.store(&key, &entry).ok()?;
-                if spec.shared_cache
-                    && let Some(entry) =
-                        ccache::entry_from(&spec, &self.key, self.capture, ccache::Ccache::now())
-                {
-                    cc.store(&self.key, &entry).ok()?;
-                }
-                Some(())
-            })
-            .await
-            .ok()
-            .flatten();
-        if stored.is_some() {
-            node.count("cache_stored", 1);
-        }
+        node.store_result(spec, self.capture).await;
     }
 }
 

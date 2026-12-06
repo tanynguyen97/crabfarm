@@ -2,7 +2,7 @@
 
 use super::Liveness;
 use crate::link::Link;
-use crate::node::{DIALBACK_WAIT, Node, PendingDial, Reach, lock};
+use crate::node::{DIALBACK_WAIT, Node, PendingDial, ProbeGuard, Reach, lock};
 use crate::proto::{JobId, Message, NodeId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,10 +16,6 @@ pub(super) const OPEN_DEADLINE: Duration = Duration::from_secs(12);
 const ADDR_HEAD_START: Duration = Duration::from_millis(300);
 /// Direct connects get at most this long when a dial-back can follow (CF-34).
 const DIRECT_BUDGET: Duration = Duration::from_secs(4);
-/// After no address of a peer answered, dial-backs come first for this long.
-const DIRECT_RETRY_AFTER: Duration = Duration::from_secs(300);
-/// A peer that could not be reached either way gets no jobs for this long.
-pub(crate) const UNREACHABLE_PAUSE: Duration = Duration::from_secs(60);
 
 /// The answer to `Reserve` on a fresh job connection.
 enum Reservation {
@@ -95,29 +91,6 @@ pub(crate) enum DialBackOutcome {
     Connected(Link),
     QueueTimeout,
     Failed,
-}
-
-/// Clears `PeerState::probing` when `probe_peer` exits for any reason.
-struct ProbeGuard {
-    node: Arc<Node>,
-    peer: NodeId,
-}
-
-impl Drop for ProbeGuard {
-    fn drop(&mut self) {
-        if let Some(p) = lock(&self.node.peers).get_mut(&self.peer) {
-            p.probing = false;
-        }
-    }
-}
-
-/// Pure transition rule for [`Node::note_job_connect_failed`] (CF-40):
-/// an untried or already-failing peer marks `Failing` on the first failure,
-/// while an already-working peer (`Direct` or `DialBack`) absorbs one
-/// transient failure before being paused.
-pub(crate) fn record_connect_failure(reach: Reach, failures: &mut u32) -> bool {
-    *failures = failures.saturating_add(1);
-    matches!(reach, Reach::Untried | Reach::Failing) || *failures >= 2
 }
 
 impl Node {
@@ -229,7 +202,7 @@ impl Node {
     /// Record a failed job connection attempt (direct and dial-back both
     /// failed). A peer that was already working (`Direct` or `DialBack`) takes
     /// two consecutive failures before being marked `Failing` for
-    /// [`UNREACHABLE_PAUSE`], so one transient blip does not disable a busy
+    /// the reachability pause, so one transient blip does not disable a busy
     /// farm peer (CF-40).
     pub(super) fn note_job_connect_failed(&self, peer: NodeId) {
         let (should_fail, peer_name, failures) = {
@@ -256,9 +229,8 @@ impl Node {
     }
 
     pub(super) fn note_direct_failed(&self, peer: NodeId) {
-        if let Some(p) = lock(&self.peers).get_mut(&peer) {
-            p.direct_failed_until = Some(Instant::now() + DIRECT_RETRY_AFTER);
-        }
+        self.peer_registry()
+            .note_direct_failed(peer, Instant::now());
     }
 
     /// Ask `peer` over its control connection to open a connection to this
@@ -381,11 +353,13 @@ impl Node {
     /// expired (CF-40): tests direct (when due) then dial-back, closes the
     /// probe connection cleanly and updates reachability so `status` and
     /// `doctor` recover without waiting for another build.
+    #[cfg(test)]
     pub(crate) async fn probe_peer(self: Arc<Self>, peer: NodeId) {
-        let _guard = ProbeGuard {
-            node: self.clone(),
-            peer,
-        };
+        let guard = self.peer_registry().probe_guard(peer);
+        self.probe_peer_with_guard(peer, guard).await;
+    }
+
+    pub(crate) async fn probe_peer_with_guard(self: Arc<Self>, peer: NodeId, _guard: ProbeGuard) {
         let Some((direct_ok, can_dial_back)) = self.direct_and_dial_back(peer) else {
             return;
         };

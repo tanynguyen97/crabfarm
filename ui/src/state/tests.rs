@@ -615,3 +615,22 @@ fn startup_completion_updates_displayed_status_before_the_full_refresh() {
         assert!(!state.busy);
     }
 }
+
+#[test]
+fn cache_reply_does_not_discard_a_queued_invitation() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    assert!(matches!(
+        tick_cache_page(&mut state, &requests, &replies, now),
+        Some(Request::Cache)
+    ));
+    state.dialog = Some(Dialog::Invite);
+    assert!(state.try_send(Request::Invite("fixture:47070".into())));
+    assert!(matches!(requests.try_recv(), Ok(Request::Invite(_))));
+    replies.send(Ok(Reply::Cache(Default::default()))).unwrap();
+    replies
+        .send(Ok(Reply::Invite("dummy".to_string().into())))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert_eq!(state.invite.as_str(), "dummy");
+}

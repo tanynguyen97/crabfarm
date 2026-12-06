@@ -1,7 +1,6 @@
 //! Bounded compiler queries and recorded-child process helpers.
 
 use anyhow::{Context, bail};
-use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -30,24 +29,11 @@ pub(super) fn wait_with_timeout(
 
 /// Run a command, return stdout as text; stderr is discarded.
 pub(super) fn run_capture(mut cmd: Command, timeout: Duration) -> anyhow::Result<String> {
-    crate::proctree::no_window(&mut cmd);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd.spawn().context("spawn")?;
-    let mut stdout = child.stdout.take().context("no stdout pipe")?;
-    // Reader thread so a full pipe cannot stall the child while we poll.
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let status = wait_with_timeout(&mut child, timeout)?;
-    let buf = reader.join().unwrap_or_default();
-    if !status.success() {
-        bail!("exited with {status}");
+    let output = crabfarm_platform::capture::run(&mut cmd, timeout, 1024 * 1024)?;
+    if !output.status.success() {
+        bail!("tool probe failed");
     }
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Run the kill helper with a timeout (the helper itself can hang).

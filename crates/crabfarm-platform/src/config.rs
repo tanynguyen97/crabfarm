@@ -66,6 +66,27 @@ pub enum BuildMode {
     Adaptive,
 }
 
+impl BuildMode {
+    /// Stable operational counter encoding, independent of enum declaration order.
+    pub fn code(self) -> u64 {
+        match self {
+            Self::Automatic => 0,
+            Self::PreferRemote => 1,
+            Self::PreferLocal => 2,
+            Self::Adaptive => 3,
+        }
+    }
+    pub fn from_code(code: u64) -> Option<Self> {
+        match code {
+            0 => Some(Self::Automatic),
+            1 => Some(Self::PreferRemote),
+            2 => Some(Self::PreferLocal),
+            3 => Some(Self::Adaptive),
+            _ => None,
+        }
+    }
+}
+
 impl From<bool> for BuildMode {
     fn from(prefer_remote: bool) -> Self {
         if prefer_remote {
@@ -85,12 +106,12 @@ pub enum RemoteIncremental {
 
 impl Default for Config {
     fn default() -> Self {
+        let slots = std::thread::available_parallelism()
+            .map_or(4, |n| n.get().min(crate::proto::MAX_JOBS as usize) as u32);
         Config {
             node_name: hostname(),
             listen: format!("0.0.0.0:{}", crate::proto::DEFAULT_PORT),
-            slots: std::thread::available_parallelism()
-                .map(|n| n.get() as u32)
-                .unwrap_or(4),
+            slots,
             accept_remote_jobs: true,
             peers: Vec::new(),
             auto_install: true,
@@ -107,9 +128,7 @@ impl Default for Config {
             forward_env: Vec::new(),
             accept_env: Vec::new(),
             accept_build_env: true,
-            local_slots: std::thread::available_parallelism()
-                .map(|n| n.get() as u32)
-                .unwrap_or(4),
+            local_slots: slots,
             mdns: true,
             prefer_remote: false,
             build_mode: None,
@@ -120,8 +139,32 @@ impl Default for Config {
     }
 }
 
+/// Shared bounds for file loading and administration editors.
+pub fn validate_capacity(slots: u32, local_slots: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        slots <= crate::proto::MAX_JOBS,
+        "Serving slots must be at most {}",
+        crate::proto::MAX_JOBS
+    );
+    anyhow::ensure!(
+        (1..=crate::proto::MAX_JOBS).contains(&local_slots),
+        "Local slots must be between 1 and {}",
+        crate::proto::MAX_JOBS
+    );
+    Ok(())
+}
+pub fn validate_cache_limits(entries_gb: u64, blobs_gb: u64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        entries_gb <= u64::MAX >> 30 && blobs_gb <= u64::MAX >> 30,
+        "Cache limits are too large to express in bytes"
+    );
+    Ok(())
+}
+
 impl Config {
     pub fn validate(&self) -> anyhow::Result<()> {
+        validate_capacity(self.slots, self.local_slots)?;
+        validate_cache_limits(self.cache_entries_max_gb, self.cache_max_gb)?;
         anyhow::ensure!(
             (1..=100).contains(&self.adaptive_cpu_percent),
             "adaptive_cpu_percent must be between 1 and 100"

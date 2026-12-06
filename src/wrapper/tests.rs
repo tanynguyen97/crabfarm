@@ -1,20 +1,6 @@
 use super::*;
 
 #[test]
-fn adaptive_admission_preserves_classifier_reasons_without_arguments() {
-    for (why, expected) in [
-        ("-C incremental", "Incremental"),
-        ("test harness build", "TestHarness"),
-        ("crate type bin links", "Linking"),
-        ("-C target-cpu=native", "NativeCpu"),
-        ("custom target specification file", "CustomTarget"),
-        ("-Z flag (allow list is empty)", "UnsupportedInvocation"),
-    ] {
-        assert_eq!(format!("{:?}", adaptive_local_reason(why)), expected);
-    }
-}
-
-#[test]
 fn adaptive_reason_tracks_real_classifier_rejections() {
     let opts = ClassifyOptions {
         host_triple: "x86_64-pc-windows-msvc",
@@ -46,10 +32,10 @@ fn adaptive_reason_tracks_real_classifier_rejections() {
             .split_whitespace()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let Classified::Local { why } = rustc_args::classify(&args, &opts) else {
+        let Err(rejection) = rustc_args::classify_typed(&args, &opts) else {
             panic!("expected local classification");
         };
-        assert_eq!(adaptive_local_reason(&why), expected);
+        assert_eq!(rejection.reason, expected);
     }
 }
 

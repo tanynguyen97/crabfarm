@@ -174,6 +174,19 @@ class WorkspaceTests(unittest.TestCase):
     def plan(self, *files, verify=False):
         return build_workspace_plan(self.root, files, self.metadata, verify=verify)
 
+    def test_ui_assets_and_removed_library_have_package_owners(self):
+        self.metadata["workspace_members"] += ["root", "ui"]
+        for name, folder in [("root", self.root), ("ui", self.root / "ui")]:
+            self.metadata["packages"].append({
+                "id": name, "name": "crabfarm-ui" if name == "ui" else name,
+                "manifest_path": str(folder / "Cargo.toml"), "targets": [], "dependencies": [],
+            })
+        for path in ["ui/fonts/Inter-Regular.ttf", "ui/icons/tray.rgba"]:
+            self.assertIn(["cargo", "build", "--locked", "-p", "crabfarm-ui"],
+                          self.plan(path, verify=True))
+        plan = self.plan("crates/removed/src/lib.rs")
+        self.assertEqual(sum(c[:2] == ["cargo", "test"] for c in plan), 5)
+
     def test_changed_package_tests_once(self):
         self.assertEqual(self.plan("crates/core/src/lib.rs", "crates/core/src/config.rs"), [
             ["cargo", "fmt", "-p", "core", "--check"],

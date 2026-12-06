@@ -114,7 +114,7 @@ pub struct InputFile {
 }
 
 /// Everything a peer needs to run one rustc invocation.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobSpec {
     pub job_id: JobId,
     pub toolchain: ToolchainId,
@@ -506,7 +506,7 @@ pub enum JobState {
 
 /// The output of a local rustc run, for the compile cache: lines in the order
 /// rustc printed them (`true` = stdout).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalCapture {
     pub lines: Vec<(bool, String)>,
 }
@@ -561,6 +561,19 @@ impl std::fmt::Debug for SpecSummary<'_> {
     }
 }
 
+impl std::fmt::Debug for JobSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        SpecSummary(self).fmt(f)
+    }
+}
+impl std::fmt::Debug for LocalCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalCapture")
+            .field("lines", &self.lines.len())
+            .finish()
+    }
+}
+
 /// Hand-written so that tokens, keys and environment values can never reach a
 /// log line through `{:?}`; every other variant stays readable. Peer-supplied
 /// text is escaped and truncated.
@@ -583,7 +596,7 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::Error { message } => f
                 .debug_struct("Error")
-                .field("message", &log_safe(message))
+                .field("message", &Len(message.len()))
                 .finish(),
             Message::JoinRequest {
                 node_name,
@@ -645,21 +658,20 @@ impl std::fmt::Debug for Message {
             Message::Started => f.write_str("Started"),
             Message::Stderr { line } => f
                 .debug_struct("Stderr")
-                .field("line", &log_safe(line))
+                .field("line", &Len(line.len()))
                 .finish(),
             Message::Stdout { line } => f
                 .debug_struct("Stdout")
-                .field("line", &log_safe(line))
+                .field("line", &Len(line.len()))
                 .finish(),
-            Message::Output { path, hash, size } => f
+            Message::Output { hash, size, .. } => f
                 .debug_struct("Output")
-                .field("path", path)
                 .field("hash", hash)
                 .field("size", size)
                 .finish(),
             Message::Exit { code } => f.debug_struct("Exit").field("code", code).finish(),
             Message::Cancel => f.write_str("Cancel"),
-            Message::Tainted { path } => f.debug_struct("Tainted").field("path", path).finish(),
+            Message::Tainted { .. } => f.write_str("Tainted"),
             Message::Keepalive => f.write_str("Keepalive"),
             Message::Shutdown => f.write_str("Shutdown"),
             Message::IpcAuth { proto, .. } => f
@@ -669,21 +681,18 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::Submit {
                 spec,
-                rustc,
                 produces,
                 externs,
-                input,
                 search_dirs,
                 link_libs,
                 force_local,
+                ..
             } => f
                 .debug_struct("Submit")
                 .field("force_local", force_local)
                 .field("spec", &SpecSummary(spec))
-                .field("rustc", rustc)
                 .field("produces", &produces.len())
                 .field("externs", &externs.len())
-                .field("input", input)
                 .field("search_dirs", &search_dirs.len())
                 .field("link_libs", &link_libs.len())
                 .finish(),

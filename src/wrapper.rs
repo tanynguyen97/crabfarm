@@ -9,7 +9,7 @@ use crate::config::{self, Config, RemoteIncremental};
 use crate::ipc;
 use crate::paths::host_style;
 use crate::proto::{JobId, LocalReason, Message};
-use crate::rustc_args::{self, Classified, ClassifyOptions};
+use crate::rustc_args::{self, ClassifyOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -77,14 +77,15 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
         style: host_style(),
         strip_incremental: cfg.remote_incremental == RemoteIncremental::Strip,
     };
-    match rustc_args::classify(&expanded, &opts) {
-        Classified::Local { why } => {
+    match rustc_args::classify_typed(&expanded, &opts) {
+        Err(rejection) => {
+            let why = &rejection.why;
             if debug {
                 eprintln!("crabfarm: local ({why})");
             }
-            adaptive_passthrough(rustc, args, adaptive_local_reason(&why))
+            adaptive_passthrough(rustc, args, rejection.reason)
         }
-        Classified::Remote(cand) => {
+        Ok(cand) => {
             let out_dir_env = std::env::var("OUT_DIR").ok();
             if rustc_args::is_build_script_probe(&cand, out_dir_env.as_deref()) {
                 if debug {
@@ -194,25 +195,13 @@ fn local_cache_policy(rustc: &str, args: &[String]) -> Option<LocalCachePolicy> 
     let expanded = rustc_args::expand_argfiles(args).ok()?;
     let cwd = logical_cwd(std::env::current_dir().ok()?);
     let tc = toolchain_id(rustc, &dir, &cwd)?;
-    if !crabfarm_compiler::cache_paths::supported(&tc) {
-        return None;
-    }
-    let options = ClassifyOptions {
-        host_triple: &tc.host,
-        cwd: &cwd,
-        style: host_style(),
-        strip_incremental: false,
-    };
-    let Classified::Remote(candidate) = rustc_args::classify(&expanded, &options) else {
-        return None;
-    };
     let client_cwd = crate::proto::ClientPath::from_local(&cwd, &cwd)?;
-    let roots = crabfarm_compiler::cache_paths::policy(
-        &candidate,
+    crabfarm_compiler::cache_paths::invocation_policy(
+        &expanded,
+        &tc,
         &client_cwd,
         &forwarded_env(std::env::vars(), &cfg.forward_env),
-    )?;
-    Some((candidate, roots))
+    )
 }
 
 /// Run rustc with inherited stdio.
@@ -239,20 +228,6 @@ fn passthrough(rustc: &str, args: &[String]) -> i32 {
 /// environment never leave this wrapper, and the configured inner wrapper is
 /// retained. Version/probe invocations must not wait behind the compilation
 /// whose build script is asking the probe.
-fn adaptive_local_reason(why: &str) -> LocalReason {
-    match why {
-        "-C incremental" => LocalReason::Incremental,
-        "test harness build" => LocalReason::TestHarness,
-        "-C target-cpu=native" => LocalReason::NativeCpu,
-        "custom target specification file" => LocalReason::CustomTarget,
-        "crate type bin links"
-        | "crate type dylib links"
-        | "crate type cdylib links"
-        | "crate type staticlib links" => LocalReason::Linking,
-        _ => LocalReason::UnsupportedInvocation,
-    }
-}
-
 fn adaptive_passthrough(rustc: &str, args: &[String], reason: LocalReason) -> i32 {
     if args.iter().any(|a| {
         matches!(a.as_str(), "-vV" | "-V" | "--version" | "--print") || a.starts_with("--print=")

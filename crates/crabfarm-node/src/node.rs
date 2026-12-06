@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 mod admission;
 mod cache;
+mod cache_policy;
 mod capacity;
 mod control;
 mod dialing;
@@ -43,6 +44,9 @@ pub use admission::{InboundLimits, InboundPermit};
 pub use cache::CACHE_ASKS_PER_PEER;
 pub use logging::init_logging;
 pub use peers::PeerState;
+#[cfg(test)]
+pub(crate) use peers::record_connect_failure;
+pub(crate) use peers::{PeerRegistry, PeerView, PendingGuard, ProbeGuard};
 pub use runtime::run;
 pub use status::SlotGuard;
 
@@ -123,7 +127,7 @@ pub struct Node {
     pub cache_probe_sem: Arc<Semaphore>,
     pub jobserver: NodeJobserver,
     pub toolchains: Toolchains,
-    pub peers: Mutex<HashMap<NodeId, PeerState>>,
+    pub peers: Arc<Mutex<HashMap<NodeId, PeerState>>>,
     book: Mutex<PeerBook>,
     dialers: Mutex<HashSet<String>>,
     pub depgraph: Mutex<DepGraph>,
@@ -162,6 +166,12 @@ pub struct Node {
     inbound_refused_log: RateLimitedLog,
     dialback_refused_log: RateLimitedLog,
     ipc_refused_log: RateLimitedLog,
+}
+
+impl Node {
+    pub(crate) fn peer_registry(&self) -> PeerRegistry {
+        PeerRegistry::new(self.peers.clone())
+    }
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

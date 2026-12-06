@@ -84,6 +84,28 @@ pub struct Installed {
     pub targets: Vec<String>,
 }
 
+/// A target belongs to the same compiler entry, never another installation.
+pub fn supports_target(
+    compiler: &ToolchainId,
+    targets: &[String],
+    requested: &ToolchainId,
+    target: &str,
+) -> bool {
+    compiler.same_compiler(requested) && targets.iter().any(|entry| entry == target)
+}
+
+pub fn advertised_target(
+    status: &crate::proto::Status,
+    requested: &ToolchainId,
+    target: &str,
+) -> bool {
+    status
+        .toolchains
+        .iter()
+        .zip(&status.targets)
+        .any(|(compiler, targets)| supports_target(compiler, targets, requested, target))
+}
+
 #[derive(Default)]
 struct State {
     stopping: bool,
@@ -327,16 +349,15 @@ impl Toolchains {
     pub fn resolve(&self, id: &ToolchainId, target: &str) -> Option<Installed> {
         let spec = Self::install_spec(id);
         let mut st = self.lock();
-        let found = st
+        let matching = || st.installed.iter().filter(|t| t.id.same_compiler(id));
+        if let Some(t) = st
             .installed
             .iter()
-            .find(|t| t.id.same_compiler(id))
-            .cloned();
-        if let Some(t) = &found
-            && t.targets.iter().any(|x| x == target)
+            .find(|t| supports_target(&t.id, &t.targets, id, target))
         {
-            return found;
+            return Some(t.clone());
         }
+        let already_installed = matching().next().is_some();
         if st.stopping || !self.inner.auto_install || st.installing.is_some() {
             return None;
         }
@@ -350,7 +371,7 @@ impl Toolchains {
         if st.failed.contains(&key) {
             return None;
         }
-        if found.is_none() && st.auto.len() >= self.inner.max_auto {
+        if !already_installed && st.auto.len() >= self.inner.max_auto {
             tracing::warn!(
                 "toolchain {spec} not installed: {} auto-installed toolchains reach max_auto_toolchains",
                 st.auto.len()
@@ -399,7 +420,11 @@ impl Toolchains {
 
     /// Install steps, run on the background thread.
     fn install_blocking(&self, id: &ToolchainId, spec: &str, target: &str) -> anyhow::Result<()> {
-        let mut found = self.list().into_iter().find(|t| t.id.same_compiler(id));
+        let matching = || self.list().into_iter().filter(|t| t.id.same_compiler(id));
+        if matching().any(|t| t.targets.iter().any(|x| x == target)) {
+            return Ok(());
+        }
+        let mut found = matching().next();
         if found.is_none() {
             tracing::info!("installing toolchain {spec}");
             let before: Vec<String> = self.list().into_iter().map(|t| t.name).collect();
@@ -452,7 +477,7 @@ impl Toolchains {
             let ok = self
                 .list()
                 .iter()
-                .any(|x| x.id.same_compiler(id) && x.targets.iter().any(|y| y == target));
+                .any(|t| supports_target(&t.id, &t.targets, id, target));
             if !ok {
                 bail!("target {target} still missing after rustup target add");
             }

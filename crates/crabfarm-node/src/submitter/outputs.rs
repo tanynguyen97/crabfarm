@@ -49,11 +49,19 @@ pub fn output_allowed(out_dir: &ClientPath, produces: &[ClientPath], p: &ClientP
     (p != out_dir && p.starts_with(out_dir)) || produces.contains(p)
 }
 
-/// Write `data` next to `dest` into a temporary file and return its path.
-pub(super) fn write_temp(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<PathBuf> {
+/// Owns a staged file, including when a blocking worker finishes after its caller cancels.
+pub(super) struct TempOutput(PathBuf);
+impl Drop for TempOutput {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Write `data` next to `dest` into an owned temporary file.
+pub(super) fn write_temp(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<TempOutput> {
     use anyhow::Context;
     let parent = dest.parent().context("output path has no parent")?;
-    std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    std::fs::create_dir_all(parent).context("create output directory")?;
     let mut tag = [0u8; 6];
     rand::fill(&mut tag[..]);
     let tmp = parent.join(format!(
@@ -62,17 +70,16 @@ pub(super) fn write_temp(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<
     ));
     if let Err(e) = std::fs::write(&tmp, data) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e).with_context(|| format!("write {}", tmp.display()));
+        return Err(e).context("stage output");
     }
-    Ok(tmp)
+    Ok(TempOutput(tmp))
 }
 
 /// Move a temporary file onto its destination.
-fn commit_temp(tmp: &std::path::Path, dest: &std::path::Path) -> anyhow::Result<()> {
+fn commit_temp(tmp: TempOutput, dest: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::Context;
-    if let Err(e) = std::fs::rename(tmp, dest) {
-        let _ = std::fs::remove_file(tmp);
-        return Err(e).with_context(|| format!("replace {}", dest.display()));
+    if let Err(e) = std::fs::rename(&tmp.0, dest) {
+        return Err(e).context("replace output");
     }
     Ok(())
 }
@@ -80,7 +87,7 @@ fn commit_temp(tmp: &std::path::Path, dest: &std::path::Path) -> anyhow::Result<
 /// Write `data` to `dest` through a temporary file in the same directory.
 #[cfg(test)]
 fn write_atomic(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
-    commit_temp(&write_temp(dest, data)?, dest)
+    commit_temp(write_temp(dest, data)?, dest)
 }
 
 /// Outputs of a remote job that arrived but are not applied yet (CF-10): the
@@ -89,19 +96,18 @@ fn write_atomic(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
 /// Whatever is still staged when this is dropped is deleted.
 #[derive(Default)]
 pub(super) struct Staged {
-    files: Vec<(ClientPath, PathBuf, PathBuf)>,
+    files: Vec<(ClientPath, TempOutput, PathBuf)>,
 }
 
 impl Staged {
-    pub(super) fn add(&mut self, client: ClientPath, tmp: PathBuf, dest: PathBuf) {
+    pub(super) fn add(&mut self, client: ClientPath, tmp: TempOutput, dest: PathBuf) {
         self.files.push((client, tmp, dest));
     }
 
     /// Move every staged file to its destination.
     fn commit(&mut self) -> anyhow::Result<()> {
-        while !self.files.is_empty() {
-            let (_, tmp, dest) = self.files.remove(0);
-            commit_temp(&tmp, &dest)?;
+        for (_, tmp, dest) in self.files.drain(..) {
+            commit_temp(tmp, &dest)?;
         }
         Ok(())
     }
@@ -113,20 +119,12 @@ impl Staged {
             return Ok(false);
         };
         let (_, tmp, dest) = self.files.remove(i);
-        commit_temp(&tmp, &dest)?;
+        commit_temp(tmp, &dest)?;
         Ok(true)
     }
 
     fn discard(&mut self) {
-        for (_, tmp, _) in self.files.drain(..) {
-            let _ = std::fs::remove_file(tmp);
-        }
-    }
-}
-
-impl Drop for Staged {
-    fn drop(&mut self) {
-        self.discard();
+        self.files.clear();
     }
 }
 

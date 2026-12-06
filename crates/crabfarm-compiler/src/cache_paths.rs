@@ -17,6 +17,31 @@ pub fn supported(toolchain: &crate::proto::ToolchainId) -> bool {
     matches!((numbers.next().and_then(|n| n.parse::<u32>().ok()), numbers.next().and_then(|n| n.parse::<u32>().ok())), (Some(1), Some(minor)) if minor >= 100)
 }
 
+/// Plan stable paths using the original invocation, before any remote-only edits.
+pub fn invocation_policy(
+    expanded: &[String],
+    toolchain: &crate::proto::ToolchainId,
+    cwd: &ClientPath,
+    env: &[(String, EnvValue)],
+) -> Option<(RemoteCandidate, Roots)> {
+    if !supported(toolchain) {
+        return None;
+    }
+    let local_cwd = cwd.to_local();
+    let candidate = crate::rustc_args::classify_typed(
+        expanded,
+        &crate::rustc_args::ClassifyOptions {
+            host_triple: &toolchain.host,
+            cwd: &local_cwd,
+            style: cwd.style,
+            strip_incremental: false,
+        },
+    )
+    .ok()?;
+    let roots = policy(&candidate, cwd, env)?;
+    Some((candidate, roots))
+}
+
 /// Produce deterministic roots, or decline an invocation we cannot normalize.
 pub fn policy(
     candidate: &RemoteCandidate,

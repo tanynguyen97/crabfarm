@@ -14,6 +14,40 @@ pub(crate) use parser::{
     ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, parse_flag,
 };
 
+/// A typed rejection independent of its diagnostic wording.
+#[derive(Debug)]
+pub struct LocalClassification {
+    pub reason: crate::proto::LocalReason,
+    pub why: String,
+}
+
+impl LocalClassification {
+    pub(super) fn new(reason: crate::proto::LocalReason, why: impl Into<String>) -> Self {
+        Self {
+            reason,
+            why: why.into(),
+        }
+    }
+}
+impl From<String> for LocalClassification {
+    fn from(why: String) -> Self {
+        Self::new(crate::proto::LocalReason::UnsupportedInvocation, why)
+    }
+}
+impl From<&str> for LocalClassification {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
+/// Classify without coupling scheduling policy to human-readable wording.
+pub fn classify_typed(
+    args: &[String],
+    opts: &ClassifyOptions,
+) -> Result<RemoteCandidate, LocalClassification> {
+    classify_inner(args, opts)
+}
+
 /// Result of classifying one invocation.
 // The candidate is the common large case and is consumed once; boxing it would
 // only change the interface the other packages build on.
@@ -88,11 +122,28 @@ pub fn expand_argfiles(args: &[String]) -> std::io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// Inspect expanded Rust flags using the same tokenizer as classification.
+pub fn has_incremental(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        match parse_flag(args, index) {
+            Ok(Some(flag)) => {
+                if flag.name == "-C" && flag.value.split('=').next() == Some("incremental") {
+                    return true;
+                }
+                index += flag.original.len();
+            }
+            _ => index += 1,
+        }
+    }
+    false
+}
+
 /// Classify expanded args (without the rustc path).
 pub fn classify(args: &[String], opts: &ClassifyOptions) -> Classified {
     match classify_inner(args, opts) {
         Ok(c) => Classified::Remote(c),
-        Err(why) => Classified::Local { why },
+        Err(rejection) => Classified::Local { why: rejection.why },
     }
 }
 

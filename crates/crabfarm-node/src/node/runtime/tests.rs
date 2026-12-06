@@ -94,3 +94,21 @@ async fn shutdown_interrupts_the_wait_for_an_interface() {
     .expect("shutdown is a clean exit");
     assert!(result.is_none());
 }
+
+#[tokio::test]
+async fn failed_readiness_publication_leaves_no_discovery_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    farm::create(dir.path(), "startup-regression").unwrap();
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "listen = '127.0.0.1:0'\nmdns = false\ncache = false\n",
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("listen.addr")).unwrap();
+    let shutdown = CancellationToken::new();
+    let lock = NodeLock::acquire(dir.path()).unwrap();
+    let result = run(dir.path().to_owned(), shutdown, lock).await;
+    assert!(result.is_err());
+    assert!(!ipc::port_path(dir.path()).exists());
+    assert!(!NodeLock::is_held(dir.path()));
+}

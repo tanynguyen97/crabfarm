@@ -12,7 +12,6 @@ mod remote;
 
 pub(crate) use cache::{CACHE_ASK_CONCURRENCY, CACHE_FETCH_CONCURRENCY};
 pub(crate) use connection::DialBackOutcome;
-pub(crate) use connection::{UNREACHABLE_PAUSE, record_connect_failure};
 pub use outputs::{MAX_OUTPUT_BYTES, MAX_OUTPUT_FILES, output_allowed};
 pub use remote::{PEER_FRAME_IDLE, UPLOAD_DEADLINE};
 
@@ -20,7 +19,7 @@ use crate::ccache;
 use crate::link::Link;
 use crate::node::{Node, lock};
 use crate::proto::{ClientPath, JobSpec, LocalReason, Message};
-use cache::{CacheCtx, Origin, stores_local_result};
+use cache::{CacheCtx, Replay, stores_local_result};
 use preparation::{PrepError, Prepared, covers_input};
 use remote::{DoneInfo, RemoteEnd};
 use std::sync::Arc;
@@ -37,6 +36,20 @@ pub struct SubmitInfo {
     pub input: ClientPath,
     pub search_dirs: Vec<(String, ClientPath)>,
     pub link_libs: Vec<(String, String)>,
+}
+
+struct SubmissionGuard<'a> {
+    node: &'a Node,
+    live: &'a Liveness,
+    produces: &'a [ClientPath],
+    generation: u64,
+}
+
+impl Drop for SubmissionGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.node.depgraph).abandon_owned(self.produces, self.generation);
+        self.node.note_disconnected(self.live);
+    }
 }
 
 struct RunningGuard {
@@ -95,6 +108,7 @@ impl Drop for RunningGuard {
 pub(crate) struct Liveness {
     job: std::sync::Mutex<Option<crate::proto::JobId>>,
     base: Instant,
+    generation: std::sync::OnceLock<u64>,
     last_ms: AtomicU64,
     /// A remote attempt is in flight (waiting on a peer).
     remote: AtomicBool,
@@ -107,6 +121,7 @@ impl Liveness {
         Arc::new(Liveness {
             job: std::sync::Mutex::new(None),
             base: Instant::now(),
+            generation: Default::default(),
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -249,14 +264,7 @@ impl Node {
                     };
                     self.local_phase(&mut link, reason, &info, &live, None)
                         .await;
-                    self.note_activity(&live, |job| {
-                        if matches!(
-                            job.state,
-                            crate::proto::JobState::Queued | crate::proto::JobState::Running
-                        ) {
-                            job.state = crate::proto::JobState::Disconnected;
-                        }
-                    });
+                    self.note_disconnected(&live);
                     break;
                 }
                 Message::Submit {
@@ -305,14 +313,6 @@ impl Node {
                         });
                     self.handle_submit(&mut link, spec, info, force_local, &live)
                         .await;
-                    self.note_activity(&live, |job| {
-                        if matches!(
-                            job.state,
-                            crate::proto::JobState::Queued | crate::proto::JobState::Running
-                        ) {
-                            job.state = crate::proto::JobState::Disconnected;
-                        }
-                    });
                     break;
                 }
                 _ => break,
@@ -332,6 +332,23 @@ impl Node {
         }
     }
 
+    fn note_disconnected(&self, live: &Liveness) {
+        self.note_activity(live, |job| {
+            if matches!(
+                job.state,
+                crate::proto::JobState::Queued | crate::proto::JobState::Running
+            ) {
+                job.state = crate::proto::JobState::Disconnected;
+            }
+        });
+    }
+
+    fn finish_dependencies(&self, info: &SubmitInfo, live: &Liveness, success: bool) {
+        if let Some(&generation) = live.generation.get() {
+            lock(&self.depgraph).finish_owned(&info.produces, generation, success);
+        }
+    }
+
     async fn handle_submit(
         self: &Arc<Self>,
         wrapper: &mut Link,
@@ -340,7 +357,14 @@ impl Node {
         force_local: bool,
         live: &Liveness,
     ) {
-        lock(&self.depgraph).begin(&info.produces, &info.externs);
+        let generation = lock(&self.depgraph).begin_owned(&info.produces, &info.externs);
+        let _ = live.generation.set(generation);
+        let _submission = SubmissionGuard {
+            node: self,
+            live,
+            produces: &info.produces,
+            generation,
+        };
         if force_local {
             // The wrapper knows a variable this crate reads is not forwarded
             // (CF-18): no peer is tried, no inputs are collected, and nothing
@@ -358,7 +382,8 @@ impl Node {
         // Only a job the cache can use is prepared here (a target given as a
         // file is never cached): everything else is prepared by `plan`, and
         // only when a peer looks better than a free local slot.
-        if self.cache_enabled()
+        if !spec.no_retain
+            && self.cache_enabled()
             && !self.paths_forbid_cache(&spec, &info)
             && self.target_cacheable(&spec).await
         {
@@ -400,7 +425,6 @@ impl Node {
                     _ = changed => {},
                     _ = tokio::time::sleep(crate::resources::SAMPLE_INTERVAL) => {},
                     _ = wrapper.recv() => {
-                        lock(&self.depgraph).finish(&info.produces, false);
                         return;
                     },
                     _ = self.shutdown.cancelled() => return,
@@ -446,7 +470,11 @@ impl Node {
                     "the wrapper went local, outputs of the remote job dropped"
                 );
                 self.count("wrapper_gone", 1);
-                lock(&self.depgraph).finish(&info.produces, false);
+            }
+            RemoteEnd::Retry(reason) => {
+                self.count("remote_failed", 1);
+                self.local_phase(wrapper, reason, &info, live, ctx.as_deref())
+                    .await;
             }
             RemoteEnd::Tainted => {
                 tracing::info!(
@@ -466,7 +494,7 @@ impl Node {
     }
 
     /// The wrapper has its answer. It speaks again only to reject the result
-    /// (compile error of a non-registry crate, env-dep mismatch): then it
+    /// (compile error or env-dep mismatch): then it
     /// waits for a local slot. Its closing the connection is the acceptance:
     /// only now is a hit counted and a fresh result stored.
     async fn after_done(
@@ -476,40 +504,37 @@ impl Node {
         live: &Liveness,
         ctx: Option<&CacheCtx>,
         done: DoneInfo,
-        hit: Option<Origin>,
+        hit: Option<Replay>,
     ) {
-        match tokio::time::timeout(RETRY_WAIT, wrapper.recv()).await {
-            Ok(Some(Message::RetryLocal { reason })) => {
+        if hit.is_none() && done.code != 0 {
+            self.count("remote_exit_nonzero", 1);
+            tracing::info!(code = done.code, "remote rustc exited unsuccessfully");
+        }
+        match tokio::time::timeout(RETRY_WAIT, wrapper.recv_checked()).await {
+            Ok(Ok(Some(Message::RetryLocal { reason }))) => {
                 // It waits for a slot now and needs to hear that we live.
                 live.stopped.store(false, Ordering::Release);
-                if hit.is_some() {
-                    self.count("cache_rejected", 1);
-                }
-                // The wrapper found the replayed result unfit (a variable the
-                // crate reads): this node's entry must not serve it again.
-                if hit == Some(Origin::Local)
-                    && let Some(c) = ctx
-                {
-                    let (node, key) = (self.clone(), c.key);
-                    let _ = self
-                        .tasks
-                        .blocking(move || {
-                            if node
-                                .cache_store()
-                                .as_ref()
-                                .is_some_and(|cc| cc.remove(&key))
-                            {
-                                node.count("cache_rejected_removed", 1);
-                            }
-                        })
-                        .await;
+                if let (Some(ctx), Some(replay)) = (ctx, hit) {
+                    self.reject_replay(ctx, replay).await;
                 }
                 self.local_phase(wrapper, reason, info, live, ctx).await;
             }
-            Ok(None) => {
+            Ok(Ok(None)) => {
+                let ok = done.code == 0;
+                self.finish_dependencies(info, live, ok);
+                self.note_activity(live, |job| {
+                    job.state = if ok {
+                        crate::proto::JobState::Succeeded
+                    } else {
+                        crate::proto::JobState::Failed
+                    }
+                });
+                if hit.is_none() && ok {
+                    self.count("remote_ok", 1);
+                }
                 match hit {
-                    Some(Origin::Local) => self.count("cache_hit_local", 1),
-                    Some(Origin::Farm) => self.count("cache_hit_farm", 1),
+                    Some(Replay::Local(_)) => self.count("cache_hit_local", 1),
+                    Some(Replay::Farm) => self.count("cache_hit_farm", 1),
                     None => {}
                 }
                 if hit.is_some() {
@@ -519,13 +544,16 @@ impl Node {
                     self.count("cache_bytes_saved", done.bytes);
                 }
                 // A local hit is stored already; everything else is new here.
-                if hit != Some(Origin::Local)
+                if !matches!(hit, Some(Replay::Local(_)))
                     && let (Some(c), Some(cap)) = (ctx, done.capture)
                 {
-                    self.store_capture(c, cap).await;
+                    self.store_result(&c.spec, cap).await;
                 }
             }
-            _ => {}
+            _ => {
+                self.note_activity(live, |job| job.state = crate::proto::JobState::Disconnected);
+                self.count("wrapper_gone", 1);
+            }
         }
     }
 
@@ -545,7 +573,6 @@ impl Node {
             job.local_reason = Some(reason);
             job.state = crate::proto::JobState::Queued;
         });
-        lock(&self.depgraph).begin(&info.produces, &info.externs);
         let queued = QueuedGuard::new(self);
         let admission = async {
             // A separate FIFO head lock keeps resource waits from admitting a
@@ -583,7 +610,6 @@ impl Node {
         };
         drop(queued);
         let Some((permit, running)) = permit else {
-            lock(&self.depgraph).finish(&info.produces, false);
             return;
         };
         self.note_activity(live, |job| job.state = crate::proto::JobState::Running);
@@ -592,7 +618,6 @@ impl Node {
         // when the wrapper closes after `LocalDone` (CF-44).
         live.stopped.store(true, Ordering::Release);
         if wrapper.send(Message::RunLocal { reason }).await.is_err() {
-            lock(&self.depgraph).finish(&info.produces, false);
             return;
         }
         // Files older than this are not outputs of this run.
@@ -617,7 +642,7 @@ impl Node {
                 None => break false,
             }
         };
-        lock(&self.depgraph).finish(&info.produces, ok);
+        self.finish_dependencies(info, live, ok);
         drop(permit);
         drop(running);
         if ok && let (Some(c), Some(cap)) = (ctx, capture) {

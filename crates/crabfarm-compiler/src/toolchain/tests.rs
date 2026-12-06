@@ -95,6 +95,16 @@ pub(super) fn fake(release: &str, hash: &str, targets: &[&str]) -> Installed {
 }
 
 #[test]
+fn resolving_a_target_considers_every_matching_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = fake("1.0.0", "hash", &["other"]);
+    let second = fake("1.0.0", "hash", &["wanted"]);
+    let id = first.id.clone();
+    let toolchains = Toolchains::with_installed(dir.path(), false, vec![first, second]);
+    assert!(toolchains.resolve(&id, "wanted").is_some());
+}
+
+#[test]
 fn resolve_matches_compiler_and_target_without_install() {
     let d = tempfile::tempdir().unwrap();
     let tc = Toolchains::with_installed(d.path(), false, vec![fake("1.100.0", "abc", &["h"])]);

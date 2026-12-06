@@ -206,6 +206,7 @@ fn keepalive_to_the_wrapper_needs_a_live_job() {
     assert!(live.keepalive_due(), "peer heard from just now");
     // Age the last frame by hand: 31 s ago.
     let aged = Liveness {
+        generation: Default::default(),
         job: std::sync::Mutex::new(None),
         base: Instant::now() - Duration::from_secs(40),
         last_ms: AtomicU64::new(9_000),

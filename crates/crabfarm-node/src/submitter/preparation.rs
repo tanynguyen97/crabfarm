@@ -245,7 +245,7 @@ impl Node {
                 1,
             );
         }
-        spec.no_retain = !self.settings().retain_blobs || sensitive;
+        spec.no_retain |= !self.settings().retain_blobs || sensitive;
         let mut dirs: Vec<ClientPath> = vec![spec.out_dir.clone()];
         dirs.extend(info.search_dirs.iter().map(|(_, p)| p.clone()));
         dirs.extend(env_path(&spec, "OUT_DIR"));

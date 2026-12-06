@@ -2,7 +2,7 @@
 
 use super::preparation::{PrepError, Prepared, env_path};
 use super::{SubmitInfo, under_prefix};
-use crate::node::{Node, lock};
+use crate::node::{Node, PeerView, PendingGuard, lock};
 use crate::proto::{BlobHash, JobSpec, LocalReason, NodeId};
 use crate::scheduler::{self, Candidate, Choice, JobNeeds};
 use std::collections::HashMap;
@@ -20,28 +20,6 @@ pub(super) struct Plan {
     pub(super) pending: std::sync::Mutex<Option<PendingGuard>>,
 }
 
-/// Counts a reservation we are about to make, so concurrent submits do not
-/// all pick the same peer before its next status arrives.
-pub(super) struct PendingGuard {
-    pub(super) node: Arc<Node>,
-    pub(super) peer: NodeId,
-}
-
-impl Drop for PendingGuard {
-    fn drop(&mut self) {
-        if let Some(p) = lock(&self.node.peers).get_mut(&self.peer) {
-            p.pending = p.pending.saturating_sub(1);
-        }
-    }
-}
-
-pub(super) struct PeerView {
-    pub(super) id: NodeId,
-    pub(super) free: u32,
-    pub(super) speed: u32,
-    pub(super) bandwidth: u64,
-}
-
 impl Node {
     /// Eligible peers with a free slot, and whether any peer was eligible at all.
     pub(super) fn peer_views(&self, spec: &JobSpec) -> (Vec<PeerView>, bool) {
@@ -51,35 +29,7 @@ impl Node {
             needs_host: spec.needs_host || !spec.cache_paths.is_empty(),
             local_host: &self.host_triple,
         };
-        let mut any = false;
-        let mut views = Vec::new();
-        let now = Instant::now();
-        for (id, p) in lock(&self.peers).iter() {
-            let Some(st) = &p.status else { continue };
-            if p.conns == 0 || !scheduler::eligible(st, &needs) {
-                continue;
-            }
-            // Jobs could not reach it either way a moment ago (CF-34).
-            if p.unreachable_until.is_some_and(|t| t > now) {
-                continue;
-            }
-            any = true;
-            let free = st
-                .slots_total
-                .saturating_sub(st.slots_busy)
-                .saturating_sub(p.pending);
-            if free > 0 {
-                views.push(PeerView {
-                    id: *id,
-                    free,
-                    speed: st.speed.max(1),
-                    bandwidth: p.bandwidth_bps,
-                });
-            }
-        }
-        // Stable order for equal scores.
-        views.sort_by_key(|v| v.id);
-        (views, any)
+        self.peer_registry().placement(&needs, Instant::now())
     }
 
     /// Count and log an `UnknownDependency` fallback (CF-35, CF-44, CF-45).
@@ -205,17 +155,12 @@ impl Node {
             .map(|i| views[i].id)
             .collect();
 
-        if let Some(p) = lock(&self.peers).get_mut(&targets[0]) {
-            p.pending += 1;
-        }
+        let pending = self.peer_registry().reserve(targets[0]);
         Ok(Plan {
             spec,
-            targets: targets.clone(),
+            targets,
             files,
-            pending: std::sync::Mutex::new(Some(PendingGuard {
-                node: self.clone(),
-                peer: targets[0],
-            })),
+            pending: std::sync::Mutex::new(pending),
         })
     }
 }

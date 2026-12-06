@@ -83,3 +83,16 @@ fn worktree_sharing_defaults_on_and_preserves_explicit_disable() {
             .cache_worktrees
     );
 }
+
+#[test]
+fn config_loader_enforces_the_same_capacity_and_cache_bounds_as_editors() {
+    for text in [
+        "slots = 129",
+        "local_slots = 0",
+        "local_slots = 129",
+        "cache_max_gb = 17179869184",
+    ] {
+        let config: Config = toml::from_str(text).unwrap();
+        assert!(config.validate().is_err(), "{text}");
+    }
+}

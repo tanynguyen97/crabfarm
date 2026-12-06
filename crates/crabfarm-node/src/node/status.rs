@@ -31,7 +31,7 @@ impl Node {
         let settings = self.settings();
         v.push(("input_reuse_supported".into(), 1));
         v.push(("local_slots".into(), u64::from(settings.local_slots)));
-        v.push(("build_mode".into(), settings.build_mode as u64));
+        v.push(("build_mode".into(), settings.build_mode.code()));
         v.push(("cache_enabled".into(), u64::from(self.cache_enabled())));
         v.push(("cache_configured".into(), u64::from(settings.cache)));
         v.push((

@@ -1,5 +1,5 @@
 //! All blocking farm work lives off the native event/render thread.
-use crabfarm::{cargo_cmd, ccache, config, daemon, doctor, farm, node, proto, service};
+use crabfarm::{ccache, config, daemon, doctor, farm, node, proto, service};
 use zeroize::Zeroizing;
 
 mod appearance;
@@ -40,20 +40,13 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn peer_farm_host(&self, id: proto::NodeId) -> Option<bool> {
-        self.counters
-            .iter()
-            .find(|(key, _)| key == &format!("farm_host.{}", id.to_hex()))
-            .map(|(_, v)| *v != 0)
+        crabfarm::status::farm_host(&self.counters, Some(id))
     }
     pub fn supports_machine_tests(&self) -> bool {
-        self.local.is_some() && self.counters.iter().any(|(key, _)| key == "farm_host")
+        self.local.is_some() && crabfarm::status::farm_host(&self.counters, None).is_some()
     }
-
     pub fn counter(&self, name: &str) -> u64 {
-        self.counters
-            .iter()
-            .find(|(key, _)| key == name)
-            .map_or(0, |(_, value)| *value)
+        crabfarm::status::counter_value(&self.counters, name).unwrap_or(0)
     }
     pub fn peer(
         &self,
@@ -128,6 +121,7 @@ pub enum Reply {
         outcome: proto::MachineTestOutcome,
         elapsed_ms: u64,
     },
+    MachineTestUnavailable,
     Route(crabfarm::route::Status),
     RouteMessage(String),
     Snapshot(Box<Snapshot>),
@@ -175,7 +169,18 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         }
         Request::Snapshot => snapshot(&dir),
         Request::MachineTest { peer, reverse } => {
-            let (outcome, elapsed_ms) = crabfarm::machine_tests::run(&dir, peer, reverse);
+            let started = std::time::Instant::now();
+            let (outcome, elapsed_ms) = match crabfarm::machine_tests::observe(&dir, peer, reverse)
+            {
+                Ok(result) => result,
+                Err(crabfarm::machine_tests::ObservationError::TimedOut) => (
+                    proto::MachineTestOutcome::TimedOut,
+                    started.elapsed().as_millis() as u64,
+                ),
+                Err(crabfarm::machine_tests::ObservationError::Unavailable) => {
+                    return Ok(Reply::MachineTestUnavailable);
+                }
+            };
             Ok(Reply::MachineTest {
                 peer,
                 reverse,
@@ -217,7 +222,9 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::Startup(enabled) => startup(&dir, enabled),
         Request::BuildMode(mode) => {
             crabfarm::settings::set_build_mode(&dir, mode)?;
-            apply_settings(&dir)
+            Ok(settings_reply(crabfarm::settings::apply_build_mode(
+                &dir, mode,
+            )))
         }
         Request::CacheSettings(settings) => {
             crabfarm::settings::set_cache(&dir, settings)?;
@@ -231,16 +238,17 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
             accepting,
         } => {
             crabfarm::settings::set_capacity(&dir, slots, local_slots, accepting)?;
-            apply_settings(&dir)
+            Ok(settings_reply(crabfarm::settings::apply_capacity(
+                &dir,
+                slots,
+                local_slots,
+                accepting,
+            )))
         }
         Request::Setup { name, code } => setup(&dir, name, code),
         Request::JoinFarm { name, code } => join_farm(&dir, name, code),
         Request::Invite(address) => invite(&dir, address),
     }
-}
-
-fn apply_settings(dir: &std::path::Path) -> anyhow::Result<Reply> {
-    Ok(settings_reply(crabfarm::settings::apply(dir)))
 }
 
 fn settings_reply(result: anyhow::Result<crabfarm::settings::ApplyOutcome>) -> Reply {
@@ -258,54 +266,19 @@ fn settings_reply(result: anyhow::Result<crabfarm::settings::ApplyOutcome>) -> R
 }
 
 fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
-    let mut settings = config::Config::load(dir)?;
-    let jobs = cargo_cmd::query_activity(dir);
-    let (local, peers, counters) = match cargo_cmd::query_status(dir) {
-        Some(proto::Message::FarmStatus {
-            local,
-            peers,
-            counters,
-        }) => (Some(local), peers, counters),
-        _ => (None, vec![], vec![]),
-    };
-    if let Some(status) = &local {
-        settings.slots = status.slots_total;
-        settings.accept_remote_jobs = status.accepting;
-        if let Some((_, value)) = counters.iter().find(|(key, _)| key == "local_slots") {
-            settings.local_slots = *value as u32;
-        }
-        if let Some((_, value)) = counters.iter().find(|(key, _)| key == "build_mode") {
-            settings.build_mode = match value {
-                0 => Some(config::BuildMode::Automatic),
-                1 => Some(config::BuildMode::PreferRemote),
-                2 => Some(config::BuildMode::PreferLocal),
-                3 => Some(config::BuildMode::Adaptive),
-                _ => settings.build_mode,
-            };
-        }
-    }
-    for (key, apply) in [
-        (
-            "cache_configured",
-            (|c: &mut config::Config, value| c.cache = value != 0) as fn(&mut config::Config, u64),
-        ),
-        ("cache_worktrees", |c: &mut config::Config, value| {
-            c.cache_worktrees = value != 0
-        }),
-        ("retain_blobs", |c: &mut config::Config, value| {
-            c.retain_blobs = value != 0
-        }),
-        ("cache_max_gb", |c: &mut config::Config, value| {
-            c.cache_max_gb = value
-        }),
-        ("cache_entries_max_gb", |c: &mut config::Config, value| {
-            c.cache_entries_max_gb = value
-        }),
-    ] {
-        if let Some((_, value)) = counters.iter().find(|(name, _)| name == key) {
-            apply(&mut settings, *value);
-        }
-    }
+    let saved = config::Config::load(dir)?;
+    let crabfarm::status::Observation {
+        lock_held,
+        status,
+        jobs,
+    } = crabfarm::status::observe(dir);
+    let settings = status
+        .as_ref()
+        .map(|status| status.effective_settings(&saved))
+        .unwrap_or(saved);
+    let (local, peers, counters) = status
+        .map(|s| (Some(s.local), s.peers, s.counters))
+        .unwrap_or_default();
     let autostart =
         if service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref()) {
             service::current_target()
@@ -321,7 +294,7 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
     Ok(Reply::Snapshot(Box::new(Snapshot {
         in_farm: farm::has_identity(dir),
         can_invite: farm::holds_ca_key(dir),
-        running: daemon::node_running(dir),
+        running: lock_held,
         autostart,
         local,
         peers,

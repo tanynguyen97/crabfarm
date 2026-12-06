@@ -2,7 +2,6 @@
 
 use super::{Node, lock};
 use crate::ipc;
-use crate::proto::NodeId;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -93,19 +92,9 @@ impl Node {
             // Re-probe online peers stuck in `Reach::Failing` once their pause
             // has elapsed so `status` and `doctor` recover without needing a
             // new build (CF-40).
-            let to_probe: Vec<NodeId> = {
-                let now = Instant::now();
-                let mut peers = lock(&self.peers);
-                let mut ids = Vec::new();
-                for (id, p) in peers.iter_mut() {
-                    if p.begin_probe(now) {
-                        ids.push(*id);
-                    }
-                }
-                ids
-            };
-            for id in to_probe {
-                self.tasks.spawn(self.clone().probe_peer(id));
+            for (id, guard) in self.peer_registry().probes_due(Instant::now()) {
+                self.tasks
+                    .spawn(self.clone().probe_peer_with_guard(id, guard));
             }
             let node = self.clone();
             let _ = self

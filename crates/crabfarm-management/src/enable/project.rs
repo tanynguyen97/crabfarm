@@ -11,37 +11,13 @@ const LOCATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// or does not answer within the timeout.
 /// Run `cmd` (stdin closed, stderr dropped) and return its exit status and
 /// stdout. `None` when it cannot start or does not finish within `timeout`.
-/// Only small outputs are expected: stdout is read after the child exits.
+/// Captures only bounded output from the owned process tree.
 fn run_quiet(
     cmd: &mut std::process::Command,
     timeout: std::time::Duration,
 ) -> Option<(std::process::ExitStatus, String)> {
-    use std::io::Read;
-    use std::process::Stdio;
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = std::time::Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-            _ => {
-                // Our own child: kill and reap it, nothing else.
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    Some((status, out))
+    let output = crabfarm_platform::capture::run(cmd, timeout, 32768).ok()?;
+    Some((output.status, String::from_utf8(output.stdout).ok()?))
 }
 
 fn locate_with_cargo(start: &Path) -> Option<PathBuf> {

@@ -32,6 +32,8 @@ pub async fn run(
     shutdown: CancellationToken,
     _lock: NodeLock,
 ) -> anyhow::Result<()> {
+    unpublish(&data_dir);
+    let readiness = Readiness(&data_dir);
     let cfg = Config::load(&data_dir).context("read config.toml")?;
     let id = farm::load(&data_dir)?
         .context("this machine is not part of a farm: run `crabfarm farm create` or `crabfarm farm join <code>` first")?;
@@ -115,7 +117,7 @@ pub async fn run(
         )?,
         jobserver: NodeJobserver::new(cfg.slots)?,
         toolchains,
-        peers: Mutex::new(HashMap::new()),
+        peers: Default::default(),
         book: Mutex::new(PeerBook::load(&data_dir)?),
         dialers: Mutex::new(HashSet::new()),
         depgraph: Mutex::new(depgraph),
@@ -156,6 +158,14 @@ pub async fn run(
         cfg,
         data_dir: data_dir.clone(),
     });
+
+    // Finish fallible setup before starting work that needs cancellation and a join.
+    // Publish IPC readiness last so wrappers cannot find a partially started node.
+    ipc::write_private(
+        &data_dir.join("listen.addr"),
+        listen_addr.to_string().as_bytes(),
+    )?;
+    let (ipc_listener, ipc_token) = ipc::bind(&data_dir).await?;
 
     tracing::info!(
         "node {} listening on {} (local slots {}, serving slots {}, host {})",
@@ -215,13 +225,6 @@ pub async fn run(
         None
     };
 
-    // Publish discovery only after initialization is complete. Clients use
-    // ipc.port as readiness, and must not race the blocking toolchain scan.
-    let (ipc_listener, ipc_token) = ipc::bind(&data_dir).await?;
-    ipc::write_private(
-        &data_dir.join("listen.addr"),
-        listen_addr.to_string().as_bytes(),
-    )?;
     node.tasks.spawn(node.clone().peer_listener(listener));
     node.tasks
         .spawn(node.clone().ipc_listener(ipc_listener, ipc_token));
@@ -229,7 +232,7 @@ pub async fn run(
 
     shutdown.cancelled().await;
     tracing::info!("node shutting down");
-    ipc::unpublish(&data_dir);
+    drop(readiness);
     node.toolchains.shutdown();
     if let Some(m) = mdns {
         m.stop();
@@ -239,6 +242,19 @@ pub async fn run(
     // History and cleanup writers finish while the directory lock is held.
     drop(node);
     Ok(())
+}
+
+fn unpublish(data_dir: &Path) {
+    ipc::unpublish(data_dir);
+    let _ = std::fs::remove_file(data_dir.join("listen.addr"));
+}
+
+struct Readiness<'a>(&'a Path);
+
+impl Drop for Readiness<'_> {
+    fn drop(&mut self) {
+        unpublish(self.0);
+    }
 }
 
 /// A VPN address can appear after the sign-in startup entry runs. Wait only

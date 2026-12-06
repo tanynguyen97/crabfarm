@@ -37,6 +37,13 @@ pub enum Confirmation {
     Startup(bool),
 }
 
+#[derive(Clone, Copy)]
+enum RequestContext {
+    Foreground { invite_generation: Option<u64> },
+    Status,
+    Cache,
+}
+
 pub struct State {
     pub routing: Option<crabfarm::route::Status>,
     pub tab: Tab,
@@ -72,7 +79,8 @@ pub struct State {
     worker_available: bool,
     background_poll: bool,
     cache_poll: bool,
-    accept_invite: bool,
+    requests: std::collections::VecDeque<RequestContext>,
+    dialog_generation: u64,
     last_poll: Instant,
     invite_expires: Option<Instant>,
 }
@@ -150,7 +158,8 @@ impl State {
             worker_available: true,
             background_poll: false,
             cache_poll: false,
-            accept_invite: false,
+            requests: Default::default(),
+            dialog_generation: 0,
             last_poll: Instant::now(),
             invite_expires: None,
         }
@@ -215,7 +224,9 @@ impl State {
         match self.worker.try_send(request) {
             Ok(()) => {
                 self.busy = true;
-                self.accept_invite = invite;
+                self.requests.push_back(RequestContext::Foreground {
+                    invite_generation: invite.then_some(self.dialog_generation),
+                });
                 true
             }
             Err(TrySendError::Full(_)) => {
@@ -236,7 +247,7 @@ impl State {
         self.busy = false;
         self.background_poll = false;
         self.cache_poll = false;
-        self.accept_invite = false;
+        self.requests.clear();
         self.snapshot = None;
         self.job_history.clear();
         self.set_error_message(
@@ -267,8 +278,20 @@ impl State {
                 }
             };
             changed = true;
-            let background = std::mem::take(&mut self.background_poll);
-            let cache_poll = std::mem::take(&mut self.cache_poll);
+            let context = self
+                .requests
+                .pop_front()
+                .unwrap_or(RequestContext::Foreground {
+                    invite_generation: None,
+                });
+            let background = matches!(context, RequestContext::Status);
+            let cache_poll = matches!(context, RequestContext::Cache);
+            if background {
+                self.background_poll = false;
+            }
+            if cache_poll {
+                self.cache_poll = false;
+            }
             if !background && !cache_poll {
                 self.busy = false;
                 if self.status_progress {
@@ -281,7 +304,7 @@ impl State {
                 // A cache scan is not a status poll and must not delay the next one.
                 self.last_poll = now;
             }
-            let accept_invite = !background && std::mem::take(&mut self.accept_invite);
+            let accept_invite = matches!(context, RequestContext::Foreground { invite_generation: Some(generation) } if generation == self.dialog_generation);
             match reply {
                 Ok(Reply::Appearance(value)) => {
                     if self.pending_appearance.is_none() {
@@ -304,6 +327,13 @@ impl State {
                         .insert((peer, reverse), (outcome, elapsed_ms));
                     self.set_message("Machine test complete. Results are shown on Machines.", now);
                     self.send(Request::Snapshot);
+                }
+                Ok(Reply::MachineTestUnavailable) => {
+                    self.testing_machine = None;
+                    self.set_error_message(
+                        "Could not read the machine test result. Check node status and retry.",
+                        now,
+                    );
                 }
                 Ok(Reply::Route(status)) => {
                     self.reset_checks();
@@ -424,10 +454,6 @@ impl State {
                     );
                 }
                 Err(failure) => {
-                    if let Some(key) = self.testing_machine.take() {
-                        self.machine_tests
-                            .insert(key, (crabfarm::proto::MachineTestOutcome::Unsupported, 0));
-                    }
                     if cache_poll {
                         // A silent background scan must not replace the status
                         // message; retry after the normal interval.
@@ -498,6 +524,7 @@ impl State {
             if self.try_send(Request::Snapshot) {
                 self.busy = false;
                 self.background_poll = true;
+                *self.requests.back_mut().expect("accepted poll") = RequestContext::Status;
             } else {
                 changed = true;
             }
@@ -515,6 +542,7 @@ impl State {
             // Silent like a status poll: a full queue is skipped, never reported.
             if self.worker.try_send(Request::Cache).is_ok() {
                 self.cache_poll = true;
+                self.requests.push_back(RequestContext::Cache);
             }
         }
         changed
@@ -541,7 +569,7 @@ impl State {
 
     pub fn close_dialog(&mut self) {
         self.dialog = None;
-        self.accept_invite = false;
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
         self.clear_invite();
     }
 

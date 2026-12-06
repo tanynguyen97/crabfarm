@@ -248,13 +248,7 @@ fn common_toolchain(local: &Status, remote: &Status) -> Result<ToolchainId, Outc
                 .get(i)
                 .is_some_and(|ts| ts.contains(&local.host_triple));
             (local_target
-                && remote.toolchains.iter().enumerate().any(|(j, other)| {
-                    tc.same_compiler(other)
-                        && remote
-                            .targets
-                            .get(j)
-                            .is_some_and(|ts| ts.contains(&local.host_triple))
-                }))
+                && crabfarm_compiler::toolchain::advertised_target(remote, tc, &local.host_triple))
             .then(|| tc.clone())
         })
         .ok_or(Outcome::NoToolchain)

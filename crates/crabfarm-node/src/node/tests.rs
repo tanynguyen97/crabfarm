@@ -85,7 +85,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         store: BlobStore::open(&dir.join("cache"), 1 << 24).unwrap(),
         jobserver: NodeJobserver::new(slots.max(1)).unwrap(),
         toolchains: Toolchains::with_installed(dir, false, Vec::new()),
-        peers: Mutex::new(HashMap::new()),
+        peers: Default::default(),
         book: Mutex::new(PeerBook::load(dir).unwrap()),
         dialers: Mutex::new(HashSet::new()),
         depgraph: Mutex::new(DepGraph::default()),

@@ -87,11 +87,20 @@ pub(super) fn submit(
         .collect();
     let build_env: Vec<String> = beyond.iter().filter(|k| is_build(k)).cloned().collect();
     let extra_env: Vec<String> = beyond.into_iter().filter(|k| !is_build(k)).collect();
-    let cache_paths = if cfg.cache_worktrees && crabfarm_compiler::cache_paths::supported(&tc) {
-        crabfarm_compiler::cache_paths::policy(&cand, &cwd_client, &env).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let local_policy = cfg
+        .cache_worktrees
+        .then(|| {
+            crabfarm_compiler::cache_paths::invocation_policy(expanded, &tc, &cwd_client, &env)
+        })
+        .flatten();
+    let cache_paths = local_policy
+        .as_ref()
+        .map(|(_, roots)| roots.clone())
+        .unwrap_or_default();
+    // The stripped request is safe to send, but its key cannot describe a local
+    // run with incremental enabled, and should never be reused in its place.
+    let stripped_incremental = cfg.remote_incremental == crate::config::RemoteIncremental::Strip
+        && crabfarm_compiler::rustc_args::has_incremental(expanded);
     // A job that stays local carries no environment at all.
     let (env, extra_env, build_env) = if force_local {
         (Vec::new(), Vec::new(), Vec::new())
@@ -115,9 +124,9 @@ pub(super) fn submit(
         dirs: Vec::new(),
         out_dir: cand.out_dir.clone(),
         crate_name: cand.crate_name.clone(),
-        no_retain: false,
+        no_retain: stripped_incremental,
         needs_host: cand.is_proc_macro,
-        cache_paths: cache_paths.clone(),
+        cache_paths,
         shared_cache: false,
     };
     let submit = Message::Submit {
@@ -287,7 +296,10 @@ pub(super) fn submit(
     };
 
     match verdict {
-        Verdict::Exit(code) => code,
+        Verdict::Exit(code) => {
+            rt.block_on(close_ipc(conn));
+            code
+        }
         Verdict::Local { reason } => {
             // The dep-info at this path may be the peer's (the submitter moves
             // it into place early): remove it, so that what is read after the
@@ -304,12 +316,8 @@ pub(super) fn submit(
                 rt.block_on(close_ipc(conn));
                 None
             };
-            let (code, printed) = run_local_capturing_with_policy(
-                rustc,
-                args,
-                &relayed_notices,
-                (!cache_paths.is_empty()).then(|| (cand.clone(), cache_paths.clone())),
-            );
+            let (code, printed) =
+                run_local_capturing_with_policy(rustc, args, &relayed_notices, local_policy);
             // The compile cache (DESIGN section 16) may keep this run only when
             // it read nothing the cache key does not cover: no variable the
             // dep-info lists was set here without being part of the job.

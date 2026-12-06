@@ -1,27 +1,5 @@
 use super::*;
 
-/// CF-29: the cause of a remote failure is the first `error` diagnostic.
-#[test]
-fn first_error_message_picks_errors_only() {
-    let warn = r#"{"level":"warning","message":"unused variable"}"#;
-    let err = r#"{"level":"error","message":"couldn't read `x.rs`: path too long"}"#;
-    assert_eq!(super::first_error_message(warn), None);
-    assert_eq!(
-        super::first_error_message(err).as_deref(),
-        Some("couldn't read `x.rs`: path too long")
-    );
-    assert_eq!(
-        super::first_error_message("error: linking failed").as_deref(),
-        Some("error: linking failed")
-    );
-    assert_eq!(super::first_error_message("note: hi"), None);
-    // An artifact notice has no level.
-    assert_eq!(
-        super::first_error_message(r#"{"artifact":"a","emit":"link"}"#),
-        None
-    );
-}
-
 /// CF-19: an upload to a peer that does not read ends at the deadline
 /// instead of waiting for room in the queue for ever.
 #[tokio::test]
@@ -100,4 +78,67 @@ async fn a_peer_that_trickles_frames_cannot_outlive_the_job_deadline() {
         "{result:#}"
     );
     assert!(Instant::now() < deadline + Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn diagnostic_delivery_failure_is_not_a_completed_result() {
+    use crate::node::tests::make_test_node;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = crate::farm::create(dir.path(), "delivery-regression").unwrap();
+    let node = make_test_node(dir.path(), identity, 1);
+    let (mut wrapper, _wrapper_side) = duplex_link();
+    // Close only the send queue; the wrapper read side remains live.
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    drop(rx);
+    wrapper.tx = tx;
+    let (mut link, mut peer) = duplex_link();
+    let base = ClientPath::parse(crate::proto::PathStyle::Posix, "/fixture").unwrap();
+    let spec = JobSpec {
+        job_id: crate::proto::JobId([0; 16]),
+        toolchain: crate::proto::ToolchainId {
+            release: String::new(),
+            commit_hash: String::new(),
+            commit_date: String::new(),
+            host: String::new(),
+        },
+        target: String::new(),
+        args: vec![],
+        cwd: base.clone(),
+        env: vec![],
+        extra_env: vec![],
+        build_env: vec![],
+        inputs: vec![],
+        dirs: vec![],
+        out_dir: base.clone(),
+        crate_name: "fixture".into(),
+        no_retain: true,
+        needs_host: false,
+        cache_paths: vec![],
+        shared_cache: false,
+    };
+    let info = SubmitInfo {
+        produces: vec![],
+        externs: vec![],
+        input: base,
+        search_dirs: vec![],
+        link_libs: vec![],
+    };
+    peer.send(&Message::Stdout {
+        line: "fixture".into(),
+    })
+    .await
+    .unwrap();
+    let end = node
+        .drive_remote_inner(
+            &mut wrapper,
+            &mut link,
+            &spec,
+            &info,
+            Source::Cache(Origin::Local),
+            false,
+            &Liveness::new(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(end, RemoteEnd::WrapperGone));
 }

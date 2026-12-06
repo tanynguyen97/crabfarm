@@ -2,6 +2,7 @@
 //! farm-sized `-j` (DESIGN sections 2 and 4).
 
 use crate::config::{self, Config};
+#[cfg(test)]
 use crate::ipc;
 use crate::proto::Message;
 use std::ffi::OsString;
@@ -293,22 +294,19 @@ pub fn effective_wrapper(
 /// Ask the node for its status, including compatible protocol-7 observations.
 /// `None` means unavailable, not necessarily that the node is stopped.
 pub fn query_status(data_dir: &std::path::Path) -> Option<Message> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    rt.block_on(ipc::Observer::default().status(data_dir))
+    let crate::status::StatusReply {
+        local,
+        peers,
+        counters,
+    } = crate::status::query_status(data_dir)?;
+    Some(Message::FarmStatus {
+        local,
+        peers,
+        counters,
+    })
 }
-
 pub fn query_activity(data_dir: &Path) -> Option<Vec<crate::proto::JobActivity>> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    match rt.block_on(ipc::Observer::default().activity(data_dir))? {
-        Message::RecentActivity { jobs } => Some(jobs),
-        _ => None,
-    }
+    crate::status::query_activity(data_dir)
 }
 
 /// The arguments for [`run`] when this process is `cargo-crabfarm`: cargo
@@ -369,10 +367,11 @@ pub fn run_os(raw_args: &[OsString]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_default();
     let user_jobs = text_args.is_none()
         || user_set_jobs(args, &cwd, cargo_home.as_deref(), &|n| std::env::var_os(n));
-    match query_status(&data_dir) {
-        Some(Message::FarmStatus { peers, .. }) => {
+    match crate::status::query_status(&data_dir) {
+        Some(status) => {
             if !user_jobs {
-                cargo_args = insert_jobs(args, farm_jobs(cfg.local_slots, &peers))
+                let active = status.effective_settings(&cfg);
+                cargo_args = insert_jobs(args, farm_jobs(active.local_slots, &status.peers))
                     .iter()
                     .map(OsString::from)
                     .collect();

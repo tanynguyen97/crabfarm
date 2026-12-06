@@ -26,6 +26,8 @@ const FORMAT_HEADER: &[u8] = b"crabfarm-depgraph-v2\0";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
+    #[serde(skip)]
+    generation: u64,
     size: u64,
     mtime_ns: i128,
     externs: Vec<ClientPath>,
@@ -74,6 +76,8 @@ pub struct DepGraph {
     entries: HashMap<ClientPath, Entry>,
     #[serde(skip)]
     dirty: bool,
+    #[serde(skip)]
+    generation: u64,
 }
 
 fn now_secs() -> u64 {
@@ -168,6 +172,7 @@ impl DepGraph {
                             (
                                 p,
                                 Entry {
+                                    generation: 0,
                                     size: e.size,
                                     mtime_ns: e.mtime_ns,
                                     externs: e.externs,
@@ -178,6 +183,7 @@ impl DepGraph {
                         })
                         .collect(),
                     dirty: true,
+                    generation: 0,
                 })
             })
             .unwrap_or_default()
@@ -196,6 +202,7 @@ impl DepGraph {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             dirty: false,
+            generation: 0,
         };
         let mut bytes = FORMAT_HEADER.to_vec();
         bytes.extend(postcard::to_stdvec(&snapshot)?);
@@ -231,7 +238,29 @@ impl DepGraph {
 
     /// An invocation was submitted: its products will have these externs.
     pub fn begin(&mut self, produces: &[ClientPath], externs: &[ClientPath]) {
+        self.generation = self.generation.wrapping_add(1);
         self.begin_at(produces, externs, now_secs());
+    }
+
+    /// Start a scope whose cancellation cannot discard a newer producer.
+    pub fn begin_owned(&mut self, produces: &[ClientPath], externs: &[ClientPath]) -> u64 {
+        self.begin(produces, externs);
+        self.generation
+    }
+
+    /// Discard only still-pending entries belonging to this submission.
+    pub fn abandon_owned(&mut self, produces: &[ClientPath], generation: u64) {
+        self.finish_owned(produces, generation, false);
+    }
+
+    pub fn finish_owned(&mut self, produces: &[ClientPath], generation: u64, ok: bool) {
+        for path in produces {
+            if self.entries.get(path).is_some_and(|entry| {
+                entry.pending_since.is_some() && entry.generation == generation
+            }) {
+                self.finish(std::slice::from_ref(path), ok);
+            }
+        }
     }
 
     fn begin_at(&mut self, produces: &[ClientPath], externs: &[ClientPath], now: u64) {
@@ -242,6 +271,7 @@ impl DepGraph {
             self.entries.insert(
                 p.clone(),
                 Entry {
+                    generation: self.generation,
                     size: 0,
                     mtime_ns: 0,
                     externs: externs.to_vec(),
