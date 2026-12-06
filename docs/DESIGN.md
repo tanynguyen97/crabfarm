@@ -567,8 +567,13 @@ the node or install a service. Boolean settings use a checkbox and its label on
 one row: Accept remote jobs, Compile cache, Retain job inputs for reuse, Share
 registry results across worktrees, Minimize to tray (Windows), and Startup at sign-in.
 Capacity and cache checkboxes show unapplied drafts independently of numeric-input
-validation and remain disabled during background operations. Capacity settings are
-editable under Settings > Builds and applied through authenticated IPC. That
+validation and remain disabled during background operations. Each section's Apply
+button is enabled and emphasized only when its valid draft differs from the latest
+reported settings and no background operation is running. Unchanged, reverted or
+invalid drafts leave Apply disabled and muted; numeric formatting alone does not
+count as a change. Drafts remain available for retry until a status refresh reports
+the requested values. Capacity settings are editable under Settings > Builds and
+applied through authenticated IPC. That
 subtab exposes `build_mode` as four mutually exclusive, selected-state buttons:
 Prefer remote sends eligible jobs to the best available peer; Automatic uses free-slot
 scores and upload cost, with ties going local; Prefer local uses a free local slot

@@ -825,6 +825,151 @@ fn focusing_own_window_refreshes_stale_system_appearance() {
     assert!(requests.try_recv().is_err());
 }
 
+fn assert_apply_enabled(ui: &mut Dashboard, section: SettingsSection, expected: bool) {
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = section;
+    ui.rebuild();
+    let enabled = ui.blocks.iter().find_map(|block| match block {
+        Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
+            matches!(action, Action::ApplyCapacity | Action::ApplyCacheSettings).then_some(*enabled)
+        }),
+        _ => None,
+    });
+    assert_eq!(enabled, Some(expected));
+}
+
+#[test]
+fn capacity_apply_requires_changes_and_tracks_reported_values() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let mut status = snapshot();
+    status.settings.slots = 4;
+    status.settings.local_slots = 6;
+    status.settings.accept_remote_jobs = true;
+    ui.state.snapshot = Some(Box::new(status));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    let _ = ui.update(Message::Act(Action::ApplyCapacity));
+    assert!(
+        requests.try_recv().is_err(),
+        "unchanged capacity must not be sent"
+    );
+
+    for (input, value, expected) in [
+        (Input::ServingSlots, "8", true),
+        (Input::ServingSlots, " 04 ", false),
+        (Input::LocalSlots, "3", true),
+        (Input::LocalSlots, "0", false),
+        (Input::LocalSlots, " 06 ", false),
+    ] {
+        let _ = ui.update(Message::Input(input, Zeroizing::new(value.into())));
+        assert_apply_enabled(&mut ui, SettingsSection::Builds, expected);
+    }
+    let _ = ui.update(Message::Act(Action::AcceptRemote(false)));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, true);
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    let _ = ui.update(Message::Act(Action::AcceptRemote(true)));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    let _ = ui.update(Message::Act(Action::AcceptRemote(false)));
+    ui.state.busy = true;
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::ApplyCapacity));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Capacity {
+            accepting: false,
+            ..
+        })
+    ));
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+
+    // An unchanged snapshot leaves the draft available for retry.
+    let old = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    let mut status = snapshot();
+    status.settings = old;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, true);
+    let mut status = snapshot();
+    status.settings = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    status.settings.accept_remote_jobs = false;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+    assert!(ui.accepting.is_none());
+}
+
+#[test]
+fn cache_apply_requires_changes_and_tracks_reported_values() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let mut status = snapshot();
+    status.settings.cache = true;
+    status.settings.retain_blobs = true;
+    status.settings.cache_worktrees = true;
+    status.settings.cache_entries_max_gb = 10;
+    status.settings.cache_max_gb = 20;
+    ui.state.snapshot = Some(Box::new(status));
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+    assert!(
+        requests.try_recv().is_err(),
+        "unchanged cache policy must not be sent"
+    );
+
+    for (input, value, expected) in [
+        (Input::CacheResultsLimit, "5", true),
+        (Input::CacheResultsLimit, " 010 ", false),
+        (Input::CacheInputsLimit, "0", true),
+        (Input::CacheInputsLimit, "abc", false),
+        (Input::CacheInputsLimit, " 020 ", false),
+    ] {
+        let _ = ui.update(Message::Input(input, Zeroizing::new(value.into())));
+        assert_apply_enabled(&mut ui, SettingsSection::Cache, expected);
+    }
+    for (change, revert) in [
+        (Action::CacheEnabled(false), Action::CacheEnabled(true)),
+        (Action::RetainBlobs(false), Action::RetainBlobs(true)),
+        (Action::CacheWorktrees(false), Action::CacheWorktrees(true)),
+    ] {
+        let _ = ui.update(Message::Act(change));
+        assert_apply_enabled(&mut ui, SettingsSection::Cache, true);
+        assert_apply_enabled(&mut ui, SettingsSection::Builds, false);
+        let _ = ui.update(Message::Act(revert));
+        assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    }
+    let _ = ui.update(Message::Act(Action::CacheWorktrees(false)));
+    ui.state.busy = true;
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::CacheSettings(settings)) if !settings.cache_worktrees)
+    );
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+
+    let mut status = snapshot();
+    status.settings = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, true);
+    let mut status = snapshot();
+    status.settings = ui.state.snapshot.as_ref().unwrap().settings.clone();
+    status.settings.cache_worktrees = false;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(status))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert_apply_enabled(&mut ui, SettingsSection::Cache, false);
+    assert!(ui.cache_settings.worktrees.is_none());
+}
+
 #[test]
 fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
     let (mut ui, requests) = fixture();

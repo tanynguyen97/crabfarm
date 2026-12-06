@@ -309,6 +309,12 @@ impl Dashboard {
             ))
     }
 
+    fn capacity_changes(&self) -> Option<(u32, u32, bool)> {
+        let saved = &self.state.snapshot.as_ref()?.settings;
+        self.capacity_values()
+            .filter(|values| *values != (saved.slots, saved.local_slots, saved.accept_remote_jobs))
+    }
+
     fn selected_repository(&self) -> Option<std::path::PathBuf> {
         let path = self.project.trim();
         (!path.is_empty()).then(|| path.into())
@@ -784,7 +790,7 @@ impl Dashboard {
             Action::CacheWorktrees(value) => self.cache_settings.worktrees = Some(value),
             Action::RetainBlobs(value) => self.cache_settings.retain = Some(value),
             Action::ApplyCacheSettings => {
-                if let Some(settings) = self.cache_settings_values()
+                if let Some(settings) = self.cache_settings_changes()
                     && self.state.try_send(Request::CacheSettings(settings))
                 {
                     self.cache_settings.enabled = Some(settings.cache);
@@ -796,7 +802,7 @@ impl Dashboard {
             }
             Action::AcceptRemote(accepting) => self.accepting = Some(accepting),
             Action::ApplyCapacity => {
-                if let Some((slots, local_slots, accepting)) = self.capacity_values()
+                if let Some((slots, local_slots, accepting)) = self.capacity_changes()
                     && self.state.try_send(Request::Capacity {
                         slots,
                         local_slots,
