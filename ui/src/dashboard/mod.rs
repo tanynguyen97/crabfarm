@@ -174,6 +174,7 @@ pub(super) enum Block {
     JobRow {
         id: Option<crabfarm::proto::JobId>,
         cells: [text_editor::Content; 6],
+        started_at: Option<String>,
     },
 }
 
