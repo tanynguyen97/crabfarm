@@ -121,11 +121,12 @@ impl Dashboard {
             );
             b.push(Block::JobRow {
                 id: None,
+                started_at: None,
                 cells: [
                     "Crate",
                     "Destination",
                     "Status",
-                    "Start time (Local)",
+                    "Start time",
                     "Elapsed",
                     "Local reason",
                 ]
@@ -137,6 +138,7 @@ impl Dashboard {
                     "No jobs match these filters. Clear filters to show all retained jobs.",
                 );
             }
+            let now_unix_ms = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
             for job in filtered
                 .into_iter()
                 .skip(index * ACTIVITY_PAGE_SIZE)
@@ -165,11 +167,12 @@ impl Dashboard {
                 };
                 b.push(Block::JobRow {
                     id: Some(job.job_id),
+                    started_at: Some(local_time(job.started_unix_ms / 1000)),
                     cells: [
                         job.crate_name.clone(),
                         destination,
                         format!("{:?}", job.state),
-                        local_time(job.started_unix_ms / 1000),
+                        relative_start_time(job.started_unix_ms, now_unix_ms),
                         format!("{:.2}s", job.elapsed_ms as f64 / 1000.),
                         job.local_reason
                             .map_or_else(|| "—".into(), |r| format!("{r:?}")),
@@ -213,3 +216,21 @@ impl Dashboard {
         }
     }
 }
+
+fn relative_start_time(started_unix_ms: u64, now_unix_ms: i128) -> String {
+    let seconds = (now_unix_ms - i128::from(started_unix_ms)).max(0) / 1_000;
+    let (major, unit, minor, minor_unit) = match seconds {
+        0..60 => return format!("{seconds}s ago"),
+        60..3_600 => (seconds / 60, "m", seconds % 60, "s"),
+        3_600..86_400 => (seconds / 3_600, "h", seconds % 3_600 / 60, "m"),
+        _ => (seconds / 86_400, "d", seconds % 86_400 / 3_600, "h"),
+    };
+    if minor == 0 {
+        format!("{major}{unit} ago")
+    } else {
+        format!("{major}{unit}{minor}{minor_unit} ago")
+    }
+}
+
+#[cfg(test)]
+mod tests;

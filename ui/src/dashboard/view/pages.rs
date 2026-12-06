@@ -117,7 +117,7 @@ fn preserve_text(new: &mut [Block], old: &mut [Block]) {
     }
     // Inserting at the top must keep selection attached to the same job.
     for block in new {
-        if let Block::JobRow { id, cells } = block
+        if let Block::JobRow { id, cells, .. } = block
             && let Some(Block::JobRow {
                 cells: previous, ..
             }) = old
