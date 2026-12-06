@@ -5,8 +5,13 @@ use crate::config::{self, Config};
 use crate::ipc;
 use crate::proto::Message;
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
+
+mod build_report;
+mod report_history;
 
 /// Environment variable through which `crabfarm cargo` hands the wrapper that
 /// was configured before it (sccache, say) to the wrapper process: local rustc
@@ -369,10 +374,12 @@ pub fn run_os(raw_args: &[OsString]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_default();
     let user_jobs = text_args.is_none()
         || user_set_jobs(args, &cwd, cargo_home.as_deref(), &|n| std::env::var_os(n));
-    match query_status(&data_dir) {
+    let report = build_report::enabled(args, std::env::var_os("CRABFARM_BUILD_REPORT").as_deref());
+    let initial_status = query_status(&data_dir);
+    match &initial_status {
         Some(Message::FarmStatus { peers, .. }) => {
             if !user_jobs {
-                cargo_args = insert_jobs(args, farm_jobs(cfg.local_slots, &peers))
+                cargo_args = insert_jobs(args, farm_jobs(cfg.local_slots, peers))
                     .iter()
                     .map(OsString::from)
                     .collect();
@@ -412,6 +419,7 @@ pub fn run_os(raw_args: &[OsString]) -> i32 {
     }
     let mut cargo = Command::new(real);
     cargo.env_remove("CRABFARM_REAL_CARGO");
+    cargo.env("CRABFARM_BUILD_REPORT", if report { "1" } else { "0" });
     cargo.args(&cargo_args).env("RUSTC_WRAPPER", &exe);
     // A wrapper that was in place before (sccache, ...) keeps working for the
     // runs that happen on this machine (CF-19).
@@ -424,7 +432,23 @@ pub fn run_os(raw_args: &[OsString]) -> i32 {
     ) {
         cargo.env(INNER_WRAPPER_ENV, inner);
     }
-    match crate::route::wait(&mut cargo) {
+    let start = Instant::now();
+    let result = crate::route::wait(&mut cargo);
+    if report && result.is_ok() {
+        let elapsed = start.elapsed();
+        let final_status = initial_status
+            .as_ref()
+            .and_then(|_| query_status(&data_dir));
+        let text = build_report::format(elapsed, initial_status.as_ref(), final_status.as_ref());
+        let _ = std::io::stderr().write_all(text.as_bytes());
+        if report_history::save(&data_dir, &text).is_err() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "crabfarm: build report history could not be saved"
+            );
+        }
+    }
+    match result {
         Ok(code) => code,
         Err(e) => {
             eprintln!("crabfarm: could not run cargo: {e}");

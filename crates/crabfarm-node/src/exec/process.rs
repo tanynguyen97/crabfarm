@@ -74,6 +74,7 @@ async fn run_in_sandbox(
     cancel: &tokio_util::sync::CancellationToken,
     map: &SandboxMap,
 ) -> anyhow::Result<()> {
+    let preparation_started = std::time::Instant::now();
     let style = spec.cwd.style;
 
     // 1. Materialize inputs.
@@ -166,6 +167,8 @@ async fn run_in_sandbox(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let sandbox_elapsed = preparation_started.elapsed();
+    let compiler_started = std::time::Instant::now();
     let mut child = cmd.spawn().with_context(|| {
         format!(
             "spawn rustc for {}",
@@ -216,6 +219,11 @@ async fn run_in_sandbox(
 
     let outcome = async {
         em.send(ExecEvent::Started).await?;
+        em.send(ExecEvent::Timing {
+            stage: crate::proto::TimingStage::SandboxPreparation,
+            elapsed_ms: sandbox_elapsed.as_millis() as u64,
+        })
+        .await?;
         loop {
             tokio::select! {
                 biased;
@@ -229,16 +237,18 @@ async fn run_in_sandbox(
                 },
             }
         }
+        // Reap only after draining the pipes: cancellation must still be
+        // able to kill the owned process group if a child holds a pipe open.
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(anyhow::Error::from(ExecAborted::Cancelled)),
             _ = tokio::time::sleep_until(deadline) => Err(anyhow::Error::from(ExecAborted::Timeout)),
-            st = child.wait() => Ok(st.context("wait for rustc")?),
+            st = child.wait() => Ok((st.context("wait for rustc")?, compiler_started.elapsed())),
         }
     }
     .await;
 
-    let status = match outcome {
+    let (status, compiler_elapsed) = match outcome {
         Ok(s) => s,
         Err(e) => {
             // Kill only the tree of the child this call spawned.
@@ -256,6 +266,11 @@ async fn run_in_sandbox(
     }
     tree.finished();
     let code = status.code().unwrap_or(-1);
+    em.send(ExecEvent::Timing {
+        stage: crate::proto::TimingStage::Compiler,
+        elapsed_ms: compiler_elapsed.as_millis() as u64,
+    })
+    .await?;
 
     // 4. Outputs. After a failed compile the out-dir only holds partial files
     // that cargo would ignore, so nothing is collected.

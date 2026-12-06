@@ -1,8 +1,9 @@
 # Build delegation and performance roadmap
 
-Status: proposed, 2026-12-06. These items describe future work, not supported
-behavior. [DESIGN.md](DESIGN.md) remains the specification for implemented
-behavior; update it with each behavior change.
+Status: Batch 1 is in progress. The proc-macro input safeguard and build
+reports are implemented; actionable fallback guidance is the next item.
+[DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
+update it with each behavior change.
 
 The goal is to delegate more useful Cargo work while preserving equivalence to
 local compilation, then reduce the overhead of preparing, placing and replaying
@@ -30,14 +31,14 @@ priority over broad cache and input optimizations.
 
 ## Delivery order
 
-| Batch | Work | Dependency and purpose |
-| --- | --- | --- |
-| 1 | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
-| 2 | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
-| 3 | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
-| 4 | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
-| 5 | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
-| Later | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
+| Batch | Status | Work | Dependency and purpose |
+| --- | --- | --- | --- |
+| 1 | Safeguard and reports done; fallback guidance next | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
+| 2 | Planned | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
+| 3 | Planned | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
+| 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
+| 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
+| Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
 
 Timing collection and fallback presentation can proceed alongside eligibility
 work. Scheduler improvements can move earlier if the baseline identifies poor
@@ -48,38 +49,55 @@ changes rather than one change covering every item.
 
 ### Proc-macro input safeguard
 
-Add a regression for a macro that optionally reads a file outside shipped inputs.
-The macro may succeed remotely without that file while producing a different
-result locally, so remote success alone is insufficient proof of equivalence.
+Implemented: **Settings → Builds → Proc-macro inputs** lets you select
+Sandbox (default) or Strict on the submitting node. The choice is saved as
+`proc_macro_policy` and applies to new submissions without a restart. Strict
+keeps direct and transitive proc-macro consumers local and skips local/farm
+result lookup and storage for those jobs. Unknown or
+changed dependency closures also stay local. The existing `"sandbox"` default
+retains its known optional-file gap. Status, status watch and the UI show the
+policy and its delegation/reuse cost. `tests/cf28_cache.rs` covers an optional
+outside-file read and a live policy change both with caching disabled and with
+previously seeded local and farm entries. See [DESIGN.md section 16](DESIGN.md#16-compile-cache-cf-28) for the
+policy and its limits.
 
-Introduce an explicit strict policy that keeps crates with a proc macro in their
-dependency closure local until the relevant inputs can be verified. Make the
-coverage/performance tradeoff visible. Investigate declared macro inputs plus
-file-access enforcement afterward; declarations or dep-info alone do not prove
-that arbitrary native macro code reads nothing else.
+Remaining investigation: declared macro inputs and file-access enforcement.
 
-Acceptance: changing the optional file cannot yield an accepted different remote
-result or stale replay under the strict policy. Exercise direct execution and cache
-replay. Do not claim this initial policy eliminates the gap in other modes.
+Declarations or dep-info alone do not prove that native macro code reads
+nothing else.
 
 ### Timing baseline
 
-Record bounded timings for input preparation, cache lookup/replay, connection,
-reservation wait, upload, sandbox preparation, compilation, output transfer and
-local retry. Distinguish cache hits from compiler runs and successful remote runs
-from attempts that ultimately fall back. Reuse existing input-reuse and fallback
-counters instead of inventing estimates of time saved from byte counts.
+Implemented: `crabfarm cargo` build commands print reports by default: Cargo wall
+time, measured stage totals, input reuse, cache hits and ranked local decisions.
+It separates accepted remote work, unused attempts, cache replay and local
+retries. Each save prunes private aggregate reports at least seven days old
+and evicts oldest reports above 1 MiB or 1,000 records. Set
+`CRABFARM_BUILD_REPORT=0` to suppress printing and saving. The cold, warm and
+Cargo-fresh integration test checks default reporting, history, opt-out and
+that a failed save preserves Cargo's status. See
+[DESIGN.md section 13](DESIGN.md#13-observability) for the limits.
 
-Compare a small fixed set of representative local/remote builds with cold and
-warm caches. No load tests or CPU-burning benchmark suite is required.
+The light baseline uses the same release workspace and clean Cargo target for
+four builds: one node and two loopback nodes, each with a cold and a warm crabfarm
+cache. It exercises plain libraries, a proc macro and its consumer, a build-script
+input and an intentional remote retry. To reproduce, set
+`CRABFARM_COMPARE_FIXTURE=1` and run
+`cargo test -p crabfarm --test cf28_cache --locked a_clean_rebuild_is_served_from_the_cache -- --nocapture`.
 
-Acceptance: a build report identifies the dominant stages, eligibility blockers
-and actual end-to-end difference. Capture only permitted names, sizes, shortened
-hashes and timings; never job contents, environment values or credentials.
+Two Windows x64 MSVC runs (two Cargo jobs, one local slot) measured cold
+local/remote times of 2.37/3.13 s and 2.95/2.52 s; warm times were 1.33/1.53 s
+and 1.13/1.25 s. Cold placement results varied with machine conditions. In both
+runs, compilation (1.17–1.49 s summed across four accepted jobs) and output
+receipt (0.95–1.00 s) were the largest measured cold remote stages. One job
+retried locally after an embedded sandbox path was detected. On both warm
+remote runs, five local result hits replaced peer compilation, and cache lookup
+and replay dominated. These are loopback observations for a tiny fixture; they
+do not predict LAN speedups.
 
 ### Actionable fallback guidance
 
-Rank existing fallback reasons and explain specific next steps in management,
+Next: turn the existing reason counts into specific next steps in management,
 CLI and UI: incremental profile settings, missing toolchains/targets, dependency
 artifacts not recorded through the wrapper, declared input requirements and
 explicit environment forwarding where permitted. Distinguish intentional local

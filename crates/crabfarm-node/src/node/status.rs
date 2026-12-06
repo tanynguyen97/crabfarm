@@ -30,9 +30,14 @@ impl Node {
             .collect();
         let settings = self.settings();
         v.push(("input_reuse_supported".into(), 1));
+        v.push(("timing.instance".into(), self.instance));
         v.push(("local_slots".into(), u64::from(settings.local_slots)));
         v.push(("build_mode".into(), settings.build_mode as u64));
         v.push(("cache_enabled".into(), u64::from(self.cache_enabled())));
+        v.push((
+            "proc_macro_strict".into(),
+            u64::from(settings.proc_macro_policy == crate::config::ProcMacroPolicy::Strict),
+        ));
         v.push(("cache_configured".into(), u64::from(settings.cache)));
         v.push((
             "cache_worktrees".into(),

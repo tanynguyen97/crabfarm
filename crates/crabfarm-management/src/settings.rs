@@ -111,6 +111,47 @@ pub fn set_cache(dir: &Path, settings: CacheSettings) -> anyhow::Result<()> {
     })
 }
 
+/// Save the proc-macro input policy without changing other settings.
+pub fn set_proc_macro_policy(
+    dir: &Path,
+    policy: crate::config::ProcMacroPolicy,
+) -> anyhow::Result<()> {
+    save(dir, |document| {
+        set_value(
+            document,
+            "proc_macro_policy",
+            match policy {
+                crate::config::ProcMacroPolicy::Sandbox => "sandbox",
+                crate::config::ProcMacroPolicy::Strict => "strict",
+            }
+            .into(),
+        )
+    })
+}
+
+/// Confirm live policy support rather than accepting an older node's partial reload.
+pub fn apply_proc_macro_policy(
+    dir: &Path,
+    expected: crate::config::ProcMacroPolicy,
+) -> anyhow::Result<ApplyOutcome> {
+    let outcome = apply(dir)?;
+    if outcome == ApplyOutcome::Applied {
+        let Some(crate::proto::Message::FarmStatus { counters, .. }) =
+            crate::cargo_cmd::query_status(dir)
+        else {
+            anyhow::bail!("Proc-macro policy saved, but its active value could not be confirmed");
+        };
+        anyhow::ensure!(
+            counters
+                .iter()
+                .any(|(key, value)| key == "proc_macro_strict"
+                    && *value == u64::from(expected == crate::config::ProcMacroPolicy::Strict)),
+            "Proc-macro policy saved, but the active node did not report it"
+        );
+    }
+    Ok(outcome)
+}
+
 fn set_value(document: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value) {
     if let Some(previous) = document.get(key).and_then(|item| item.as_value()) {
         *value.decor_mut() = previous.decor().clone();

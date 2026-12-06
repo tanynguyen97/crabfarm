@@ -273,6 +273,25 @@ fn cargo_build_command(home: &Path, work: &Path, target: &Path) -> Command {
     c
 }
 
+fn cargo_build_report(home: &Path, work: &Path, target: &Path) -> Output {
+    let mut cmd = cargo_build_command(home, work, target);
+    cmd.env_remove("CRABFARM_BUILD_REPORT");
+    if std::env::var_os("CRABFARM_COMPARE_FIXTURE").is_some() {
+        cmd.env("CARGO_BUILD_JOBS", "2");
+    }
+    let built = run(cmd, 150);
+    assert!(built.ok, "build failed: {}", built.stderr);
+    built
+}
+
+fn print_report(label: &str, built: &Output) {
+    if std::env::var_os("CRABFARM_COMPARE_FIXTURE").is_some()
+        && let Some((_, report)) = built.stderr.split_once("crabfarm build report: ")
+    {
+        println!("{label}: {report}");
+    }
+}
+
 fn cargo_build(home: &Path, work: &Path, target: &Path) -> Output {
     run(cargo_build_command(home, work, target), 150)
 }
@@ -473,14 +492,51 @@ fn app_text(work: &Path) -> String {
 fn a_clean_rebuild_is_served_from_the_cache() {
     let _g = serial();
     let f = fixture();
+    // Optional fixed, light baseline. Same project, target directory, compiler
+    // and Cargo job limit for both placements; only their crabfarm caches differ.
+    if std::env::var_os("CRABFARM_COMPARE_FIXTURE").is_some() {
+        let local_root = f.root.join("local-only");
+        let local = single_node(&local_root, "local_slots = 1");
+        for label in ["local cold", "local warm"] {
+            let build = cargo_build_report(&local.home, &f.work, &f.target);
+            assert_eq!(run_app(&f.target), app_text(&f.work));
+            print_report(label, &build);
+            wipe(&f.target);
+        }
+        assert_eq!(remote_ok(&local.home), 0);
+    }
     let (n1, n2) = two_nodes(
         &f.root,
         "local_slots = 1\nprefer_remote = true",
         "local_slots = 2",
     );
 
-    let b1 = build_ok(&n1, &f.work, &f.target);
+    let b1 = cargo_build_report(&n1.home, &f.work, &f.target);
     assert!(b1.stderr.contains("deliberately_unused"));
+    for label in [
+        "build report: Cargo wall time",
+        "input preparation:",
+        "cache lookup:",
+        "accepted remote: connection:",
+        "accepted remote: reservation wait:",
+        "accepted remote: upload:",
+        "accepted remote: compiler:",
+        "accepted remote: output transfer:",
+        "unused remote: sandbox preparation:",
+        "local retry:",
+        "SandboxPathInOutput 1",
+    ] {
+        assert!(b1.stderr.contains(label), "missing {label}: {}", b1.stderr);
+    }
+    let reports = n1.home.join("build-reports");
+    assert!(
+        std::fs::read_dir(&reports).unwrap().any(|entry| {
+            std::fs::read_to_string(entry.unwrap().path())
+                .is_ok_and(|text| text.contains("accepted remote: compiler:"))
+        }),
+        "default build report was not saved"
+    );
+    print_report("remote cold", &b1);
     let first = outputs(&f.target);
     assert_eq!(run_app(&f.target), app_text(&f.work));
     let c1 = cache(&n1.home);
@@ -498,7 +554,14 @@ fn a_clean_rebuild_is_served_from_the_cache() {
     assert!(c2.stored >= 3, "the peer stored its jobs: {c2:?}");
 
     wipe(&f.target);
-    let b2 = build_ok(&n1, &f.work, &f.target);
+    let b2 = cargo_build_report(&n1.home, &f.work, &f.target);
+    assert!(b2.stderr.contains("cache replay:"), "{}", b2.stderr);
+    assert!(
+        !b2.stderr.contains("accepted remote: compiler:"),
+        "{}",
+        b2.stderr
+    );
+    print_report("remote warm", &b2);
     let c1b = cache(&n1.home);
     assert!(
         c1b.local >= ELIGIBLE,
@@ -530,8 +593,22 @@ fn a_clean_rebuild_is_served_from_the_cache() {
         b2.stderr
     );
     // And cargo is satisfied: a third build recompiles nothing.
-    let b3 = build_ok(&n1, &f.work, &f.target);
+    let b3 = cargo_build_report(&n1.home, &f.work, &f.target);
+    assert!(b3.stderr.contains("no timed stages"), "{}", b3.stderr);
     assert!(!b3.stderr.contains("Compiling"), "{}", b3.stderr);
+    let history = n1.home.join("build-reports/history.json");
+    let saved = std::fs::read(&history).unwrap();
+    let mut disabled = cargo_build_command(&n1.home, &f.work, &f.target);
+    disabled.env("CRABFARM_BUILD_REPORT", "0");
+    let disabled = run(disabled, 150);
+    assert!(disabled.ok, "{}", disabled.stderr);
+    assert!(!disabled.stderr.contains("crabfarm build report:"));
+    assert_eq!(std::fs::read(&history).unwrap(), saved);
+    // Report persistence failure must not turn a successful Cargo run into failure.
+    std::fs::remove_file(&history).unwrap();
+    std::fs::create_dir(&history).unwrap();
+    let printed = cargo_build_report(&n1.home, &f.work, &f.target);
+    assert!(printed.stderr.contains("history could not be saved"));
     let _ = n1.port;
 }
 
@@ -838,6 +915,134 @@ fn outside_workspace(root: &Path) -> PathBuf {
         "fn main() { println!(\"outside={}\", user::OUTSIDE); }\n",
     );
     work
+}
+
+/// The optional read succeeds on a peer with a different value. The bridge
+/// also exercises a proc macro present only in the transitive dependency closure.
+fn optional_outside_workspace(root: &Path) -> PathBuf {
+    let work = outside_workspace(root);
+    let source = std::fs::read_to_string(work.join("mac/src/lib.rs")).unwrap();
+    write(
+        &work.join("mac/src/lib.rs"),
+        &source.replace(
+            "read_to_string(p).expect(\"outside.txt\")",
+            "read_to_string(p).unwrap_or_else(|_| \"absent\".into())",
+        ),
+    );
+    write(
+        &work.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"mac\", \"user\", \"bridge\", \"app\"]\n",
+    );
+    write(
+        &work.join("bridge/Cargo.toml"),
+        "[package]\nname = \"bridge\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nuser = { path = \"../user\" }\n",
+    );
+    write(&work.join("bridge/src/lib.rs"), "pub use user::OUTSIDE;\n");
+    write(
+        &work.join("app/Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nbridge = { path = \"../bridge\" }\n",
+    );
+    write(
+        &work.join("app/src/main.rs"),
+        "fn main() { println!(\"outside={}\", bridge::OUTSIDE); }\n",
+    );
+    work
+}
+
+#[test]
+fn strict_proc_macro_policy_blocks_optional_reads_without_result_cache() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let work = optional_outside_workspace(tmp.path());
+    let target = tmp.path().join("target");
+    let (n, _peer) = two_nodes(
+        tmp.path(),
+        "local_slots = 1\nprefer_remote = true\ncache = false",
+        "local_slots = 2\ncache = false",
+    );
+    crabfarm_management::settings::set_proc_macro_policy(
+        &n.home,
+        crabfarm::config::ProcMacroPolicy::Strict,
+    )
+    .unwrap();
+    assert_eq!(
+        crabfarm_management::settings::apply_proc_macro_policy(
+            &n.home,
+            crabfarm::config::ProcMacroPolicy::Strict
+        )
+        .unwrap(),
+        crabfarm_management::settings::ApplyOutcome::Applied
+    );
+    for text in ["one", "two"] {
+        write(&work.join("outside.txt"), text);
+        assert_eq!(build_app(&n, &work, &target), format!("outside={text}"));
+    }
+    assert!(remote_ok(&n.home) > 0, "the macro itself remains eligible");
+    let st = status(&n.home);
+    assert!(
+        st.contains("4 proc-macro dependency jobs kept local"),
+        "{st}"
+    );
+}
+
+#[test]
+fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let work = optional_outside_workspace(tmp.path());
+    let target = tmp.path().join("target");
+    let (n, _peer) = two_nodes(
+        tmp.path(),
+        "local_slots = 1\nprefer_remote = true",
+        "local_slots = 2",
+    );
+    // With no optional file, local and remote results agree. Seed entries
+    // under the old sandbox policy, then prove that they are usable hits.
+    assert_eq!(build_app(&n, &work, &target), "outside=absent");
+    assert_eq!(build_app(&n, &work, &target), "outside=absent");
+    assert!(
+        cache(&n.home).local >= 3,
+        "the old entries must be replayable"
+    );
+    let clear_local = || {
+        let mut c = crabfarm(&n.home);
+        c.args(["cache", "clear"]);
+        assert!(run(c, 20).ok);
+    };
+    clear_local();
+    assert_eq!(build_app(&n, &work, &target), "outside=absent");
+    assert!(
+        cache(&n.home).farm >= 3,
+        "the old entries must be replayable from the farm"
+    );
+    crabfarm_management::settings::set_proc_macro_policy(
+        &n.home,
+        crabfarm::config::ProcMacroPolicy::Strict,
+    )
+    .unwrap();
+    assert_eq!(
+        crabfarm_management::settings::apply_proc_macro_policy(
+            &n.home,
+            crabfarm::config::ProcMacroPolicy::Strict
+        )
+        .unwrap(),
+        crabfarm_management::settings::ApplyOutcome::Applied
+    );
+    for (text, clear_local) in [("one", false), ("two", false), ("three", true)] {
+        if clear_local {
+            let mut c = crabfarm(&n.home);
+            c.args(["cache", "clear"]);
+            assert!(run(c, 20).ok);
+        }
+        write(&work.join("outside.txt"), text);
+        assert_eq!(build_app(&n, &work, &target), format!("outside={text}"));
+    }
+    assert!(cache(&n.home).farm > 0, "the farm cache was exercised");
+    let st = status(&n.home);
+    assert!(
+        st.contains("6 proc-macro dependency jobs kept local"),
+        "{st}"
+    );
 }
 
 /// A proc macro reads a file outside the package directory. A local result of

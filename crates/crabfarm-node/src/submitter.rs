@@ -22,7 +22,7 @@ use crate::link::Link;
 use crate::node::{Node, lock};
 use crate::proto::{ClientPath, JobSpec, LocalReason, Message};
 use cache::{CacheCtx, Origin, stores_local_result};
-use compile_timing::CompileDestination;
+use compile_timing::{CompileDestination, RemoteTiming};
 use preparation::{PrepError, Prepared, covers_input};
 use remote::{DoneInfo, RemoteEnd};
 use std::sync::Arc;
@@ -101,6 +101,8 @@ pub(crate) struct Liveness {
     last_ms: AtomicU64,
     /// A remote attempt is in flight (waiting on a peer).
     remote: AtomicBool,
+    remote_timing: std::sync::Mutex<RemoteTiming>,
+    retried_result: AtomicBool,
     /// The wrapper was told to run rustc itself: nothing more to say to it.
     stopped: AtomicBool,
 }
@@ -117,6 +119,8 @@ impl Liveness {
             package_root,
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
+            remote_timing: Default::default(),
+            retried_result: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         })
     }
@@ -350,6 +354,8 @@ impl Node {
         force_local: bool,
         live: &Liveness,
     ) {
+        // Keep one input policy for this submission, including queued preparation.
+        let proc_macro_policy = self.settings().proc_macro_policy;
         lock(&self.depgraph).begin(&info.produces, &info.externs);
         if force_local {
             // The wrapper knows a variable this crate reads is not forwarded
@@ -372,7 +378,15 @@ impl Node {
             && !self.paths_forbid_cache(&spec, &info)
             && self.target_cacheable(&spec).await
         {
-            let r = self.prepare(spec.clone(), &info, false).await;
+            let r = self
+                .prepare(spec.clone(), &info, false, proc_macro_policy)
+                .await;
+            if matches!(r, Err(PrepError::StrictProcMacro)) {
+                // No cache context: skip both replay and storing the local run.
+                let reason = self.note_strict_proc_macro(&spec.crate_name);
+                self.local_phase(wrapper, reason, &info, live, None).await;
+                return;
+            }
             if let Ok(p) = &r
                 && covers_input(&p.spec, &info.input)
                 && !ccache::target_is_file(&p.spec.target)
@@ -417,7 +431,7 @@ impl Node {
                 }
             }
         }
-        let plan = match self.plan(spec, &info, prepared).await {
+        let plan = match self.plan(spec, &info, prepared, proc_macro_policy).await {
             Ok(p) => p,
             Err(reason) => {
                 self.local_phase(wrapper, reason, &info, live, ctx.as_deref())
@@ -434,6 +448,7 @@ impl Node {
                     .await;
             }
             RemoteEnd::Fallback(why) => {
+                self.time_remote(live, false);
                 // Info, not debug: a fallback is counted and its reason is what
                 // anyone investigating `RemoteFailed` needs (CF-27).
                 tracing::info!(
@@ -451,6 +466,7 @@ impl Node {
                 .await;
             }
             RemoteEnd::WrapperGone => {
+                self.time_remote(live, false);
                 tracing::debug!(
                     crate_name = plan.spec.crate_name.as_str(),
                     "the wrapper went local, outputs of the remote job dropped"
@@ -459,6 +475,7 @@ impl Node {
                 lock(&self.depgraph).finish(&info.produces, false);
             }
             RemoteEnd::Tainted => {
+                self.time_remote(live, false);
                 tracing::info!(
                     crate_name = plan.spec.crate_name.as_str(),
                     "remote output embeds the sandbox path, rerunning locally"
@@ -488,10 +505,16 @@ impl Node {
         done: DoneInfo,
         hit: Option<Origin>,
     ) {
-        match tokio::time::timeout(RETRY_WAIT, wrapper.recv()).await {
+        let answer = tokio::time::timeout(RETRY_WAIT, wrapper.recv()).await;
+        if hit.is_none() {
+            let accepted = done.success && matches!(answer, Ok(None));
+            self.time_remote(live, accepted);
+        }
+        match answer {
             Ok(Some(Message::RetryLocal { reason })) => {
                 // It waits for a slot now and needs to hear that we live.
                 live.stopped.store(false, Ordering::Release);
+                live.retried_result.store(true, Ordering::Relaxed);
                 if hit.is_some() {
                     self.count("cache_rejected", 1);
                 }
@@ -557,6 +580,7 @@ impl Node {
         });
         lock(&self.depgraph).begin(&info.produces, &info.externs);
         let queued = QueuedGuard::new(self);
+        let queued_at = Instant::now();
         let admission = async {
             // A separate FIFO head lock keeps resource waits from admitting a
             // burst when several Cargo invocations share this node.
@@ -592,6 +616,7 @@ impl Node {
             _ = self.shutdown.cancelled() => None,
         };
         drop(queued);
+        self.time_since("local_queue", queued_at);
         let Some((permit, running)) = permit else {
             lock(&self.depgraph).finish(&info.produces, false);
             return;
@@ -623,6 +648,18 @@ impl Node {
                             crate::proto::JobState::Failed
                         }
                     });
+                    let stage = if matches!(
+                        reason,
+                        LocalReason::RemoteFailed
+                            | LocalReason::RemoteCompileErrorRetry
+                            | LocalReason::SandboxPathInOutput
+                    ) || live.retried_result.load(Ordering::Relaxed)
+                    {
+                        "local_retry"
+                    } else {
+                        "local_compiler"
+                    };
+                    self.time_stage(stage, elapsed);
                     break (code == 0).then_some(elapsed);
                 }
                 Some(_) => continue,

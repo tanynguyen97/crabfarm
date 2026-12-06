@@ -247,7 +247,7 @@ keeps readiness and its live chart visible at the minimum 640×520 size. Machine
 prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
 **Cargo routing**, **Cache**, and **Startup**. Appearance contains theme, main color
-and window behavior; Builds contains capacity and scheduling. Cargo routing and
+and window behavior; Builds contains capacity, scheduling, proc-macro input policy and build-report retention guidance. Cargo routing and
 Cache are available only inside Settings. The sidebar and tray list Overview,
 Machines, Activity and Settings. Subtabs wrap in compact windows and remember the
 selected section and unapplied edits during the session. Cargo routing
@@ -477,6 +477,16 @@ Settings > Builds allows editing **Serving slots**, **Local slots**, and the
 **Accept remote jobs** checkbox.
 Press **Apply** to save and update the running node. Increases admit waiting jobs;
 decreases let active jobs finish and delay new starts. Serving slots range from 0 to 128; local slots range from 1 to 128. Build-mode buttons apply immediately as well.
+**Proc-macro inputs** offers **Sandbox** (default) and **Strict**. Strict keeps
+proc-macro consumers local and bypasses crabfarm result reuse; Sandbox permits
+remote consumers but retains the optional external-file tracking gap. Selecting
+a policy saves and applies it to new submissions without interrupting active jobs.
+Cargo freshness and the inner compiler cache still apply. The UI confirms the
+active policy before reporting success.
+Cargo build reports are enabled by default and saved under
+`<home>/build-reports/history.json`. Each save prunes reports at least seven days
+old and evicts oldest reports above 1,000 records or 1 MiB. Process-local
+`CRABFARM_BUILD_REPORT=0` disables report printing and saving.
 When the node is stopped, settings are saved for its next start. If reload is not
 acknowledged (including by an older node), the status message says the values were
 saved but could not be applied; update the node and retry Apply. Other configuration

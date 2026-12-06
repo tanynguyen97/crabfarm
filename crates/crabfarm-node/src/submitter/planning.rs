@@ -115,6 +115,7 @@ impl Node {
         spec: JobSpec,
         info: &SubmitInfo,
         prepared: Option<Result<Prepared, PrepError>>,
+        policy: crate::config::ProcMacroPolicy,
     ) -> Result<Plan, LocalReason> {
         // DESIGN section 10: configured prefixes never leave the machine.
         let manifest = env_path(&spec, "CARGO_MANIFEST_DIR");
@@ -152,11 +153,12 @@ impl Node {
         let crate_name = spec.crate_name.clone();
         let prep = match prepared {
             Some(r) => r,
-            None => self.prepare(spec, info, sensitive).await,
+            None => self.prepare(spec, info, sensitive, policy).await,
         };
         let Prepared { spec, files, .. } = match prep {
             Ok(p) => p,
             Err(PrepError::Local(reason)) => return Err(reason),
+            Err(PrepError::StrictProcMacro) => return Err(self.note_strict_proc_macro(&crate_name)),
             Err(PrepError::UnknownDep(u)) => {
                 self.note_unknown_dep(&crate_name, u);
                 return Err(LocalReason::UnknownDependency);

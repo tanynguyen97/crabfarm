@@ -37,6 +37,10 @@ impl NodeJobserver {
 #[derive(Debug)]
 pub enum ExecEvent {
     Started,
+    Timing {
+        stage: crate::proto::TimingStage,
+        elapsed_ms: u64,
+    },
     /// Already rewritten to client paths.
     Stderr(String),
     Stdout(String),

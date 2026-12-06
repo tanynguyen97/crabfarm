@@ -83,3 +83,18 @@ fn worktree_sharing_defaults_on_and_preserves_explicit_disable() {
             .cache_worktrees
     );
 }
+
+#[test]
+fn proc_macro_policy_rejects_unknown_modes() {
+    assert!(toml::from_str::<Config>("proc_macro_policy = 'unknown'").is_err());
+    assert_eq!(
+        Config::default().proc_macro_policy,
+        ProcMacroPolicy::Sandbox
+    );
+    assert_eq!(
+        toml::from_str::<Config>("proc_macro_policy = 'strict'")
+            .unwrap()
+            .proc_macro_policy,
+        ProcMacroPolicy::Strict
+    );
+}

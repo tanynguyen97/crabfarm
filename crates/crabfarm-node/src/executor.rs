@@ -230,6 +230,9 @@ impl Node {
                             activity.running();
                             link.send(Message::Started).await
                         },
+                        ExecEvent::Timing { stage, elapsed_ms } => {
+                            link.send(Message::Timing { stage, elapsed_ms }).await
+                        },
                         ExecEvent::Stderr(line) => {
                             if let Some(r) = rec.as_mut() {
                                 r.line(false, &line);

@@ -58,6 +58,7 @@ pub(super) enum Action {
     #[cfg(windows)]
     MinimizeToTray(bool),
     BuildMode(crabfarm::config::BuildMode),
+    ProcMacroPolicy(crabfarm::config::ProcMacroPolicy),
     AcceptRemote(bool),
     ApplyCapacity,
     CacheEnabled(bool),
@@ -816,6 +817,16 @@ impl Dashboard {
                     .is_some_and(|s| s.settings.build_mode() != mode)
                 {
                     self.state.send(Request::BuildMode(mode));
+                }
+            }
+            Action::ProcMacroPolicy(policy) => {
+                if self
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.settings.proc_macro_policy != policy)
+                {
+                    self.state.send(Request::ProcMacroPolicy(policy));
                 }
             }
             Action::Setup => return self.open_dialog(Dialog::Setup),

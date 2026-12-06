@@ -1235,3 +1235,33 @@ fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
     assert!(page_text(&ui).contains("No live counters available."));
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+fn builds_settings_offer_strict_macro_policy_with_its_tradeoff() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    ui.settings_section = SettingsSection::Builds;
+    let mut blocks = Vec::new();
+    ui.compose_settings(&mut blocks);
+    assert!(
+        blocks
+            .iter()
+            .any(|block| matches!(block, Block::Buttons(actions)
+        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)))
+    );
+    assert!(blocks.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text().contains("Strict keeps these consumers local"))));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn strict_macro_policy_sends_typed_request_and_respects_busy_state() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let strict = crabfarm::config::ProcMacroPolicy::Strict;
+    let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
+    assert!(
+        matches!(requests.try_recv().unwrap(), Request::ProcMacroPolicy(policy) if policy == strict)
+    );
+    let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
+    assert!(requests.try_recv().is_err());
+}

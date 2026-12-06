@@ -51,6 +51,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
             Some(Err(PrepError::UnknownDep(
                 crate::depgraph::Unknown::NotRecorded(dep.clone()),
             ))),
+            crate::config::ProcMacroPolicy::Sandbox,
         )
         .await;
     assert!(matches!(r, Err(LocalReason::NoPeer)));
@@ -84,6 +85,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
             Some(Err(PrepError::UnknownDep(
                 crate::depgraph::Unknown::Changed(dep),
             ))),
+            crate::config::ProcMacroPolicy::Sandbox,
         )
         .await;
     assert!(matches!(r2, Err(LocalReason::UnknownDependency)));

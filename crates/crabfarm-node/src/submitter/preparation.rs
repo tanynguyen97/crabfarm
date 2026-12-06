@@ -47,6 +47,7 @@ struct Built {
 pub(super) enum PrepError {
     Local(LocalReason),
     UnknownDep(crate::depgraph::Unknown),
+    StrictProcMacro,
 }
 
 /// True when `spec.args` compiles a `proc-macro` crate (which links and needs
@@ -76,7 +77,23 @@ fn is_proc_macro_crate(spec: &JobSpec) -> bool {
 }
 
 /// Collect and hash everything the job needs (DESIGN section 8).
-fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built, PrepError> {
+fn build_inputs(
+    node: &Node,
+    spec: &JobSpec,
+    info: &SubmitInfo,
+    policy: crate::config::ProcMacroPolicy,
+) -> Result<Built, PrepError> {
+    // Use the same verified closure for strict policy and for shipping inputs.
+    // Unknown or changed dependencies cannot enter the cache or go remote.
+    let need_rlib = is_proc_macro_crate(spec);
+    let closure = lock(&node.depgraph)
+        .closure_for(&info.externs, need_rlib)
+        .map_err(PrepError::UnknownDep)?;
+    let has_proc_macro = closure.iter().any(is_proc_macro_lib);
+    if has_proc_macro && policy == crate::config::ProcMacroPolicy::Strict {
+        return Err(PrepError::StrictProcMacro);
+    }
+
     let pkg = env_path(spec, "CARGO_MANIFEST_DIR")
         .map(|p| p.to_local())
         .or_else(|| info.input.to_local().parent().map(PathBuf::from))
@@ -119,11 +136,6 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
         }
     })?;
 
-    let need_rlib = is_proc_macro_crate(spec);
-    let closure = lock(&node.depgraph)
-        .closure_for(&info.externs, need_rlib)
-        .map_err(PrepError::UnknownDep)?;
-    let has_proc_macro = closure.iter().any(is_proc_macro_lib);
     let macro_paths: Vec<ClientPath> = closure
         .iter()
         .filter(|c| is_proc_macro_lib(c))
@@ -197,6 +209,15 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
 }
 
 impl Node {
+    pub(super) fn note_strict_proc_macro(&self, crate_name: &str) -> LocalReason {
+        self.count("proc_macro_strict_local", 1);
+        tracing::info!(
+            crate_name,
+            "running locally: strict proc-macro input policy"
+        );
+        LocalReason::NotEligible
+    }
+
     /// Collect and hash the inputs of a job and complete its spec with them
     /// (DESIGN section 8). Shared by the scheduler and the compile cache, whose
     /// key needs the same hashes.
@@ -205,8 +226,10 @@ impl Node {
         mut spec: JobSpec,
         info: &SubmitInfo,
         sensitive: bool,
+        policy: crate::config::ProcMacroPolicy,
     ) -> Result<Prepared, PrepError> {
         // Inputs cost disk and CPU.
+        let started = std::time::Instant::now();
         let _prep = self
             .prep_sem
             .acquire()
@@ -223,9 +246,10 @@ impl Node {
         };
         let built = self
             .tasks
-            .blocking(move || build_inputs(&node, &spec_for_build, &info_for_build))
-            .await
-            .map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
+            .blocking(move || build_inputs(&node, &spec_for_build, &info_for_build, policy))
+            .await;
+        self.time_since("prepare", started);
+        let built = built.map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
 
         spec.needs_host |= built.has_proc_macro;
         spec.shared_cache = !spec.cache_paths.is_empty()

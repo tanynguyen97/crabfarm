@@ -287,7 +287,14 @@ pub(super) fn submit(
     };
 
     match verdict {
-        Verdict::Exit(code) => code,
+        Verdict::Exit(code) => {
+            // A build report snapshots node counters as soon as Cargo
+            // exits. Let the node consume our FIN before this wrapper exits.
+            if std::env::var_os("CRABFARM_BUILD_REPORT").is_some_and(|value| value == "1") {
+                rt.block_on(close_ipc(conn));
+            }
+            code
+        }
         Verdict::Local { reason } => {
             // The dep-info at this path may be the peer's (the submitter moves
             // it into place early): remove it, so that what is read after the

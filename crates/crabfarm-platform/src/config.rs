@@ -18,6 +18,9 @@ pub struct Config {
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
     pub max_auto_toolchains: usize,
     pub remote_incremental: RemoteIncremental,
+    /// Strict keeps jobs with proc macros in their dependency closure local
+    /// and bypasses result caching until their inputs can be verified.
+    pub proc_macro_policy: ProcMacroPolicy,
     pub local_only: Vec<String>,
     pub sensitive: Vec<String>,
     pub retain_blobs: bool,
@@ -83,6 +86,17 @@ pub enum RemoteIncremental {
     Strip,
 }
 
+/// How to handle the unverified inputs native proc-macro code may read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProcMacroPolicy {
+    /// Existing sandbox behavior; optional outside reads remain a known gap.
+    #[default]
+    Sandbox,
+    /// No remote execution or result reuse for proc-macro consumers.
+    Strict,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -96,6 +110,7 @@ impl Default for Config {
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,
             remote_incremental: RemoteIncremental::Local,
+            proc_macro_policy: ProcMacroPolicy::Sandbox,
             local_only: Vec::new(),
             sensitive: Vec::new(),
             retain_blobs: true,

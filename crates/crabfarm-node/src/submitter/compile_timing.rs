@@ -5,7 +5,7 @@ mod tests;
 
 use super::{Liveness, Node};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use walkdir::WalkDir;
 
 const MAX_ENTRIES: usize = 10_000;
@@ -62,7 +62,56 @@ fn size_band(bytes: u64) -> &'static str {
     }
 }
 
+/// A fixed set of measurements for one job, including incomplete attempts.
+#[derive(Default)]
+pub(super) struct RemoteTiming {
+    pub(super) connect: Option<Duration>,
+    pub(super) reserve: Option<Duration>,
+    pub(super) upload: Option<Duration>,
+    pub(super) sandbox: Option<Duration>,
+    pub(super) compiler: Option<Duration>,
+    pub(super) output: Option<Duration>,
+}
+
+pub(super) fn accumulate(slot: &mut Option<Duration>, elapsed: Duration) {
+    *slot = Some(slot.unwrap_or_default().saturating_add(elapsed));
+}
+
 impl Node {
+    pub(super) fn time_stage(&self, stage: &str, elapsed: Duration) {
+        // Cap each observed stage at 24 hours. Peer durations are also limited
+        // to the observed job window before they reach this counter.
+        let ms = elapsed.min(Duration::from_secs(86_400)).as_millis() as u64;
+        self.count_many(&[
+            (&format!("timing.{stage}.samples"), 1),
+            (&format!("timing.{stage}.ms"), ms),
+        ]);
+    }
+
+    pub(super) fn time_remote(&self, live: &Liveness, accepted: bool) {
+        let timing = std::mem::take(&mut *crate::node::lock(&live.remote_timing));
+        let prefix = if accepted { "accepted" } else { "unused" };
+        // Called once for an opened or attempted remote job, independently
+        // of the existing `remote_ok` counter (which precedes wrapper verdict).
+        self.count(&format!("timing.{prefix}.jobs"), 1);
+        for (stage, elapsed) in [
+            ("connect", timing.connect),
+            ("reserve", timing.reserve),
+            ("upload", timing.upload),
+            ("sandbox", timing.sandbox),
+            ("compiler", timing.compiler),
+            ("output", timing.output),
+        ] {
+            if let Some(elapsed) = elapsed {
+                self.time_stage(&format!("{prefix}.{stage}"), elapsed);
+            }
+        }
+    }
+
+    pub(super) fn time_since(&self, stage: &str, start: Instant) {
+        self.time_stage(stage, start.elapsed());
+    }
+
     pub(super) async fn record_compile_timing(
         &self,
         destination: CompileDestination,

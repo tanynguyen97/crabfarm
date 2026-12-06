@@ -100,6 +100,11 @@ pub fn render_dump(d: &DumpData) -> String {
     let _ = writeln!(out, "effective build_mode = {:?}", c.build_mode());
     let _ = writeln!(
         out,
+        "proc_macro_policy = {:?} (strict keeps proc-macro consumers local and bypasses result reuse; live-editable in UI Settings > Builds)",
+        c.proc_macro_policy
+    );
+    let _ = writeln!(
+        out,
         "remote_incremental = {:?}  auto_install = {} (max={})  mdns = {}",
         c.remote_incremental, c.auto_install, c.max_auto_toolchains, c.mdns
     );

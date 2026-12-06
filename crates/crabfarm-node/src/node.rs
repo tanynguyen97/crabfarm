@@ -137,6 +137,7 @@ pub struct Node {
     pub running_local: AtomicU32,
     pub running_remote: AtomicU32,
     counters: Mutex<BTreeMap<String, u64>>,
+    instance: u64,
     pub activity: Mutex<crate::activity::History>,
     invites: Mutex<Invites>,
     /// Limits concurrent input collection and hashing.

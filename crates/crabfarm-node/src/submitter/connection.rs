@@ -1,6 +1,6 @@
 //! Authenticated peer connections, reservation and reachability recovery.
 
-use super::Liveness;
+use super::{Liveness, compile_timing::accumulate};
 use crate::link::Link;
 use crate::node::{DIALBACK_WAIT, Node, PendingDial, Reach, lock};
 use crate::proto::{JobId, Message, NodeId};
@@ -462,12 +462,16 @@ impl Node {
         live: &Liveness,
         deadline: tokio::time::Instant,
     ) -> Reservation {
+        let started = Instant::now();
         if let Err(e) = link.send(Message::Reserve { job_id }).await {
+            accumulate(&mut lock(&live.remote_timing).reserve, started.elapsed());
             tracing::info!("could not send Reserve: {e:#}");
             return Reservation::Failed;
         }
         let wait = deadline.min(tokio::time::Instant::now() + RESERVE_WAIT);
-        match tokio::time::timeout_at(wait, link.recv()).await {
+        let reply = tokio::time::timeout_at(wait, link.recv()).await;
+        accumulate(&mut lock(&live.remote_timing).reserve, started.elapsed());
+        match reply {
             Ok(Some(Message::Reserved { .. })) => {
                 // Real progress: a frame from the peer.
                 live.touch();
