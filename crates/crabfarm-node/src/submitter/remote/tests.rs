@@ -142,3 +142,125 @@ async fn diagnostic_delivery_failure_is_not_a_completed_result() {
         .unwrap();
     assert!(matches!(end, RemoteEnd::WrapperGone));
 }
+
+#[tokio::test]
+async fn compile_timing_remote_requires_a_successful_accepted_job() {
+    use crate::proto::{JobId, PathStyle, ToolchainId};
+    for (code, started, cache, accept) in [
+        (0, true, false, true),
+        (1, true, false, true),
+        (0, false, false, true),
+        (0, true, true, true),
+        (0, true, false, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "timing", "peer");
+        let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+        let path = |s: &str| ClientPath::parse(PathStyle::Posix, s).unwrap();
+        let spec = JobSpec {
+            job_id: JobId([1; 16]),
+            toolchain: ToolchainId {
+                release: "fixture".into(),
+                commit_hash: "fixture".into(),
+                commit_date: "fixture".into(),
+                host: "fixture".into(),
+            },
+            target: "fixture".into(),
+            crate_name: "fixture".into(),
+            args: vec![],
+            cwd: path("/src"),
+            env: vec![],
+            extra_env: vec![],
+            build_env: vec![],
+            inputs: vec![],
+            dirs: vec![],
+            out_dir: path("/out"),
+            no_retain: true,
+            needs_host: false,
+            cache_paths: vec![],
+            shared_cache: false,
+        };
+        let info = SubmitInfo {
+            produces: vec![],
+            externs: vec![],
+            input: path("/src/lib.rs"),
+            search_dirs: vec![],
+            link_libs: vec![],
+        };
+        let plan = Plan {
+            spec: spec.clone(),
+            targets: vec![],
+            files: Default::default(),
+            pending: Default::default(),
+        };
+        let source = if cache {
+            Source::Cache(Origin::Local)
+        } else {
+            Source::Job {
+                plan: &plan,
+                target: NodeId([2; 16]),
+            }
+        };
+        let (mut link, mut peer) = duplex_link();
+        let (mut wrapper, mut client) = duplex_link();
+        let peer_task = tokio::spawn(async move {
+            if !cache {
+                assert!(matches!(
+                    peer.recv().await.unwrap(),
+                    Some(Message::JobRequest { .. })
+                ));
+            }
+            if started {
+                peer.send(&Message::Started).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+            peer.send(&Message::Exit { code }).await.unwrap();
+        });
+        let package = dir.path().join("package");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("lib.rs"), b"pub fn test() {}").unwrap();
+        let live = Liveness::with_package_root(Some(package));
+        let RemoteEnd::Done(done) = node
+            .drive_remote_inner(&mut wrapper, &mut link, &spec, &info, source, false, &live)
+            .await
+            .unwrap()
+        else {
+            panic!("expected delivered result")
+        };
+        assert_eq!(client.recv().await.unwrap(), Some(Message::Exit { code }));
+        if accept {
+            use tokio::io::AsyncWriteExt;
+            client.stream.shutdown().await.unwrap();
+        } else {
+            use tokio::io::AsyncWriteExt;
+            client.stream.write_all(&[1]).await.unwrap();
+            drop(client);
+        }
+        let replay = cache.then_some(super::super::cache::Replay::Farm);
+        node.after_done(&mut wrapper, &info, &live, None, done, replay)
+            .await;
+        peer_task.await.unwrap();
+        let counters = node.counters_snapshot();
+        let count = |name: &str| {
+            counters
+                .iter()
+                .find(|(key, _)| key == name)
+                .map_or(0, |(_, v)| *v)
+        };
+        let measured = code == 0 && started && !cache && accept;
+        assert_eq!(count("compile_remote_samples"), u64::from(measured));
+        assert_eq!(
+            count("compile_remote_source.small.samples"),
+            u64::from(measured)
+        );
+        assert_eq!(
+            count("compile_remote_source.small.bytes"),
+            if measured { 16 } else { 0 }
+        );
+        if measured {
+            assert!(count("compile_remote_ms") >= 20);
+        } else {
+            assert_eq!(count("compile_remote_ms"), 0);
+        }
+    }
+}

@@ -200,6 +200,7 @@ impl Dashboard {
                     s.counter("served")
                 ),
             );
+            self.compose_compile_timings(b);
             if let Some(snapshot) = &s.snapshot {
                 for (key, count) in &snapshot.counters {
                     if let Some(reason) = key.strip_prefix("local.") {
@@ -214,6 +215,77 @@ impl Dashboard {
         } else {
             note(b, "No live counters available.");
         }
+    }
+
+    fn compose_compile_timings(&self, b: &mut Vec<Block>) {
+        let s = &self.state;
+        let destinations = [("Remote", "remote"), ("Local", "local")];
+        let mut measured = [0u64; 2];
+        heading(b, "Compile time by crate source size");
+        for (size, label) in [
+            ("small", "Under 64 KiB"),
+            ("medium", "64 KiB to under 1 MiB"),
+            ("1mib", "1 MiB to under 16 MiB"),
+            ("16mib", "16 MiB to under 256 MiB"),
+            ("256mib", "256 MiB to under 1 GiB"),
+            ("1gib", "1 GiB to under 4 GiB"),
+            ("4gib", "4 GiB to under 16 GiB"),
+            ("16gib", "16 GiB and up"),
+            // Older nodes can only report a single band above 1 MiB.
+            ("large", "1 MiB and up (combined)"),
+        ] {
+            let mut counts = [0; 2];
+            let details = std::array::from_fn::<_, 2, _>(|index| {
+                let (name, destination) = destinations[index];
+                let prefix = format!("compile_{destination}_source.{size}");
+                let samples = s.counter(&format!("{prefix}.samples"));
+                counts[index] = samples;
+                if samples == 0 {
+                    return format!("{name}: no samples");
+                }
+                let seconds = s.counter(&format!("{prefix}.ms")) as f64 / samples as f64 / 1000.;
+                let bytes = s.counter(&format!("{prefix}.bytes")) as f64 / samples as f64;
+                let size = if bytes >= (1 << 30) as f64 {
+                    format!("{:.1} GiB", bytes / (1 << 30) as f64)
+                } else if bytes >= (1 << 20) as f64 {
+                    format!("{:.1} MiB", bytes / (1 << 20) as f64)
+                } else {
+                    format!("{:.1} KiB", bytes / 1024.)
+                };
+                let jobs = if samples == 1 { "job" } else { "jobs" };
+                format!("{name}: {seconds:.2} s/job · {size} average · {samples} {jobs}")
+            });
+            if counts != [0, 0] {
+                note(b, format!("{label}:\n{}\n{}", details[0], details[1]));
+                for i in 0..measured.len() {
+                    measured[i] += counts[i];
+                }
+            }
+        }
+        if measured == [0, 0] {
+            note(b, "No successful jobs with measured source size yet.");
+        }
+        let missing = destinations
+            .iter()
+            .zip(measured)
+            .filter_map(|((_, destination), measured)| {
+                let count = s
+                    .counter(&format!("compile_{destination}_samples"))
+                    .saturating_sub(measured);
+                let jobs = if count == 1 { "job" } else { "jobs" };
+                (count > 0).then(|| format!("{count} {destination} {jobs}"))
+            })
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            note(
+                b,
+                format!("Source size unavailable: {}", missing.join(" · ")),
+            );
+        }
+        note(
+            b,
+            "Size estimates use Rust source files in the package. Averages include successful compiles only, and remote times include returned outputs.",
+        );
     }
 }
 

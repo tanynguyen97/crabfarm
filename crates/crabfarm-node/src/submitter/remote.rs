@@ -39,6 +39,7 @@ const WRAPPER_DELIVERY: Duration = Duration::from_secs(10);
 /// What a finished remote job or cache replay hands back (DESIGN section 16).
 pub(super) struct DoneInfo {
     pub(super) code: i32,
+    pub(super) compile_elapsed: Option<Duration>,
     /// The result, ready to become a cache entry once the wrapper has accepted it.
     pub(super) capture: Option<Captured>,
     /// Output bytes that were applied.
@@ -254,6 +255,7 @@ impl Node {
         // Started with the job: all `NeedBlobs` rounds share it.
         let upload_deadline = Instant::now() + UPLOAD_DEADLINE;
         let style = spec.out_dir.style;
+        let mut compile_started = None;
         loop {
             let m = tokio::select! {
                 response = wrapper.recv() => {
@@ -279,6 +281,7 @@ impl Node {
                 // The executor's heartbeat: the job is alive, nothing to apply.
                 Message::Started => {
                     if let Some(inputs) = inputs.take() {
+                        compile_started = Some(Instant::now());
                         self.count_many(&inputs.counters());
                     }
                 }
@@ -414,6 +417,8 @@ impl Node {
                     if pending.is_some() {
                         bail!("exit inside an output transfer");
                     }
+                    // Measure through returned outputs, excluding preparation and input upload.
+                    let compile_elapsed = compile_started.map(|started| started.elapsed());
                     // Files first, then the lines that announce them, then `Exit`.
                     if let Some(end) = self.wrapper_stopped(wrapper).await {
                         let _ = link.tx.try_send(Message::Cancel);
@@ -453,6 +458,7 @@ impl Node {
                     }
                     return Ok(RemoteEnd::Done(DoneInfo {
                         code,
+                        compile_elapsed,
                         capture: (record && code == 0).then_some(capture),
                         bytes: applied,
                     }));

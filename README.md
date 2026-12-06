@@ -24,6 +24,26 @@ Website: https://crabfarm.renner.dev
 
 > Status: crabfarm 1.0 distributes builds between Windows machines (same compiler on every machine). Mixed-OS farms are planned. See [docs/DESIGN.md](docs/DESIGN.md).
 
+## Desktop companion
+
+The optional native desktop UI shows your farm's machines and build activity,
+with controls for Cargo routing, scheduling, cache management and diagnostics.
+It supports light and dark themes, accent colors and a Windows tray, using Rust
+and iced with software rendering. See [ui/README.md](ui/README.md) to build it;
+release archives and the Windows installer currently include the CLI, daemon
+and Cargo dispatcher, but not the companion.
+
+**Machines · light theme**
+
+![crabfarm Machines page in the light theme, showing the local Garden PC and a Farm desktop worker](assets/screenshots/machines-light.png)
+
+**Appearance settings · dark theme**
+
+![crabfarm Appearance settings in the dark theme, with System, Light and Dark choices and four accent colors](assets/screenshots/appearance-dark.png)
+
+These images are rendered from the actual UI with sample data.
+[Image sources and regeneration](assets/screenshots/README.md).
+
 ## Install
 
 New here? The [getting-started guide](docs/GETTING-STARTED.md) walks through installing, creating a farm, joining a second machine and using it in a Rust project.
@@ -107,9 +127,8 @@ dependency map, [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for checks, and
 
 ## More
 
-- **Native desktop companion:** an optional Rust-only iced interface with tiny-skia software rendering, farm overview, machine status, Cargo routing, activity, cache management and one-click diagnostics. It supports saved System/Light/Dark appearance, selectable accent colors, and a Windows tray. No JavaScript or WebView is required. Build it separately using [ui/README.md](ui/README.md); GitHub release archives and the Windows installer currently include the CLI, daemon and Cargo dispatcher, but not the companion.
-
 - [docs/DESIGN.md](docs/DESIGN.md): how it works
+- [docs/ROADMAP.md](docs/ROADMAP.md): proposed build delegation and performance improvements
 - [docs/FIELD-NOTES-CCM.md](docs/FIELD-NOTES-CCM.md): one real deployment, measured, including what stays local
 - [docs/FIELD-NOTES-NETWORK.md](docs/FIELD-NOTES-NETWORK.md): the path between two machines, and why a relayed link is slow
 - [CHANGELOG.md](CHANGELOG.md): what changed
