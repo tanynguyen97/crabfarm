@@ -41,6 +41,12 @@ impl Dashboard {
         Some(settings)
     }
 
+    pub(super) fn cache_settings_changes(&self) -> Option<CacheSettings> {
+        let saved = CacheSettings::from(&self.state.snapshot.as_ref()?.settings);
+        self.cache_settings_values()
+            .filter(|values| *values != saved)
+    }
+
     pub(super) fn compose_cache_settings(&self, blocks: &mut Vec<Block>) {
         heading(blocks, "Cache settings");
         let Some(snapshot) = &self.state.snapshot else {
@@ -103,7 +109,7 @@ impl Dashboard {
         blocks.push(Block::Buttons(vec![(
             "Apply",
             Action::ApplyCacheSettings,
-            enabled && self.cache_settings_values().is_some(),
+            enabled && self.cache_settings_changes().is_some(),
         )]));
         note(
             blocks,
@@ -206,7 +212,7 @@ impl Dashboard {
                 vec![(
                     "Apply",
                     Action::ApplyCapacity,
-                    enabled && self.capacity_values().is_some(),
+                    enabled && self.capacity_changes().is_some(),
                 )],
             );
             note(
