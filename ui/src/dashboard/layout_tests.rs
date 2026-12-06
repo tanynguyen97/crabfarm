@@ -611,26 +611,43 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             .filter(include)
             .map(|(tab, section)| (tab, section, None, 640, 520));
         let dialogs = [
-            Dialog::Setup,
-            Dialog::JoinFarm,
-            Dialog::ChangeCache,
-            Dialog::ChangeCacheConfirm,
-            Dialog::Invite,
-            Dialog::NodeControl,
-            Dialog::Confirm(Confirmation::ClearCache),
-            Dialog::Confirm(Confirmation::Startup(false)),
-            Dialog::Confirm(Confirmation::Startup(true)),
+            (Dialog::Setup, SettingsSection::CargoRouting),
+            (Dialog::JoinFarm, SettingsSection::CargoRouting),
+            (Dialog::JoinFarmConfirm, SettingsSection::CargoRouting),
+            (Dialog::RouteEnable(true), SettingsSection::CargoRouting),
+            (Dialog::RouteEnable(false), SettingsSection::CargoRouting),
+            (
+                Dialog::Confirm(Confirmation::RouteInstall(true)),
+                SettingsSection::CargoRouting,
+            ),
+            (
+                Dialog::Confirm(Confirmation::RouteInstall(false)),
+                SettingsSection::CargoRouting,
+            ),
+            (Dialog::ChangeCache, SettingsSection::Cache),
+            (Dialog::ChangeCacheConfirm, SettingsSection::Cache),
+            (
+                Dialog::Confirm(Confirmation::ClearCache),
+                SettingsSection::Cache,
+            ),
+            (
+                Dialog::Confirm(Confirmation::Startup(false)),
+                SettingsSection::Startup,
+            ),
+            (
+                Dialog::Confirm(Confirmation::Startup(true)),
+                SettingsSection::Startup,
+            ),
+            (Dialog::Invite, SettingsSection::Builds),
+            (Dialog::NodeControl, SettingsSection::Builds),
         ]
         .into_iter()
+        // Modal surfaces and background brightness are accent-independent. Keep the
+        // complete dialog matrix on the default accent; Settings above covers all four.
         .filter(|_| accent == AccentChoice::Orange)
-        .map(|dialog| {
-            (
-                Tab::Overview,
-                SettingsSection::Appearance,
-                Some(dialog),
-                640,
-                520,
-            )
+        .flat_map(|(dialog, section)| {
+            [(1080, 760), (640, 520)]
+                .map(move |(width, height)| (Tab::Settings, section, Some(dialog), width, height))
         });
         for (tab, section, dialog, width, height) in pages.chain(compact).chain(dialogs) {
             let size = iced::Size::new(width as f32, height as f32);
@@ -728,13 +745,28 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                     "header crab must contain the selected main color ({theme})"
                 );
             }
-            if matches!(dialog, Some(Dialog::Confirm(Confirmation::Startup(_)))) {
-                // The upper-right page margin is outside the centered dialog and its shadow.
-                let offset = ((10 * width + width - 10) * 4) as usize;
+            if dialog.is_some() {
+                // Blank margins are outside the centered dialog and its shadow. Background
+                // controls stay blocked, but neither the page nor sidebar should darken.
+                for (x, y, expected) in [
+                    (width - 10, 10, style::colors(&theme).background),
+                    (8, height / 2, style::colors(&theme).sidebar),
+                ] {
+                    let offset = ((y * width + x) * 4) as usize;
+                    assert_eq!(
+                        &pixels[offset..offset + 4],
+                        &expected.into_rgba8(),
+                        "dialog must preserve background brightness ({theme}, {} at {x},{y})",
+                        section.label(),
+                    );
+                }
+                // Sample the panel's blank left padding, away from text, borders and shadow.
+                let offset = ((height / 2 * width + width / 2 - 228) * 4) as usize;
                 assert_eq!(
                     &pixels[offset..offset + 4],
-                    &style::colors(&theme).background.into_rgba8(),
-                    "startup confirmation must preserve the page brightness ({theme})"
+                    &style::colors(&theme).surface.into_rgba8(),
+                    "dialog panel must stay opaque ({theme}, {})",
+                    section.label(),
                 );
             }
             // Optional review output contains synthetic fixtures only, never farm data.
@@ -746,7 +778,15 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::JoinFarm) => "Join".into(),
                         Some(Dialog::Invite) => "Invite".into(),
                         Some(Dialog::NodeControl) => "NodeControl".into(),
-                        Some(_) => "Confirmation".into(),
+                        Some(Dialog::JoinFarmConfirm) => "JoinConfirm".into(),
+                        Some(Dialog::ChangeCache) => "ChangeCache".into(),
+                        Some(Dialog::ChangeCacheConfirm) => "ChangeCacheConfirm".into(),
+                        Some(Dialog::RouteEnable(enabled)) => format!("RouteEnable-{enabled}"),
+                        Some(Dialog::Confirm(Confirmation::RouteInstall(enabled))) =>
+                            format!("RouteInstall-{enabled}"),
+                        Some(Dialog::Confirm(Confirmation::ClearCache)) => "ClearCache".into(),
+                        Some(Dialog::Confirm(Confirmation::Startup(enabled))) =>
+                            format!("Startup-{enabled}"),
                         None if tab == Tab::Settings =>
                             format!("Settings-{}", section.label().replace(' ', "-")),
                         None => tab.title().replace(' ', "-"),
@@ -759,17 +799,6 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             drop(element);
             if let Some(saved) = saved_snapshot {
                 ui.state.snapshot = saved;
-            }
-            if matches!(dialog, Some(Dialog::NodeControl)) {
-                // Sample the panel's blank left padding, away from text, borders and shadow.
-                // The backdrop must dim the page without dimming the dialog surface.
-                let offset = ((height / 2 * width + width / 2 - 228) * 4) as usize;
-                let expected = style::colors(&theme).surface.into_rgba8();
-                assert_eq!(
-                    &pixels[offset..offset + 4],
-                    &expected,
-                    "node dialog must stay opaque above its backdrop ({theme})"
-                );
             }
         }
     }

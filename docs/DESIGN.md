@@ -288,9 +288,10 @@ live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
 an empty full-height dialog for a short warning. A running node exposes a
 **Stop/Restart node** sidebar control whose modal offers **Stop**, **Restart**,
-and **Cancel**. Dialog panels render on a separate foreground layer above the
-dimmed page backdrop. Stop uses authenticated shutdown; Restart waits for shutdown
-to complete before requesting a start through the existing daemon launcher.
+and **Cancel**. Dialog panels render on a separate foreground layer while the
+page background keeps its normal brightness. Stop uses authenticated shutdown;
+Restart waits for shutdown to complete before requesting a start through the
+existing daemon launcher.
 A failed shutdown prevents starting a replacement. Both operations run on the
 background worker and refresh status on completion; Cancel sends no request.
 Startup configuration is unchanged. The sidebar shows “Node running” in green
@@ -589,7 +590,8 @@ than extending outside the minimum-size window. Submit/confirmation and Cancel
 stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
-Startup confirmation dialogs preserve the background brightness.
+Every dialog preserves the page and sidebar brightness in both themes; the opaque
+panel and its shadow distinguish it from the blocked background.
 The sidebar keeps setup/node controls pinned above the status bar; status
 refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from
