@@ -128,6 +128,7 @@ dependency map, [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for checks, and
 ## More
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it works
+- [docs/ROADMAP.md](docs/ROADMAP.md): proposed build delegation and performance improvements
 - [docs/FIELD-NOTES-CCM.md](docs/FIELD-NOTES-CCM.md): one real deployment, measured, including what stays local
 - [docs/FIELD-NOTES-NETWORK.md](docs/FIELD-NOTES-NETWORK.md): the path between two machines, and why a relayed link is slow
 - [CHANGELOG.md](CHANGELOG.md): what changed
