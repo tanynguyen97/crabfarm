@@ -79,6 +79,7 @@ pub(super) fn spec_paths(spec: &JobSpec) -> Vec<&ClientPath> {
     v.extend(spec.dirs.iter());
     v.push(&spec.out_dir);
     v.push(&spec.cwd);
+    v.extend(spec.cache_paths.iter().map(|(physical, _)| physical));
     for a in &spec.args {
         match a {
             Arg::Plain(_) => {}

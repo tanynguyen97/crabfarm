@@ -12,6 +12,13 @@ impl Node {
         *lock(&self.counters).entry(name.to_string()).or_insert(0) += by;
     }
 
+    pub(crate) fn count_many(&self, values: &[(&str, u64)]) {
+        let mut counters = lock(&self.counters);
+        for (name, value) in values {
+            *counters.entry((*name).to_string()).or_default() += value;
+        }
+    }
+
     pub fn count_local(&self, reason: LocalReason) {
         self.count(&format!("local.{reason:?}"), 1);
     }
@@ -22,10 +29,15 @@ impl Node {
             .map(|(k, v)| (k.clone(), *v))
             .collect();
         let settings = self.settings();
+        v.push(("input_reuse_supported".into(), 1));
         v.push(("local_slots".into(), u64::from(settings.local_slots)));
         v.push(("build_mode".into(), settings.build_mode as u64));
         v.push(("cache_enabled".into(), u64::from(self.cache_enabled())));
         v.push(("cache_configured".into(), u64::from(settings.cache)));
+        v.push((
+            "cache_worktrees".into(),
+            u64::from(settings.cache_worktrees),
+        ));
         v.push(("retain_blobs".into(), u64::from(settings.retain_blobs)));
         v.push(("cache_max_gb".into(), settings.cache_max_gb));
         v.push(("cache_entries_max_gb".into(), settings.cache_entries_max_gb));

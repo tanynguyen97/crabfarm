@@ -90,6 +90,8 @@ fn spec_with(data: &[u8]) -> (JobSpec, BlobHash) {
         crate_name: "x".into(),
         no_retain: false,
         needs_host: false,
+        cache_paths: Vec::new(),
+        shared_cache: false,
     };
     (spec, hash)
 }

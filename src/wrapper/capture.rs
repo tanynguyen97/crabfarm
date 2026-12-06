@@ -1,6 +1,6 @@
 //! Local diagnostic capture and duplicate artifact-notice suppression.
 
-use super::local_command;
+use super::local_command_with_policy;
 use crate::rewrite;
 use std::collections::HashSet;
 use std::io::Write;
@@ -28,11 +28,22 @@ pub(super) struct Tee {
 
 /// Pass the lines of one of rustc's streams on, byte for byte and one write
 /// per line, and keep them in `tee`. Artifact notices in `skip` are dropped.
+#[cfg(test)]
 pub(super) fn pump(
+    reader: impl std::io::BufRead,
+    stdout: bool,
+    skip: &HashSet<(String, String)>,
+    tee: &std::sync::Mutex<Tee>,
+) {
+    pump_rewriting(reader, stdout, skip, tee, &rewrite::Rewriter::default());
+}
+
+fn pump_rewriting(
     mut reader: impl std::io::BufRead,
     stdout: bool,
     skip: &HashSet<(String, String)>,
     tee: &std::sync::Mutex<Tee>,
+    rewriter: &rewrite::Rewriter,
 ) {
     let mut buf = Vec::new();
     loop {
@@ -41,13 +52,20 @@ pub(super) fn pump(
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
+        let valid_utf8 = std::str::from_utf8(&buf).is_ok();
+        let original = String::from_utf8_lossy(&buf);
+        let rewritten = rewriter.stderr_line(original.trim_end_matches(['\r', '\n']));
+        if rewritten != original.trim_end_matches(['\r', '\n']) {
+            buf = rewritten.into_bytes();
+            buf.push(b'\n');
+        }
         let text = String::from_utf8_lossy(&buf);
         let line = text.trim_end_matches(['\r', '\n']);
         let skipped = !skip.is_empty() && is_skipped_notice(line, skip);
         {
             let mut t = tee.lock().unwrap_or_else(|e| e.into_inner());
             t.bytes += buf.len();
-            if t.bytes > crate::ccache::MAX_LINES_BYTES || std::str::from_utf8(&buf).is_err() {
+            if t.bytes > crate::ccache::MAX_LINES_BYTES || !valid_utf8 {
                 t.valid = false;
             } else if t.valid {
                 t.lines.push((stdout, line.to_string()));
@@ -74,12 +92,22 @@ pub(super) fn pump(
 /// each notice once, a repeated metadata notice would release dependents
 /// twice; the capture still holds them. The capture is `None` when the output
 /// cannot be replayed exactly (not text, too long).
-pub(super) fn run_local_capturing(
+pub(super) fn run_local_capturing_with_policy(
     rustc: &str,
     args: &[String],
     skip: &HashSet<(String, String)>,
+    policy: Option<super::LocalCachePolicy>,
 ) -> (i32, Option<crate::proto::LocalCapture>) {
-    let mut cmd = local_command(rustc, args);
+    let rewriter = rewrite::Rewriter::new(
+        policy.as_ref().map_or_else(Vec::new, |(_, roots)| {
+            roots
+                .iter()
+                .map(|(physical, logical)| (logical.path.clone(), physical.path.clone()))
+                .collect()
+        }),
+        cfg!(windows),
+    );
+    let mut cmd = local_command_with_policy(rustc, args, policy.as_ref());
     let mut child = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -95,16 +123,35 @@ pub(super) fn run_local_capturing(
     std::thread::scope(|sc| {
         if let Some(out) = child.stdout.take() {
             let tee = &tee;
-            sc.spawn(move || pump(std::io::BufReader::new(out), true, &HashSet::new(), tee));
+            let rewriter = &rewriter;
+            sc.spawn(move || {
+                pump_rewriting(
+                    std::io::BufReader::new(out),
+                    true,
+                    &HashSet::new(),
+                    tee,
+                    rewriter,
+                )
+            });
         }
         if let Some(err) = child.stderr.take() {
-            pump(std::io::BufReader::new(err), false, skip, &tee);
+            pump_rewriting(std::io::BufReader::new(err), false, skip, &tee, &rewriter);
         }
     });
     let code = match child.wait() {
         Ok(s) => s.code().unwrap_or(1),
         Err(_) => 1,
     };
+    if let Some((candidate, _)) = policy {
+        let expanded = crate::rustc_args::expand_argfiles(args).unwrap_or_default();
+        let dep = super::environment::dep_info_file(&candidate, &expanded);
+        if let Ok(text) = std::fs::read_to_string(&dep) {
+            let rendered = rewriter.dep_info(&text);
+            if rendered != text && std::fs::write(&dep, rendered).is_err() {
+                return (1, None);
+            }
+        }
+    }
     let t = tee.into_inner().unwrap_or_else(|e| e.into_inner());
     let capture = t
         .valid

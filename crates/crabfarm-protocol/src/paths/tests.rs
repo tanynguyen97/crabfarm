@@ -312,3 +312,17 @@ fn from_local_joins_cwd() {
     let up = ClientPath::from_local(Path::new("../x"), cwd).expect("abs");
     assert_eq!(up.path, if cfg!(windows) { r"C:\x" } else { "/x" });
 }
+
+#[test]
+fn stable_roots_use_components_and_handle_unicode_case_lengths() {
+    let parse = |p| ClientPath::parse(PathStyle::Windows, p).unwrap();
+    let roots = vec![(parse("C:\\\u{212a}elvin"), parse("C:\\stable"))];
+    assert_eq!(
+        super::cache_path(&parse("C:\\kelvin\\file.rs"), &roots, false),
+        parse("C:\\stable\\file.rs")
+    );
+    assert_eq!(
+        super::cache_path(&parse("C:\\kelvin-extra\\file.rs"), &roots, false),
+        parse("C:\\kelvin-extra\\file.rs")
+    );
+}

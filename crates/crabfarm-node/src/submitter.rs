@@ -513,6 +513,9 @@ impl Node {
                     None => {}
                 }
                 if hit.is_some() {
+                    if ctx.is_some_and(|c| c.spec.shared_cache) {
+                        self.count("cache_hit_shared", 1);
+                    }
                     self.count("cache_bytes_saved", done.bytes);
                 }
                 // A local hit is stored already; everything else is new here.

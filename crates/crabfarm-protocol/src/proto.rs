@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 9;
+pub const PROTO_VERSION: u16 = 10;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -150,6 +150,10 @@ pub struct JobSpec {
     pub no_retain: bool,
     /// Requires a peer with the same host triple (proc macros, until P3).
     pub needs_host: bool,
+    /// Physical -> stable logical roots for the compiler path policy v1.
+    pub cache_paths: Vec<(ClientPath, ClientPath)>,
+    /// The node verified eligibility for cross-worktree result sharing.
+    pub shared_cache: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -403,6 +407,8 @@ pub enum Message {
     /// lines, then `Exit { code: 0 }`; or `Error`.
     CacheFetch {
         key: [u8; 32],
+        /// Requester bindings for an authenticated shared-result replay.
+        cache_paths: Vec<(ClientPath, ClientPath)>,
     },
 
     // ---- dial-back (protocol 7, CF-34) ----

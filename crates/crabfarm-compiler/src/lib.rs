@@ -8,3 +8,5 @@ pub mod inputs;
 pub mod rewrite;
 pub mod rustc_args;
 pub mod toolchain;
+
+pub mod cache_paths;

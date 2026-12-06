@@ -87,6 +87,7 @@ fn cache_policy_round_trips_preserves_capacity_and_refuses_invalid_updates() {
     let settings = CacheSettings {
         cache: true,
         retain_blobs: false,
+        cache_worktrees: false,
         cache_entries_max_gb: 5,
         cache_max_gb: 0,
     };
@@ -126,6 +127,7 @@ fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
         let expected = CacheSettings {
             cache: true,
             retain_blobs: true,
+            cache_worktrees: true,
             cache_entries_max_gb: 7,
             cache_max_gb: 9,
         };
@@ -169,6 +171,7 @@ fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
                                 vec![
                                     ("cache_configured".into(), 1),
                                     ("retain_blobs".into(), 1),
+                                    ("cache_worktrees".into(), 1),
                                     ("cache_entries_max_gb".into(), 7),
                                     ("cache_max_gb".into(), 9),
                                 ]

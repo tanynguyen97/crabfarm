@@ -297,6 +297,8 @@ fn fixture_spec(toolchain: ToolchainId) -> JobSpec {
         crate_name: "crabfarm_machine_test".into(),
         no_retain: true,
         needs_host: true,
+        cache_paths: Vec::new(),
+        shared_cache: false,
     }
 }
 

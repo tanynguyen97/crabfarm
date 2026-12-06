@@ -3,7 +3,7 @@ use crabfarm_protocol::proto::{ClientPath, JobId, LocalReason, Message, PROTO_VE
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 9);
+    assert_eq!(PROTO_VERSION, 10);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
         (Message::ReloadSettings, vec![37]),

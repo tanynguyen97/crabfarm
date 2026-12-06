@@ -85,6 +85,11 @@ pub fn render_dump(d: &DumpData) -> String {
     // 2. Configuration
     let c = &d.config;
     let _ = writeln!(out, "\n--- config ({}) ---", d.config_source);
+    let _ = writeln!(
+        out,
+        "cache_worktrees = {} (stable compiler paths for eligible registry libraries)",
+        c.cache_worktrees
+    );
     let _ = writeln!(out, "node_name = {:?}", c.node_name);
     let _ = writeln!(out, "listen = {:?}", c.listen);
     let _ = writeln!(

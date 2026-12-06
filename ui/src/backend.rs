@@ -289,6 +289,9 @@ fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
             "cache_configured",
             (|c: &mut config::Config, value| c.cache = value != 0) as fn(&mut config::Config, u64),
         ),
+        ("cache_worktrees", |c: &mut config::Config, value| {
+            c.cache_worktrees = value != 0
+        }),
         ("retain_blobs", |c: &mut config::Config, value| {
             c.retain_blobs = value != 0
         }),

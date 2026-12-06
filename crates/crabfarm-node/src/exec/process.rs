@@ -120,11 +120,24 @@ async fn run_in_sandbox(
         args.push("--remap-path-prefix".into());
         args.push(format!("{from}={to}"));
     }
+    if !spec.cache_paths.is_empty() {
+        args.push("--remap-path-scope=all".into());
+    }
+    for (physical, logical) in &spec.cache_paths {
+        args.push("--remap-path-prefix".into());
+        args.push(format!("{}={}", map.render(physical), logical.path));
+    }
     args.extend(render_job_args(spec, map, toolchain, &ctx.jobs_dir));
     args.extend(dylib_install_name_args(spec));
 
+    let mut diagnostic_remaps = remaps;
+    diagnostic_remaps.extend(
+        spec.cache_paths
+            .iter()
+            .map(|(physical, logical)| (logical.path.clone(), physical.path.clone())),
+    );
     let rewriter = Rewriter {
-        pairs: remaps,
+        pairs: diagnostic_remaps,
         client_windows: style == crate::proto::PathStyle::Windows,
     };
 

@@ -1186,3 +1186,310 @@ fn a_wrapper_of_another_protocol_version_is_refused_with_an_error() {
     let got = ipc_exchange(&n.home, &[&enc(bad, PROTO_VERSION - 1)], 1);
     assert!(got.is_empty(), "{got:?}");
 }
+
+/// Same registry source, separate worktrees/outputs: shared results must match
+/// an independent local compile under the same declared stable path policy.
+#[test]
+#[cfg(windows)]
+fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = two_nodes(
+        tmp.path(),
+        "local_slots = 1\nprefer_remote = true",
+        "local_slots = 1",
+    );
+    let source = tmp.path().join("registry/src/test/probe");
+    std::fs::create_dir_all(source.join("src")).unwrap();
+    std::fs::write(source.join("src/lib.rs"), "pub fn answer() -> u32 { 42 }\npub fn source() -> &'static str { file!() }\nfn deliberately_unused() {}\n").unwrap();
+    let rustc = crabfarm::toolchain::query(Path::new("rustc")).unwrap();
+    let mut locations = Vec::new();
+    for name in ["a", "b", "independent"] {
+        let cwd = tmp.path().join(name);
+        let out = tmp.path().join(format!("out-{name}"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        locations.push((cwd, out));
+    }
+    let compile = |home: &Path, index: usize| {
+        let (cwd, out) = &locations[index];
+        let mut command = crabfarm(home);
+        command
+            .arg("rustc")
+            .args([
+                "--crate-name",
+                "probe",
+                "--crate-type=rlib",
+                "--edition=2024",
+                "--emit=dep-info,metadata,link",
+                "--error-format=json",
+                "--json=artifacts",
+                "-C",
+                "extra-filename=-shared",
+                "-C",
+                "debuginfo=2",
+                "--target",
+                &rustc.host,
+            ])
+            .arg(source.join("src/lib.rs"))
+            .arg("--out-dir")
+            .arg(out)
+            .current_dir(cwd)
+            .env("CARGO_MANIFEST_DIR", &source)
+            .env("CARGO_MANIFEST_PATH", source.join("Cargo.toml"))
+            .env("CARGO_RUSTC_CURRENT_DIR", cwd)
+            .env_remove("OUT_DIR")
+            .env_remove("CARGO_PRIMARY_PACKAGE")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        let result = run(command, 45);
+        assert!(result.ok, "{}\n{}", result.stderr, node_log(home));
+        result
+    };
+    compile(&a.home, 0);
+    assert_eq!(
+        remote_ok(&a.home),
+        1,
+        "must execute the first compile remotely: {}\n{}",
+        status(&a.home),
+        node_log(&b.home)
+    );
+    let before = cache(&a.home);
+    assert_eq!(before.stored, 1, "{}", node_log(&a.home));
+    let replay = compile(&a.home, 1);
+    assert_eq!(
+        cache(&a.home).local,
+        before.local + 1,
+        "{}",
+        status(&a.home)
+    );
+    assert!(replay.stderr.contains("deliberately_unused"));
+    assert!(
+        !replay
+            .stderr
+            .contains(&locations[0].1.to_string_lossy().replace('\\', "\\\\"))
+    );
+    let dep = std::fs::read_to_string(locations[1].1.join("probe-shared.d")).unwrap();
+    assert!(!dep.contains(&locations[0].1.to_string_lossy().to_string()));
+    assert!(
+        dep.contains(&locations[1].1.to_string_lossy().to_string()),
+        "{dep}"
+    );
+    // No farm identity or daemon: exercise the wrapper's node-absent policy.
+    let offline = tmp.path().join("offline");
+    std::fs::create_dir_all(&offline).unwrap();
+    compile(&offline, 2);
+    for suffix in ["rlib", "rmeta"] {
+        let name = format!("libprobe-shared.{suffix}");
+        let remote = std::fs::read(locations[0].1.join(&name)).unwrap();
+        let local = std::fs::read(locations[2].1.join(&name)).unwrap();
+        assert_eq!(
+            blake3::hash(&remote),
+            blake3::hash(&local),
+            "independent local artifact differs: {name}; first difference {:?}",
+            remote.iter().zip(&local).position(|(a, b)| a != b)
+        );
+        assert_eq!(
+            std::fs::read(locations[0].1.join(&name)).unwrap(),
+            std::fs::read(locations[1].1.join(&name)).unwrap(),
+            "replayed artifact differs: {name}"
+        );
+    }
+    let app = tmp.path().join("app.rs");
+    std::fs::write(&app, "fn main() { assert_eq!(probe::answer(), 42); assert!(probe::source().contains(\"registry\")); }").unwrap();
+    let exe = tmp
+        .path()
+        .join(if cfg!(windows) { "app.exe" } else { "app" });
+    let mut link = Command::new("rustc");
+    link.arg(&app)
+        .arg("--edition=2024")
+        .arg("--extern")
+        .arg(format!(
+            "probe={}",
+            locations[1].1.join("libprobe-shared.rlib").display()
+        ))
+        .arg("-o")
+        .arg(&exe);
+    assert!(run(link, 45).ok, "shared library must link");
+    assert!(
+        run(Command::new(&exe), 15).ok,
+        "shared library must execute correctly"
+    );
+    let mut clear = crabfarm(&a.home);
+    clear.args(["cache", "clear"]);
+    assert!(run(clear, 20).ok);
+    let farm_before = cache(&a.home).farm;
+    for entry in std::fs::read_dir(&locations[1].1).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    compile(&a.home, 1);
+    assert_eq!(
+        cache(&a.home).farm,
+        farm_before + 1,
+        "shared farm fetch must relocate producer paths: {}",
+        status(&a.home)
+    );
+    for entry in std::fs::read_dir(&locations[1].1).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    compile(&a.home, 1);
+    assert_eq!(cache(&a.home).local, before.local + 2);
+    assert!(locations[1].1.join("libprobe-shared.rlib").is_file());
+    let remote_before = remote_ok(&a.home);
+    std::fs::write(source.join("src/lib.rs"), "pub fn answer() -> u32 { 43 }\n").unwrap();
+    compile(&a.home, 1);
+    assert_eq!(
+        remote_ok(&a.home),
+        remote_before + 1,
+        "changed input must miss both caches"
+    );
+}
+
+#[test]
+fn retained_inputs_are_counted_without_compile_cache_and_failed_compiles_still_count() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, _b) = two_nodes(
+        tmp.path(),
+        "local_slots = 1\nprefer_remote = true\ncache = false",
+        "local_slots = 1\ncache = false",
+    );
+    let work = tmp.path().join("work");
+    let out = tmp.path().join("out");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let lib = work.join("lib.rs");
+    std::fs::write(&lib, "pub fn answer() -> u32 { 42 }").unwrap();
+    let compile = || {
+        let mut command = crabfarm(&a.home);
+        command
+            .arg("rustc")
+            .arg(&lib)
+            .args([
+                "--crate-name",
+                "retention_probe",
+                "--crate-type=rlib",
+                "--emit=dep-info,metadata,link",
+                "-C",
+                "extra-filename=-probe",
+                "--out-dir",
+            ])
+            .arg(&out)
+            .current_dir(&work)
+            .env("CARGO_MANIFEST_DIR", &work)
+            .env_remove("OUT_DIR")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        run(command, 45)
+    };
+    assert!(compile().ok);
+    assert!(status(&a.home).contains("across 0 of 1 remote compilation attempts"));
+    assert!(compile().ok);
+    let warm = status(&a.home);
+    assert!(
+        warm.contains("(1 blobs) across 1 of 2 remote compilation attempts"),
+        "{warm}"
+    );
+    std::fs::write(&lib, "compile_error!(\"expected\");").unwrap();
+    assert!(!compile().ok);
+    assert!(!compile().ok);
+    let failed = status(&a.home);
+    assert!(
+        failed.contains("(2 blobs) across 2 of 4 remote compilation attempts"),
+        "{failed}"
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn shared_registry_dependency_leaves_cargo_fresh_in_separate_worktrees() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "local_slots = 1\nprefer_remote = true",
+        "local_slots = 1",
+    );
+    let dependency = tmp.path().join("registry/src/test/shared_dep");
+    std::fs::create_dir_all(dependency.join("src")).unwrap();
+    std::fs::write(
+        dependency.join("Cargo.toml"),
+        "[package]\nname = 'shared_dep'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dependency.join("src/lib.rs"),
+        "pub fn answer() -> u32 { 42 }\n",
+    )
+    .unwrap();
+    let middle = tmp.path().join("registry/src/test/shared_middle");
+    std::fs::create_dir_all(middle.join("src")).unwrap();
+    std::fs::write(middle.join("Cargo.toml"), "[package]\nname = 'shared_middle'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nshared_dep = { path = '../shared_dep' }\n").unwrap();
+    std::fs::write(
+        middle.join("src/lib.rs"),
+        "pub fn answer() -> u32 { shared_dep::answer() }\n",
+    )
+    .unwrap();
+    let top = tmp.path().join("registry/src/test/shared_top");
+    std::fs::create_dir_all(top.join("src")).unwrap();
+    std::fs::write(top.join("Cargo.toml"), "[package]\nname = 'shared_top'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nshared_middle = { path = '../shared_middle' }\n").unwrap();
+    std::fs::write(
+        top.join("src/lib.rs"),
+        "pub fn answer() -> u32 { shared_middle::answer() }\n",
+    )
+    .unwrap();
+    let offline = tmp.path().join("offline");
+    std::fs::create_dir_all(&offline).unwrap();
+    let mut artifacts = None;
+    for name in ["worktree-a", "worktree-b", "worktree-local"] {
+        let work = tmp.path().join(name);
+        let target = tmp.path().join(format!("target-{name}"));
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        std::fs::write(work.join("Cargo.toml"), "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nshared_top = { path = '../registry/src/test/shared_top' }\n").unwrap();
+        std::fs::write(
+            work.join("src/main.rs"),
+            "fn main() { println!(\"{}\", shared_top::answer()); }\n",
+        )
+        .unwrap();
+        let home = if name == "worktree-local" {
+            &offline
+        } else {
+            &node.home
+        };
+        let mut command = cargo_build_command(home, &work, &target);
+        command.current_dir(&work);
+        let result = run(command, 90);
+        assert!(result.ok, "{}\n{}", result.stderr, node_log(&node.home));
+        assert_eq!(run_app(&target).trim(), "42");
+        let hashes: BTreeMap<_, _> = outputs(&target)
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".rmeta") || path.ends_with(".rlib"))
+            .collect();
+        if let Some(first) = &artifacts {
+            assert_eq!(
+                &hashes, first,
+                "independent/replayed dependency artifacts must be byte-identical: {name}"
+            );
+        } else {
+            artifacts = Some(hashes);
+        }
+
+        let mut fresh = cargo_build_command(home, &work, &target);
+        fresh.current_dir(&work);
+        let result = run(fresh, 60);
+        assert!(
+            result.ok && !result.stderr.contains("Compiling"),
+            "Cargo dep-info must remain fresh: {}",
+            result.stderr
+        );
+    }
+    assert_eq!(
+        remote_ok(&node.home),
+        3,
+        "second worktree should use the shared entry: {}",
+        status(&node.home)
+    );
+    assert_eq!(cache(&node.home).local, 3, "{}", status(&node.home));
+    assert!(
+        status(&node.home).contains("of 3 remote compilation attempts"),
+        "cache replay must not count as another input reuse attempt"
+    );
+}

@@ -26,7 +26,7 @@ pub use outputs::local_output_files;
 
 /// Bump when the key recipe or the entry layout changes: every older entry is
 /// then simply never found.
-pub const CACHE_FORMAT: u32 = 2;
+pub const CACHE_FORMAT: u32 = 3;
 /// An entry with more output bytes than this is not stored.
 pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 /// One output file of an entry, at most: the size a replay can carry (a blob
@@ -77,6 +77,8 @@ pub struct Entry {
     pub key: [u8; 32],
     pub crate_name: String,
     pub created: u64,
+    /// Bindings of the producer, for verified text/output relocation on replay.
+    pub cache_paths: Vec<(ClientPath, ClientPath)>,
     /// Output files in the order they are replayed.
     pub outputs: Vec<EntryOutput>,
     /// What rustc printed, in order (`true` = stdout).
@@ -90,6 +92,7 @@ impl Entry {
 }
 
 /// What a finished run left behind, ready to become an entry.
+#[derive(Clone)]
 pub struct Captured {
     pub outputs: Vec<EntryOutput>,
     pub lines: Vec<(bool, String)>,
@@ -111,6 +114,10 @@ pub fn entry_from(spec: &JobSpec, key: &CacheKey, c: Captured, now: u64) -> Opti
     {
         return None;
     }
+    if spec.shared_cache && c.dep_info.as_deref()?.lines().any(|line| {
+        let Some(name) = line.strip_prefix("# env-dep:").and_then(|v| v.split('=').next()) else { return false };
+        spec.env.iter().any(|(key, value)| key == name && matches!(value, crate::proto::EnvValue::Path(p) if crabfarm_protocol::paths::cache_path(p, &spec.cache_paths, false) != *p))
+    }) { return None; }
     if !deps_covered(c.dep_info.as_deref()?, &spec.cwd, &spec.inputs) {
         return None;
     }
@@ -119,6 +126,7 @@ pub fn entry_from(spec: &JobSpec, key: &CacheKey, c: Captured, now: u64) -> Opti
         key: key.0,
         crate_name: spec.crate_name.clone(),
         created: now,
+        cache_paths: spec.cache_paths.clone(),
         outputs: c.outputs,
         lines: c.lines,
     })

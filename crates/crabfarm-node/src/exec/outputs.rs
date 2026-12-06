@@ -167,6 +167,18 @@ impl Emitter<'_> {
             self.send(ExecEvent::Tainted(path)).await?;
             return Err(anyhow::Error::from(ExecAborted::Tainted));
         }
+        if self.spec.shared_cache
+            && !path.path.ends_with(".d")
+            && !scan_exempt(&path)
+            && self.spec.cache_paths.iter().any(|(physical, _)| {
+                let p = physical.path.as_bytes();
+                contains_bytes(&data, p)
+                    || contains_bytes(&data, physical.path.replace('\\', "/").as_bytes())
+            })
+        {
+            self.send(ExecEvent::Tainted(path)).await?;
+            return Err(anyhow::Error::from(ExecAborted::Tainted));
+        }
         let hash = BlobHash::of(&data);
         if !self.spec.no_retain {
             match self

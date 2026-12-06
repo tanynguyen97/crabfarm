@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Show retained-input reuse separately from compiled-result hits in Settings >
+  Cache, status/watch and cache stats, with unique uncompressed byte/blob counts
+  committed when remote compilation starts.
+- Enable stable compiler paths and conservative registry-result sharing
+  across worktrees, including authenticated local/farm replay into the current
+  output directory. Sharing is on by default for eligible invocations and can
+  be turned off in Settings. Protocol 10 carries the explicit policy; cache format 3 invalidates older entries.
+
 ## 1.0.6
 
 - Retain jobs served for peers in Activity with requester, status, timing and a

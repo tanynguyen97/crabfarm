@@ -64,6 +64,7 @@ pub fn set_capacity(
 pub struct CacheSettings {
     pub cache: bool,
     pub retain_blobs: bool,
+    pub cache_worktrees: bool,
     pub cache_entries_max_gb: u64,
     pub cache_max_gb: u64,
 }
@@ -73,6 +74,7 @@ impl From<&crate::config::Config> for CacheSettings {
         Self {
             cache: config.cache,
             retain_blobs: config.retain_blobs,
+            cache_worktrees: config.cache_worktrees,
             cache_entries_max_gb: config.cache_entries_max_gb,
             cache_max_gb: config.cache_max_gb,
         }
@@ -95,6 +97,7 @@ pub fn set_cache(dir: &Path, settings: CacheSettings) -> anyhow::Result<()> {
     save(dir, |document| {
         set_value(document, "cache", settings.cache.into());
         set_value(document, "retain_blobs", settings.retain_blobs.into());
+        set_value(document, "cache_worktrees", settings.cache_worktrees.into());
         set_value(
             document,
             "cache_entries_max_gb",
@@ -174,6 +177,7 @@ pub fn apply_cache(dir: &Path, expected: CacheSettings) -> anyhow::Result<ApplyO
         for (key, value) in [
             ("cache_configured", u64::from(expected.cache)),
             ("retain_blobs", u64::from(expected.retain_blobs)),
+            ("cache_worktrees", u64::from(expected.cache_worktrees)),
             ("cache_entries_max_gb", expected.cache_entries_max_gb),
             ("cache_max_gb", expected.cache_max_gb),
         ] {

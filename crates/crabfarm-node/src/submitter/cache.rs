@@ -91,6 +91,34 @@ impl Node {
         ctx: &Arc<CacheCtx>,
         live: &Liveness,
     ) -> bool {
+        if ctx.spec.shared_cache {
+            let mut spec = ctx.spec.clone();
+            spec.shared_cache = false;
+            let exact = Arc::new(CacheCtx {
+                key: ccache::cache_key(&spec),
+                spec,
+                local_ok: ctx.local_ok,
+            });
+            if self.try_cache_key(wrapper, info, &exact, live).await {
+                return true;
+            }
+        }
+        if self.try_cache_key(wrapper, info, ctx, live).await {
+            return true;
+        }
+        if !ctx.spec.no_retain && self.cache_enabled() {
+            self.count("cache_miss", 1);
+        }
+        false
+    }
+
+    async fn try_cache_key(
+        self: &Arc<Self>,
+        wrapper: &mut Link,
+        info: &SubmitInfo,
+        ctx: &Arc<CacheCtx>,
+        live: &Liveness,
+    ) -> bool {
         if ctx.spec.no_retain || !self.cache_enabled() {
             return false;
         }
@@ -115,6 +143,9 @@ impl Node {
             .await
             .ok()
             .flatten();
+        let local = local.and_then(|(entry, files)| {
+            crate::executor::relocate_entry(entry, files, &ctx.spec.cache_paths).ok()
+        });
         if let Some((entry, files)) = local {
             let (a, b) = tokio::io::duplex(1 << 20);
             let feeder = self.tasks.spawn(async move {
@@ -164,7 +195,6 @@ impl Node {
                 return true;
             }
         }
-        self.count("cache_miss", 1);
         tracing::debug!(crate_name = ctx.spec.crate_name.as_str(), "cache miss");
         false
     }
@@ -215,8 +245,18 @@ impl Node {
             .tasks
             .blocking(move || {
                 let cc = node.active_cache()?;
-                let e = ccache::entry_from(&spec, &key, cap, ccache::Ccache::now())?;
-                cc.store(&key, &e).ok()
+                let mut exact = spec.clone();
+                exact.shared_cache = false;
+                let exact_key = ccache::cache_key(&exact);
+                let entry =
+                    ccache::entry_from(&exact, &exact_key, cap.clone(), ccache::Ccache::now())?;
+                cc.store(&exact_key, &entry).ok()?;
+                if spec.shared_cache
+                    && let Some(entry) = ccache::entry_from(&spec, &key, cap, ccache::Ccache::now())
+                {
+                    cc.store(&key, &entry).ok()?;
+                }
+                Some(())
             })
             .await
             .ok()
@@ -241,8 +281,9 @@ impl Node {
             return;
         }
         let node = self.clone();
-        let key = ctx.key;
-        let spec = ctx.spec.clone();
+        let mut spec = ctx.spec.clone();
+        spec.shared_cache = false;
+        let key = ccache::cache_key(&spec);
         let produces = info.produces.clone();
         let stored = self
             .tasks

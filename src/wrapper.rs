@@ -128,10 +128,35 @@ pub fn is_plain_rustc(program: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("rustc"))
 }
 
-/// The command for a LOCAL rustc run: rustc itself, or rustc behind the
-/// wrapper that was configured before crabfarm (`crabfarm cargo` stores it in
-/// `CRABFARM_INNER_WRAPPER`, CF-19). Never crabfarm itself.
-fn local_command(rustc: &str, args: &[String]) -> Command {
+/// A local run preserves the configured inner cache wrapper and policy snapshot.
+type LocalCachePolicy = (
+    rustc_args::RemoteCandidate,
+    crabfarm_compiler::cache_paths::Roots,
+);
+
+fn local_command_with_policy(
+    rustc: &str,
+    args: &[String],
+    policy: Option<&LocalCachePolicy>,
+) -> Command {
+    let mut effective = Vec::new();
+    if let Some((candidate, roots)) = policy {
+        // Match rustc's remapped-source metadata bit: the peer remaps its
+        // sandbox drive/root back to this source root, even when source text
+        // ends up at the identical client path.
+        let source_root = candidate.input.root();
+        effective.extend([
+            "--remap-path-prefix".into(),
+            format!("{}={}", source_root.path, source_root.path),
+        ]);
+        effective.extend(crabfarm_compiler::cache_paths::local_remaps(roots));
+        effective.extend(rustc_args::render_args(&candidate.args, &|p| {
+            p.path.clone()
+        }));
+    } else {
+        effective.extend_from_slice(args);
+    }
+    let args = &effective;
     let inner = std::env::var(crate::cargo_cmd::INNER_WRAPPER_ENV)
         .ok()
         .filter(|w| {
@@ -152,9 +177,56 @@ fn local_command(rustc: &str, args: &[String]) -> Command {
     }
 }
 
+/// Compute the policy without contacting the node; fallback has identical semantics.
+fn local_cache_policy(rustc: &str, args: &[String]) -> Option<LocalCachePolicy> {
+    if !is_plain_rustc(rustc)
+        || args
+            .iter()
+            .any(|a| a == "-vV" || a == "--version" || a == "-V")
+    {
+        return None;
+    }
+    let dir = config::data_dir().ok()?;
+    let cfg = Config::load(&dir).ok()?;
+    if !cfg.cache_worktrees {
+        return None;
+    }
+    let expanded = rustc_args::expand_argfiles(args).ok()?;
+    let cwd = logical_cwd(std::env::current_dir().ok()?);
+    let tc = toolchain_id(rustc, &dir, &cwd)?;
+    if !crabfarm_compiler::cache_paths::supported(&tc) {
+        return None;
+    }
+    let options = ClassifyOptions {
+        host_triple: &tc.host,
+        cwd: &cwd,
+        style: host_style(),
+        strip_incremental: false,
+    };
+    let Classified::Remote(candidate) = rustc_args::classify(&expanded, &options) else {
+        return None;
+    };
+    let client_cwd = crate::proto::ClientPath::from_local(&cwd, &cwd)?;
+    let roots = crabfarm_compiler::cache_paths::policy(
+        &candidate,
+        &client_cwd,
+        &forwarded_env(std::env::vars(), &cfg.forward_env),
+    )?;
+    Some((candidate, roots))
+}
+
 /// Run rustc with inherited stdio.
 fn passthrough(rustc: &str, args: &[String]) -> i32 {
-    match local_command(rustc, args).status() {
+    if let Some(policy) = local_cache_policy(rustc, args) {
+        return capture::run_local_capturing_with_policy(
+            rustc,
+            args,
+            &std::collections::HashSet::new(),
+            Some(policy),
+        )
+        .0;
+    }
+    match local_command_with_policy(rustc, args, None).status() {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("crabfarm: could not run {rustc}: {e}");

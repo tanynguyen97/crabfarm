@@ -131,8 +131,8 @@ impl Node {
                 self.serve_job(peer, link, job_id).await;
                 Ok(())
             }
-            Message::CacheFetch { key } => {
-                self.serve_cache(link, key).await;
+            Message::CacheFetch { key, cache_paths } => {
+                self.serve_cache(link, key, cache_paths).await;
                 Ok(())
             }
             _ => anyhow::bail!("unexpected first message from a peer"),

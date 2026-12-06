@@ -382,6 +382,14 @@ pub fn format_watch_frame(
         delta_suffix(delta.early_notices, theme),
     ));
 
+    out.push_str(&super::input_reuse_line(counters));
+    if delta.input_bytes_reused > 0 || delta.input_jobs_reused > 0 {
+        out.push_str(&format!(
+            "  input reuse since watch started: +{}, +{} attempts\n",
+            mib(delta.input_bytes_reused),
+            delta.input_jobs_reused
+        ));
+    }
     if counter(counters, "cache_enabled") == 0 {
         out.push_str("compile cache: off\n");
     } else {

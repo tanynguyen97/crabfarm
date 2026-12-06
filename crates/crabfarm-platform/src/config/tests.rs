@@ -68,3 +68,18 @@ fn accept_build_env_defaults_to_true_and_can_be_turned_off() {
     let off: Config = toml::from_str("accept_build_env = false").unwrap();
     assert!(!off.accept_build_env);
 }
+
+#[test]
+fn worktree_sharing_defaults_on_and_preserves_explicit_disable() {
+    assert!(Config::default().cache_worktrees);
+    assert!(
+        toml::from_str::<Config>("slots = 4")
+            .unwrap()
+            .cache_worktrees
+    );
+    assert!(
+        !toml::from_str::<Config>("cache_worktrees = false")
+            .unwrap()
+            .cache_worktrees
+    );
+}

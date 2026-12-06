@@ -822,6 +822,7 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
     );
     let _ = ui.update(Message::Act(Action::CacheEnabled(false)));
     let _ = ui.update(Message::Act(Action::RetainBlobs(false)));
+    let _ = ui.update(Message::Act(Action::CacheWorktrees(false)));
     let _ = ui.update(Message::Input(
         Input::CacheResultsLimit,
         Zeroizing::new("5".into()),
@@ -838,6 +839,7 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
         Request::CacheSettings(crabfarm::settings::CacheSettings {
             cache: false,
             retain_blobs: false,
+            cache_worktrees: false,
             cache_entries_max_gb: 5,
             cache_max_gb: 0,
         })
@@ -1065,6 +1067,51 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     }));
     let _ = ui.update(Message::Act(Action::MachineTest(id, false)));
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn cache_page_separates_input_and_result_reuse_and_allows_disabling_worktree_sharing() {
+    let (mut ui, requests) = fixture();
+    let mut snap = snapshot();
+    snap.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "fixture".into(),
+        host_triple: "x86_64-pc-windows-msvc".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    ui.state.snapshot = Some(Box::new(snap));
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Cache,
+    )));
+    assert!(page_text(&ui).contains("input reuse: unavailable"));
+    ui.state.snapshot.as_mut().unwrap().counters = vec![
+        ("input_reuse_supported".into(), 1),
+        ("input_jobs_started".into(), 3),
+        ("input_jobs_reused".into(), 2),
+        ("input_bytes_reused".into(), 42),
+        ("input_blobs_reused".into(), 2),
+    ];
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("42 B (2 blobs) across 2 of 3"), "{text}");
+    assert!(text.contains("Compiled-result reuse"));
+    assert!(text.contains("Hits since node restart: 0"));
+    assert!(ui.cache_settings_values().unwrap().cache_worktrees);
+    let _ = ui.update(Message::Act(Action::CacheWorktrees(false)));
+    let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
+    assert!(
+        matches!(requests.try_recv().unwrap(), Request::CacheSettings(settings) if !settings.cache_worktrees)
+    );
+    ui.state.busy = false;
+    ui.state.snapshot.as_mut().unwrap().local = None;
+    ui.rebuild();
+    assert!(page_text(&ui).contains("unavailable while the node is stopped"));
 }
 
 #[test]

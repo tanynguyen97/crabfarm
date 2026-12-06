@@ -247,6 +247,9 @@ impl Dashboard {
                             Action::CacheEnabled(value) => self
                                 .cache_settings_values()
                                 .is_some_and(|s| s.cache == *value),
+                            Action::CacheWorktrees(value) => self
+                                .cache_settings_values()
+                                .is_some_and(|s| s.cache_worktrees == *value),
                             Action::RetainBlobs(value) => self
                                 .cache_settings_values()
                                 .is_some_and(|s| s.retain_blobs == *value),
@@ -272,6 +275,7 @@ impl Dashboard {
                             | Action::BuildMode(_)
                             | Action::AcceptRemote(_)
                             | Action::CacheEnabled(_)
+                            | Action::CacheWorktrees(_)
                             | Action::RetainBlobs(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),

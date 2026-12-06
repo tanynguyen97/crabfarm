@@ -480,3 +480,38 @@ async fn ipc_status_client_reuses_connection_and_reconnects_after_drop() {
     assert_eq!(accepts.load(std::sync::atomic::Ordering::SeqCst), 2);
     server.await.unwrap();
 }
+
+#[test]
+fn input_reuse_distinguishes_unavailable_zero_and_uncompressed_savings() {
+    assert!(input_reuse_line(&[]).contains("unavailable"));
+    let counters = vec![("input_reuse_supported".into(), 1)];
+    assert!(input_reuse_line(&counters).contains("0 of 0"));
+    let counters = vec![
+        ("input_reuse_supported".into(), 1),
+        ("input_jobs_started".into(), 4),
+        ("input_jobs_reused".into(), 3),
+        ("input_bytes_reused".into(), 2 << 20),
+        ("input_blobs_reused".into(), 5),
+        ("input_bytes_requested".into(), 1 << 20),
+    ];
+    let line = input_reuse_line(&counters);
+    assert!(line.contains("2.0 MiB (5 blobs) across 3 of 4"), "{line}");
+    assert!(line.contains("1.0 MiB requested (uncompressed)"));
+    let mut watch = WatchState::default();
+    let at = std::time::Instant::now();
+    watch.record(&st("me", 1, 0), &[("input_reuse_supported".into(), 1)], at);
+    let delta = watch.record(
+        &st("me", 1, 0),
+        &counters,
+        at + std::time::Duration::from_secs(1),
+    );
+    assert_eq!(delta.input_bytes_reused, 2 << 20);
+    assert_eq!(delta.input_jobs_reused, 3);
+    let reset = watch.record(
+        &st("me", 1, 0),
+        &[("input_reuse_supported".into(), 1)],
+        at + std::time::Duration::from_secs(2),
+    );
+    assert!(reset.node_restarted);
+    assert_eq!(reset.input_bytes_reused, 0);
+}

@@ -228,6 +228,23 @@ impl Node {
             .map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
 
         spec.needs_host |= built.has_proc_macro;
+        spec.shared_cache = !spec.cache_paths.is_empty()
+            && !spec.needs_host
+            && spec.extra_env.is_empty()
+            && spec.build_env.is_empty()
+            && spec.target == spec.toolchain.host;
+        if !spec.cache_paths.is_empty() {
+            self.count(
+                if spec.shared_cache {
+                    "cache_shared_eligible"
+                } else if spec.needs_host {
+                    "cache_shared_skipped.proc_macro"
+                } else {
+                    "cache_shared_skipped.environment_or_target"
+                },
+                1,
+            );
+        }
         spec.no_retain = !self.settings().retain_blobs || sensitive;
         let mut dirs: Vec<ClientPath> = vec![spec.out_dir.clone()];
         dirs.extend(info.search_dirs.iter().map(|(_, p)| p.clone()));

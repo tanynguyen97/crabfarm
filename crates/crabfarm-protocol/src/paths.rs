@@ -15,6 +15,56 @@ pub fn host_style() -> PathStyle {
     }
 }
 
+/// Translate a validated path between physical and logical cache roots.
+/// Longest prefix wins; replacement is component bounded and lexical.
+pub fn cache_path(
+    path: &ClientPath,
+    roots: &[(ClientPath, ClientPath)],
+    inverse: bool,
+) -> ClientPath {
+    let matched = roots
+        .iter()
+        .map(|(physical, logical)| {
+            if inverse {
+                (logical, physical)
+            } else {
+                (physical, logical)
+            }
+        })
+        .filter(|(from, _)| path.starts_with(from))
+        .max_by_key(|(from, _)| from.path.len());
+    if let Some((from, to)) = matched {
+        let separator = if path.style == PathStyle::Windows {
+            '\\'
+        } else {
+            '/'
+        };
+        // Prefix comparison folds Windows Unicode case; equal components need
+        // not have equal UTF-8 byte lengths (Kelvin sign versus ASCII K).
+        let count = from
+            .path
+            .split(separator)
+            .filter(|part| !part.is_empty())
+            .count();
+        let suffix = path
+            .path
+            .split(separator)
+            .filter(|part| !part.is_empty())
+            .skip(count)
+            .collect::<Vec<_>>()
+            .join(&separator.to_string());
+        let translated = if suffix.is_empty() {
+            to.path.clone()
+        } else {
+            format!("{}{separator}{suffix}", to.path.trim_end_matches(separator))
+        };
+        if let Some(mapped) = ClientPath::parse(to.style, &translated) {
+            return mapped;
+        }
+    }
+    path.clone()
+}
+
 /// Device names Windows resolves in every directory, with or without an
 /// extension (`nul.txt` is still the NUL device).
 const RESERVED_DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
