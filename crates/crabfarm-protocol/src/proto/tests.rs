@@ -47,6 +47,8 @@ fn debug_redacts_secrets_and_keeps_the_rest_readable() {
         crate_name: "mycrate".into(),
         no_retain: false,
         needs_host: false,
+        cache_paths: Vec::new(),
+        shared_cache: false,
         extra_env: vec![],
         build_env: vec![],
     };

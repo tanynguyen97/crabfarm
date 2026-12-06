@@ -170,6 +170,7 @@ pub fn format_status(
         "pipelining: {} artifact notices relayed before their job ended\n",
         counter(counters, "early_notices"),
     ));
+    out.push_str(&input_reuse_line(counters));
     out.push_str(&cache_line(counters));
     out.push_str(&format!(
         "traffic: {} up, {} down, {} jobs served for peers\n",
@@ -178,6 +179,31 @@ pub fn format_status(
         counter(counters, "served")
     ));
     out
+}
+
+fn input_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1 << 20 {
+        format!("{:.1} KiB", bytes as f64 / 1024.)
+    } else {
+        mib(bytes)
+    }
+}
+
+/// Retained inputs reduce uploads; these are uncompressed content bytes.
+pub fn input_reuse_line(counters: &[(String, u64)]) -> String {
+    if counter(counters, "input_reuse_supported") == 0 {
+        return "input reuse: unavailable on this node\n".into();
+    }
+    format!(
+        "input reuse: {} ({} blobs) across {} of {} remote compilation attempts since node restart; {} requested (uncompressed)\n",
+        input_bytes(counter(counters, "input_bytes_reused")),
+        counter(counters, "input_blobs_reused"),
+        counter(counters, "input_jobs_reused"),
+        counter(counters, "input_jobs_started"),
+        input_bytes(counter(counters, "input_bytes_requested"))
+    )
 }
 
 /// The compile cache line of `crabfarm status` and `crabfarm cache stats`
@@ -222,7 +248,9 @@ pub fn cache_stats() -> i32 {
         cfg.cache
     );
     match query_status(&data_dir) {
-        Some(Message::FarmStatus { counters, .. }) => print!("{}", cache_line(&counters)),
+        Some(Message::FarmStatus { counters, .. }) => {
+            print!("{}{}", input_reuse_line(&counters), cache_line(&counters))
+        }
         _ => println!("The node is not running, so there are no hit counters."),
     }
     0

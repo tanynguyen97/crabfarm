@@ -13,6 +13,7 @@ pub(crate) struct RuntimeSettings {
     pub adaptive_job_memory_mb: u64,
     pub cache: bool,
     pub retain_blobs: bool,
+    pub cache_worktrees: bool,
     pub cache_max_gb: u64,
     pub cache_entries_max_gb: u64,
 }
@@ -29,6 +30,7 @@ impl From<&Config> for RuntimeSettings {
             adaptive_job_memory_mb: config.adaptive_job_memory_mb,
             cache: config.cache,
             retain_blobs: config.retain_blobs,
+            cache_worktrees: config.cache_worktrees,
             cache_max_gb: config.cache_max_gb,
             cache_entries_max_gb: config.cache_entries_max_gb,
         }

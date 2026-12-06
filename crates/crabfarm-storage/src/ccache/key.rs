@@ -51,9 +51,21 @@ impl Enc {
 /// Deliberately NOT part of it: the job id, `no_retain` and the machine that
 /// ran the job (the farm treats every peer's result as equal to a local one),
 /// and `needs_host` and `dirs`, which are derived from what is in.
-pub fn cache_key(spec: &JobSpec) -> CacheKey {
+pub fn cache_key(original: &JobSpec) -> CacheKey {
+    let normalized;
+    let spec = if original.shared_cache {
+        normalized = normalized_spec(original);
+        &normalized
+    } else {
+        original
+    };
     let mut e = Enc(blake3::Hasher::new_derive_key("crabfarm compile cache key"));
     e.num(1, CACHE_FORMAT as u64);
+    e.num(40, u64::from(spec.shared_cache));
+    e.num(41, spec.cache_paths.len() as u64);
+    for (_, logical) in &spec.cache_paths {
+        e.path(42, logical);
+    }
     e.str(2, env!("CARGO_PKG_VERSION_MAJOR"));
     e.str(3, &spec.toolchain.release);
     e.str(4, &spec.toolchain.commit_hash);
@@ -139,4 +151,29 @@ pub fn deps_covered(dep_info: &str, cwd: &ClientPath, inputs: &[InputFile]) -> b
             .or_else(|| ClientPath::parse(cwd.style, &format!("{}{sep}{f}", cwd.path)));
         abs.is_some_and(|p| known.contains(&fold(&p)))
     })
+}
+
+/// Only declared path roles are normalized; arbitrary strings are never edited.
+fn normalized_spec(original: &JobSpec) -> JobSpec {
+    let mut spec = original.clone();
+    let map =
+        |p: &ClientPath| crabfarm_protocol::paths::cache_path(p, &original.cache_paths, false);
+    spec.cwd = map(&spec.cwd);
+    spec.out_dir = map(&spec.out_dir);
+    for arg in &mut spec.args {
+        match arg {
+            Arg::Path(p) | Arg::PrefixedPath { path: p, .. } => *p = map(p),
+            Arg::RemapFrom { from, .. } => *from = map(from),
+            Arg::Plain(_) => {}
+        }
+    }
+    for (_, value) in &mut spec.env {
+        if let EnvValue::Path(p) = value {
+            *p = map(p);
+        }
+    }
+    for input in &mut spec.inputs {
+        input.path = map(&input.path);
+    }
+    spec
 }

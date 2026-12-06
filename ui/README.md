@@ -468,7 +468,7 @@ saved but could not be applied; update the node and retry Apply. Other configura
 fields still require a restart.
 
 The **Settings > Cache** subtab has live settings for **Compile cache**, **Retain job inputs**,
-**Compiled results limit (GB)** and **Job inputs limit (GB)**. Edit them, then press
+**Share registry results across worktrees**, **Compiled results limit (GB)** and **Job inputs limit (GB)**. Edit them, then press
 **Apply**. Changes persist in `config.toml`
 and apply immediately to a running updated node, without interrupting builds.
 Limits use whole GB (1,073,741,824 bytes). A zero limit removes unused blobs during
@@ -476,3 +476,21 @@ background cleanup; active job inputs remain pinned until the job releases them.
 Turning retention off also disables result caching. Turning only compile caching
 off preserves existing results for later reuse; **Clear cache** deletes results.
 Cache-folder changes still require stopping the node first.
+
+Cache statistics distinguish retained **input reuse** (unique uncompressed blobs
+not uploaded to peers) from **compiled-result reuse** (compiler outputs restored
+without running rustc). Both reset at node restart. Input reuse counts remote
+attempts reaching rustc Started, including compiles that later fail; a cache hit
+is not another input-reuse event. Unsupported telemetry displays unavailable.
+
+Worktree sharing is on by default (`cache_worktrees = true`) for eligible registry
+libraries on Windows x86-64 MSVC with Rust 1.100+. Stable compiler paths can
+change debug info and other artifact path representations. Turn sharing off in
+Settings > Cache or set `cache_worktrees = false`. Physical worktree outputs
+remain separate and diagnostics/dep-info point at the current requester. The
+first implementation keeps registry source paths exact and excludes proc-macro
+closures, generated files, native inputs and ambiguous/user remaps. Local fallback
+and node-absent builds use the same policy. Cargo-fresh builds add no hits and do
+not apply a newly selected policy until rebuilt. All farm executables must speak
+protocol 10; cache format 3 starts with fresh indices. Changing the setting does
+not upgrade executables, restart other nodes, clean outputs or clear caches.

@@ -62,6 +62,7 @@ pub(super) enum Action {
     ApplyCapacity,
     CacheEnabled(bool),
     RetainBlobs(bool),
+    CacheWorktrees(bool),
     ApplyCacheSettings,
     CloseDialog,
     Submit,
@@ -741,6 +742,7 @@ impl Dashboard {
                 self.state.appearance_changed();
             }
             Action::CacheEnabled(value) => self.cache_settings.enabled = Some(value),
+            Action::CacheWorktrees(value) => self.cache_settings.worktrees = Some(value),
             Action::RetainBlobs(value) => self.cache_settings.retain = Some(value),
             Action::ApplyCacheSettings => {
                 if let Some(settings) = self.cache_settings_values()
@@ -748,6 +750,7 @@ impl Dashboard {
                 {
                     self.cache_settings.enabled = Some(settings.cache);
                     self.cache_settings.retain = Some(settings.retain_blobs);
+                    self.cache_settings.worktrees = Some(settings.cache_worktrees);
                     self.cache_settings.results = Some(settings.cache_entries_max_gb.to_string());
                     self.cache_settings.inputs = Some(settings.cache_max_gb.to_string());
                 }

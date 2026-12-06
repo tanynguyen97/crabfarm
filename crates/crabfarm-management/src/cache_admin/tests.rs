@@ -121,6 +121,7 @@ fn migrated_encrypted_result_can_be_loaded_by_the_reopened_cache() {
         key: key.0,
         crate_name: "fixture".into(),
         created: 1,
+        cache_paths: Vec::new(),
         outputs: vec![EntryOutput {
             path: ClientPath::parse(PathStyle::Posix, "/target/artifact.rlib").unwrap(),
             hash,

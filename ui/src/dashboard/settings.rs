@@ -9,6 +9,7 @@ use crabfarm::settings::CacheSettings;
 pub(super) struct CacheDraft {
     pub enabled: Option<bool>,
     pub retain: Option<bool>,
+    pub worktrees: Option<bool>,
     pub results: Option<String>,
     pub inputs: Option<String>,
 }
@@ -19,6 +20,10 @@ impl Dashboard {
         let settings = CacheSettings {
             cache: self.cache_settings.enabled.unwrap_or(saved.cache),
             retain_blobs: self.cache_settings.retain.unwrap_or(saved.retain_blobs),
+            cache_worktrees: self
+                .cache_settings
+                .worktrees
+                .unwrap_or(saved.cache_worktrees),
             cache_entries_max_gb: self
                 .cache_settings
                 .results
@@ -61,10 +66,26 @@ impl Dashboard {
             ("Off", Action::CacheEnabled(false), enabled),
         ]));
         note(blocks, "Retain job inputs for reuse");
+        note(
+            blocks,
+            "Retained inputs avoid uploads to peers. The peer still compiles the crate; its retention policy also applies.",
+        );
         blocks.push(Block::Buttons(vec![
             ("Yes", Action::RetainBlobs(true), enabled),
             ("No", Action::RetainBlobs(false), enabled),
         ]));
+        note(
+            blocks,
+            "Share registry results across worktrees (stable compiler paths)",
+        );
+        blocks.push(Block::Buttons(vec![
+            ("On", Action::CacheWorktrees(true), enabled),
+            ("Off", Action::CacheWorktrees(false), enabled),
+        ]));
+        note(
+            blocks,
+            "On by default for eligible registry libraries on Windows x64 MSVC with Rust 1.100+. Stable paths can change what appears in compiler artifacts and debug information. Source locations stay unchanged. Proc macros, generated inputs and native libraries use exact-path caching. Local fallback uses the same path policy, including when the node is stopped. Rebuild Cargo-fresh artifacts to apply a changed policy.",
+        );
         blocks.push(Block::Input(
             Input::CacheResultsLimit,
             "Compiled results limit (GB)",
@@ -285,7 +306,25 @@ impl Dashboard {
             ],
         );
         note(b, "Usage refreshes automatically while this page is open.");
-        heading(b, "Result reuse");
+        heading(b, "Input reuse");
+        note(
+            b,
+            if s.snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.local.is_some())
+            {
+                crabfarm::status::input_reuse_line(&s.snapshot.as_ref().unwrap().counters)
+                    .trim()
+                    .to_string()
+            } else {
+                "Input reuse: unavailable while the node is stopped.".into()
+            },
+        );
+        note(
+            b,
+            "Input sizes are uncompressed; network traffic is measured separately.",
+        );
+        heading(b, "Compiled-result reuse");
         note(
             b,
             format!(
@@ -299,8 +338,22 @@ impl Dashboard {
         );
         note(
             b,
-            "A miss is normal when compiler, inputs, arguments or paths change.",
+            "A miss is normal when compiler, inputs, arguments or paths change. Exact-path caching requires matching working, source, dependency and output paths. Cargo-fresh builds do not invoke crabfarm or add hits.",
         );
+        if let Some(snapshot) = &s.snapshot
+            && snapshot.local.is_some()
+        {
+            note(
+                b,
+                format!(
+                    "Local hits: {} · Farm hits: {} · Misses: {} · Output restored: {:.2} MiB",
+                    s.counter("cache_hit_local"),
+                    s.counter("cache_hit_farm"),
+                    s.counter("cache_miss"),
+                    s.counter("cache_bytes_saved") as f64 / 1_048_576.
+                ),
+            );
+        }
         heading(b, "Clear local cache");
         note(
             b,

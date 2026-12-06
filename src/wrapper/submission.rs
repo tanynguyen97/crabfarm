@@ -1,6 +1,6 @@
 //! Authenticated wrapper job exchange and cache/local-fallback coordination.
 
-use super::capture::{notice_key, run_local_capturing, write_line};
+use super::capture::{notice_key, run_local_capturing_with_policy, write_line};
 use super::environment::{blocked_env, forwarded_env, learn_env_deps, missing_env_deps};
 use super::environment::{build_env_names_from_out_dir, dep_info_file};
 use super::passthrough;
@@ -87,6 +87,11 @@ pub(super) fn submit(
         .collect();
     let build_env: Vec<String> = beyond.iter().filter(|k| is_build(k)).cloned().collect();
     let extra_env: Vec<String> = beyond.into_iter().filter(|k| !is_build(k)).collect();
+    let cache_paths = if cfg.cache_worktrees && crabfarm_compiler::cache_paths::supported(&tc) {
+        crabfarm_compiler::cache_paths::policy(&cand, &cwd_client, &env).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     // A job that stays local carries no environment at all.
     let (env, extra_env, build_env) = if force_local {
         (Vec::new(), Vec::new(), Vec::new())
@@ -112,6 +117,8 @@ pub(super) fn submit(
         crate_name: cand.crate_name.clone(),
         no_retain: false,
         needs_host: cand.is_proc_macro,
+        cache_paths: cache_paths.clone(),
+        shared_cache: false,
     };
     let submit = Message::Submit {
         spec,
@@ -297,7 +304,12 @@ pub(super) fn submit(
                 rt.block_on(close_ipc(conn));
                 None
             };
-            let (code, printed) = run_local_capturing(rustc, args, &relayed_notices);
+            let (code, printed) = run_local_capturing_with_policy(
+                rustc,
+                args,
+                &relayed_notices,
+                (!cache_paths.is_empty()).then(|| (cand.clone(), cache_paths.clone())),
+            );
             // The compile cache (DESIGN section 16) may keep this run only when
             // it read nothing the cache key does not cover: no variable the
             // dep-info lists was set here without being part of the job.

@@ -576,6 +576,7 @@ async fn live_cache_policy_preserves_results_and_evicts_to_new_limits_without_lo
         key: key.0,
         crate_name: "cached".into(),
         created: 0,
+        cache_paths: Vec::new(),
         outputs: vec![crate::ccache::EntryOutput {
             path: ClientPath::parse(PathStyle::Posix, "/output/lib.rlib").unwrap(),
             hash,
@@ -671,4 +672,15 @@ fn cache_open_failure_does_not_partially_publish_runtime_settings() {
     assert_eq!(node.own_status().slots_total, 2);
     assert!(!node.settings().cache);
     assert!(node.cache_store().is_none());
+}
+
+#[test]
+fn input_reuse_support_is_reported_before_any_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = crate::farm::create(dir.path(), "reuse").unwrap();
+    let node = make_test_node(dir.path(), identity, 1);
+    assert!(
+        node.counters_snapshot()
+            .contains(&("input_reuse_supported".into(), 1))
+    );
 }

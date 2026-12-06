@@ -48,7 +48,7 @@ impl Node {
         let needs = JobNeeds {
             toolchain: &spec.toolchain,
             target: &spec.target,
-            needs_host: spec.needs_host,
+            needs_host: spec.needs_host || !spec.cache_paths.is_empty(),
             local_host: &self.host_triple,
         };
         let mut any = false;

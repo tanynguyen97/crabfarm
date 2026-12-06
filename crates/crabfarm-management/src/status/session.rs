@@ -18,6 +18,8 @@ struct WatchSnapshot {
     cache_bytes_saved: u64,
     cache_stored: u64,
     cache_served: u64,
+    input_bytes_reused: u64,
+    input_jobs_reused: u64,
     bytes_up: u64,
     bytes_down: u64,
     served: u64,
@@ -43,6 +45,8 @@ impl WatchSnapshot {
             cache_bytes_saved: counter(counters, "cache_bytes_saved"),
             cache_stored: counter(counters, "cache_stored"),
             cache_served: counter(counters, "cache_served"),
+            input_bytes_reused: counter(counters, "input_bytes_reused"),
+            input_jobs_reused: counter(counters, "input_jobs_reused"),
             bytes_up: counter(counters, "bytes_up"),
             bytes_down: counter(counters, "bytes_down"),
             served: counter(counters, "served"),
@@ -62,6 +66,8 @@ impl WatchSnapshot {
             cache_bytes_saved: 0,
             cache_stored: 0,
             cache_served: 0,
+            input_bytes_reused: 0,
+            input_jobs_reused: 0,
             bytes_up: 0,
             bytes_down: 0,
             served: 0,
@@ -81,6 +87,8 @@ impl WatchSnapshot {
             || self.cache_bytes_saved < earlier.cache_bytes_saved
             || self.cache_stored < earlier.cache_stored
             || self.cache_served < earlier.cache_served
+            || self.input_bytes_reused < earlier.input_bytes_reused
+            || self.input_jobs_reused < earlier.input_jobs_reused
             || self.bytes_up < earlier.bytes_up
             || self.bytes_down < earlier.bytes_down
             || self.served < earlier.served
@@ -94,6 +102,8 @@ pub struct WatchDelta {
     pub remote_failed: u64,
     pub local_total: u64,
     pub early_notices: u64,
+    pub input_bytes_reused: u64,
+    pub input_jobs_reused: u64,
     pub cache_hits: u64,
     pub cache_miss: u64,
     pub cache_bytes_saved: u64,
@@ -125,7 +135,13 @@ impl WatchState {
                 self.baseline = Some(cur);
                 cur
             }
-            Some(b) if cur.reset_since(&b) => {
+            Some(b)
+                if cur.reset_since(&b)
+                    || self
+                        .prev
+                        .as_ref()
+                        .is_some_and(|(_, prev)| cur.reset_since(prev)) =>
+            {
                 // The node restarted: count all activity on the new node run.
                 let zero = WatchSnapshot::zeros(cur.node_id);
                 self.baseline = Some(zero);
@@ -157,6 +173,10 @@ impl WatchState {
             remote_failed: cur.remote_failed.saturating_sub(base.remote_failed),
             local_total: cur.local_total.saturating_sub(base.local_total),
             early_notices: cur.early_notices.saturating_sub(base.early_notices),
+            input_bytes_reused: cur
+                .input_bytes_reused
+                .saturating_sub(base.input_bytes_reused),
+            input_jobs_reused: cur.input_jobs_reused.saturating_sub(base.input_jobs_reused),
             cache_hits: (cur.cache_hit_local + cur.cache_hit_farm)
                 .saturating_sub(base.cache_hit_local + base.cache_hit_farm),
             cache_miss: cur.cache_miss.saturating_sub(base.cache_miss),

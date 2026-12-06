@@ -31,6 +31,8 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
         dirs: Vec::new(),
         no_retain: false,
         needs_host: false,
+        cache_paths: Vec::new(),
+        shared_cache: false,
     };
     let info = SubmitInfo {
         produces: Vec::new(),

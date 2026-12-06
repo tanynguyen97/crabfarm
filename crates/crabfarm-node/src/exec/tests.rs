@@ -113,6 +113,8 @@ fn lib_spec(f: &Fixture, src: &str, no_retain: bool) -> JobSpec {
         crate_name: "fixture".into(),
         no_retain,
         needs_host: false,
+        cache_paths: Vec::new(),
+        shared_cache: false,
     }
 }
 

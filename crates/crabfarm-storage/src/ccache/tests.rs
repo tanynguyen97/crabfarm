@@ -53,6 +53,8 @@ fn spec() -> JobSpec {
         crate_name: "foo".into(),
         no_retain: false,
         needs_host: false,
+        cache_paths: Vec::new(),
+        shared_cache: false,
     }
 }
 
@@ -513,4 +515,60 @@ fn invalid_cache_location_refuses_open_and_clear() {
     assert!(Ccache::open(home.path(), &[7; 32], 1).is_err());
     assert!(clear(home.path()).is_err());
     assert!(home.path().join("ccache/entries").exists());
+}
+
+#[test]
+fn shared_key_normalizes_only_declared_roles_and_preserves_flags_and_content() {
+    let mut first = spec();
+    first.cache_paths = vec![(cp(r"C:\p"), cp(r"C:\__crabfarm_v1\cwd"))];
+    first.shared_cache = true;
+    let mut second = first.clone();
+    second.cwd = cp(r"C:\q");
+    second.cache_paths[0].0 = cp(r"C:\q");
+    second.out_dir = cp(r"C:\q\target\debug\deps");
+    for arg in &mut second.args {
+        match arg {
+            Arg::Path(p) | Arg::PrefixedPath { path: p, .. } => {
+                p.path = p.path.replace(r"C:\p", r"C:\q")
+            }
+            _ => {}
+        }
+    }
+    for (_, value) in &mut second.env {
+        if let EnvValue::Path(p) = value {
+            p.path = p.path.replace(r"C:\p", r"C:\q");
+        }
+    }
+    for input in &mut second.inputs {
+        input.path.path = input.path.path.replace(r"C:\p", r"C:\q");
+    }
+    assert_eq!(cache_key(&first), cache_key(&second));
+    second.args.push(Arg::Plain("--cfg=other".into()));
+    assert_ne!(cache_key(&first), cache_key(&second));
+    second.args.pop();
+    second.inputs[0].hash = BlobHash::of(b"changed");
+    assert_ne!(cache_key(&first), cache_key(&second));
+    second.inputs = first.inputs.clone();
+    first.shared_cache = false;
+    second.shared_cache = false;
+    assert_ne!(cache_key(&first), cache_key(&second));
+}
+
+#[test]
+fn shared_entries_decline_reads_of_environment_values_with_variable_paths() {
+    let mut job = spec();
+    job.shared_cache = true;
+    job.cache_paths = vec![(cp(r"C:\p"), cp(r"C:\__crabfarm_v1\cwd"))];
+    let capture = || Captured {
+        outputs: vec![EntryOutput {
+            path: cp(r"C:\p\out\lib.rlib"),
+            hash: BlobHash::of(b"output"),
+            size: 6,
+        }],
+        lines: vec![],
+        dep_info: Some(format!("{DEP}# env-dep:CARGO_MANIFEST_DIR=C:\\p\n")),
+    };
+    assert!(entry_from(&job, &cache_key(&job), capture(), 0).is_none());
+    job.shared_cache = false;
+    assert!(entry_from(&job, &cache_key(&job), capture(), 0).is_some());
 }

@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+mod input_reuse;
+
 /// Uploads smaller than this say nothing about the link speed.
 pub(super) const MIN_MEASURED_UPLOAD: u64 = 2 * 1024 * 1024;
 /// The whole blob upload of one job (CF-19). The per-frame waits inside it only
@@ -214,10 +216,17 @@ impl Node {
             }
             Source::Cache(Origin::Farm) => {
                 let key = ccache::cache_key(spec);
-                link.send(Message::CacheFetch { key: key.0 }).await?;
+                link.send(Message::CacheFetch {
+                    key: key.0,
+                    cache_paths: spec.cache_paths.clone(),
+                })
+                .await?;
             }
             Source::Cache(Origin::Local) => {}
         }
+        let mut inputs = matches!(source, Source::Job { .. })
+            .then(|| input_reuse::InputReuse::new(&spec.inputs))
+            .transpose()?;
         let mut capture = Captured {
             outputs: Vec::new(),
             lines: Vec::new(),
@@ -251,12 +260,21 @@ impl Node {
                     let Source::Job { plan, target } = &source else {
                         bail!("a cache entry asked for blobs");
                     };
+                    inputs
+                        .as_mut()
+                        .ok_or_else(|| anyhow::anyhow!("input request after compiler start"))?
+                        .requested(&hashes)?;
                     // The upload has its own deadline; its chunks count as progress.
                     self.upload_blobs(link, plan, *target, &hashes, upload_deadline, live)
                         .await?
                 }
                 // The executor's heartbeat: the job is alive, nothing to apply.
-                Message::Started | Message::Keepalive => {}
+                Message::Started => {
+                    if let Some(inputs) = inputs.take() {
+                        self.count_many(&inputs.counters());
+                    }
+                }
+                Message::Keepalive => {}
                 Message::Stderr { line } => {
                     if pending.is_some() {
                         bail!("stderr inside an output transfer");

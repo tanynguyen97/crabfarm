@@ -116,6 +116,14 @@ dependency map, [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for checks, and
 - [SECURITY.md](SECURITY.md): reporting a vulnerability, trust model
 - [docs/RELEASING.md](docs/RELEASING.md): how releases are made
 
+Retained job inputs save uploads even when a crate still compiles on a peer;
+`crabfarm status` and Settings > Cache report input reuse separately from result
+hits. Worktree sharing defaults on for eligible registry dependencies on Windows
+x64 MSVC with Rust 1.100+. It requires the same registry source paths and protocol
+10 throughout the farm. Stable paths can change artifact and debug information.
+Set `cache_worktrees = false` or turn it off under Settings > Cache. See
+[DESIGN section 16](docs/DESIGN.md#16-compile-cache-cf-28).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

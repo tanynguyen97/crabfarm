@@ -25,6 +25,8 @@ pub struct Config {
     /// The compile cache (DESIGN section 16, CF-28): store every successful
     /// eligible rustc result and reuse it here and on peers.
     pub cache: bool,
+    /// Stable compiler paths and conservative registry result sharing (default on).
+    pub cache_worktrees: bool,
     /// Size limit of the compile cache's own store, in GB (LRU eviction).
     pub cache_entries_max_gb: u64,
     pub job_timeout_min: u64,
@@ -99,6 +101,7 @@ impl Default for Config {
             retain_blobs: true,
             cache_max_gb: 20,
             cache: true,
+            cache_worktrees: true,
             cache_entries_max_gb: 10,
             job_timeout_min: 30,
             forward_env: Vec::new(),
