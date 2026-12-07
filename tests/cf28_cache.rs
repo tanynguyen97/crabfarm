@@ -1705,6 +1705,12 @@ fn debug_library_delegates_with_a_pipelined_incremental_dependency() {
     let tmp = tempfile::tempdir().unwrap();
     let work = tmp.path().join("debug-workspace");
     let target = tmp.path().join("debug-target");
+    let cargo_home = tmp.path().join("cargo-home");
+    std::fs::create_dir(&cargo_home).unwrap();
+    write(
+        &work.join("rust-toolchain.toml"),
+        include_str!("../rust-toolchain.toml"),
+    );
     write(
         &work.join("Cargo.toml"),
         r#"
@@ -1751,8 +1757,11 @@ incremental = true
             .args(["cargo", "build", "-p", "app", "--color", "never", "-j", "2"])
             .env("CARGO_TARGET_DIR", &target)
             .env("CARGO_NET_OFFLINE", "true")
-            // CI disables incremental compilation for the outer build.
+            // Keep outer build settings from overriding the fixture profiles.
+            .env("CARGO_HOME", &cargo_home)
             .env_remove("CARGO_INCREMENTAL")
+            .env_remove("CARGO_BUILD_INCREMENTAL")
+            .env_remove("CARGO_PROFILE_DEV_INCREMENTAL")
             .env_remove("CRABFARM_BUILD_REPORT")
             .env("RUSTC_WRAPPER", "")
             .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
