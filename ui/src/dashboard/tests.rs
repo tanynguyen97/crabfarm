@@ -1150,6 +1150,104 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
 }
 
 #[test]
+#[cfg(windows)]
+fn minimize_to_tray_keeps_node_control_style_across_rebuilds() {
+    use iced::advanced::{Layout, Shell, layout, mouse, renderer, widget::Tree};
+
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.active = false; // Keep periodic status polling out of the rendering fixture.
+    ui.state.tab = Tab::Settings;
+    let mut snapshot = snapshot();
+    snapshot.in_farm = true;
+    snapshot.running = true;
+    ui.state.snapshot = Some(Box::new(snapshot));
+    ui.rebuild();
+    let theme = style::theme(AccentChoice::Orange, false);
+    let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let size = iced::Size::new(1000., 800.);
+    let viewport = iced::Rectangle::with_size(size);
+    let mut tree = Tree::new(ui.view(ui.window).as_widget());
+
+    let mut draw_control = |ui: &Dashboard, redraw: bool| {
+        use iced::advanced::Renderer as _;
+        renderer.reset(viewport);
+        let mut view = ui.view(ui.window);
+        tree.diff(view.as_widget());
+        let node = view.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, size),
+        );
+        if redraw {
+            view.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(window::Event::RedrawRequested(std::time::Instant::now())),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut vec![]),
+                &viewport,
+            );
+        }
+        view.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &theme,
+            &renderer::Style::default(),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &viewport,
+        );
+        // The bottom button in the 200px sidebar is Stop/Restart node.
+        renderer
+            .layers()
+            .iter()
+            .flat_map(|layer| &layer.quads)
+            .filter(|(quad, _)| quad.bounds.x == 14. && quad.bounds.width == 172.)
+            .max_by(|a, b| a.0.bounds.y.total_cmp(&b.0.bounds.y))
+            .map(|(quad, background)| (quad.bounds, quad.border, *background))
+            .expect("node control must be rendered")
+    };
+
+    let original = draw_control(&ui, true);
+    for enabled in [true, false] {
+        let _ = ui.update(Message::Act(Action::MinimizeToTray(enabled)));
+        assert_eq!(
+            draw_control(&ui, false),
+            original,
+            "toggle must not dim the node control"
+        );
+        let _ = ui.update(Message::Tick);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::SaveAppearance(_))
+        ));
+        assert_eq!(
+            draw_control(&ui, false),
+            original,
+            "saving must not dim the node control"
+        );
+        replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+        let _ = ui.update(Message::Tick);
+        assert_eq!(
+            draw_control(&ui, false),
+            original,
+            "save reply must not dim the node control"
+        );
+    }
+    ui.state.busy = true;
+    let disabled = draw_control(&ui, true);
+    assert_ne!(
+        disabled, original,
+        "a node operation must still dim the control"
+    );
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
+    assert_eq!(draw_control(&ui, false), disabled);
+}
+
+#[test]
 fn startup_settings_offer_confirmed_actions_and_explain_unavailability() {
     let (mut ui, requests) = fixture();
     ui.settings_section = SettingsSection::Startup;
