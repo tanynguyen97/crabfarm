@@ -1,53 +1,65 @@
 # Getting started
 
-Build Rust projects on your notebook with the cores of your desktop. This guide takes you from nothing to a working farm in about ten minutes. Everything here is per user: no admin rights are needed, except the Windows Firewall rule in step 4, which only the desktop needs.
+Build Rust projects on your notebook with the cores of your desktop. This guide
+uses the desktop companion to create a farm, connect your machines and route
+ordinary Cargo builds. CLI commands are provided as a reference for headless
+machines and advanced maintenance.
 
-You need: two or more machines you own, on the same network (or a VPN), and Rust installed on each (`rustup`).
+You need two or more machines you own and trust, on the same network (or a VPN),
+with Rust installed on each (`rustup`). Distributed builds currently require
+Windows machines with matching compilers. Installation and setup are per user;
+allowing inbound connections through Windows Firewall requires administrator
+rights (step 4).
 
 ## 1. Install on the desktop
 
 1. Download `crabfarm-<version>-setup.exe` from the [Releases page](https://github.com/rennerdo30/crabfarm/releases) (or use the file you were given).
 2. Run it. Windows SmartScreen may say "unknown publisher" because the file is not code-signed: choose **More info**, then **Run anyway**.
-3. Leave both boxes ticked:
+3. Choose the optional setup settings you want:
    - **Add crabfarm to PATH** lets you type `crabfarm` in any new terminal.
    - **Start the crabfarm node when I sign in** keeps the node running in the background (no window).
-4. Open a **new** terminal and check:
+4. Build and launch the desktop companion using the
+   [companion instructions](../ui/README.md#run). Release archives and the
+   Windows installer do not yet include it. Keep `crabfarm-ui` beside matching
+   `crabfarm` and `crabfarmd` binaries so its node and routing controls work.
 
-```powershell
-crabfarm --version
-```
+If you cannot build the companion, use the [CLI reference](#cli-reference)
+instead. You do not need to repeat CLI setup after configuring through the UI.
 
 ## 2. Create the farm (desktop, once)
 
-```powershell
-crabfarm farm create --name desktop
-```
+1. Launch `crabfarm-ui` and select **Create / join farm…** in the sidebar.
+2. Enter a machine name, such as `desktop`, and leave the join code empty.
+   Complete setup to create the farm.
+3. Select **Start node** in the sidebar if the node is stopped. UI setup does
+   not start it or change startup at sign-in.
+4. Open **Machines** and select **Invite machines**. Enter the desktop's
+   reachable address and port, for example `192.168.1.20:47070`.
+5. Select **Create single-use code**, then **Copy code**. The invitation expires
+   after 10 minutes and can be used once. Only share it with a machine you own
+   and trust.
 
-That starts the node in the background. Now make a join code for your other machine:
-
-```powershell
-crabfarm farm invite
-```
-
-It prints one line starting with `cf1-` (valid 10 minutes, usable once). Copy it. If the desktop has several network addresses and the code points at the wrong one, add `--addr 192.168.1.20:47070` (the desktop's address and port).
+For a VPN, use an address the notebook can reach over that VPN (step 5). The
+desktop's node must be running when the notebook joins.
 
 ## 3. Install on the notebook and join
 
-Run the same setup on the notebook (no admin rights needed, so a managed work notebook is fine as long as you may run programs from your user folder). Then, in a new terminal:
+Install the same version and build the companion on the notebook. Follow your
+employer's policies before installing software or sharing work code (step 7).
 
-```powershell
-crabfarm farm join cf1-PASTE-THE-CODE-HERE --name notebook
-```
+1. Launch the companion and select **Create / join farm…**.
+2. Enter a name, such as `notebook`, and paste the desktop's invitation code.
+   Do not leave it empty: that would create a separate farm.
+3. Complete setup, then select **Start node** in the sidebar.
+4. Open **Machines** to confirm the desktop is connected and inspect its free
+   capacity.
 
-Run only `join` here, never `farm create`: a second `create` makes a separate farm that the desktop cannot see. If that already happened, or `join` says this machine is already in a farm, run `crabfarm farm leave` (add `--yes` if this machine created the farm) and join again. It stops the node and keeps the old identity in `left-farms\` in the data folder; nothing is deleted.
-
-The node starts by itself. Check that both machines see each other:
-
-```powershell
-crabfarm status
-```
-
-The first line should say `farm: 1 of 1 peers online` and show the desktop's free slots.
+If the notebook already belongs to another farm, stop its node using
+**Stop/Restart node → Stop**, then select **Join another farm…** on **Machines**.
+Enter an invitation from the destination farm and confirm **Leave and join**.
+The old identity is backed up under `left-farms` in the data folder. Leaving a
+farm's creator removes its ability to issue invitations for that old farm.
+Start the node again after joining; startup settings are unchanged.
 
 ## 4. The Windows Firewall question
 
@@ -56,8 +68,11 @@ The first time the node listens on the network, Windows asks whether to allow `c
 If the prompt never appeared, or you are on a Public network profile, an administrator can add the rule once (admin PowerShell):
 
 ```powershell
-netsh advfirewall firewall add rule name="crabfarm" dir=in action=allow program="%LOCALAPPDATA%\Programs\crabfarm\crabfarmd.exe" protocol=TCP localport=47070 profile=private
+netsh advfirewall firewall add rule name="crabfarm" dir=in action=allow program="$env:LOCALAPPDATA\Programs\crabfarm\crabfarmd.exe" protocol=TCP localport=47070 profile=private
 ```
+
+Use the actual path of the `crabfarmd.exe` beside your companion if you built it
+separately, and adjust the port if your `listen` setting differs.
 
 A notebook that only SENDS work needs no firewall rule: it connects outward to the desktop (every job connection and the control connection are opened by the machine that wants the work done, and the nodes dial each other, so one direction is enough). On such a notebook, put this in its `config.toml` (step 5 shows where) so it never accepts jobs from others:
 
@@ -75,46 +90,48 @@ Machines find each other automatically on the same local network. Across a VPN (
 peers = ["desktop.my-tailnet.ts.net:47070"]
 ```
 
-Use the other machine's VPN name or IP. When you create the join code, give that address: `crabfarm farm invite --addr desktop.my-tailnet.ts.net:47070`.
+Use the other machine's VPN name or IP. When creating the invitation in
+**Machines → Invite machines**, enter that address under **Reachable host:port**,
+for example `desktop.my-tailnet.ts.net:47070`.
 
 The path between the machines decides how fast the farm is. `tailscale ping <peer>` says `via <ip>:41641` for a direct path and `via DERP(...)` when Tailscale relays every byte; a relayed link is still correct, but it caps how fast a peer can return compiled crates. If one machine is behind carrier-grade NAT (`netcheck` shows a `100.64.0.0/10` address, or `MappingVariesByDestIP: true`) and neither has IPv6, there is no direct path: enabling IPv6 on both routers fixes it without any change to crabfarm. `docs/FIELD-NOTES-NETWORK.md` has a one-minute checklist and one measured before/after.
 
-Settings are read when the node starts. To restart it:
-
-```powershell
-crabfarm node --stop
-crabfarm service install
-```
-
-(`service install` turns autostart on, which is already so, and starts the node because it is not running.)
+After editing `config.toml`, select **Stop/Restart node → Restart** in the
+companion's sidebar. This restarts the node without changing startup at sign-in.
+Configure optional startup separately in **Settings → Startup**.
 
 ## 6. Use it in a project
 
-Pick one of three ways. Try A first, then use B.
+### Recommended: set up Cargo routing in the companion
 
-**A. One command, nothing changed.** Use `crabfarm cargo` instead of `cargo`:
+On the machine where you run Cargo:
+
+1. Open **Settings → Cargo routing** and select a trusted Git repository.
+2. Select **Set up & repair**. Review the proposed PATH changes before
+   confirming; this installs missing routing, enables the repository and its
+   worktrees, and applies supported node/connection fixes.
+3. Restart the companion and open a new terminal after PATH setup.
+4. Build from the repository using ordinary Cargo commands:
 
 ```powershell
-crabfarm cargo build --release
+cargo build --release
+cargo test
 ```
 
-`cargo crabfarm build --release` does exactly the same (cargo runs the `cargo-crabfarm` program the installer puts next to `crabfarm`).
+Routing covers `build`, `check`, `test`, `clippy` and their built-in short forms
+only in enabled repositories. Current and future linked worktrees share the
+setting; another clone does not. No project files change. Test execution,
+linking and safety-ineligible compilation remain local. A release build is a
+good first check because incremental workspace compilation normally stays local.
 
-**B. Per project (recommended).** In the project folder:
+On macOS/Linux, routing installation prints a shell PATH line to add yourself;
+it does not edit shell profiles. Shell aliases/functions and IDEs using an
+absolute Cargo path can bypass routing. Check the terminal your editor or agent
+actually uses with `crabfarm route status` when troubleshooting.
 
-```powershell
-crabfarm enable
-```
-
-This adds two lines to `.cargo/config.toml` of that project (`rustc-wrapper` and `jobs`; three when you already use a wrapper such as `sccache`, which is kept on a line of its own, see below; nothing else is changed, your comments stay). From then on plain `cargo build`, `cargo check` and `cargo test` use the farm. It prints the `jobs` value it chose (your cores plus the free cores in the farm) and how to change it: `crabfarm enable --jobs 40`. Undo with `crabfarm disable`.
-
-Run it anywhere inside the project: in a workspace it writes to the workspace root (cargo ignores a `.cargo/config.toml` inside a member), and it prints which directory it chose. If you already use a wrapper such as `sccache` (in the project, a parent folder or `%USERPROFILE%\.cargo\config.toml`), crabfarm keeps it for the compiles that happen on your own machine and restores your setting on `crabfarm disable`. If the environment variable `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is set, cargo uses that instead of the config file: `enable` warns, and plain `cargo build` does not use crabfarm until you unset it. `crabfarm cargo build` (option A) works anyway and keeps that wrapper for local compiles.
-
-Do not commit the file: it contains the path of `crabfarm.exe` on your machine. When git already tracks the project's `.cargo/config.toml` (shared linker or target settings), `enable` refuses and changes nothing; use `crabfarm cargo build` (option A) or `crabfarm enable --global` there, or `crabfarm enable --force` if you will keep the change out of commits. When the file is new, `enable` reminds you that git does not ignore it.
-
-**C. Everywhere.** `crabfarm enable --global` does the same in `%USERPROFILE%\.cargo\config.toml`, so every Rust project on this machine uses the farm. Undo with `crabfarm disable --global`. If the node is not running, builds just run locally; nothing breaks.
-
-**IDE and rust-analyzer.** With B or C, rust-analyzer's background `cargo check` also runs with crabfarm as the wrapper, so library crates it checks can be compiled by the farm too. If your editor behaves oddly, run `crabfarm disable` in the project and tell us. Tools that set the `RUSTC_WRAPPER` environment variable themselves (some CI scripts) override the config file; then crabfarm is simply not used.
+Use **Check only** for read-only setup checks. Manual routing enable/disable and
+install/remove actions are under **Advanced controls**. The alternative wrapper
+commands and Cargo configuration options are in the [CLI reference](#cli-reference).
 
 ## 7. Work repositories
 
@@ -137,110 +154,86 @@ sensitive = ['C:\Work']
 - `sensitive` is weaker: the peer still reads the source while compiling; it just does not keep it afterwards. Nothing under `sensitive` or `local_only` enters the compile cache (step 8) either.
 - For a work notebook the safe setup is: `local_only = ['C:\Work']` on the notebook. It can still serve builds for the desktop, which is the useful direction. Then the notebook stays a plain helper and none of the work code travels.
 
-Restart the node after changing the file (`crabfarm node --stop`, then `crabfarm service install`).
+Restart the node after changing the file using **Stop/Restart node → Restart**.
 
 ## 8. Check that it works
 
-### Optional: route ordinary Cargo in this repository and all its worktrees
+Keep the companion open while building. **Overview** shows readiness, available
+remote capacity and a live activity chart. **Activity** shows individual jobs,
+including local fallback reasons. **Machines** shows connection health and
+capacity; **Test this → remote** runs a tiny actual remote Rust compile to check
+the connection without building a project.
 
-For agents and IDEs that habitually run `cargo build` or `cargo test`, opt in once:
-
-```powershell
-crabfarm route install   # once per machine; Windows prepends user PATH
-crabfarm route enable    # from the repository or any worktree
-# Open a new terminal after PATH setup:
-crabfarm route status
-cargo build --release
-cargo test
-```
-
-On macOS/Linux, install prints a shell PATH line; add it yourself before Cargo.
-No shell profiles are edited. The native companion's **Cargo routing** page has
-the same install, enable and check steps with confirmation before changes.
-Restart the companion after PATH setup. Checks use the caller's inherited PATH:
-aliases/functions and absolute IDE Cargo paths can bypass routing, so also check
-in the terminal an agent uses.
-
-Build/check/test/clippy (and built-in short forms) route only in enabled Git
-repositories. All current/future linked worktrees share the setting, including
-worktrees outside the checkout; another clone does not. No project files change.
-Test execution, linking and safety-ineligible compilation stay local.
-
-Use `crabfarm route disable` in any worktree to disable its repository, or set
-`CRABFARM_ROUTE=off` for a process to bypass command routing. Existing Cargo
-configuration still applies. Run `crabfarm route uninstall` before uninstalling
-Crabfarm; rerun `crabfarm route install` after updates to refresh the dispatcher.
-
-Build something, then:
-
-```powershell
-crabfarm status
-crabfarm status --watch   # live view while building (--interval 0.5 for faster refresh)
-```
-
-```
-farm: 1 of 1 peers online, 28 free remote slots
-...
-jobs: 41 remote ok, 0 remote failed, 12 local, 0 running remote
-local because: NoPeer 2, ...
-```
-
-- `remote ok`: compiles a peer did for you. This number should grow when you build.
-- `local`: compiles that ran on your own machine, with the reason beside it. Linking, build scripts and the final binary always run locally; that is expected.
-- `remote failed`: a peer could not do a job and your machine redid it. A few are normal; many mean something is wrong (see below).
-- Slots are how many compiles a machine runs at once.
+Some work is expected to remain local: most linking, build scripts and incremental
+workspace compilation. Remote linking is opt-in and currently limited to
+dependency-free Windows x64 MSVC binaries and test harnesses with the verified
+linking profile (see [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)).
+Remote failures trigger a local retry rather than using an uncertain result. Repeated failures or missing peers warrant setup checks
+(step 9).
 
 ### See where a build spends time
 
-Run `crabfarm cargo build --release`; the report appears automatically.
-Saved aggregate reports live in `<home>/build-reports/history.json`. History is
-pruned on each save: seven days, at most 1,000 reports, and at most 1 MiB.
-Set the process environment variable `CRABFARM_BUILD_REPORT=0` to turn off
-printing and saving for that invocation.
+Routed Cargo builds print an aggregate report automatically. It includes Cargo
+wall time, measured stages, cache hits and local fallback reasons. Saved reports
+live in `<home>/build-reports/history.json`; history is bounded to seven days,
+1,000 reports and 1 MiB. Set the process environment variable
+`CRABFARM_BUILD_REPORT=0` to disable printing and saving for an invocation.
 
-The report prints Cargo wall time, the largest measured stages, cache hits and
-why jobs ran locally. Node totals can include other builds running at the same
-time and omit work the wrapper did not submit. Compare wall times from separate
-builds to find out which is faster; stage totals can overlap.
+Node totals may include concurrent builds, and stage timings can overlap. Compare
+wall times from separate builds rather than adding stage totals.
 
 ### The compile cache
 
-Every library crate crabfarm compiles, here or on a peer, is also kept in a cache (default limit 10 GB). The next time the same crate comes up with the same compiler, flags, source files and dependencies, the stored result is used and rustc does not run: after `cargo clean`, after switching branches back and forth, and on another machine in the farm that builds the same project at the same path. A crate that uses a proc macro is kept from a local run only after it has built successfully on a peer (proc macros can read any file while rustc runs, and only a peer's sandbox shows that they do not need one). `crabfarm status` shows a line like `compile cache: 41 hits (35 local, 6 farm), 3 misses, ...`.
+Open **Settings → Cache** to inspect and manage cached results. Eligible library
+compiles are kept by default (up to 10 GB), so an identical compiler, target,
+arguments, sources and dependencies can reuse a result without running rustc.
+Reuse across machines also requires matching project paths. Local results from
+crates using proc macros are never stored; eligible remote results can be cached.
 
-In the UI, **Settings > Builds > Proc-macro inputs** switches between **Sandbox**
-and **Strict**. Strict keeps crates that use proc macros local and skips crabfarm
-result reuse for those crates. Choose it when macros may read files outside
-tracked inputs. The change applies to new jobs without a node restart.
+In **Settings → Builds → Proc-macro inputs**, choose **Sandbox** or **Strict**.
+Strict keeps crates using proc macros local and skips crabfarm result reuse for
+them. Choose it when macros may read files outside tracked inputs. The change
+applies to new jobs without restarting the node.
 
-```powershell
-crabfarm cache stats    # entries and size on disk, hit counters
-crabfarm cache clear    # delete everything the cache holds on this machine
-```
-
-In `config.toml`: `cache = false` turns it off on this machine, `cache_entries_max_gb = 10` sets its size. Farm hits need the other machine to have the project at the same path (compiler messages and files name absolute paths); entries from a machine whose path differs are simply not found.
+For configuration details and cache limitations, see
+[DESIGN section 16](DESIGN.md#16-compile-cache-cf-28).
 
 ## 9. If something is wrong
 
-Start with:
+Start in **Settings → Cargo routing**. Select the affected repository and use
+**Check only** for a read-only diagnosis, or **Set up & repair** to apply
+supported setup fixes after confirmation. **Run maintenance** checks and repairs
+supported node/connection issues without enabling a new repository. Findings
+and repair hints appear under **Show details**.
+
+Check **Machines** for offline peers and use its directional compile tests to
+verify connectivity. If the node is stopped, select **Start node** in the
+sidebar. CLI diagnostics below are available for deeper troubleshooting and
+exporting a diagnostic bundle.
+
+### CLI diagnostics reference
 
 ```powershell
-crabfarm doctor        # checks this machine and says how to fix each problem
-crabfarm doctor --fix  # also repairs what is safe to repair: starts the node, points autostart at this install
-crabfarm doctor --dump # prints a safe-to-share diagnostic dump (config, toolchains, peers, counters, node.log tail; --out file.txt to save)
+crabfarm doctor        # read-only checks for this machine and project
+crabfarm doctor --fix  # apply supported safe repairs
+crabfarm doctor --dump --out file.txt # export a secret-free diagnostic bundle
 ```
 
-Run it inside a project to also check that project: whether plain `cargo build` uses crabfarm there, and how many of its built libraries crabfarm does not know (those keep the crates that depend on them local, `UnknownDependency` in `status`). `doctor` never changes PATH, environment variables, the firewall or project files; for those it prints what to do.
+Run Doctor inside the affected project to include project checks.
 
-- **`UnknownDependency` in `local because`**: cargo built some dependencies without crabfarm (before you started using it, or because `RUSTC_WRAPPER` is set in the environment, which wins over every config file: an sccache setup often sets it). `crabfarm doctor` names the cause. Fix the variable if it is set, then build once from scratch through crabfarm: `cargo clean`, then `crabfarm cargo build`.
-- **`the node is not running`**: run `crabfarm service status`. If autostart is off: `crabfarm service install`. Or start it by hand in a terminal with `crabfarm node` and read what it says.
-- **Everything runs locally (`NoPeer`)**: the machines do not see each other. Check the firewall (step 4), that both are on the same network, or add `peers` (step 5).
-- **`status` shows `dial-back` in the JOBS column**: fine. This machine cannot open connections to that peer (typical for a work notebook on a VPN), but the peer can reach this machine, so it opens the job connections. `FAILING` means neither direction works: check the firewall on both machines (step 4) and that one machine can reach the other's address.
-- **First build is slow**: the first time, the desktop may have to install the Rust version your project needs (via `rustup`). That can take a few minutes once.
-- **Version mismatch**: an error like `peer speaks protocol 14, this node speaks 15` means two machines run different crabfarm versions. Install the same version on both.
-- **The log**: `%APPDATA%\renner\crabfarm\data\logs\node.log`. If the node does not start at all, the reason is the last lines of that file. It holds crate names, sizes and timings, never your code.
-- **Stop the node**: `crabfarm node --stop`.
+- **`UnknownDependency`**: dependencies were built without crabfarm. Check for wrapper environment overrides, then rebuild through crabfarm if needed.
+- **Everything runs locally (`NoPeer`)**: check that both nodes are running, the firewall (step 4) and the peer addresses (step 5).
+- **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
+- **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.
+- **Version mismatch**: an error like `peer speaks protocol 14, this node speaks 15` means the machines run incompatible protocols. Install matching crabfarm versions on all machines and restart their nodes.
+- **The log**: `%APPDATA%\renner\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
+
+Stop or restart a node with **Stop/Restart node** in the sidebar. This does not
+change startup at sign-in.
 
 ## 10. Update
+
+Updating installed releases currently uses the CLI:
 
 ```powershell
 crabfarm update          # download the newest release from GitHub and install it
@@ -249,13 +242,101 @@ crabfarm update --check  # only say whether there is a newer one
 
 It runs the new setup silently and keeps your choices (PATH entry, autostart); a node that was running is running again afterwards. The download comes only from this project's GitHub releases over HTTPS and is checked against the release's `SHA256SUMS.txt` before it runs. `--pre` takes release candidates too. Update every machine of the farm: machines with different protocol versions cannot work together.
 
+Release updates do not include the separately built companion. Rebuild it from
+the matching source version and keep its backend binaries together.
+
 ## 11. Uninstall
 
-Settings, then Apps, then crabfarm, then Uninstall (or run `uninstall.exe` in `%LOCALAPPDATA%\Programs\crabfarm`). It stops the node, turns autostart off and removes crabfarm from PATH. Your farm identity and cache stay unless you tick **Also delete my farm identity and cache** on the uninstall page; keeping them lets a reinstall rejoin the same farm.
+Before removing Crabfarm, remove its Cargo routing through **Settings → Cargo
+routing → Advanced controls**, or run `crabfarm route uninstall`. Quit the
+companion before removing its binaries.
 
-The uninstaller removes a global entry (`crabfarm enable --global`) that points at this install. Entries made with `crabfarm enable` **inside projects** are not found by it: run `crabfarm disable` in each of those projects BEFORE uninstalling (or install crabfarm again and run it then), otherwise cargo complains that the wrapper `crabfarm.exe` is gone.
+In Windows Settings, open **Apps → crabfarm → Uninstall** (or run `uninstall.exe`
+in `%LOCALAPPDATA%\Programs\crabfarm`). It stops the node, disables startup and
+removes crabfarm from PATH. Farm identity and cache remain unless you select
+**Also delete my farm identity and cache**; keeping them lets a reinstall rejoin
+the same farm. Separately built companion binaries are not removed by the
+installer.
 
----
+If you used the CLI wrapper configuration below, run `crabfarm disable` in each
+configured project before uninstalling. The uninstaller removes a global
+wrapper entry pointing at its install, but cannot find project-local entries.
+
+## CLI reference
+
+### Headless farm setup
+
+Use these commands instead of UI setup, not in addition to it:
+
+```powershell
+# First machine, once:
+crabfarm farm create --name desktop
+crabfarm farm invite --addr 192.168.1.20:47070
+
+# Second machine, once: paste the complete single-use invitation code.
+crabfarm farm join cf1-PASTE-THE-CODE-HERE --name notebook
+crabfarm status
+```
+
+CLI create/join starts the node in the background; UI setup requires an explicit
+**Start node** action. Only the first machine creates the farm. To leave an
+existing farm before joining another, use `crabfarm farm leave` (add `--yes` on
+the machine that created it); the old identity is backed up under `left-farms`.
+For optional startup at sign-in, use `crabfarm service install`.
+
+### Cargo routing
+
+```powershell
+crabfarm route install   # once per machine; Windows prepends user PATH
+crabfarm route enable    # from the repository or any worktree
+# Open a new terminal after PATH setup:
+crabfarm route status
+cargo build --release
+```
+
+On macOS/Linux, add the printed PATH line yourself. Use `crabfarm route disable`
+to disable a repository, `CRABFARM_ROUTE=off` to bypass routing for a process,
+and `crabfarm route uninstall` before removing Crabfarm. Rerun
+`crabfarm route install` after updates to refresh the dispatcher.
+
+### Alternative Cargo wrapper configuration
+
+For a one-off build or a project without Git, use A. B and C are alternatives
+that write machine-local Cargo configuration rather than enabling routing.
+
+**A. One command, nothing changed.** Use `crabfarm cargo` instead of `cargo`:
+
+```powershell
+crabfarm cargo build --release
+```
+
+`cargo crabfarm build --release` does exactly the same (cargo runs the `cargo-crabfarm` program the installer puts next to `crabfarm`).
+
+**B. Per project.** In the project folder:
+
+```powershell
+crabfarm enable
+```
+
+This adds two lines to `.cargo/config.toml` of that project (`rustc-wrapper` and `jobs`; three when you already use a wrapper such as `sccache`, which is kept on a line of its own, see below; nothing else is changed, your comments stay). From then on plain `cargo build`, `cargo check` and `cargo test` use the farm. It prints the `jobs` value it chose (your cores plus the free cores in the farm) and how to change it: `crabfarm enable --jobs 40`. Undo with `crabfarm disable`.
+
+Run it anywhere inside the project: in a workspace it writes to the workspace root (cargo ignores a `.cargo/config.toml` inside a member), and it prints which directory it chose. If you already use a wrapper such as `sccache` (in the project, a parent folder or `%USERPROFILE%\.cargo\config.toml`), crabfarm keeps it for the compiles that happen on your own machine and restores your setting on `crabfarm disable`. If the environment variable `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` is set, cargo uses that instead of the config file: `enable` warns, and plain `cargo build` does not use crabfarm until you unset it. `crabfarm cargo build` (option A) works anyway and keeps that wrapper for local compiles.
+
+Do not commit the file: it contains the path of `crabfarm.exe` on your machine. When git already tracks the project's `.cargo/config.toml` (shared linker or target settings), `enable` refuses and changes nothing; use `crabfarm cargo build` (option A) or `crabfarm enable --global` there, or `crabfarm enable --force` if you will keep the change out of commits. When the file is new, `enable` reminds you that git does not ignore it.
+
+**C. Everywhere.** `crabfarm enable --global` does the same in `%USERPROFILE%\.cargo\config.toml`, so every Rust project on this machine uses the farm. Undo with `crabfarm disable --global`. If the node is not running, builds just run locally; nothing breaks.
+
+**IDE and rust-analyzer.** With B or C, rust-analyzer's background `cargo check` also runs with crabfarm as the wrapper, so library crates it checks can be compiled by the farm too. If your editor behaves oddly, run `crabfarm disable` in the project and tell us. Tools that set the `RUSTC_WRAPPER` environment variable themselves (some CI scripts) override the config file; then crabfarm is simply not used.
+
+### Status and cache commands
+
+```powershell
+crabfarm status
+crabfarm status --watch # live view while building
+crabfarm cache stats    # entries, disk size and hit counters
+crabfarm cache clear    # clear cached results on this machine
+crabfarm node --stop    # stop without changing startup at sign-in
+```
 
 ## macOS and Linux
 
@@ -265,4 +346,14 @@ Install from a terminal. It never uses sudo and puts the programs in `~/.local/b
 curl -fsSL https://github.com/rennerdo30/crabfarm/releases/latest/download/install.sh | sh
 ```
 
-(or download `install.sh` and the archive, then `sh install.sh ./crabfarm-<version>-<target>.tar.gz`). `cargo crabfarm` works too (`cargo-crabfarm` is installed next to `crabfarm`). Make sure `~/.local/bin` is on your `PATH`: `crabfarm path add` prints the line to add to your shell profile. Then follow the same steps as above; `crabfarm service install` makes the node start at login (a LaunchAgent on macOS, a systemd user service on Linux). Paths differ: the config is `~/.local/share/crabfarm/config.toml` on Linux and `~/Library/Application Support/dev.renner.crabfarm/config.toml` on macOS.
+(Or download `install.sh` and the archive, then run
+`sh install.sh ./crabfarm-<version>-<target>.tar.gz`.) Make sure `~/.local/bin` is
+on your `PATH`: `crabfarm path add` prints the line to add to your shell profile.
+Build the companion separately using [ui/README.md](../ui/README.md#run), or use
+the CLI reference above. Optional `crabfarm service install` starts the node at
+login through a LaunchAgent on macOS or a systemd user service on Linux.
+
+The binaries run on these platforms, but distributed builds currently target
+matching Windows machines; mixed-OS farms are planned. Config paths are
+`~/.local/share/crabfarm/config.toml` on Linux and
+`~/Library/Application Support/dev.renner.crabfarm/config.toml` on macOS.

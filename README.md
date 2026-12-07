@@ -2,147 +2,267 @@
 
 # crabfarm
 
-### Adaptive scheduling for concurrent builds
+[![CI](https://github.com/tanynguyen97/crabfarm/actions/workflows/ci.yml/badge.svg)](https://github.com/tanynguyen97/crabfarm/actions/workflows/ci.yml)
 
-Select **Adaptive** in the UI's Settings → Build mode, or set
-`build_mode = "adaptive"` in the Crabfarm data home's `config.toml`, then
-restart the node. Eligible jobs prefer remote workers. Local compiler starts
-(including linking, incremental builds and Clippy) share a FIFO queue across
-Cargo invocations using the same data home, and wait for CPU/RAM headroom.
-Defaults: CPU below 85%, at least 1 GiB or 10% RAM reserved, and a 1 GiB
-estimated budget per compiler. Tune `adaptive_cpu_percent`,
-`adaptive_memory_reserve_mb` and `adaptive_job_memory_mb` in that config.
-Queued jobs keep their IPC connection alive instead of timing out. This is
-admission control, not a hard memory limit; build scripts and unrelated tools
-are not queued, and a missing node retains ordinary local fallback.
+Put your other machines to work on your Rust builds. Crabfarm wraps `rustc`,
+sends eligible compilation jobs to available peers, and restores their outputs
+for Cargo. Each machine can submit work, compile for others, or do both.
 
-[![ci](https://github.com/rennerdo30/crabfarm/actions/workflows/ci.yml/badge.svg)](https://github.com/rennerdo30/crabfarm/actions/workflows/ci.yml)
+This is the independently maintained [tanynguyen97/crabfarm](https://github.com/tanynguyen97/crabfarm)
+fork. Build and setup instructions below apply to this repository.
 
-Distributed `rustc` over a peer-to-peer farm of your own machines. Your notebook builds with your desktop's cores. The binaries run on Windows, macOS and Linux; a farm of Windows machines is what 1.0 distributes (see Status).
+The CLI and daemon build on Windows, macOS and Linux. **Distributed compilation
+currently targets Windows-to-Windows farms with matching Rust compilers.**
+Mixed-OS delegation remains planned. Linking, build scripts, test execution and
+other ineligible work stay on the submitting machine.
 
-Website: https://crabfarm.renner.dev
+## What you get
 
-> Status: crabfarm 1.0 distributes builds between Windows machines (same compiler on every machine). Mixed-OS farms are planned. See [docs/DESIGN.md](docs/DESIGN.md).
+- **A peer-to-peer build farm.** No central build server; nodes discover peers on
+  the LAN or connect through configured addresses on a VPN.
+- **An optional desktop companion.** Create and join farms, inspect machines,
+  follow job activity, manage caches and adjust build settings from a native
+  Rust UI with light/dark themes and a Windows tray.
+- **Ordinary Cargo commands.** Opt a Git repository and its linked worktrees
+  into routing, or use `crabfarm cargo` for individual builds. Existing compiler
+  cache wrappers remain available for local compilation.
+- **Scheduling controls.** Choose Automatic, Prefer remote, Prefer local or
+  Adaptive, and set local capacity separately from capacity offered to peers.
+- **Input and result reuse.** Retained inputs reduce uploads; compiled-result
+  caching can skip `rustc` altogether. Eligible registry dependencies can share
+  results across worktrees.
+- **Build visibility.** Live status, persistent job activity, aggregate Cargo
+  build reports and diagnostics show where work runs and why it falls back.
 
-## Desktop companion
+## Build this fork
 
-The optional native desktop UI shows your farm's machines and build activity,
-with controls for Cargo routing, scheduling, cache management and diagnostics.
-It supports light and dark themes, accent colors and a Windows tray, using Rust
-and iced with software rendering. See [ui/README.md](ui/README.md) to build it;
-release archives and the Windows installer currently include the CLI, daemon
-and Cargo dispatcher, but not the companion.
-
-**Machines · light theme**
-
-![crabfarm Machines page in the light theme, showing the local Garden PC and a Farm desktop worker](assets/screenshots/machines-light.png)
-
-**Appearance settings · dark theme**
-
-![crabfarm Appearance settings in the dark theme, with System, Light and Dark choices and four accent colors](assets/screenshots/appearance-dark.png)
-
-These images are rendered from the actual UI with sample data.
-[Image sources and regeneration](assets/screenshots/README.md).
-
-## Install
-
-New here? The [getting-started guide](docs/GETTING-STARTED.md) walks through installing, creating a farm, joining a second machine and using it in a Rust project.
-
-- **Windows:** run `crabfarm-<version>-setup.exe` from the [Releases page](https://github.com/rennerdo30/crabfarm/releases). It installs per user (no admin rights) and offers to add crabfarm to `PATH` and to start the node when you sign in. The `.zip` is the same without an installer.
-- **macOS and Linux:** `curl -fsSL https://github.com/rennerdo30/crabfarm/releases/latest/download/install.sh | sh` (no sudo; checks `SHA256SUMS.txt`; installs into `~/.local/bin`).
-
-- **GitHub Releases:** download the archive for your platform from the [Releases page](https://github.com/rennerdo30/crabfarm/releases) (Windows, Linux and macOS, x86_64 and aarch64), check it against `SHA256SUMS.txt`, unpack it and put `crabfarm`, `crabfarmd` and `cargo-crabfarm` on your `PATH`. The binaries are not code-signed, so Windows SmartScreen or macOS Gatekeeper may warn on the first run. Each archive also has build provenance: `gh attestation verify <archive> --repo rennerdo30/crabfarm`.
-- **From crates.io**, once 1.0.0 is published there: `cargo install crabfarm --locked`.
-
-Install it on every machine of the farm. The node also runs without a terminal: `crabfarm service install` starts it at login (Windows Run key, macOS LaunchAgent, Linux systemd user service), `crabfarm node --stop` stops it.
-
-## Quick start
+Install [Rust through rustup](https://rustup.rs/) and your platform's native
+linker/build tools. The repository pins Rust 1.100.0 in
+[rust-toolchain.toml](rust-toolchain.toml). Windows MSVC builds need Visual Studio
+Build Tools with the C++ toolchain and Windows SDK.
 
 ```sh
-# On the desktop (once)
-crabfarm farm create
-crabfarm node            # keep running (own terminal)
-crabfarm farm invite     # prints a one-time join code, valid 10 minutes
-
-# On the notebook (once)
-crabfarm farm join cf1-...@192.168.1.20:47070
-crabfarm node            # keep running (own terminal)
-
-# Then, instead of `cargo build`, in any Rust project on either machine:
-crabfarm cargo build --release
-cargo crabfarm build --release   # the same thing (cargo runs cargo-crabfarm)
-crabfarm status          # peers, free slots, how many jobs ran where
-crabfarm status --watch  # live view with slot bars, session deltas, and rates
-
-# Or switch a project over once, so plain `cargo build` uses the farm:
-crabfarm enable          # writes .cargo/config.toml; `crabfarm disable` undoes it
-crabfarm enable --global # every project on this machine
-
-# Or opt a Git repository and all its worktrees into automatic command routing:
-crabfarm route install   # Windows: prepend user PATH; Unix: print shell setup line
-crabfarm route enable   # run in the repo or any worktree; no project files changed
-crabfarm route status   # check after opening a new terminal
+git clone https://github.com/tanynguyen97/crabfarm.git
+cd crabfarm
+cargo build -p crabfarm --release --locked
 ```
 
-- `crabfarm cargo <args>` runs your `cargo` with crabfarm as `RUSTC_WRAPPER` (this replaces a `rustc-wrapper` such as sccache from your cargo config for that run) and, unless you pass `-j`, a job count that covers your slots plus the free slots of the farm. If the node is not running it says so and builds locally.
-- Only the first machine runs `farm create`; every other machine joins. A machine that created its own farm by mistake (or should move to another farm) runs `crabfarm farm leave` first: it stops the node and moves the old identity aside into `left-farms/` in the data directory (on the machine that created a farm it asks for `--yes`).
-- `crabfarm doctor` checks the setup of this machine (and of the project it runs in) and says how to fix each problem; `--fix` repairs the safe ones (starts the node, points autostart at this install), and `--dump` writes a secret-free diagnostic bundle (config, toolchains, peers, counters, recent `node.log`; add `--out <file>` to save it). `crabfarm update` installs the newest GitHub release over this install (setup or `install.sh` installs; `--check` only looks, `--pre` takes release candidates), checked against the release's `SHA256SUMS.txt`.
-- `farm invite` uses the first LAN IPv4 address of the machine and the node's port; pass `--addr host:port` for a VPN name or another address.
-- Machines find each other through mDNS on the LAN and through the addresses in join codes and gossip. For a VPN or another subnet, list them in `config.toml`: `peers = ["desktop.tailnet:47070"]`. Settings (`slots`, `local_slots`, `prefer_remote`, `mdns`, ...) are in [docs/DESIGN.md](docs/DESIGN.md) section 12; the data directory is `%APPDATA%\renner\crabfarm\data` on Windows, `~/.local/share/crabfarm` on Linux, `~/Library/Application Support/dev.renner.crabfarm` on macOS (`CRABFARM_HOME` overrides it).
-- Every machine runs the same node: it compiles for others and sends its own work out.
-- Library crates and proc macros compile wherever there is free capacity. Linking, build scripts and incremental workspace crates stay local (use `--release` or a profile without incremental to distribute workspace crates).
-- **Compile cache.** Every successful library compile is kept (default 10 GB, `cache = true`), on the machine that submitted it and on the peer that ran it, so a second build, a `cargo clean`, a branch switch or another machine in the farm reuses it instead of compiling again. Same compiler, same arguments, same sources and dependencies: same result, replayed with its warnings. `crabfarm cache stats` shows what it holds, `crabfarm cache clear` empties it, `crabfarm status` counts hits. A crate that compiles without a proc macro is cached after a local run too. A crate that uses a proc macro (which can read any file while rustc runs) is cached only from a run on a peer, where only the files crabfarm ships exist; its local results are never stored, so a macro that reads an outside file cannot be served stale (one that reads it only when it exists cannot be detected). `crabfarm cache stats` counts the local results not cached. Only built-in targets are cached. Reuse needs the same paths: the project must sit at the same path on the other machine (or after a branch switch), because rustc writes paths into its output; another path is a miss. Paths in `local_only` and `sensitive` are never cached.
-- Mutual TLS 1.3 between farm members only. Cached blobs on other machines are encrypted with the submitting machine's key.
-- Anything unusual falls back to a local build, so the output is always correct. `crabfarm status` counts every fallback by reason.
+This builds `crabfarm`, `crabfarmd` and `cargo-crabfarm`. Add the desktop companion
+with:
 
-### Windows Firewall
+```sh
+cargo build -p crabfarm-ui --release --locked
+```
 
-The first time `crabfarm node` listens on the network, Windows asks whether to allow it; answering needs administrator rights. Allow `crabfarm` on **private networks** for TCP port 47070 (or the port in your `listen` setting) on the machine that does the work (your desktop). Without it other machines cannot reach this node, and it can only work as a submitter. A notebook that only sends work needs no rule: it connects outward. Set `accept_remote_jobs = false` in its `config.toml` and list the desktop under `peers`; to avoid the prompt entirely also set `listen = "127.0.0.1:47070"` there. The local connection between cargo and the node uses `127.0.0.1` only and needs no rule.
+Cargo normally writes executables to `target/release/` (`.exe` on Windows); a
+machine-local Cargo configuration may select another target directory. Copy the
+executables to a stable folder on each machine, keeping the UI beside the
+matching CLI and daemon. Put that folder on your `PATH` to use the commands below.
 
-## Trust model
-Automatic routing covers `cargo build`, `check`, `test`, `clippy` and their built-in
-short forms in enabled repositories only. Current/future Git worktrees share the
-setting; another clone does not. Other commands pass through unchanged. Use
-`CRABFARM_ROUTE=off` to bypass routing for a process, `crabfarm route disable`
-to opt a repository out, and `crabfarm route uninstall` before removing Crabfarm.
-Shell aliases/functions and IDEs using an absolute Cargo path can bypass the
-dispatcher. The companion's **Cargo routing** page offers setup and on-demand checks.
-After updating Crabfarm, rerun `crabfarm route install` to refresh its dispatcher copy.
+Use builds from this fork throughout the farm, and update wrappers and nodes
+together when the wire protocol changes. The optional UI is built separately;
+ordinary backend builds do not compile its GUI dependencies. See the
+[companion guide](ui/README.md#run) for native dependencies and development launch
+options. On Windows, use `./scripts/ui-worktree.ps1 Start` for an isolated
+development instance in a linked worktree.
 
+## Connect your machines
 
-Farm members run each other's proc macros and compile each other's code. Only join machines you own. Details and what is out of scope: [SECURITY.md](SECURITY.md).
+Use machines you own and trust, with compatible Rust toolchains installed and a
+network path between them. Start with two Windows machines on the same LAN.
 
-## Repository architecture
+### Desktop setup
 
-The project is a nine-package Cargo workspace. The root `crabfarm` package keeps
-the `crabfarm`, `crabfarmd` and `cargo-crabfarm` binaries; seven libraries under
-`crates/` separate protocol, platform, compiler, storage, networking, node runtime
-and shared management. The optional `ui/` package depends on management, not the
-node engine. It is non-default and unpublished, so normal backend builds do not
-compile GUI dependencies. All packages share the root `Cargo.lock`.
+1. Launch `crabfarm-ui` on the first machine. Select **Create / join farm…**,
+   enter a machine name and leave the join code empty to create a farm.
+2. Select **Start node**. In **Machines → Invite machines**, enter an address
+   reachable from the second machine, such as `192.168.1.20:47070`, and create a
+   single-use code. Codes expire after ten minutes.
+3. Launch the companion on the second machine. Select **Create / join farm…**,
+   enter its name and paste the code, then start its node. The first node must
+   be running while the second machine joins.
+4. Check **Machines** for connected peers and compatible toolchains. Use
+   **Test this → remote** to verify an actual remote compilation.
+5. On the machine where you build, open **Settings → Cargo routing**, select a
+   trusted Git repository and choose **Set up & repair**. Review the PATH
+   changes, then restart the companion and open a new terminal.
 
-See [docs/DESIGN.md](docs/DESIGN.md#crate-architecture) for the ownership and
-dependency map, [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for checks, and
-[AGENTS.md](AGENTS.md) for repository agent rules.
+You can now run ordinary `cargo build --release` in that repository. **Overview**
+shows current capacity and activity; **Activity** shows individual jobs, cache
+reuse and local fallback reasons. Setup does not enable startup at sign-in;
+that is a separate option under **Settings → Startup**.
 
-## More
+![Machines page in the light theme, showing local and remote worker capacity](assets/screenshots/machines-light.png)
 
-- [docs/DESIGN.md](docs/DESIGN.md): how it works
-- [docs/ROADMAP.md](docs/ROADMAP.md): proposed build delegation and performance improvements
-- [docs/FIELD-NOTES-CCM.md](docs/FIELD-NOTES-CCM.md): one real deployment, measured, including what stays local
-- [docs/FIELD-NOTES-NETWORK.md](docs/FIELD-NOTES-NETWORK.md): the path between two machines, and why a relayed link is slow
-- [CHANGELOG.md](CHANGELOG.md): what changed
-- [SECURITY.md](SECURITY.md): reporting a vulnerability, trust model
-- [docs/RELEASING.md](docs/RELEASING.md): how releases are made
+The screenshot uses sample data rendered by the actual UI. See
+[screenshot sources](assets/screenshots/README.md) for regeneration instructions.
 
-Retained job inputs save uploads even when a crate still compiles on a peer;
-`crabfarm status` and Settings > Cache report input reuse separately from result
-hits. Worktree sharing defaults on for eligible registry dependencies on Windows
-x64 MSVC with Rust 1.100+. It requires the same registry source paths and protocol
-10 throughout the farm. Stable paths can change artifact and debug information.
-Set `cache_worktrees = false` or turn it off under Settings > Cache. See
-[DESIGN section 16](docs/DESIGN.md#16-compile-cache-cf-28).
+### Headless setup
+
+The CLI provides the same farm setup without the companion. Create the farm
+only on the first machine:
+
+```sh
+crabfarm farm create --name desktop
+crabfarm node
+```
+
+Leave the node running. In another terminal on that machine, generate an invite:
+
+```sh
+crabfarm farm invite --addr 192.168.1.20:47070
+```
+
+On the second machine, replace the example code with the full invitation:
+
+```sh
+crabfarm farm join 'cf1-...@192.168.1.20:47070' --name notebook
+crabfarm node
+```
+
+In another terminal, check the farm and build a project:
+
+```sh
+crabfarm status
+crabfarm cargo build --release
+```
+
+`cargo crabfarm build --release` is an equivalent entry point. Each machine's
+node must be running to participate. `crabfarm service install` explicitly enables
+per-user startup at sign-in and starts the node; `crabfarm node --stop` asks a
+running node to shut down.
+
+## Use Cargo your way
+
+| Workflow | Setup | Build command |
+| --- | --- | --- |
+| One build at a time | None beyond a running, configured node | `crabfarm cargo build --release` |
+| A Git repository and its worktrees | `crabfarm route install`, then `crabfarm route enable` inside the repository | `cargo build --release` |
+| Cargo configuration for a workspace | `crabfarm enable` inside the workspace | `cargo build --release` |
+
+Routing handles `build`, `check`, `test`, `clippy` and their built-in short forms
+in enabled repositories. Other commands pass through. Registrations cover
+current and future linked worktrees; another clone needs its own registration.
+No project files change. Windows routing installation prepends the dispatcher
+directory to the user PATH; Unix installation prints a shell setup line.
+
+After setup, open a new terminal and run `crabfarm route status`. Shell aliases
+and IDEs using an absolute Cargo path can bypass the dispatcher. The dispatcher
+installs `cargo` routing; `crabfarm path add` separately adds the Crabfarm command
+folder to PATH. Set `CRABFARM_ROUTE=off` for a process to bypass routing, or use
+`crabfarm route disable` to opt out a repository.
+
+`crabfarm enable` instead edits the workspace's `.cargo/config.toml`; its
+`--global` option applies to all projects on that machine. Use `crabfarm disable`
+with the matching scope to undo it. Keep configuration containing machine-specific
+executable paths out of version control.
+
+Crabfarm preserves an existing compiler wrapper, such as sccache, as an inner
+wrapper for local runs. Explicit Cargo job counts are respected. If the node is
+unavailable or a job cannot safely run remotely, compilation falls back locally.
+
+## Scheduling and cache behavior
+
+**Settings → Builds** controls local slots, serving slots, remote-job acceptance
+and build mode. Automatic weighs available capacity and upload cost. Prefer
+remote uses an eligible free peer first; Prefer local uses local slots first.
+Adaptive prefers peers and queues local compiler starts across builds sharing
+the same data home until CPU and RAM headroom are available. Adaptive admission
+is an estimate, so it does not impose a hard memory limit on the build.
+
+Release builds are a useful first test: incremental workspace compilation stays
+local by default. Linking, build-script execution, test harnesses and
+`clippy-driver` also stay local, while eligible dependency compilation can still
+use the farm. More machines help most when there is enough parallel compilation
+to offset input transfer and returned artifact costs.
+
+**Settings → Cache** distinguishes input reuse from compiled-result hits. A
+retained input avoids another upload; a result hit restores compiler outputs
+without compiling. Reuse requires compatible compiler identity, target, arguments
+and tracked inputs. General result reuse remains path-sensitive. Worktree sharing
+uses stable compiler paths for eligible registry libraries on Windows x86-64
+MSVC with Rust 1.100+, and is enabled by default. It can change paths represented
+in debug information; turn it off with `cache_worktrees = false` when needed.
+
+Proc macros can read files outside tracked inputs. The default **Sandbox** policy
+permits eligible remote proc-macro consumers, with limitations for optional
+external files. Choose **Settings → Builds → Proc-macro inputs → Strict** to keep
+those consumers local and bypass Crabfarm result reuse for them. See the
+[cache design and limitations](docs/DESIGN.md#16-compile-cache-cf-28).
+
+## Network and trust
+
+Nodes use mutually authenticated TLS 1.3. Joining requires an invitation from the
+farm creator. Peers receive the source needed to compile a job and may execute
+its proc macros, so farm membership is a trust decision. Encrypted transport and
+encrypted cached blobs do not hide active compilation inputs from the worker.
+See [SECURITY.md](SECURITY.md) for the trust model.
+
+The default peer port is TCP **47070**. Windows workers need an inbound firewall
+exception for the actual node executable on private networks; allowing it may
+require administrator rights. A machine that only submits can set
+`accept_remote_jobs = false`. For a VPN or another subnet, use a reachable invite
+address and configure static peers:
+
+```toml
+peers = ["desktop.my-tailnet.ts.net:47070"]
+```
+
+Configuration lives in `config.toml` under the data home. The existing default
+paths are `%APPDATA%\renner\crabfarm\data` on Windows,
+`~/.local/share/crabfarm` on Linux and
+`~/Library/Application Support/dev.renner.crabfarm` on macOS. `CRABFARM_HOME`
+overrides the location. Restart the node after manual configuration edits.
+
+Use `local_only` path prefixes to keep selected source trees on the submitting
+machine. `sensitive` prefixes permit remote compilation but prevent retained
+inputs; neither category enters the compiled-result cache. Configuration fields
+and defaults are documented in [DESIGN section 12](docs/DESIGN.md#12-configuration-configtoml).
+
+## Inspect and troubleshoot
+
+```sh
+crabfarm status --watch
+crabfarm route status
+crabfarm doctor
+crabfarm cache stats
+crabfarm doctor --dump --out crabfarm-diagnostics.txt
+```
+
+In the companion, use **Settings → Cargo routing → Check only** for diagnosis
+and **Machines** for directional remote-compile tests. `crabfarm doctor --fix`
+applies supported repairs, including starting the node and correcting its
+autostart executable path.
+
+Routed Cargo builds print aggregate reports and save bounded history under
+`<home>/build-reports/history.json`. Set `CRABFARM_BUILD_REPORT=0` for an invocation
+to disable printing and saving. Node counters can include concurrent builds;
+stage timings can overlap, so use wall time when comparing builds.
+
+## Work on Crabfarm
+
+The Cargo workspace contains nine packages: the root application, seven
+libraries under `crates/`, and the optional `ui/` companion. Protocol, platform,
+compiler, storage, networking, node runtime and management have separate owners.
+The UI depends on management rather than the node engine. All packages share the
+root lockfile.
+
+Read [CONTRIBUTING.md](docs/CONTRIBUTING.md) for package-aware checks, self-hosted
+build configuration and Windows worktree isolation. Before handing off changes,
+preview and run the affected verification gate:
+
+```sh
+sh scripts/verify.sh --dry-run
+sh scripts/verify.sh
+```
+
+- [Design](docs/DESIGN.md): architecture, execution, configuration and protocol.
+- [Desktop companion](ui/README.md): UI features, builds and development lifecycle.
+- [Roadmap](docs/ROADMAP.md): proposed delegation and performance improvements.
+- [Changelog](CHANGELOG.md): releases and unreleased changes in this fork.
+- [Releasing](docs/RELEASING.md): version synchronization and release procedures.
+- [Network field notes](docs/FIELD-NOTES-NETWORK.md): diagnosing direct and relayed links.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+[MIT](LICENSE).

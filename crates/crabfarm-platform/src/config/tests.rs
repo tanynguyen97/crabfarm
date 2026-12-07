@@ -10,6 +10,17 @@ fn adaptive_mode_is_opt_in() {
 }
 
 #[test]
+fn capacity_defaults_to_half_logical_cpus_with_one_minimum() {
+    let logical_cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let expected = (logical_cpus / 2)
+        .max(1)
+        .min(crate::proto::MAX_JOBS as usize) as u32;
+    let config = Config::default();
+    assert_eq!(config.slots, expected);
+    assert_eq!(config.local_slots, expected);
+}
+
+#[test]
 fn adaptive_limits_reject_zero_budgets_and_invalid_cpu_thresholds() {
     for text in [
         "adaptive_cpu_percent = 0",
