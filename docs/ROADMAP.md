@@ -1,10 +1,9 @@
 # Build delegation and performance roadmap
 
-Status: Batch 1 is complete and Batch 2 is in progress. Supported incremental
-libraries now record their local artifacts so eligible downstream libraries can
-delegate. Operator-declared extra files work with the existing sandbox mapping.
-Metadata-only binaries and test harnesses now delegate, with exact result reuse
-and Cargo freshness checks. Controlled executable linking is the next batch.
+Status: Batch 1 is complete. Batch 2 delivered local recording for incremental
+libraries, operator-declared extra inputs, and metadata-only binary and test
+harness delegation. Batch 3 has a reproducible Windows x64 MSVC baseline;
+executable and test-harness linking still run locally.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -38,7 +37,7 @@ priority over broad cache and input optimizations.
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
 | 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
-| 3 | Planned | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
+| 3 | Baseline verified | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
 | Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
@@ -168,10 +167,35 @@ Local Cargo
   -> local Cargo continues; tests run locally
 ```
 
-Start opt-in with one controlled same-host/target environment, initially simple
-binaries and test harnesses without arbitrary external native libraries, linker
-scripts or custom linker flags. Windows x64 MSVC is a candidate for the first
-configuration, subject to verifying its linker and SDK inputs.
+Start opt-in on Windows x64 MSVC with the bundled `rust-lld.exe`, zero debug
+info and exactly `/Brepro` and `/DEBUG:NONE` as additional linker flags. Keep
+custom linker flags, PDB-producing profiles, native dependencies outside the
+verified toolchain and SDK, and proc-macro consumers outside the first profile.
+Do not add these flags to existing builds automatically: the local and remote
+invocations must use the same profile explicitly.
+
+The [independent baseline](../scripts/probe-msvc-linking.ps1) can be run with
+`pwsh -NoProfile -File scripts/probe-msvc-linking.ps1`. With Rust 1.100.0,
+Visual Studio 2022 Build Tools and Windows SDK 10.0.20348.0, a simple binary
+and test harness built in separate directories produced byte-identical `.exe`
+files with the controlled flags, matching dep-info after path mapping, and
+both ran from the submitting directory. Without `/DEBUG:NONE`, both emitted
+PDBs even with `debuginfo=0`; `/Brepro` alone still yielded different executable
+and PDB bytes across directories. This baseline exercises the compiler and
+linker on a single machine. It does not validate farm transfer or a second
+installation.
+
+The linker's reproduction archive also showed implicit inputs from three
+installations: Rust's standard-library archives, MSVC runtime import libraries
+such as `vcruntime.lib`, and Windows SDK import libraries such as `kernel32.lib`
+and `ucrt.lib`. An invocation with no Cargo `-l` arguments still requires these
+files. The next implementation step is to verify a bounded, ordered set of
+linker search roots and the compiler, linker, sysroot and native library content
+they expose. Both ends must resolve the profile from their own installations;
+a remote request must never supply executable or search paths on the peer.
+Reject unknown search roots, ambiguous resolution and incomplete profiles before
+admitting any executable link job. Compare two independent installations and
+exercise a changed library or linker fingerprint before enabling delegation.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.
