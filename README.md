@@ -58,6 +58,43 @@ Install it on every machine of the farm. The node also runs without a terminal: 
 
 ## Quick start
 
+### Using the desktop companion
+
+Use the desktop companion to set up and manage your farm. It is not yet included
+in release archives or the Windows installer; follow the
+[companion build and launch instructions](ui/README.md#run) on each machine.
+Keep `crabfarm-ui` beside the matching `crabfarm` and `crabfarmd` binaries.
+
+1. **Create the farm on the first machine.** Launch `crabfarm-ui` and select
+   **Create / join farm…** in the sidebar. Enter a machine name and leave the join
+   code empty to create a farm. After setup, select **Start node** in the sidebar.
+2. **Create an invitation.** On **Machines**, select **Invite machines**, enter
+   an address reachable from the second machine (for example,
+   `192.168.1.20:47070`), then select **Create single-use code** and **Copy code**.
+   The code expires after 10 minutes. Only invite machines you own and trust.
+3. **Join the second machine.** Launch its companion, select **Create / join
+   farm…**, enter a machine name and paste the invitation code. Complete setup,
+   then select **Start node**. The first machine's node must be running while
+   the second machine joins.
+4. **Check the connection.** Open **Machines** to confirm both nodes are
+   connected and inspect their capacity. **Overview** and **Activity** show
+   build activity.
+5. **Enable Cargo routing on the machine where you build.** In
+   **Settings → Cargo routing**, select a trusted Rust repository and use
+   **Set up & repair** to enable routing for that repository and its worktrees.
+   Review the PATH changes before confirming. Restart the companion and open a
+   new terminal after PATH setup, then use ordinary `cargo build --release`,
+   `cargo test`, or `cargo clippy` commands in that repository.
+
+Use **Settings** for build scheduling, cache management and optional startup at
+sign-in. On Windows, starting the node may require a private-network firewall
+exception (see [Windows Firewall](#windows-firewall) below).
+
+### CLI reference
+
+For headless machines, scripts or troubleshooting, the equivalent CLI workflow
+is shown below. You do not need to repeat it after setting up through the UI.
+
 ```sh
 # On the desktop (once)
 crabfarm farm create
