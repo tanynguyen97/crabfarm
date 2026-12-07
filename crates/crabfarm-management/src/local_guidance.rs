@@ -69,7 +69,7 @@ pub fn for_reason(reason: LocalReason) -> Guidance {
         ),
         LocalOnlyPath => (
             Intentional,
-            "A configured local_only path keeps this job on the submitting machine.",
+            "A protected path keeps this job on the submitting machine.",
             "No repair is needed; preserve the configured source boundary.",
         ),
         LocalSlotFree => (
@@ -100,7 +100,7 @@ pub fn for_reason(reason: LocalReason) -> Guidance {
         NotEligible => (
             Blocked,
             "Input coverage or preparation could not be verified; this aggregate reason can also include strict proc-macro policy decisions.",
-            "Check node.log and the proc-macro policy count. Generated inputs must be covered by the package, OUT_DIR or verified dependency/native inputs, with mappable paths. Arbitrary extra file declarations are not supported yet. Strict proc-macro consumers intentionally stay local because native macro reads are unverified.",
+            "Check the proc-macro policy count and input setup. Generated files can travel through OUT_DIR or the submitting node’s extra_inputs list. Each declared file must be a readable regular file at its canonical path and pass path policy. Strict proc-macro consumers intentionally stay local.",
         ),
         UnsupportedInvocation => (
             Intentional,

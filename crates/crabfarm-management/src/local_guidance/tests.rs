@@ -20,17 +20,13 @@ fn guidance_covers_every_existing_reason_and_unknown_future_reasons() {
 }
 
 #[test]
-fn safety_policy_guidance_does_not_offer_an_unsupported_input_setting() {
+fn input_guidance_preserves_path_and_proc_macro_policy() {
     let environment = for_reason(LocalReason::EnvDependency);
     assert!(environment.next_step.contains("forward_env"));
     assert!(environment.next_step.contains("accept_env"));
     assert!(environment.next_step.contains("Never-list"));
     let inputs = for_reason(LocalReason::NotEligible);
-    assert!(
-        inputs
-            .next_step
-            .contains("Arbitrary extra file declarations are not supported yet")
-    );
+    assert!(inputs.next_step.contains("extra_inputs"));
     assert!(
         inputs
             .next_step

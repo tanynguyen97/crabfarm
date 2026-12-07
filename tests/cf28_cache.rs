@@ -1808,3 +1808,101 @@ incremental = true
     );
     assert_eq!(output(), "403");
 }
+
+#[test]
+fn declared_generated_file_is_delegated_and_invalidates_exact_results() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let canonical = tmp.path().canonicalize().unwrap();
+    let root = crabfarm::proto::ClientPath::from_local(&canonical, tmp.path())
+        .unwrap()
+        .to_local();
+    let work = root.join("work");
+    let generated = work.join("generated/data.txt");
+    let required = work.join("generated/required.txt");
+    let package = work.join("reader");
+    let target = root.join("target");
+    write(
+        &package.join("Cargo.toml"),
+        "[package]\nname = 'reader'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &package.join("src/lib.rs"),
+        "pub fn data() -> &'static str { include_str!(\"../../generated/data.txt\") }\n",
+    );
+    write(
+        &package.join("src/main.rs"),
+        "fn main() { println!(\"{}\", reader::data()); }\n",
+    );
+    write(&generated, "first");
+    write(&required, "declared even if unused in this invocation");
+    let paths = format!(
+        "[[extra_inputs]]\npackage = {:?}\nfiles = [{:?}, {:?}]",
+        package.to_string_lossy().replace('\\', "/"),
+        generated.to_string_lossy().replace('\\', "/"),
+        required.to_string_lossy().replace('\\', "/")
+    );
+    let (mut node, peer) = two_nodes(
+        &root,
+        &format!("prefer_remote = true\ncache_worktrees = false\n{paths}"),
+        "cache = false",
+    );
+    let build = |node: &Node, expected: &str| {
+        let mut cmd = cargo_build_command(&node.home, &package, &target);
+        cmd.current_dir(&package)
+            .env_remove("CRABFARM_BUILD_REPORT");
+        let out = run(cmd, 90);
+        assert!(out.ok, "{}\n{}", out.stderr, node_log(&node.home));
+        let app = target
+            .join("release")
+            .join(format!("reader{}", std::env::consts::EXE_SUFFIX));
+        let result = run(Command::new(app), 15);
+        assert!(result.ok, "{}", result.stderr);
+        assert_eq!(result.stdout.trim(), expected);
+        out.stderr
+    };
+    let first = build(&node, "first");
+    assert_eq!(
+        remote_ok(&node.home),
+        1,
+        "{first}\n{}",
+        node_log(&node.home)
+    );
+    write(&generated, "other");
+    wipe(&target);
+    let second = build(&node, "other");
+    assert_eq!(
+        remote_ok(&node.home),
+        2,
+        "{second}\n{}",
+        node_log(&node.home)
+    );
+    wipe(&target);
+    let third = build(&node, "other");
+    assert_eq!(remote_ok(&node.home), 2, "{third}");
+    assert!(third.contains("1 cache hits (1 local, 0 farm)"), "{third}");
+    std::fs::remove_file(&required).unwrap();
+    wipe(&target);
+    let missing = build(&node, "other");
+    assert_eq!(remote_ok(&node.home), 2, "{missing}");
+    assert!(missing.contains("NotEligible 1"), "{missing}");
+    assert!(missing.contains("0 cache hits"), "{missing}");
+
+    // A declared file cannot override local-only policy even if a result for
+    // the same inputs already exists from before that policy was configured.
+    write(&required, "declared even if unused in this invocation");
+    let protected = generated.to_string_lossy().replace('\\', "/");
+    restart(
+        &mut node,
+        peer.port,
+        &format!(
+            "prefer_remote = true\ncache_worktrees = false\nlocal_only = [{protected:?}]\n{paths}"
+        ),
+        true,
+    );
+    wipe(&target);
+    let refused = build(&node, "other");
+    assert_eq!(remote_ok(&node.home), 0, "{refused}");
+    assert!(refused.contains("LocalOnlyPath 1"), "{refused}");
+    assert!(refused.contains("0 cache hits"), "{refused}");
+}

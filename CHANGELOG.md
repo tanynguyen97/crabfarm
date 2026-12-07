@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let the submitting operator declare extra files for eligible packages. Exact
+  results track each file's content; missing or protected files keep work local.
+
 - Record verified artifacts from supported local incremental libraries so their
   downstream libraries can delegate during Cargo's pipelined builds. Requires
   matching protocol 13 wrappers and nodes.

@@ -2,7 +2,8 @@
 
 Status: Batch 1 is complete and Batch 2 is in progress. Supported incremental
 libraries now record their local artifacts so eligible downstream libraries can
-delegate. Explicit extra file inputs are next.
+delegate. Operator-declared extra files work with the existing sandbox mapping.
+Metadata-only binaries and test harnesses are the next eligibility expansion.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -35,7 +36,7 @@ priority over broad cache and input optimizations.
 | Batch | Status | Work | Dependency and purpose |
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
-| 2 | Local incremental recording done; extra inputs next | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
+| 2 | Local recording and extra inputs done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
 | 3 | Planned | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
@@ -104,9 +105,8 @@ an explanation and next step, distinguishing intentional local restrictions and
 placement from blocked delegation and local retries. Remedies cover incremental
 profiles, the explicit strip option and its reuse cost, toolchain/target inspection
 and installation, wrapper dependency recording, generated/native input coverage,
-and explicit permitted environment forwarding. Arbitrary extra input declarations
-remain unsupported; strict macro inputs and security/equivalence checks remain
-in force. Counted strict-policy decisions are split from generic `NotEligible`
+and explicit permitted environment forwarding. The guidance points to the submitting node’s extra input declarations and keeps
+strict macro rules and equivalence checks in force. Counted strict-policy decisions are split from generic `NotEligible`
 without double-counting. `NoPeer` does not claim a particular missing toolchain.
 Build reports use interval deltas; all surfaces explain that node bypasses and
 build scripts are outside the observed rustc history. See
@@ -122,8 +122,11 @@ build scripts are outside the observed rustc history. See
   library, checks local linking and Cargo freshness, and rebuilds after input
   changes. Unsupported local commands remain outside this recording path. See
   [DESIGN.md section 4](DESIGN.md#4-discovery-membership-and-load-balancing).
-- Support explicitly declared extra file inputs for eligible crates, including
-  generated inputs where their path use can be mapped and verified.
+- Implemented: submitting operators can approve individual extra files by exact
+  package in `[[extra_inputs]]`. A loopback fixture builds with a generated file
+  outside the package, invalidates exact results after a same-size edit and
+  falls back when a declaration is missing or a file is protected. See
+  [DESIGN.md section 12](DESIGN.md#12-configuration-configtoml).
 - Explain the existing incremental-strip option in the CLI/UI. Keep it an
   explicit choice, and measure the loss of local incremental reuse.
 - Expand supported flags only with argument parsing, peer guard checks and

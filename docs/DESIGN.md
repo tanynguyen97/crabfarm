@@ -1012,7 +1012,20 @@ A compiler identity and its target must match within the same installation. Reso
   2. `OUT_DIR` contents (recursively) if set. Generated `.rs` files in `OUT_DIR` are checked on non-comment lines for embedded local paths (`CARGO_MANIFEST_DIR` / package dir or `OUT_DIR`, e.g. `khronos_api` build scripts); if found, the job runs locally so a peer never tries to read a submitter path outside its sandbox (CF-43).
   3. Dependency libraries: every file passed with `--extern`, plus the **transitive closure** that rustc finds through `-L dependency=` (it needs the metadata of indirect dependencies, and proc macros re-exported by a dependency, e.g. `serde` re-exporting `serde_derive`). The closure comes from the node's **dependency graph** (`depgraph.rs`): for every submitted remote-eligible rustc invocation (local or remote) and supported tracked incremental library, the node records `produced library file → its --extern files` (keyed by client path, with size and mtime). The entry is created as *pending* when the wrapper submits and stamped when the invocation ends, so a pipelined dependent that starts when the metadata is announced already finds it; a pending entry older than 30 minutes is unknown. A failed invocation drops its entries. Tracked local libraries also require a verified artifact notice before their pending records can be used (section 4). Invocations that bypass the node are not recorded, so their dependents run locally. Closure = transitive walk of that map from the job's `--extern` files. For `--crate-type proc-macro` crates (which link), transitive `.rmeta` entries recorded during pipelined builds are promoted to their sibling `.rlib` path so proc-macro compilation on a peer has the `.rlib` format rustc requires; if that `.rlib` is missing or changed in `depgraph`, the job fails safe to local (CF-41). If any file in the walk is unknown (built before crabfarm was used) or changed since it was recorded, the job runs locally (and is recorded). If the closure contains a proc-macro library, the job gets `needs_host = true`.
       Completed dependency records also capture a streaming BLAKE3 content hash. Exact size/mtime matches remain the fast path; when only mtime differs (Cargo can rewind check-mode `.rmeta` timestamps after the wrapper exits), the node accepts the dependency only if its size and freshly verified content hash match the completed record. Missing, unreadable, size-changed or hash-changed files still force local execution. Hashing checks size/mtime before and after the read and fails closed on an observed concurrent change; it never learns a new baseline from a changed dependency. Diagnostics use the same validation. The versioned local `depgraph.bin` format preserves legacy entries without hashes: they remain valid only at their exact recorded stamps until rebuilt through crabfarm. Old executables treat the new format as an empty cache; the wire protocol is unchanged.
-   4. Native libraries: for each `-l [static=]name`, the file `name.lib` (msvc) or `libname.a` (others) found in `-L native=`/`-L all=`/`-L` directories.
+   4. Explicit extra files: the submitter can add files for an exact package via
+      `[[extra_inputs]]` in its own `config.toml` (section 12). The job needs a
+      Cargo manifest directory containing its primary source. Each file is
+      materialized at its normal mapped path and enters the manifest and exact
+      result key with a fresh BLAKE3 digest. Worktree sharing is disabled for
+      these jobs. A missing, unreadable, non-regular, aliased or oversized file
+      forces local execution before cache lookup or dispatch. A declaration
+      cannot name an output of the job or a file in its compiler output directory.
+      Declared `.rs`
+      files are also checked for embedded package, parent and `OUT_DIR` paths.
+      Declarations cannot override `local_only`, `sensitive`, or the node's data
+      directory boundary. Only the listed files are added; existing dep-info,
+      sandbox-output validation and strict macro policy still apply.
+   5. Native libraries: for each `-l [static=]name`, the file `name.lib` (msvc) or `libname.a` (others) found in `-L native=`/`-L all=`/`-L` directories.
 - The submitting node caches file hashes by (path, size, mtime) so unchanged files cost no hashing.
 - **Have/need**: the submitter sends the manifest (path, hash, size, executable); the peer answers `NeedBlobs [hash]` for blobs not in its store; the submitter streams those. Outputs a peer produced stay in its store (encrypted with the submitter's key), so dependency rlibs are almost never uploaded.
 - **Input reuse accounting**: on the submitter, each remote attempt tracks the unique input hash/size set and the union of `NeedBlobs` requests. Conflicting sizes or unknown requests fail closed. Only the first `Started` publishes the attempt atomically: `input_jobs_started`, `input_jobs_reused`, `input_blobs_reused`, `input_bytes_reused`, `input_blobs_requested`, `input_bytes_requested`. Requested/reused bytes are uncompressed unique content, never an estimate of compressed traffic or of time saved. An upload that never reaches rustc Started contributes nothing; a compilation that later fails or retries still avoided that upload and counts. Keepalives, local runs and compile-cache replays do not count. `input_reuse_supported = 1` is always present, including at zero jobs; older nodes lacking it report unavailable. All counters reset with the node. Status, watch and cache stats show these separately from compiled-result hits; watch deltas reset on counter decreases. The companion shows both groups on Settings > Cache.
@@ -1114,6 +1127,28 @@ adaptive_memory_reserve_mb = 1024 # Adaptive: reserve this or 10% of RAM, whiche
 adaptive_job_memory_mb = 1024    # Adaptive: estimated RAM budget per local compiler
 ```
 
+The submitting operator can approve additional files per package. Add tables
+at the end of the node's `config.toml` and restart that node:
+
+```toml
+[[extra_inputs]]
+package = "/work/project/reader"
+files = ["/work/project/generated/data.txt"]
+```
+
+Use canonical absolute local paths (on Windows, for example,
+`C:/work/project/generated/data.txt`). The package matches exactly; it does not
+apply to its dependencies. Up to 64 packages with up to 64 files each are
+supported. There is no directory or glob expansion, and no declaration is read
+from project files or the network. Only approve files that may be sent to farm
+peers. For generated files, finish generation before rustc starts and use paths
+that remain valid in the mapped layout, such as a relative `include_str!`.
+An embedded machine-specific path still causes fallback; source and binary
+contents are never patched to make them portable. The normal peer transfer,
+retention and size policies apply. Existing cache rules still require dep-info
+coverage; extra declarations do not add Cargo freshness tracking for files
+that rustc or the build script did not report.
+
 ## 13. Observability
 
 Management can sample authenticated status and activity over one connection. Node ownership and readiness are separate observations; launch does not prove readiness. Settings confirmation decodes typed active values from the existing status encoding and does not substitute saved values for missing active ones. Watch and build reports use the reported node instance to detect restarts (watch falls back to counter resets with older nodes). A missing counter does not prove zero. Operational logs record a remote compiler exit code without its diagnostics. Diagnostic payloads remain available to the wrapper and are omitted from debug formatting.
@@ -1130,7 +1165,7 @@ are distinguished from blocked delegation and local retries. Guidance covers
 incremental profile settings and the explicit incremental-strip option (including
 lost reuse), toolchain/target checks, unrecorded or changed dependency artifacts,
 generated/native input coverage, and explicit non-secret environment declarations
-and forwarding. It offers no unsupported arbitrary file-input setting and never
+and forwarding. It explains operator-approved extra inputs and never
 suggests weakening authentication, input validation or the strict macro safeguard.
 `NoPeer` remains an aggregate compatibility/availability reason, not a diagnosis
 of a particular missing compiler or target. Unknown future reasons stay visible
