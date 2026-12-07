@@ -1083,7 +1083,9 @@ A separate native macOS companion job runs Clippy and UI unit tests, then builds
 the UI beside the CLI and daemon.
 These checks complement the per-host authenticated loopback tests; the
 full workflow also needs a build, local link/run and Cargo freshness check
-on a real Windows/macOS farm.
+on a real Windows/macOS farm. The [2026-12-07 field trial](FIELD-NOTES-MACOS.md)
+passed a directed authenticated metadata compile in 587 ms; the full live
+library/link/freshness check remained incomplete.
 
 ## 16. Compile cache (CF-28)
 
