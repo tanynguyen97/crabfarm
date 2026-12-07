@@ -71,14 +71,47 @@ pub fn stop_node(data_dir: &Path, timeout: Duration) -> anyhow::Result<bool> {
         .enable_all()
         .build()
         .context("start async runtime")?;
-    rt.block_on(async {
-        let mut conn = ipc::connect(data_dir)
-            .await
-            .context("a node holds the data directory but does not answer on local IPC")?;
-        conn.send(&Message::Shutdown).await?;
-        anyhow::Ok(())
-    })?;
     let deadline = Instant::now() + timeout;
+    rt.block_on(async {
+        loop {
+            // Ownership precedes IPC publication at startup. Retry connection
+            // failures within the same deadline, never bypass authentication.
+            if !node_running(data_dir) {
+                return anyhow::Ok(());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(remaining, ipc::connect(data_dir)).await {
+                Ok(Ok(mut conn)) => {
+                    tokio::time::timeout(
+                        deadline.saturating_duration_since(Instant::now()),
+                        conn.send(&Message::Shutdown),
+                    )
+                    .await
+                    .context("timed out sending authenticated node shutdown")??;
+                    return Ok(());
+                }
+                Ok(Err(error)) if Instant::now() >= deadline => {
+                    return Err(error).context(
+                        "a node holds the data directory but does not answer on local IPC",
+                    );
+                }
+                Err(_) => anyhow::bail!(
+                    "a node holds the data directory but does not answer on local IPC within {} s",
+                    timeout.as_secs()
+                ),
+                Ok(Err(_)) => {
+                    tokio::time::sleep(
+                        Duration::from_millis(100)
+                            .min(deadline.saturating_duration_since(Instant::now())),
+                    )
+                    .await;
+                }
+            }
+        }
+    })?;
+    if !node_running(data_dir) {
+        return Ok(true);
+    }
     while Instant::now() < deadline {
         if !node_running(data_dir) {
             return Ok(true);

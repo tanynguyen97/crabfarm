@@ -32,3 +32,56 @@ fn a_held_lock_counts_as_running() {
     let _lock = node::NodeLock::acquire(d.path()).unwrap();
     assert!(node_running(d.path()));
 }
+
+#[test]
+fn stop_waits_for_a_starting_node_to_publish_authenticated_ipc() {
+    let d = tempfile::tempdir().unwrap();
+    let lock = node::NodeLock::acquire(d.path()).unwrap();
+    let home = d.path().to_owned();
+    let server = std::thread::spawn(move || {
+        let _lock = lock;
+        std::thread::sleep(Duration::from_millis(300));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (listener, token) = ipc::bind(&home).await.unwrap();
+                let (socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut conn = crabfarm_net::transport::FramedConn::new(socket);
+                assert_eq!(
+                    ipc::authenticate(&mut conn, &token).await,
+                    ipc::Auth::Accepted
+                );
+                assert!(matches!(
+                    conn.recv().await.unwrap(),
+                    Some(Message::Shutdown)
+                ));
+                ipc::unpublish(&home);
+            });
+    });
+    let stopped = stop_node(d.path(), Duration::from_secs(2));
+    let served = server.join();
+    assert!(stopped.unwrap());
+    served.unwrap();
+}
+
+#[test]
+fn stop_accepts_startup_exit_without_ipc_and_bounds_unreachable_ownership() {
+    let d = tempfile::tempdir().unwrap();
+    let lock = node::NodeLock::acquire(d.path()).unwrap();
+    let server = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(lock);
+    });
+    assert!(stop_node(d.path(), Duration::from_secs(2)).unwrap());
+    server.join().unwrap();
+    let _lock = node::NodeLock::acquire(d.path()).unwrap();
+    let started = Instant::now();
+    assert!(stop_node(d.path(), Duration::from_millis(200)).is_err());
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(node_running(d.path()));
+}

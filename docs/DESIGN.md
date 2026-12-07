@@ -744,6 +744,12 @@ them. Once the original path is free, failure to schedule deletion of the rename
 leftover at reboot does not fail the update; the next install or uninstall retries
 cleanup without terminating the process that still uses that executable.
 
+Authenticated shutdown tolerates startup ownership before IPC publication: it
+retries connection failures within the same 20-second shutdown deadline, then
+waits for the lock to be released within the remaining budget. A startup that
+exits without publishing IPC counts as stopped; an unreachable owner still fails
+at the deadline, without killing any process or bypassing authentication.
+
 At startup, when the configured listen address is not yet assigned to a network interface (for example, Tailscale is still starting at Windows sign-in), the node logs one warning and retries that same address once per second for up to 120 seconds. A shutdown cancellation interrupts this wait. Other bind errors, including an occupied port or denied permission, fail immediately; an address that remains unavailable fails with the original socket error after the deadline. Only a received Ctrl-C signal requests shutdown; failure to register the console signal listener is logged and leaves the background node running with authenticated IPC shutdown available. Windows autostart is a per-user sign-in entry, not a boot service or a process supervisor: it does not restart a node after a later exit.
 
 The commands:
