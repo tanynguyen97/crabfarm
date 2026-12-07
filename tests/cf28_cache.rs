@@ -1698,3 +1698,113 @@ fn shared_registry_dependency_leaves_cargo_fresh_in_separate_worktrees() {
         "cache replay must not count as another input reuse attempt"
     );
 }
+
+#[test]
+fn debug_library_delegates_with_a_pipelined_incremental_dependency() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("debug-workspace");
+    let target = tmp.path().join("debug-target");
+    write(
+        &work.join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["producer", "consumer", "app"]
+resolver = "3"
+[profile.dev]
+incremental = false
+[profile.dev.package.producer]
+incremental = true
+"#,
+    );
+    for (name, deps, file, source) in [
+        ("producer", "", "lib.rs", "pub fn base() -> u32 { 40 }"),
+        (
+            "consumer",
+            "producer = { path = \"../producer\" }",
+            "lib.rs",
+            "pub fn value() -> u32 { producer::base() + 2 }",
+        ),
+        (
+            "app",
+            "consumer = { path = \"../consumer\" }",
+            "main.rs",
+            "fn main() { println!(\"{}\", consumer::value()); }",
+        ),
+    ] {
+        write(
+            &work.join(name).join("Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\n{deps}\n"
+            ),
+        );
+        write(&work.join(name).join("src").join(file), source);
+    }
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "cache = false\ncache_worktrees = false\nlocal_slots = 1\nprefer_remote = true",
+        "cache = false\ncache_worktrees = false",
+    );
+    let build = || {
+        let mut cmd = crabfarm(&node.home);
+        cmd.current_dir(&work)
+            .args(["cargo", "build", "-p", "app", "--color", "never", "-j", "2"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env_remove("CRABFARM_BUILD_REPORT")
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        let built = run(cmd, 120);
+        assert!(built.ok, "{}\n{}", built.stderr, node_log(&node.home));
+        built.stderr
+    };
+    let app = target
+        .join("debug")
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let output = || {
+        let result = run(Command::new(&app), 15);
+        assert!(result.ok);
+        result.stdout.trim().to_string()
+    };
+    let first = build();
+    assert_eq!(
+        remote_ok(&node.home),
+        1,
+        "{first}\n{}",
+        node_log(&node.home)
+    );
+    assert!(first.contains("Incremental 1"), "{first}");
+    assert_eq!(output(), "42");
+
+    let fresh = build();
+    assert!(!fresh.contains("Compiling"), "{fresh}");
+    assert_eq!(remote_ok(&node.home), 1, "{fresh}");
+
+    let producer = work.join("producer/src/lib.rs");
+    write(&producer, "pub fn base() -> u32 { 400 }\n");
+    let changed = build();
+    assert_eq!(
+        remote_ok(&node.home),
+        2,
+        "{changed}\n{}",
+        node_log(&node.home)
+    );
+    assert_eq!(output(), "402");
+    let consumer = work.join("consumer/src/lib.rs");
+    write(
+        &consumer,
+        "pub fn value() -> u32 { producer::base() + 3 }\n",
+    );
+    let consumer_only = build();
+    assert!(
+        !consumer_only.contains("Compiling producer"),
+        "{consumer_only}"
+    );
+    assert_eq!(
+        remote_ok(&node.home),
+        3,
+        "{consumer_only}\n{}",
+        node_log(&node.home)
+    );
+    assert_eq!(output(), "403");
+}

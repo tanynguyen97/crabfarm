@@ -5,9 +5,30 @@ use crabfarm_protocol::proto::{
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 11);
+    assert_eq!(PROTO_VERSION, 12);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
+        (
+            Message::TrackLocalLibrary {
+                job_id: JobId([2; 16]),
+                crate_name: "x".into(),
+                produces: vec![ClientPath::parse(PathStyle::Posix, "/x").unwrap()],
+                externs: Vec::new(),
+            },
+            {
+                let mut bytes = vec![45];
+                bytes.extend_from_slice(&[2; 16]);
+                bytes.extend_from_slice(&[1, b'x', 1, 1, 2, b'/', b'x', 0]);
+                bytes
+            },
+        ),
+        (Message::LocalArtifactChecked, vec![47]),
+        (
+            Message::LocalArtifact {
+                path: ClientPath::parse(PathStyle::Posix, "/x").unwrap(),
+            },
+            vec![46, 1, 2, b'/', b'x'],
+        ),
         (Message::ReloadSettings, vec![37]),
         (Message::SettingsReloaded, vec![38]),
         (Message::Keepalive, vec![26]),

@@ -15,6 +15,7 @@ use std::process::Command;
 
 mod capture;
 mod environment;
+mod local_library;
 mod submission;
 mod toolchain;
 
@@ -82,6 +83,12 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
             let why = &rejection.why;
             if debug {
                 eprintln!("crabfarm: local ({why})");
+            }
+            if rejection.reason == LocalReason::Incremental
+                && let Some(code) =
+                    local_library::track(rustc, args, &expanded, &opts, &cfg, &data_dir)
+            {
+                return code;
             }
             adaptive_passthrough(rustc, args, rejection.reason)
         }

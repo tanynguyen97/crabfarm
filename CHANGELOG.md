@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Record verified artifacts from supported local incremental libraries so their
+  downstream libraries can delegate during Cargo's pipelined builds. Requires
+  matching protocol 12 wrappers and nodes.
+
 - Rank the reasons builds stayed local in build reports, status/watch and UI
   Activity. Show what to check and distinguish intentional local work from
   blocked delegation and retries.

@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 11;
+pub const PROTO_VERSION: u16 = 12;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -463,7 +463,25 @@ pub enum Message {
         stage: TimingStage,
         elapsed_ms: u64,
     },
+    /// Local IPC only: an incremental library stays local but its announced
+    /// artifacts can satisfy the dependency graph of later jobs.
+    TrackLocalLibrary {
+        job_id: JobId,
+        crate_name: String,
+        produces: Vec<ClientPath>,
+        externs: Vec<ClientPath>,
+    },
+    /// The wrapper pauses this Cargo artifact notice until the node checks it.
+    LocalArtifact {
+        path: ClientPath,
+    },
+    LocalArtifactChecked,
 }
+
+/// Limits for metadata sent by the local-only library wrapper.
+pub const MAX_TRACKED_LOCAL_OUTPUTS: usize = 2;
+pub const MAX_TRACKED_LOCAL_EXTERNS: usize = 256;
+pub const MAX_TRACKED_LOCAL_PATH: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimingStage {
@@ -772,6 +790,20 @@ impl std::fmt::Debug for Message {
                 .field("stage", stage)
                 .field("elapsed_ms", elapsed_ms)
                 .finish(),
+            Message::TrackLocalLibrary {
+                job_id,
+                crate_name,
+                produces,
+                externs,
+            } => f
+                .debug_struct("TrackLocalLibrary")
+                .field("job_id", job_id)
+                .field("crate_name", &log_safe(crate_name))
+                .field("produces", &produces.len())
+                .field("externs", &externs.len())
+                .finish(),
+            Message::LocalArtifact { .. } => f.write_str("LocalArtifact"),
+            Message::LocalArtifactChecked => f.write_str("LocalArtifactChecked"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

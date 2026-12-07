@@ -313,3 +313,68 @@ fn proc_macro_closure_includes_transitive_rlib_when_intermediate_was_pipelined()
         Some(r"C:\deps\LIBFOO-1.rlib".into())
     );
 }
+
+#[test]
+fn announced_local_outputs_require_fresh_evidence_and_keep_the_first_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = make(dir.path(), "libunit.rmeta", "old");
+    let output = std::slice::from_ref(&artifact);
+    let local = artifact.to_local();
+    let mut graph = DepGraph::default();
+    let generation = graph.begin_announced(output, &[]);
+    graph.announce_owned(&artifact, generation, 1024);
+    assert_eq!(
+        graph.closure(output),
+        Err(Unknown::NotRecorded(artifact.clone()))
+    );
+
+    std::fs::write(&local, "metadata from rustc").unwrap();
+    graph.announce_owned(&artifact, generation, 1024);
+    assert_eq!(graph.closure(output).unwrap(), output);
+    std::fs::write(&local, "different metadata after notification").unwrap();
+    graph.announce_owned(&artifact, generation, 1024);
+    assert_eq!(
+        graph.closure(output),
+        Err(Unknown::Changed(artifact.clone()))
+    );
+    graph.finish_owned(output, generation, true);
+    assert_eq!(
+        graph.closure(output),
+        Err(Unknown::NotRecorded(artifact.clone()))
+    );
+    assert_eq!(graph.state_of(&artifact), None);
+}
+
+#[test]
+fn announced_local_outputs_survive_success_only_and_never_learn_missing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = make(dir.path(), "libunit.rmeta", "old");
+    let output = std::slice::from_ref(&artifact);
+    let local = artifact.to_local();
+    let mut graph = DepGraph::default();
+    let generation = graph.begin_announced(output, &[]);
+    std::fs::write(&local, "announced before failed codegen").unwrap();
+    graph.announce_owned(&artifact, generation, 1024);
+    assert!(graph.closure(output).is_ok());
+    graph.abandon_owned(output, generation);
+    assert!(graph.closure(output).is_err());
+
+    let generation = graph.begin_announced(output, &[]);
+    std::fs::write(&local, "announced then removed").unwrap();
+    graph.announce_owned(&artifact, generation, 1024);
+    std::fs::remove_file(&local).unwrap();
+    assert_eq!(
+        graph.closure(output),
+        Err(Unknown::Changed(artifact.clone()))
+    );
+    graph.finish_owned(output, generation, true);
+    assert!(graph.closure(output).is_err());
+
+    let generation = graph.begin_announced(output, &[]);
+    std::fs::write(&local, "verified output").unwrap();
+    graph.announce_owned(&artifact, generation, 1024);
+    graph.finish_owned(output, generation, true);
+    let persisted = dir.path().join("depgraph.bin");
+    graph.save(&persisted).unwrap();
+    assert_eq!(DepGraph::load(&persisted).closure(output).unwrap(), output);
+}

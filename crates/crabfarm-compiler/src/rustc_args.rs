@@ -147,6 +147,62 @@ pub fn classify(args: &[String], opts: &ClassifyOptions) -> Classified {
     }
 }
 
+/// Recover the output/extern plan of an incremental plain library without
+/// authorizing a remote invocation or changing any arguments of the local run.
+/// Only Cargo's ordinary named outputs with JSON artifact notices are tracked.
+pub fn incremental_library(
+    expanded: &[String],
+    opts: &ClassifyOptions<'_>,
+) -> Option<RemoteCandidate> {
+    if !has_incremental(expanded) {
+        return None;
+    }
+    let mut artifacts = false;
+    let mut i = 0;
+    while i < expanded.len() {
+        if let Some(flag) = parse_flag(expanded, i).ok()? {
+            match flag.name {
+                "-o" => return None,
+                "--emit" if flag.value.contains('=') => return None,
+                "--json" => artifacts = flag.value.split(',').any(|kind| kind == "artifacts"),
+                _ => {}
+            }
+            i += flag.original.len();
+        } else {
+            i += 1;
+        }
+    }
+    if !artifacts {
+        return None;
+    }
+    let candidate = classify_inner(
+        expanded,
+        &ClassifyOptions {
+            strip_incremental: true,
+            ..*opts
+        },
+    )
+    .ok()?;
+    if candidate.is_proc_macro
+        || !candidate.link_libs.is_empty()
+        || candidate
+            .search_dirs
+            .iter()
+            .any(|(kind, _)| kind != "dependency")
+        || candidate.produces.is_empty()
+        || candidate.produces.len() > crate::proto::MAX_TRACKED_LOCAL_OUTPUTS
+        || candidate.externs.len() > crate::proto::MAX_TRACKED_LOCAL_EXTERNS
+        || candidate
+            .produces
+            .iter()
+            .chain(&candidate.externs)
+            .any(|path| path.path.len() > crate::proto::MAX_TRACKED_LOCAL_PATH)
+    {
+        return None;
+    }
+    Some(candidate)
+}
+
 /// Render structured args to strings, using `map` for each client path
 /// (identity rendering for a local run, sandbox mapping on a peer).
 ///

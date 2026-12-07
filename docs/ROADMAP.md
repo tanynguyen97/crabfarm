@@ -1,8 +1,8 @@
 # Build delegation and performance roadmap
 
-Status: Batch 1 is complete. The proc-macro input safeguard, build reports
-and actionable fallback guidance are implemented. Broader library eligibility
-is the next item in Batch 2.
+Status: Batch 1 is complete and Batch 2 is in progress. Supported incremental
+libraries now record their local artifacts so eligible downstream libraries can
+delegate. Explicit extra file inputs are next.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -35,7 +35,7 @@ priority over broad cache and input optimizations.
 | Batch | Status | Work | Dependency and purpose |
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
-| 2 | Planned | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
+| 2 | Local incremental recording done; extra inputs next | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
 | 3 | Planned | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
@@ -116,8 +116,12 @@ build scripts are outside the observed rustc history. See
 
 ### Broader library eligibility
 
-- Improve dependency recording for relevant local and pipelined invocations so
-  their downstream libraries are not unnecessarily blocked as unknown.
+- Implemented for supported incremental libraries: keep the producer local and
+  record its verified artifacts through authenticated IPC before Cargo releases
+  pipelined consumers. A debug workspace fixture delegates the downstream
+  library, checks local linking and Cargo freshness, and rebuilds after input
+  changes. Unsupported local commands remain outside this recording path. See
+  [DESIGN.md section 4](DESIGN.md#4-discovery-membership-and-load-balancing).
 - Support explicitly declared extra file inputs for eligible crates, including
   generated inputs where their path use can be mapped and verified.
 - Explain the existing incremental-strip option in the CLI/UI. Keep it an
