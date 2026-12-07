@@ -165,7 +165,7 @@ pub(super) fn sandbox_path(map: &SandboxMap, p: &ClientPath) -> anyhow::Result<P
 /// `ATTEMPTS` tries (about ten minutes with the defaults).
 /// Try to remove `dir` until it is gone; `true` when it is. Logs the first
 /// failure and the end, never file names inside the directory.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(super) fn retry_remove(
     dir: &Path,
     attempts: u32,

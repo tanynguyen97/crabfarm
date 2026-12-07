@@ -43,15 +43,26 @@ pub struct Policy<'a> {
 /// Everything that can be decided without touching the file system.
 pub fn validate_spec(spec: &JobSpec, policy: &Policy) -> Result<(), String> {
     check_caps(spec)?;
-    if !spec.cache_paths.is_empty() && spec.toolchain.host != policy.peer_host {
-        return Err("stable compiler paths require the submitter host".into());
+    let same_host = spec.toolchain.host == policy.peer_host;
+    if !same_host {
+        if spec.needs_host
+            || spec
+                .inputs
+                .iter()
+                .any(|input| crate::paths::is_proc_macro_lib(&input.path))
+        {
+            return Err("host-dependent inputs require a matching host".into());
+        }
+        if !spec.cache_paths.is_empty() {
+            return Err("stable compiler paths require the submitter host".into());
+        }
     }
     if !crate::cache_paths::validate(spec) {
         return Err("invalid stable compiler path policy".into());
     }
     check_crate_name(spec)?;
     check_collisions(spec, policy.case_insensitive)?;
-    validate_args(&spec.args, spec.toolchain.host == policy.peer_host)?;
+    validate_args(&spec.args, same_host)?;
     validate_env(spec, policy)
 }
 

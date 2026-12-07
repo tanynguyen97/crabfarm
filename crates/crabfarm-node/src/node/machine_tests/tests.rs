@@ -1,6 +1,5 @@
 use super::*;
 use crate::node::tests::{make_test_node, test_farm_identities};
-#[cfg(windows)]
 use crate::{node::PeerState, proto::PeerInfo};
 
 fn status(host: &str) -> Status {
@@ -24,7 +23,7 @@ fn status(host: &str) -> Status {
 }
 
 #[test]
-fn directed_test_requires_matching_compiler_target_host_and_admission() {
+fn directed_test_requires_matching_compiler_source_target_and_admission() {
     let local = status("x86_64-pc-windows-msvc");
     let mut remote = local.clone();
     assert!(common_toolchain(&local, &remote).is_ok());
@@ -39,13 +38,29 @@ fn directed_test_requires_matching_compiler_target_host_and_admission() {
         common_toolchain(&local, &remote),
         Err(Outcome::NotAccepting)
     );
+    let mut mac = status("aarch64-apple-darwin");
+    assert_eq!(common_toolchain(&local, &mac), Err(Outcome::NoToolchain));
+    mac.targets[0].push(local.host_triple.clone());
     assert_eq!(
-        common_toolchain(&local, &status("aarch64-apple-darwin")),
-        Err(Outcome::Incompatible)
+        common_toolchain(&local, &mac),
+        Ok(local.toolchains[0].clone())
+    );
+    assert_eq!(common_toolchain(&mac, &local), Err(Outcome::NoToolchain));
+}
+
+#[test]
+fn mac_diagnostic_fixture_uses_posix_paths_and_the_source_target() {
+    let mac = status("aarch64-apple-darwin");
+    let spec = fixture_spec(mac.toolchains[0].clone());
+    assert_eq!(spec.cwd.style, PathStyle::Posix);
+    assert_eq!(spec.target, mac.host_triple);
+    assert!(spec.inputs[0].path.path.ends_with("/lib.rs"));
+    assert!(
+        !spec.needs_host,
+        "the metadata fixture can run on a different host"
     );
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn directed_compiles_and_reverse_request_use_real_authenticated_executor() {
     let tmp = tempfile::tempdir().unwrap();
@@ -54,8 +69,12 @@ async fn directed_compiles_and_reverse_request_use_real_authenticated_executor()
     let (id_a, id_b) = test_farm_identities(&dir_a, "host", "worker");
     let mut a = make_test_node(&dir_a, id_a, 1);
     let mut b = make_test_node(&dir_b, id_b, 1);
+    let host = crate::toolchain::query(std::path::Path::new("rustc"))
+        .unwrap()
+        .host;
     for node in [&mut a, &mut b] {
         let node = Arc::get_mut(node).unwrap();
+        node.host_triple = host.clone();
         node.toolchains = crate::toolchain::Toolchains::scan(&node.data_dir, false).unwrap();
     }
     let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

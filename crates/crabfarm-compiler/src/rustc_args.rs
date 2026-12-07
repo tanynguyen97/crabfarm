@@ -9,10 +9,12 @@ use std::path::Path;
 
 mod classify;
 mod parser;
+mod portable;
 use classify::classify_inner;
 pub(crate) use parser::{
     ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, parse_flag,
 };
+pub use portable::translate_relative_paths;
 
 /// Result of classifying one invocation.
 // The candidate is the common large case and is consumed once; boxing it would

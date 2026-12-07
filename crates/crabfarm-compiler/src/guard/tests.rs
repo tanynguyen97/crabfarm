@@ -560,6 +560,24 @@ fn link_args_are_judged_by_what_gets_linked() {
     assert_eq!(validate_args(&with("rlib", "link-arg=-x"), false), Ok(()));
 }
 
+#[test]
+fn cross_host_jobs_cannot_compile_or_load_a_proc_macro() {
+    let mut job = spec(vec![], &[]);
+    let policy = Policy {
+        peer_host: "aarch64-apple-darwin",
+        accept_env: &[],
+        node_has: &|_| false,
+        case_insensitive: false,
+        accept_build_env: true,
+    };
+    assert!(validate_spec(&job, &policy).is_ok());
+    job.args.push(p("--crate-type=proc-macro"));
+    assert!(validate_spec(&job, &policy).is_err());
+    job.args.pop();
+    job.inputs.push(input(r"C:\w\deps\pm.dll", b"fixture"));
+    assert!(validate_spec(&job, &policy).is_err());
+}
+
 fn input(path: &str, content: &[u8]) -> InputFile {
     InputFile {
         path: cp(path),

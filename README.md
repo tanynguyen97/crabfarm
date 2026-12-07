@@ -22,7 +22,7 @@ Distributed `rustc` over a peer-to-peer farm of your own machines. Your notebook
 
 Website: https://crabfarm.renner.dev
 
-> Status: crabfarm 1.0 distributes builds between Windows machines (same compiler on every machine). Mixed-OS farms are planned. See [docs/DESIGN.md](docs/DESIGN.md).
+> Status: crabfarm 1.0 distributes builds between Windows machines (same compiler on every machine). To try a mixed farm, see [using a Mac as a Windows build worker](docs/GETTING-STARTED.md#try-a-mac-as-a-worker-for-a-windows-build). This path is experimental.
 
 ## Desktop companion
 

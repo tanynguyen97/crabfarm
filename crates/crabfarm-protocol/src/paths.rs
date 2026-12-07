@@ -15,6 +15,13 @@ pub fn host_style() -> PathStyle {
     }
 }
 
+/// Dynamic rustc dependencies can be host-loaded proc-macro libraries. Both
+/// the submitter's dependency graph and the executor use this conservative test.
+pub fn is_proc_macro_lib(p: &ClientPath) -> bool {
+    let lower = p.path.to_ascii_lowercase();
+    lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib")
+}
+
 /// Translate a validated path between physical and logical cache roots.
 /// Longest prefix wins; replacement is component bounded and lexical.
 pub fn cache_path(

@@ -69,13 +69,12 @@ pub async fn run(
     })
     .await?;
     let toolchains = toolchains.context("scan toolchains")?;
-    let host_triple = match host_triple {
-        Some(h) => h,
-        None => {
-            tracing::warn!("`rustc -vV` failed; using a guess for the host triple");
+    let host_triple = host_triple
+        .or_else(|| toolchains.list().into_iter().next().map(|tc| tc.id.host))
+        .unwrap_or_else(|| {
+            tracing::warn!("no rustc found; using a guess for the host triple");
             format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
-        }
-    };
+        });
     let mut tls = TlsContext::new(&id)?;
     tls.host_triple = host_triple.clone();
 

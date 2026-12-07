@@ -15,7 +15,7 @@ mod validation;
 
 use auto::{AUTO_FILE, load_auto, newly_added, write_auto};
 use process::{kill_pid, run_capture, wait_with_timeout};
-use scan::scan_installed;
+use scan::{rustup_command, scan_installed};
 pub use validation::{
     valid_commit_date, valid_commit_hash, valid_release, valid_target, validate_request,
 };
@@ -327,15 +327,12 @@ impl Toolchains {
     pub fn resolve(&self, id: &ToolchainId, target: &str) -> Option<Installed> {
         let spec = Self::install_spec(id);
         let mut st = self.lock();
-        let found = st
+        if let Some(found) = st
             .installed
             .iter()
-            .find(|t| t.id.same_compiler(id))
-            .cloned();
-        if let Some(t) = &found
-            && t.targets.iter().any(|x| x == target)
+            .find(|t| t.id.same_compiler(id) && t.targets.iter().any(|x| x == target))
         {
-            return found;
+            return Some(found.clone());
         }
         if st.stopping || !self.inner.auto_install || st.installing.is_some() {
             return None;
@@ -350,7 +347,9 @@ impl Toolchains {
         if st.failed.contains(&key) {
             return None;
         }
-        if found.is_none() && st.auto.len() >= self.inner.max_auto {
+        if st.auto.len() >= self.inner.max_auto
+            && !st.installed.iter().any(|t| t.id.same_compiler(id))
+        {
             tracing::warn!(
                 "toolchain {spec} not installed: {} auto-installed toolchains reach max_auto_toolchains",
                 st.auto.len()
@@ -403,7 +402,7 @@ impl Toolchains {
         if found.is_none() {
             tracing::info!("installing toolchain {spec}");
             let before: Vec<String> = self.list().into_iter().map(|t| t.name).collect();
-            let mut cmd = Command::new("rustup");
+            let mut cmd = rustup_command();
             cmd.args([
                 "toolchain",
                 "install",
@@ -445,7 +444,7 @@ impl Toolchains {
         };
         if !t.targets.iter().any(|x| x == target) {
             tracing::info!("adding target {target} to {}", t.name);
-            let mut cmd = Command::new("rustup");
+            let mut cmd = rustup_command();
             cmd.args(["target", "add", "--toolchain", &t.name, target]);
             self.run_recorded(cmd, INSTALL_TIMEOUT)?;
             self.rescan()?;
@@ -489,7 +488,7 @@ impl Toolchains {
     /// [`newly_added`]); never touches anything else. Failures are logged.
     fn uninstall_auto(&self, names: &[String]) {
         for name in names {
-            let mut cmd = Command::new("rustup");
+            let mut cmd = rustup_command();
             cmd.args(["toolchain", "uninstall", name]);
             if let Err(e) = self.run_recorded(cmd, UNINSTALL_TIMEOUT) {
                 tracing::warn!("could not uninstall {name}: {e:#}");

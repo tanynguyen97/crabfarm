@@ -856,3 +856,42 @@ fn build_script_probes_inside_out_dir_are_detected() {
         Some(r"E:\w\tgt\debug\build\util\bshash\out")
     ));
 }
+
+#[test]
+fn portable_arguments_translate_only_known_path_positions() {
+    let mut args = vec![
+        "--crate-name",
+        "fixture",
+        r"src\lib.rs",
+        "--crate-type=lib",
+        "--out-dir",
+        r"build\out",
+        r"-Ldependency=build\deps",
+        "--extern",
+        r"dep=build\deps\libdep.rlib",
+        r"--emit=metadata=build\out\fixture.rmeta,dep-info",
+        "--cfg",
+        r#"label="literal\value""#,
+        "--remap-path-prefix",
+        r"src\=logical\",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+    let primary =
+        translate_relative_paths(&mut args, PathStyle::Windows, PathStyle::Posix).unwrap();
+    assert_eq!(primary, Some((r"src\lib.rs".into(), "src/lib.rs".into())));
+    assert!(args.contains(&"build/out".into()));
+    assert!(args.contains(&"-Ldependency=build/deps".into()));
+    assert!(args.contains(&"dep=build/deps/libdep.rlib".into()));
+    assert!(args.contains(&"--emit=metadata=build/out/fixture.rmeta,dep-info".into()));
+    assert!(args.contains(&r#"label="literal\value""#.into()));
+    assert!(args.contains(&r"src\=logical\".into()));
+    let before = args.clone();
+    assert!(
+        translate_relative_paths(&mut args, PathStyle::Posix, PathStyle::Posix)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(args, before);
+}

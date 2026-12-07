@@ -249,6 +249,141 @@ async fn builds_lib_end_to_end() {
     );
 }
 
+/// macOS CI installs the Windows target explicitly. An ordinary library should
+/// generate Windows code on the Mac without invoking a Windows linker.
+#[cfg(any(windows, unix))]
+#[tokio::test]
+#[ignore = "requires the x86_64-pc-windows-msvc rustup target"]
+async fn executor_compiles_windows_client_library() {
+    portable_client_library(PathStyle::Windows, "x86_64-pc-windows-msvc").await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "requires the aarch64-apple-darwin rustup target"]
+async fn executor_compiles_macos_client_library() {
+    portable_client_library(PathStyle::Posix, "aarch64-apple-darwin").await;
+}
+
+#[cfg(any(unix, windows))]
+async fn portable_client_library(style: PathStyle, target: &str) {
+    let f = fixture();
+    assert!(f.tc.targets.iter().any(|t| t == target), "install {target}");
+    let (root, separator, arch, os) = if style == PathStyle::Windows {
+        (r"C:\crabfarm-ci", '\\', "x86_64", "windows")
+    } else {
+        ("/crabfarm-ci", '/', "aarch64", "macos")
+    };
+    let source = format!(
+        "#[cfg(not(all(target_arch = \"{arch}\", target_os = \"{os}\")))]\n\
+         compile_error!(\"wrong target\");\nmod helper;\n\
+         pub fn names() -> (&'static str, &'static str) {{ (file!(), helper::name()) }}\n{SRC}"
+    );
+    let mut spec = lib_spec(&f, &source, true);
+    let client_path = |path: &str| ClientPath::parse(style, &format!("{root}/{path}")).unwrap();
+    let primary = format!("src{separator}lib.rs");
+    let child_name = format!("src{separator}helper.rs");
+    let input = client_path(&primary);
+    spec.cwd = ClientPath::parse(style, root).unwrap();
+    let relative_out = format!("build{separator}out");
+    spec.out_dir = client_path(&relative_out);
+    spec.toolchain.host = target.into();
+    spec.target = target.into();
+    spec.inputs[0].path = input;
+    let child = b"pub fn name() -> &'static str { file!() }";
+    let hash = BlobHash::of(child);
+    f.store.put(OWNER, &KEY, &hash, child).unwrap();
+    spec.inputs.push(InputFile {
+        path: client_path(&child_name),
+        hash,
+        size: child.len() as u64,
+        executable: false,
+    });
+    spec.dirs = vec![spec.out_dir.clone()];
+    spec.env.clear();
+    spec.args = vec![
+        Arg::Plain("--crate-name=fixture".into()),
+        Arg::Plain("--crate-type=lib".into()),
+        Arg::Plain("--emit=dep-info,metadata,link".into()),
+        Arg::Plain("--error-format=json".into()),
+        Arg::Plain("--json=artifacts".into()),
+        Arg::Plain(primary.clone()),
+        Arg::Plain("--out-dir".into()),
+        Arg::Plain(relative_out.clone()),
+        Arg::Plain(format!("--target={target}")),
+    ];
+    let (result, events) = collect(
+        &ctx(&f, Duration::from_secs(30)),
+        &spec,
+        &f.tc,
+        CancellationToken::new(),
+    )
+    .await;
+    result.unwrap();
+    assert!(
+        matches!(events.last(), Some(ExecEvent::Exit(0))),
+        "{events:?}"
+    );
+    for name in ["libfixture.rmeta", "libfixture.rlib", "fixture.d"] {
+        let expected = client_path(&format!("{relative_out}/{name}"));
+        let data = events
+            .iter()
+            .find_map(|event| match event {
+                ExecEvent::Output { path, data, hash } if path == &expected => {
+                    assert_eq!(BlobHash::of(data), *hash);
+                    Some(data)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"));
+        if name.ends_with(".d") {
+            let dep_info = std::str::from_utf8(data).unwrap();
+            assert!(
+                dep_info.contains(&format!("{relative_out}{separator}fixture.d:")),
+                "{dep_info}"
+            );
+            for source in [&primary, &child_name] {
+                assert!(
+                    dep_info
+                        .lines()
+                        .any(|line| line.strip_suffix(':') == Some(source)),
+                    "{dep_info}"
+                );
+            }
+        } else if name.ends_with(".rlib") {
+            for source in [&primary, &child_name] {
+                assert!(
+                    data.windows(source.len())
+                        .any(|bytes| bytes == source.as_bytes()),
+                    "missing file!() path {source}"
+                );
+            }
+        }
+    }
+
+    if style != crate::paths::host_style() {
+        assert!(events.iter().any(|e| matches!(e, ExecEvent::Stderr(line)
+            if crate::rewrite::artifact(line).is_some_and(|(path, emit)|
+                emit == "metadata" && path == client_path(&format!("{relative_out}/libfixture.rmeta")).path))));
+        // An include! path can have different observable spelling on the two
+        // hosts. Refuse it before starting rustc or sending any artifacts.
+        let source = b"include!(\"nested/file.rs\");";
+        let hash = BlobHash::of(source);
+        f.store.put(OWNER, &KEY, &hash, source).unwrap();
+        spec.inputs[0].hash = hash;
+        spec.inputs[0].size = source.len() as u64;
+        let (result, events) = collect(
+            &ctx(&f, Duration::from_secs(30)),
+            &spec,
+            &f.tc,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(result.unwrap_err().to_string().contains("source inclusion"));
+        assert!(events.is_empty(), "{events:?}");
+    }
+}
+
 #[tokio::test]
 async fn outputs_are_collected_without_artifact_notifications() {
     // Human error format, no --json=artifacts: only the exit-time scan finds the files.

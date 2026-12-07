@@ -46,3 +46,14 @@ fn scan_lists_active_toolchain() {
     let again = Toolchains::scan(d.path(), false).unwrap();
     assert_eq!(again.list().len(), list.len());
 }
+
+#[test]
+fn macos_service_finds_the_users_rustup_without_shell_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_cargo = dir.path().join(".cargo");
+    let bin = user_cargo.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("rustup"), b"test executable").unwrap();
+    assert_eq!(macos_rustup(Some(&user_cargo)), bin.join("rustup"));
+    assert_eq!(macos_rustup(Some(dir.path())), PathBuf::from("rustup"));
+}

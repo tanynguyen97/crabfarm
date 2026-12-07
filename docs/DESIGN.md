@@ -228,9 +228,13 @@ never an arbitrary third node. Each source admits one test at a time, with a
 90-second overall deadline and shutdown/requester-disconnect cancellation.
 Normal direct/dial-back job connections, Reserve admission, sandbox validation,
 input upload and the existing rustc executor are used. A fixed tiny no-std crate
-compiles to metadata on the selected destination, requiring matching Windows
-host triples and a common installed compiler/host target; no scheduler choice,
-local fallback, cache replay or automatic toolchain installation is involved.
+compiles to metadata on the selected destination. The source must have an
+installed compiler for its host target. The destination needs that compiler
+release and commit hash, with the **source's** host target installed under it;
+the destination's own host may differ. The UI evaluates the two directions
+independently. Its Overview counts accepting, reachable peers with a compiler
+and target match for this machine's host. The test does not use scheduler choice,
+local fallback, cache replay or automatic toolchain installation.
 Inputs/results are not retained. Success requires rustc Started, exactly one
 expected bounded output with verified BLAKE3 and length, and exit zero. Outputs
 are checked in memory, never applied to a project. Executor Activity records the
@@ -918,7 +922,7 @@ Always local (passthrough, no node contact):
 - `-C incremental=...` unless `config.toml` `remote_incremental = "strip"` (then the flag is removed for the remote run; P1 default `"local"`).
 - Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
 - `-C target-cpu=native`, `-C profile-generate`, `-C profile-use`, `-Z` flags not on the allow list (P1 allow list: empty), `--sysroot`, unknown flags that take a path.
-- Crate-type `proc-macro` or `lib` with `--extern` of a proc-macro library when no same-host peer is available (scheduler decides; wrapper marks the job `needs_host = true`).
+- Crate-type `proc-macro` or jobs with a proc-macro dependency when no same-host peer is available (the wrapper or dependency-closure preparation marks the job `needs_host = true`). The executor independently refuses a different host when the flag is set, the invocation builds a proc macro, or a shipped input has a dynamic library extension that can contain a proc macro.
 - Path in a `config.toml` `local_only` prefix list.
 
 Remote-eligible: `--crate-type lib|rlib|proc-macro` (default `lib` when absent with `--crate-name` and a `.rs` input), emit subset of `{dep-info, metadata, link}`.
@@ -939,7 +943,7 @@ Target: if no `--target` is given, the wrapper adds `--target <client host tripl
   - Posix `/a/b` → `R/_/a/b`.
   - Mapping is a pure function in both directions; tests cover round trips.
   - Every component of a client path is validated in `ClientPath::parse` and again in `SandboxMap::to_sandbox` (CF-7): no `:`, `\`, `/`, control characters or `<>"|?*`, no trailing dot or space, no `.`/`..`, no reserved device names (`CON PRN AUX NUL COM0-9 LPT0-9 and the superscript forms COM¹ ² ³ LPT¹ ² ³`, with or without an extension). The strictest (Windows) rules apply to both styles because a Posix client path is also mapped on Windows peers. A path that fails is not remote-eligible (the wrapper runs locally); on the peer `to_sandbox` returns `None` and the job is refused. The sandbox path is built from validated single names and checked to lie strictly below the job root.
-- Relative arguments stay relative; rustc runs with `cwd` = mapped client cwd.
+- Relative paths stay relative; rustc runs with `cwd` = mapped client cwd. When client and worker use different path styles, only known relative path arguments (crate source, output, search and extern paths) are adapted. The executor remaps the primary source to its original spelling and the known Rust module paths to the client spelling, then returns dep-info with client separators, preserving escaped spaces and environment dependency comments. Explicit remap flags, Rust `include!` (which can expose the spelling of its literal through `file!()`), and jobs past the cross-style remap budget trigger counted local fallback. Files named inside Rust source are still resolved by rustc; paths or reads the sandbox cannot supply fall back locally.
 - `--remap-path-prefix`: for each drive/root that appears in the job, add `--remap-path-prefix <mapped root>=<client root>` **before** the user's own remap flags (rustc applies the last matching flag, so the user's flags still win).
 - **stderr rewriting**: every stderr line (JSON diagnostics and rendered text) has mapped prefixes replaced by client prefixes; for a Windows client, `/` after a replaced prefix in the same path token is converted to `\` (best effort; JSON strings are rewritten after parsing, not by raw text replace).
 - **dep-info (`.d`) rewriting**: output `.d` files are rewritten to client paths before they are written locally (cargo fingerprints from them). Escaped spaces (`\ `) are preserved.
@@ -949,7 +953,7 @@ Target: if no `--target` is given, the wrapper adds `--target <client host tripl
 
 - `ToolchainId { release: String, commit_hash: String, host: String }` from `rustc -vV` (`release`, `commit-hash`, `host`). The executing peer must have a toolchain with the same `release` and `commit_hash`; its own `host` may differ (P2/P3).
 - The submitting node caches `rustc -vV` per rustc path + file size + mtime.
-- Executing peer resolves the toolchain via `rustup toolchain list` and `rustc +<name> -vV`, cached. Missing: if `auto_install = true` (default), run `rustup toolchain install <spec> --profile minimal --no-self-update` in the background, where `<spec>` = `release` for stable/beta, `nightly-<commit-date + 1 day>` for nightly (verified by commit hash after install). Missing target: `rustup target add --toolchain <name> <target>`. While installing, the peer reports the toolchain as not installed, so jobs run elsewhere. The toolchain id and target come from a peer and are validated before any rustup call: release `^\d+\.\d+\.\d+(-beta\.\d+|-nightly)?$`, commit date `YYYY-MM-DD` and an existing date, commit hash 40 lowercase hex, target `^[A-Za-z0-9_.-]{1,64}$` not starting with `-`; anything else is refused without a download. At most `max_auto_toolchains` (default 4) toolchains are installed by the node itself (the names are kept in `auto-toolchains.toml` in the data directory); a further request is refused. If the installed build's commit hash does not match, the node runs `rustup toolchain uninstall <name>` for the toolchain it just added (only that one) and remembers the (spec, target) as failed; the failed set keeps the 64 most recently used entries.
+- Executing peer resolves the toolchain via `rustup toolchain list` and each installation's `rustc -vV`, cached. When several installed toolchains share the release and commit, it selects one that also has the requested target. On macOS the node looks in the user's Cargo `bin` directory (honoring `CARGO_HOME`) before falling back to PATH, so the standard per-user rustup install works for a LaunchAgent without the login shell's PATH. When the `rustc` proxy is unavailable on PATH, the node advertises the host of the first discovered toolchain. Missing: if `auto_install = true` (default), run `rustup toolchain install <spec> --profile minimal --no-self-update` in the background, where `<spec>` = `release` for stable/beta, `nightly-<commit-date + 1 day>` for nightly (verified by commit hash after install). Missing target: `rustup target add --toolchain <name> <target>`. While installing, the peer reports the toolchain as not installed, so jobs run elsewhere. The toolchain id and target come from a peer and are validated before any rustup call: release `^\d+\.\d+\.\d+(-beta\.\d+|-nightly)?$`, commit date `YYYY-MM-DD` and an existing date, commit hash 40 lowercase hex, target `^[A-Za-z0-9_.-]{1,64}$` not starting with `-`; anything else is refused without a download. At most `max_auto_toolchains` (default 4) toolchains are installed by the node itself (the names are kept in `auto-toolchains.toml` in the data directory); a further request is refused. If the installed build's commit hash does not match, the node runs `rustup toolchain uninstall <name>` for the toolchain it just added (only that one) and remembers the (spec, target) as failed; the failed set keeps the 64 most recently used entries.
 - Rustup child processes have a 30-minute timeout and are recorded by PID; only those are ever killed.
 
 ## 8. Blob store and inputs
@@ -1063,6 +1067,21 @@ adaptive_job_memory_mb = 1024    # Adaptive: estimated RAM budget per local comp
 - **P1** (this round): everything above unless marked P2/P3; Windows to Windows tested on the owner PC with two local nodes; real notebook + desktop run by the owner.
 - **P2**: cross-OS jobs without proc macros (`--target` added, needs_host routing), ~~result cache keyed by (toolchain, normalized args, env, input hashes)~~ (done in 1.0.0, CF-28, section 16), ~~`crabfarm status --watch` live view~~ (done, CF-46), `node --detach` and autostart helpers (opt-in commands only), revocation list, persistent job connections.
 - **P3**: proc-macro rebuild for the executing peer's host: peers record the job specs of proc-macro crates and their host dependency chain and replay them with `--target <peer host>`; result cached per host.
+
+The first mixed-OS setup to validate is an x86-64 Windows MSVC build
+using a macOS worker. The Mac uses a native Rust toolchain of the same release
+and commit with `x86_64-pc-windows-msvc` installed. Final linking, build scripts
+and jobs with a proc macro anywhere in their dependency closure stay on the
+Windows host (or use an eligible same-host peer). Jobs that use stable compiler
+paths still require a matching host; set `cache_worktrees = false` on the
+Windows submitter to try those registry crates with the exact-path policy.
+The executor smoke test gives the Apple Silicon and Intel macOS runners a
+Windows client's `src\lib.rs`, compiles for x86-64 MSVC and verifies library
+artifacts, `file!()` paths in the root and a child module, and dep-info. The
+Windows runner performs the reverse executor test for Apple Silicon output.
+These checks complement the per-host authenticated loopback tests; the
+full workflow also needs a build, local link/run and Cargo freshness check
+on a real Windows/macOS farm.
 
 ## 16. Compile cache (CF-28)
 

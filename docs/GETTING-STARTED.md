@@ -190,6 +190,56 @@ local because: NoPeer 2, ...
 - `remote failed`: a peer could not do a job and your machine redid it. A few are normal; many mean something is wrong (see below).
 - Slots are how many compiles a machine runs at once.
 
+### Try a Mac as a worker for a Windows build
+
+Start with an x86-64 Windows MSVC submitter and a Mac worker. Install the
+same Crabfarm release on both machines and join the Mac to the Windows farm
+using an invitation. On Windows, use `rustc -vV` from the project directory to
+find the Rust release, commit hash and host. Then on the Mac, install the
+corresponding version and add the Windows target to it (using `1.100.0` as an
+example):
+
+```sh
+rustup toolchain install 1.100.0 --profile minimal
+rustup target add --toolchain 1.100.0 x86_64-pc-windows-msvc
+rustc +1.100.0 -vV
+```
+
+Compare the release and commit hash with Windows. Restart the Mac node after
+installing the target (`crabfarm node --stop`, then `crabfarm node` in a
+terminal). `crabfarm status` should show the Mac online; `crabfarm doctor --dump`
+shows the advertised compiler and installed targets. In a companion build
+with mixed-host diagnostics, **Machines → Test this → remote** on Windows runs
+a real metadata compile on the Mac. Only the destination needs the extra
+target. The reverse direction would require the Mac's host target on Windows.
+
+For a smoke test, use a fresh small binary project with an ordinary
+`src/lib.rs`. Put `pub fn answer() -> u32 { 42 }` there and call it from
+`src/main.rs` using the library's crate name. Keep the trial free of proc macros
+and native dependencies. Set these in the Windows node's `config.toml` and
+restart it before the trial:
+
+```toml
+build_mode = "prefer_remote"
+cache = false
+cache_worktrees = false
+```
+
+This gives the Mac first choice and ensures a cache hit cannot stand in for
+remote work. Run `crabfarm cargo build --release` on Windows and check that
+`remote ok` on Windows and `jobs served for peers` on the Mac increase. Then
+run the resulting executable on Windows, where the linker and SDK stay. Build
+scripts, final linking, proc macros, and crates that use them stay on Windows.
+Crates with explicit rustc path remaps or Rust `include!` also stay on the
+source host when the peer uses another path style. If a library runs locally,
+check the fallback reason in `crabfarm status`.
+
+For the reverse trial, install `aarch64-apple-darwin` (Apple Silicon) or
+`x86_64-apple-darwin` (Intel) on the Windows worker under the same Rust release,
+then run the build on the Mac. The Mac still needs the local Apple linker and
+SDK (Xcode Command Line Tools); use the same `MACOSX_DEPLOYMENT_TARGET` for
+local comparisons. Only the worker needs the additional rustup target.
+
 ### The compile cache
 
 Every library crate crabfarm compiles, here or on a peer, is also kept in a cache (default limit 10 GB). The next time the same crate comes up with the same compiler, flags, source files and dependencies, the stored result is used and rustc does not run: after `cargo clean`, after switching branches back and forth, and on another machine in the farm that builds the same project at the same path. A crate that uses a proc macro is kept from a local run only after it has built successfully on a peer (proc macros can read any file while rustc runs, and only a peer's sandbox shows that they do not need one). `crabfarm status` shows a line like `compile cache: 41 hits (35 local, 6 farm), 3 misses, ...`.

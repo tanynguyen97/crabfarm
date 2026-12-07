@@ -63,9 +63,9 @@ impl Snapshot {
         crate::model::Peer {
             online: status.is_some(),
             accepting: status.is_some_and(|s| s.accepting),
-            compatible: status.zip(self.local.as_ref()).is_some_and(|(p, l)| {
-                p.host_triple == l.host_triple && l.host_triple.contains("windows")
-            }),
+            compatible: status
+                .zip(self.local.as_ref())
+                .is_some_and(|(p, l)| l.compiler_for_host_target_on(p).is_some()),
             failing: node::Reach::from_code(
                 self.counter(&format!("reach.{}", info.node_id.to_hex())),
             ) == node::Reach::Failing,

@@ -2,6 +2,7 @@
 
 use super::command::{dylib_install_name_args, is_build_var, render_job_args};
 use super::outputs::{Emitter, Line, sandbox_needles, spawn_reader};
+use super::portable::{Portable, is_rust_source};
 use super::sandbox::{
     DirGuard, RunningGuard, job_hex, remove_job_dir, sandbox_path, validate_paths,
 };
@@ -75,6 +76,10 @@ async fn run_in_sandbox(
     map: &SandboxMap,
 ) -> anyhow::Result<()> {
     let style = spec.cwd.style;
+    let remaps = map.remaps(spec_paths(spec));
+    let mut job_args = render_job_args(spec, map, toolchain, &ctx.jobs_dir);
+    let mut compiler_remaps = remaps.clone();
+    let portable = Portable::prepare(spec, map, &mut job_args, &mut compiler_remaps)?;
 
     // 1. Materialize inputs.
     let mut input_info: HashMap<ClientPath, (BlobHash, u64)> = HashMap::new();
@@ -92,6 +97,11 @@ async fn run_in_sandbox(
             .store
             .get(ctx.owner, &ctx.key, &input.hash)
             .with_context(|| format!("input {}", input.path.path))?;
+        if let Some(portable) = &portable
+            && is_rust_source(&input.path.path)
+        {
+            portable.validate_source(&data)?;
+        }
         // The declared sizes were checked up front; the real ones are checked
         // again before every write.
         written = written.saturating_add(data.len() as u64);
@@ -114,9 +124,8 @@ async fn run_in_sandbox(
     }
 
     // 2. Arguments: our remaps first, so the user's own remaps (later) win.
-    let remaps = map.remaps(spec_paths(spec));
     let mut args: Vec<String> = Vec::new();
-    for (from, to) in &remaps {
+    for (from, to) in &compiler_remaps {
         args.push("--remap-path-prefix".into());
         args.push(format!("{from}={to}"));
     }
@@ -127,7 +136,7 @@ async fn run_in_sandbox(
         args.push("--remap-path-prefix".into());
         args.push(format!("{}={}", map.render(physical), logical.path));
     }
-    args.extend(render_job_args(spec, map, toolchain, &ctx.jobs_dir));
+    args.extend(job_args);
     args.extend(dylib_install_name_args(spec));
 
     let mut diagnostic_remaps = remaps;
@@ -208,6 +217,7 @@ async fn run_in_sandbox(
         spec,
         map,
         rewriter: &rewriter,
+        portable: portable.as_ref(),
         events,
         emitted: HashMap::new(),
         needles: sandbox_needles(map),
@@ -284,9 +294,7 @@ async fn run_in_sandbox(
             }
             // `.d` content changes through rewriting, so compare what would be sent.
             let sent = if client.path.ends_with(".d") {
-                rewriter
-                    .dep_info(&String::from_utf8_lossy(&data))
-                    .into_bytes()
+                em.dep_info(&data).into_bytes()
             } else {
                 data.clone()
             };
