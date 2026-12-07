@@ -1079,6 +1079,8 @@ The executor smoke test gives the Apple Silicon and Intel macOS runners a
 Windows client's `src\lib.rs`, compiles for x86-64 MSVC and verifies library
 artifacts, `file!()` paths in the root and a child module, and dep-info. The
 Windows runner performs the reverse executor test for Apple Silicon output.
+A separate native macOS companion job runs Clippy and UI unit tests, then builds
+the UI beside the CLI and daemon.
 These checks complement the per-host authenticated loopback tests; the
 full workflow also needs a build, local link/run and Cargo freshness check
 on a real Windows/macOS farm.
