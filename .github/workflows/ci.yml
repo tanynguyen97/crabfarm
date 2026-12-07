@@ -60,6 +60,51 @@ jobs:
       - run: rustup show active-toolchain
       - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo test -p crabfarm-node --lib --locked executor_compiles_windows_client_library -- --ignored
+  macos-test-package:
+    name: test package (${{ matrix.target }})
+    if: github.event_name == 'pull_request' && github.head_ref == 'test/macos-cross-os'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - name: Build and package the branch binaries
+        shell: bash
+        env:
+          PACKAGE_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build -p crabfarm --bins --release --locked
+          arch="${PACKAGE_TARGET%%-*}"
+          if [ "$arch" = aarch64 ]; then arch=arm64; fi
+          for bin in crabfarm crabfarmd cargo-crabfarm; do
+            test "$(lipo -archs "target/release/$bin")" = "$arch"
+          done
+          target/release/crabfarm --version
+          name="crabfarm-test-$(git rev-parse --short HEAD)-$PACKAGE_TARGET"
+          mkdir -p "dist/$name"
+          cp target/release/{crabfarm,crabfarmd,cargo-crabfarm} LICENSE README.md "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && shasum -a 256 "$name.tar.gz" > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crabfarm-test-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
