@@ -3,7 +3,7 @@
 use super::{Node, lock};
 use crate::ipc;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 impl Node {
@@ -41,41 +41,16 @@ impl Node {
 
     // ------------------------------------------------------------ housekeeping
 
-    fn depgraph_path(&self) -> PathBuf {
-        self.data_dir.join("depgraph.bin")
-    }
-
-    fn hashcache_path(&self) -> PathBuf {
-        self.data_dir.join("hashcache.bin")
-    }
-
-    /// Write the caches that survive a restart.
+    /// Write the caches that survive a restart through a persistence-only context.
     pub fn persist(&self) {
-        let snapshot = lock(&self.depgraph).persistence_snapshot();
-        if let Some((revision, mut snapshot)) = snapshot {
-            match snapshot.save(&self.depgraph_path()) {
-                Ok(()) => lock(&self.depgraph).mark_saved(revision),
-                Err(e) => tracing::warn!("could not save the dependency graph: {e:#}"),
-            }
-        }
-        let mut hashes = lock(&self.hashes);
-        // A cache this big no longer pays for itself; start over.
-        if hashes.entries.len() > 500_000 {
-            hashes.entries.clear();
-        }
-        let snapshot = hashes.clone();
-        drop(hashes);
-        match postcard::to_stdvec(&snapshot) {
-            Ok(bytes) => {
-                let tmp = self.hashcache_path().with_extension("tmp");
-                if std::fs::write(&tmp, bytes)
-                    .and_then(|_| std::fs::rename(&tmp, self.hashcache_path()))
-                    .is_err()
-                {
-                    tracing::warn!("could not save the hash cache");
-                }
-            }
-            Err(e) => tracing::warn!("could not encode the hash cache: {e}"),
+        self.persistence_context().persist();
+    }
+
+    fn persistence_context(&self) -> PersistenceContext {
+        PersistenceContext {
+            data_dir: self.data_dir.clone(),
+            depgraph: self.depgraph.clone(),
+            hashes: self.hashes.clone(),
         }
     }
 
@@ -102,13 +77,46 @@ impl Node {
                 self.tasks
                     .spawn(self.clone().probe_peer_with_guard(id, guard));
             }
-            let node = self.clone();
-            let _ = self
-                .tasks
-                .blocking(move || {
-                    node.persist();
-                })
-                .await;
+            let persistence = self.persistence_context();
+            let _ = self.tasks.blocking(move || persistence.persist()).await;
+        }
+    }
+}
+
+/// Persistence cannot schedule jobs, publish settings or alter peer lifecycle.
+struct PersistenceContext {
+    data_dir: PathBuf,
+    depgraph: Arc<Mutex<crate::depgraph::DepGraph>>,
+    hashes: Arc<Mutex<crate::inputs::HashCache>>,
+}
+
+impl PersistenceContext {
+    fn persist(&self) {
+        let snapshot = lock(&self.depgraph).persistence_snapshot();
+        if let Some((revision, mut snapshot)) = snapshot {
+            match snapshot.save(&self.data_dir.join("depgraph.bin")) {
+                Ok(()) => lock(&self.depgraph).mark_saved(revision),
+                Err(e) => tracing::warn!("could not save the dependency graph: {e:#}"),
+            }
+        }
+        let mut hashes = lock(&self.hashes);
+        // A cache this big no longer pays for itself; start over.
+        if hashes.entries.len() > 500_000 {
+            hashes.entries.clear();
+        }
+        let snapshot = hashes.clone();
+        drop(hashes);
+        match postcard::to_stdvec(&snapshot) {
+            Ok(bytes) => {
+                let tmp = self.data_dir.join("hashcache.bin").with_extension("tmp");
+                if std::fs::write(&tmp, bytes)
+                    .and_then(|_| std::fs::rename(&tmp, self.data_dir.join("hashcache.bin")))
+                    .is_err()
+                {
+                    tracing::warn!("could not save the hash cache");
+                }
+            }
+            Err(e) => tracing::warn!("could not encode the hash cache: {e}"),
         }
     }
 }

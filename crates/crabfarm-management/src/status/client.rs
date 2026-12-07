@@ -20,27 +20,19 @@ impl StatusReply {
     }
     /// Values that the node actually reported; missing fields stay unknown.
     pub fn active_settings(&self) -> ActiveSettings {
+        let reported =
+            crabfarm_protocol::status::ReportedSettings::from_status(&self.local, &self.counters);
         ActiveSettings {
-            slots: self.local.slots_total,
-            accepting: self.local.accepting,
-            local_slots: self
-                .counter("local_slots")
-                .and_then(|value| value.try_into().ok()),
-            build_mode: self
-                .counter("build_mode")
-                .and_then(crate::config::BuildMode::from_code),
-            proc_macro_policy: flag(&self.counters, "proc_macro_strict").map(|strict| {
-                if strict {
-                    crate::config::ProcMacroPolicy::Strict
-                } else {
-                    crate::config::ProcMacroPolicy::Sandbox
-                }
-            }),
-            cache: flag(&self.counters, "cache_configured"),
-            retain_blobs: flag(&self.counters, "retain_blobs"),
-            cache_worktrees: flag(&self.counters, "cache_worktrees"),
-            cache_max_gb: self.counter("cache_max_gb"),
-            cache_entries_max_gb: self.counter("cache_entries_max_gb"),
+            slots: reported.slots,
+            accepting: reported.accepting,
+            local_slots: reported.local_slots,
+            build_mode: reported.build_mode,
+            proc_macro_policy: reported.proc_macro_policy,
+            cache: reported.cache,
+            retain_blobs: reported.retain_blobs,
+            cache_worktrees: reported.cache_worktrees,
+            cache_max_gb: reported.cache_max_gb,
+            cache_entries_max_gb: reported.cache_entries_max_gb,
         }
     }
 
@@ -102,25 +94,12 @@ pub(super) fn instance(counters: &[(String, u64)]) -> Option<u64> {
     counter(counters, "timing.instance")
 }
 
-fn flag(counters: &[(String, u64)], key: &str) -> Option<bool> {
-    match counter(counters, key) {
-        Some(0) => Some(false),
-        Some(1) => Some(true),
-        _ => None,
-    }
-}
-
 pub fn counter(counters: &[(String, u64)], key: &str) -> Option<u64> {
     counters
         .iter()
         .find_map(|(name, value)| (name == key).then_some(*value))
 }
-pub fn farm_host(counters: &[(String, u64)], peer: Option<crate::proto::NodeId>) -> Option<bool> {
-    match peer {
-        Some(peer) => flag(counters, &format!("farm_host.{}", peer.to_hex())),
-        None => flag(counters, "farm_host"),
-    }
-}
+pub use crabfarm_protocol::status::{Capabilities, ReportedSettings, farm_host};
 
 /// Node ownership can outlast readiness. Activity is absent if it cannot be read.
 pub struct Observation {

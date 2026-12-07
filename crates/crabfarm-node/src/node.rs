@@ -130,8 +130,8 @@ pub struct Node {
     pub peers: Arc<Mutex<HashMap<NodeId, PeerState>>>,
     book: Mutex<PeerBook>,
     dialers: Mutex<HashSet<String>>,
-    pub depgraph: Mutex<DepGraph>,
-    pub hashes: Mutex<HashCache>,
+    pub depgraph: Arc<Mutex<DepGraph>>,
+    pub hashes: Arc<Mutex<HashCache>>,
     /// FIFO permits for local rustc runs (`config.local_slots`).
     pub(crate) local_sem: Arc<capacity::Capacity>,
     pub(crate) resources: crate::resources::Resources,

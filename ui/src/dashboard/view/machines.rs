@@ -92,7 +92,7 @@ impl Dashboard {
                     local.slots_busy,
                     local.slots_total,
                     s.counter("running_local"),
-                    s.counter("local_slots"),
+                    snapshot.local_slots().unwrap_or(0),
                     s.counter("running_remote"),
                     local.queue_len
                 ),

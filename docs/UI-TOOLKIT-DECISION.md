@@ -133,6 +133,12 @@ codes use secure text input and zeroizing application/message buffers; iced's
 internal transient widget buffers do not guarantee zeroization. Close/submit
 clears the application buffer and removes the editor from the view.
 
+The UI backend retains an exhaustive request/reply dispatcher. Blocking operation
+handlers live under `ui/src/backend/`, separated into observation, routing,
+cache, diagnostics, lifecycle, settings, membership and appearance. These handlers
+continue to call management APIs on the existing worker, including startup-home
+guards and zeroizing invitation/join buffers.
+
 Automated tests cover controller actions, dialog blocking, secret clearing,
 read-only editing rejection, layout and existing state/worker policies. These
 replace GPUI-specific tests, not an assertion that the old pointer/accessibility

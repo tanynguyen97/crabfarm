@@ -183,6 +183,30 @@ impl PeerRegistry {
         (views, any)
     }
 
+    pub(crate) fn candidates(
+        &self,
+        views: &[PeerView],
+        inputs: &[crate::proto::InputFile],
+    ) -> Vec<scheduler::Candidate> {
+        let peers = lock(self);
+        views
+            .iter()
+            .map(|view| {
+                let sent = peers.get(&view.id).map(|peer| &peer.sent);
+                scheduler::Candidate {
+                    free_slots: view.free,
+                    speed: view.speed,
+                    upload_bytes: inputs
+                        .iter()
+                        .filter(|input| !sent.is_some_and(|hashes| hashes.contains(&input.hash)))
+                        .map(|input| input.size)
+                        .sum(),
+                    bandwidth_bps: view.bandwidth,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn probes_due(&self, now: Instant) -> Vec<(NodeId, ProbeGuard)> {
         lock(self)
             .iter_mut()

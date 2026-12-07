@@ -84,7 +84,7 @@ pub fn format_status(
         local.slots_busy,
         local.slots_total,
         counter(counters, "running_local"),
-        counter(counters, "local_slots"),
+        crabfarm_protocol::status::ReportedSettings::local_slots(counters).unwrap_or(0),
     ));
     if !peers.is_empty() {
         let w = peers
@@ -183,7 +183,8 @@ pub fn format_status(
 /// Explain the strict policy and its coverage cost using node counters.
 /// Counts cover submitted jobs since restart, including intentional local work.
 pub fn proc_macro_policy_line(counters: &[(String, u64)]) -> Option<String> {
-    (counter(counters, "proc_macro_strict") != 0).then(|| {
+    (crabfarm_protocol::status::ReportedSettings::proc_macro_policy(counters)
+        == Some(config::ProcMacroPolicy::Strict)).then(|| {
         format!(
             "proc-macro policy: strict; {} proc-macro dependency jobs kept local since node restart: unverified macro inputs; remote execution and result reuse disabled for these jobs",
             counter(counters, "proc_macro_strict_local")
@@ -203,7 +204,7 @@ fn input_bytes(bytes: u64) -> String {
 
 /// Retained inputs reduce uploads; these are uncompressed content bytes.
 pub fn input_reuse_line(counters: &[(String, u64)]) -> String {
-    if counter(counters, "input_reuse_supported") == 0 {
+    if crabfarm_protocol::status::Capabilities::from_counters(counters).input_reuse != Some(true) {
         return "input reuse: unavailable on this node\n".into();
     }
     format!(
@@ -219,7 +220,7 @@ pub fn input_reuse_line(counters: &[(String, u64)]) -> String {
 /// The compile cache line of `crabfarm status` and `crabfarm cache stats`
 /// (DESIGN section 16): hits (this node / the farm), misses, output reused.
 pub fn cache_line(counters: &[(String, u64)]) -> String {
-    if counter(counters, "cache_enabled") == 0 {
+    if Capabilities::from_counters(counters).cache_available != Some(true) {
         return "compile cache: off
 "
         .to_string();
@@ -334,8 +335,9 @@ mod terminal;
 mod watch;
 
 pub use client::{
-    ActiveSettings, IpcStatusClient, IpcWatchSource, Observation, StatusReply, WatchSample,
-    WatchSource, counter as counter_value, farm_host, observe, query_activity, query_status,
+    ActiveSettings, Capabilities, IpcStatusClient, IpcWatchSource, Observation, ReportedSettings,
+    StatusReply, WatchSample, WatchSource, counter as counter_value, farm_host, observe,
+    query_activity, query_status,
 };
 pub use render::{
     format_elapsed, format_interval, format_rate, format_watch_frame, format_watch_offline,

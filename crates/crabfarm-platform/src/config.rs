@@ -71,63 +71,13 @@ pub struct ExtraInputs {
     pub files: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BuildMode {
-    #[default]
-    Automatic,
-    PreferRemote,
-    PreferLocal,
-    Adaptive,
-}
-
-impl BuildMode {
-    /// Stable operational counter encoding, independent of enum declaration order.
-    pub fn code(self) -> u64 {
-        match self {
-            Self::Automatic => 0,
-            Self::PreferRemote => 1,
-            Self::PreferLocal => 2,
-            Self::Adaptive => 3,
-        }
-    }
-    pub fn from_code(code: u64) -> Option<Self> {
-        match code {
-            0 => Some(Self::Automatic),
-            1 => Some(Self::PreferRemote),
-            2 => Some(Self::PreferLocal),
-            3 => Some(Self::Adaptive),
-            _ => None,
-        }
-    }
-}
-
-impl From<bool> for BuildMode {
-    fn from(prefer_remote: bool) -> Self {
-        if prefer_remote {
-            Self::PreferRemote
-        } else {
-            Self::Automatic
-        }
-    }
-}
+pub use crabfarm_protocol::status::{BuildMode, ProcMacroPolicy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteIncremental {
     Local,
     Strip,
-}
-
-/// How to handle the unverified inputs native proc-macro code may read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProcMacroPolicy {
-    /// Existing sandbox behavior; optional outside reads remain a known gap.
-    #[default]
-    Sandbox,
-    /// No remote execution or result reuse for proc-macro consumers.
-    Strict,
 }
 
 impl Default for Config {

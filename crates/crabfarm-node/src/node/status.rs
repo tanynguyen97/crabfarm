@@ -1,7 +1,7 @@
 //! Node counters, status snapshots and serving-slot accounting.
 
-use super::{Node, lock};
-use crate::proto::{LocalReason, PeerInfo, Status};
+use super::{Node, RuntimeSettings, lock};
+use crate::proto::{LocalReason, Message, PeerInfo, Status};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -24,28 +24,36 @@ impl Node {
     }
 
     pub fn counters_snapshot(&self) -> Vec<(String, u64)> {
+        self.counters_with(self.settings())
+    }
+
+    fn counters_with(&self, settings: RuntimeSettings) -> Vec<(String, u64)> {
         let mut v: Vec<(String, u64)> = lock(&self.counters)
             .iter()
             .map(|(k, v)| (k.clone(), *v))
             .collect();
-        let settings = self.settings();
-        v.push(("input_reuse_supported".into(), 1));
         v.push(("timing.instance".into(), self.instance));
-        v.push(("local_slots".into(), u64::from(settings.local_slots)));
-        v.push(("build_mode".into(), settings.build_mode.code()));
-        v.push(("cache_enabled".into(), u64::from(self.cache_enabled())));
-        v.push((
-            "proc_macro_strict".into(),
-            u64::from(settings.proc_macro_policy == crate::config::ProcMacroPolicy::Strict),
-        ));
-        v.push(("cache_configured".into(), u64::from(settings.cache)));
-        v.push((
-            "cache_worktrees".into(),
-            u64::from(settings.cache_worktrees),
-        ));
-        v.push(("retain_blobs".into(), u64::from(settings.retain_blobs)));
-        v.push(("cache_max_gb".into(), settings.cache_max_gb));
-        v.push(("cache_entries_max_gb".into(), settings.cache_entries_max_gb));
+        crabfarm_protocol::status::ReportedSettings {
+            slots: settings.slots,
+            accepting: settings.accept_remote_jobs,
+            local_slots: Some(settings.local_slots),
+            build_mode: Some(settings.build_mode),
+            proc_macro_policy: Some(settings.proc_macro_policy),
+            cache: Some(settings.cache),
+            retain_blobs: Some(settings.retain_blobs),
+            cache_worktrees: Some(settings.cache_worktrees),
+            cache_max_gb: Some(settings.cache_max_gb),
+            cache_entries_max_gb: Some(settings.cache_entries_max_gb),
+        }
+        .append_counters(&mut v);
+        crabfarm_protocol::status::Capabilities {
+            input_reuse: Some(true),
+            cache_available: Some(
+                settings.cache && settings.retain_blobs && self.cache_store().is_some(),
+            ),
+            farm_host: Some(self.id.ca_key_der.is_some()),
+        }
+        .append_counters(&mut v);
         v.push((
             "running_local".into(),
             self.running_local.load(Ordering::Relaxed) as u64,
@@ -54,12 +62,11 @@ impl Node {
             "running_remote".into(),
             self.running_remote.load(Ordering::Relaxed) as u64,
         ));
-        v.push(("farm_host".into(), u64::from(self.id.ca_key_der.is_some())));
         for (id, p) in lock(&self.peers).iter() {
             if p.conns > 0
                 && let Some(host) = p.farm_host
             {
-                v.push((format!("farm_host.{}", id.to_hex()), u64::from(host)));
+                crabfarm_protocol::status::append_peer_farm_host(&mut v, *id, host);
             }
             v.push((format!("reach.{}", id.to_hex()), p.reach.code()));
         }
@@ -69,8 +76,20 @@ impl Node {
     // -------------------------------------------------------------- status
 
     pub fn own_status(&self) -> Status {
-        let list = self.toolchains.list();
+        self.status_with(self.settings())
+    }
+
+    pub(crate) fn farm_status(&self) -> Message {
         let settings = self.settings();
+        Message::FarmStatus {
+            local: self.status_with(settings),
+            peers: self.peer_infos_for_status(),
+            counters: self.counters_with(settings),
+        }
+    }
+
+    fn status_with(&self, settings: RuntimeSettings) -> Status {
+        let list = self.toolchains.list();
         Status {
             node_id: self.id.node_id,
             node_name: self.id.node_name.clone(),

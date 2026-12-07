@@ -9,6 +9,41 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Input preparation has no access to transport, admission, activity or node lifecycle.
+struct PreparationContext {
+    policy: PreparationPolicy,
+    data_dir: PathBuf,
+    dependencies: Arc<std::sync::Mutex<crate::depgraph::DepGraph>>,
+    hashes: Arc<std::sync::Mutex<inputs::HashCache>>,
+    link_compiler: Option<crate::toolchain::Installed>,
+}
+
+struct PreparationPolicy {
+    extra_inputs: Vec<crate::config::ExtraInputs>,
+    local_only: Vec<String>,
+    sensitive: Vec<String>,
+    remote_linking: bool,
+}
+
+impl PreparationContext {
+    fn from_node(node: &Node, spec: &JobSpec) -> Self {
+        Self {
+            policy: PreparationPolicy {
+                extra_inputs: node.cfg.extra_inputs.clone(),
+                local_only: node.cfg.local_only.clone(),
+                sensitive: node.cfg.sensitive.clone(),
+                remote_linking: node.cfg.remote_linking,
+            },
+            data_dir: node.data_dir.clone(),
+            dependencies: node.depgraph.clone(),
+            hashes: node.hashes.clone(),
+            link_compiler: spec
+                .link_profile
+                .and_then(|_| node.toolchains.installed_for(&spec.toolchain, &spec.target)),
+        }
+    }
+}
+
 pub(super) fn env_path(spec: &JobSpec, name: &str) -> Option<ClientPath> {
     spec.env
         .iter()
@@ -84,7 +119,7 @@ fn same_path(a: &ClientPath, b: &ClientPath) -> bool {
 /// Resolve the operator's exact package match. Do not allow a declaration to
 /// follow aliases or to override a policy on either spelling of a file.
 fn declared_files(
-    node: &Node,
+    context: &PreparationContext,
     package: &std::path::Path,
     spec: &JobSpec,
     info: &SubmitInfo,
@@ -93,7 +128,7 @@ fn declared_files(
     let Some(package) = ClientPath::from_local(package, std::path::Path::new(".")) else {
         return Err(fail);
     };
-    let Some(entry) = node.cfg.extra_inputs.iter().find(|entry| {
+    let Some(entry) = context.policy.extra_inputs.iter().find(|entry| {
         ClientPath::parse(package.style, &entry.package).is_some_and(|p| same_path(&package, &p))
     }) else {
         return Ok(HashSet::new());
@@ -104,12 +139,12 @@ fn declared_files(
             std::path::Path::new("."),
         )
     };
-    let home = ClientPath::from_local(&node.data_dir, std::path::Path::new("."))
+    let home = ClientPath::from_local(&context.data_dir, std::path::Path::new("."))
         .ok_or(PrepError::Local(LocalReason::NotEligible))?;
     let real_home = canonical(&home).ok_or(PrepError::Local(LocalReason::NotEligible))?;
     let protected = |path: &ClientPath| {
-        under_prefix(&node.cfg.local_only, path)
-            || under_prefix(&node.cfg.sensitive, path)
+        under_prefix(&context.policy.local_only, path)
+            || under_prefix(&context.policy.sensitive, path)
             || path.starts_with(&home)
             || path.starts_with(&real_home)
     };
@@ -139,13 +174,13 @@ fn declared_files(
 
 /// Collect and hash everything the job needs (DESIGN section 8).
 fn build_inputs(
-    node: &Node,
+    context: &PreparationContext,
     spec: &JobSpec,
     info: &SubmitInfo,
     policy: crate::config::ProcMacroPolicy,
 ) -> Result<Built, PrepError> {
     if let Some(expected) = spec.link_profile {
-        if !node.cfg.remote_linking
+        if !context.policy.remote_linking
             || !info.externs.is_empty()
             || !info.link_libs.is_empty()
             || info
@@ -156,9 +191,9 @@ fn build_inputs(
         {
             return Err(PrepError::Local(LocalReason::Linking));
         }
-        let installed = node
-            .toolchains
-            .installed_for(&spec.toolchain, &spec.target)
+        let installed = context
+            .link_compiler
+            .as_ref()
             .ok_or(PrepError::Local(LocalReason::Linking))?;
         let profile = crabfarm_compiler::msvc_linking::discover(&installed.rustc)
             .map_err(|_| PrepError::Local(LocalReason::Linking))?;
@@ -169,7 +204,7 @@ fn build_inputs(
     // Use the same verified closure for strict policy and for shipping inputs.
     // Unknown or changed dependencies cannot enter the cache or go remote.
     let need_rlib = is_proc_macro_crate(spec);
-    let dependencies = lock(&node.depgraph).snapshot_for(&info.externs, need_rlib);
+    let dependencies = lock(&context.dependencies).snapshot_for(&info.externs, need_rlib);
     let closure = dependencies
         .closure_for(&info.externs, need_rlib)
         .map_err(PrepError::UnknownDep)?;
@@ -195,7 +230,7 @@ fn build_inputs(
         .as_ref()
         .is_some_and(|root| info.input.starts_with(root))
     {
-        declared_files(node, &pkg, spec, info)?
+        declared_files(context, &pkg, spec, info)?
     } else {
         HashSet::new()
     };
@@ -258,7 +293,7 @@ fn build_inputs(
         let (hash, size) = if declared.iter().any(|p| same_path(p, &client)) {
             inputs::hash_declared(&path)
         } else {
-            lock(&node.hashes).hash(&client, &path)
+            lock(&context.hashes).hash(&client, &path)
         }
         .map_err(|_| PrepError::Local(LocalReason::NotEligible))?;
         if size != collected_size {
@@ -345,7 +380,7 @@ impl Node {
             .acquire()
             .await
             .map_err(|_| PrepError::Local(LocalReason::NotEligible))?;
-        let node = self.clone();
+        let context = PreparationContext::from_node(self, &spec);
         let spec_for_build = spec.clone();
         let info_for_build = SubmitInfo {
             produces: Vec::new(),
@@ -357,7 +392,7 @@ impl Node {
         };
         let built = self
             .tasks
-            .blocking(move || build_inputs(&node, &spec_for_build, &info_for_build, policy))
+            .blocking(move || build_inputs(&context, &spec_for_build, &info_for_build, policy))
             .await;
         self.time_since("prepare", started);
         let built = built.map_err(|_| PrepError::Local(LocalReason::NotEligible))??;

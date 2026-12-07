@@ -235,12 +235,7 @@ impl Node {
                     }
                 }
                 Message::QueryStatus => {
-                    let reply = Message::FarmStatus {
-                        local: self.own_status(),
-                        peers: self.peer_infos_for_status(),
-                        counters: self.counters_snapshot(),
-                    };
-                    if link.send(reply).await.is_err() {
+                    if link.send(self.farm_status()).await.is_err() {
                         break;
                     }
                 }

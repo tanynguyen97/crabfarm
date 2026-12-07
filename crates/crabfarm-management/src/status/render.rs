@@ -200,7 +200,8 @@ pub fn format_watch_frame(
         .sum();
     let running_local = counter(counters, "running_local");
     let running_remote = counter(counters, "running_remote");
-    let local_slots = counter(counters, "local_slots") as u32;
+    let local_slots =
+        crabfarm_protocol::status::ReportedSettings::local_slots(counters).unwrap_or(0);
 
     let peers_part = format!("{online_count}/{} peers online", peers.len());
     let peers_styled = if peers.is_empty() || online_count == 0 {
@@ -388,7 +389,7 @@ pub fn format_watch_frame(
             delta.input_jobs_reused
         ));
     }
-    if counter(counters, "cache_enabled") == 0 {
+    if super::Capabilities::from_counters(counters).cache_available != Some(true) {
         out.push_str("compile cache: off\n");
     } else {
         let cl = counter(counters, "cache_hit_local");

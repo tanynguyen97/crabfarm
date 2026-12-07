@@ -120,7 +120,7 @@ impl Dashboard {
             "Turning retention off also disables result caching and removes unpinned job inputs. Turning only the compile cache off keeps existing results for later reuse. Use Clear cache to remove them.",
         );
         if snapshot.local.is_some()
-            && snapshot.counter("cache_enabled") == 0
+            && snapshot.capabilities().cache_available != Some(true)
             && config.cache
             && config.retain_blobs
         {

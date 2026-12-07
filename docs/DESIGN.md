@@ -26,6 +26,18 @@ from configuration into toolchain execution. Root module imports remain availabl
 `crabfarm-compiler` owns classification, guards, rewriting, input collection,
 toolchains and environment dependency tracking. `crabfarm-storage` owns encrypted
 blobs, compile-cache entries and the dependency graph; neither depends on the node.
+Operational build modes and proc-macro policies have canonical types in
+`crabfarm-protocol::status`; configuration re-exports those same types.
+`ReportedSettings` and `Capabilities` own the operational status schema. The
+existing `FarmStatus` counter envelope remains the wire adapter, preserving
+protocol 15 and the audited older read-only observation schemas. Metrics remain
+extensible; settings and capability keys are encoded and decoded centrally.
+Missing, invalid or duplicate operational fields remain unknown and cannot
+confirm a live settings Apply. Settings encoding replaces any duplicate metric
+key of the same name so a current node reports each operational value once. The
+node uses one runtime settings snapshot for both the capacity fields and the
+settings counters in an IPC status reply.
+
 `crabfarm-net` owns farm identity, discovery, mutual TLS, framing, authenticated
 local IPC and connection lifecycle. Identity and transport stay in the same crate
 because joining and certificate verification use each other.
@@ -39,6 +51,13 @@ opens authenticated links and tracks reachability, `cache` owns cache policy,
 lookup and storage, `outputs` validates and stages artifacts, and `remote`
 drives the job/replay protocol and bounded transfers. `submitter.rs` retains
 wrapper IPC, submission/local-fallback orchestration and job-lifetime accounting.
+The blocking input-preparation worker receives a context containing only its
+input policy, data-home path, dependency graph, hash cache and installed link
+compiler metadata. It cannot access node transport, admission, activity,
+toolchain lifecycle or shutdown. Peer upload estimates are computed by the peer
+registry alongside placement and reservation accounting. Persistence uses a
+separate context containing only the data-home path, graph and hash cache; the
+node retains task and shutdown ownership.
 These are private implementation modules with adjacent unit tests; existing
 public submitter paths remain re-exports, with no wire or behavior changes.
 Daemon implementation is likewise divided under `crabfarm-node/src/node/`:

@@ -610,3 +610,20 @@ fn watch_recognizes_a_new_instance_even_if_the_new_counters_are_higher() {
     assert!(later.node_restarted);
     assert_eq!(later.remote_ok, 4);
 }
+
+#[test]
+fn ambiguous_active_settings_cannot_confirm_an_apply() {
+    let reply = StatusReply {
+        local: st("me", 4, 0),
+        peers: vec![],
+        counters: vec![
+            ("cache_configured".into(), 1),
+            ("cache_configured".into(), 0),
+            ("build_mode".into(), 1),
+            ("build_mode".into(), 2),
+        ],
+    };
+    let settings = reply.active_settings();
+    assert_eq!(settings.cache, None);
+    assert_eq!(settings.build_mode, None);
+}

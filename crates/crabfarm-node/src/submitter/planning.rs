@@ -125,27 +125,7 @@ impl Node {
                 LocalReason::NoPeer
             });
         }
-        let cands: Vec<Candidate> = {
-            let peers = lock(&self.peers);
-            views
-                .iter()
-                .map(|v| {
-                    let sent = peers.get(&v.id).map(|p| &p.sent);
-                    let upload: u64 = spec
-                        .inputs
-                        .iter()
-                        .filter(|i| !sent.is_some_and(|s| s.contains(&i.hash)))
-                        .map(|i| i.size)
-                        .sum();
-                    Candidate {
-                        free_slots: v.free,
-                        speed: v.speed,
-                        upload_bytes: upload,
-                        bandwidth_bps: v.bandwidth,
-                    }
-                })
-                .collect()
-        };
+        let cands = self.peer_registry().candidates(&views, &spec.inputs);
         let first = match scheduler::choose(local_free, self.settings().build_mode, &cands) {
             Choice::Local => return Err(LocalReason::LocalSlotFree),
             Choice::Peer(i) => i,
