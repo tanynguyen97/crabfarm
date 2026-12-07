@@ -87,12 +87,23 @@ pub struct RemoteCandidate {
     /// modifiers like `static:+bundle` are kept in kind.
     pub link_libs: Vec<(String, String)>,
     pub emits: Vec<String>,
+    pub artifacts: ArtifactPlan,
     pub is_proc_macro: bool,
     /// Library files this invocation will produce in out_dir
     /// (`lib<name><extra-filename>.rlib/.rmeta`, proc-macro library named per
     /// host OS: `<name><extra>.dll`, `lib<name><extra>.so`, `lib<name><extra>.dylib`),
     /// from `--crate-name`, `-C extra-filename`, crate types and emits.
     pub produces: Vec<ClientPath>,
+}
+
+/// Compiler output destinations; `produces` separately tracks only extern artifacts.
+#[derive(Debug, Clone)]
+pub struct ArtifactPlan {
+    pub dep_info: Option<ClientPath>,
+    /// Outputs whose paths we know and require before accepting a remote success.
+    /// Unmodeled output kinds keep the wrapper local.
+    pub required: Vec<ClientPath>,
+    pub complete: bool,
 }
 
 pub struct ClassifyOptions<'a> {

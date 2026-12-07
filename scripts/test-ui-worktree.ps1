@@ -6,6 +6,15 @@ function Assert-True($condition, $message) {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
+# Git hooks export GIT_DIR; repository discovery must still use the checkout root.
+$savedGitDir = $env:GIT_DIR
+try {
+    $env:GIT_DIR = (git -C $root rev-parse --absolute-git-dir).Trim()
+    $resolvedRoot = [IO.Path]::GetFullPath((Get-WorktreeRoot))
+    Assert-True ($resolvedRoot -eq [IO.Path]::GetFullPath($root)) 'Hook repository discovery must not select the scripts directory.'
+} finally {
+    $env:GIT_DIR = $savedGitDir
+}
 Assert-True (Test-NeedsCompanionDaemon 'Build') 'Build must include the daemon needed by node and startup controls.'
 Assert-True (Test-NeedsCompanionDaemon 'Start') 'Start must include the companion daemon.'
 Assert-True (-not (Test-NeedsCompanionDaemon 'Test')) 'Isolated UI tests must not require a daemon.'

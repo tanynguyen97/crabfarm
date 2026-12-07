@@ -100,6 +100,18 @@ pub fn missing_inputs(ctx: &ExecContext, spec: &JobSpec) -> Vec<BlobHash> {
         .collect()
 }
 
+// Use a blocking section on the production multithread runtime while leaving
+// the execution scope (including pins and cleanup) in ownership of the caller.
+fn blocking_io<T>(work: impl FnOnce() -> T) -> T {
+    if tokio::runtime::Handle::current().runtime_flavor()
+        == tokio::runtime::RuntimeFlavor::MultiThread
+    {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
+    }
+}
+
 mod command;
 mod outputs;
 mod process;

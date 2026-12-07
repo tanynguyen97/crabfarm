@@ -168,7 +168,7 @@ impl Node {
     }
 
     async fn drive_machine_job(&self, link: &mut Link, spec: &JobSpec) -> anyhow::Result<Outcome> {
-        link.send(Message::JobRequest {
+        link.send(Message::DiagnosticJob {
             spec: spec.clone(),
             blob_key: self.id.blob_key,
         })

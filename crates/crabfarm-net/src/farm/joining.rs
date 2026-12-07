@@ -76,8 +76,7 @@ pub fn handle_join(
 /// The CA cert comes from the pinned inviter, so the checks here are about
 /// consistency: the certificate must be for our key and node id, issued by
 /// the CA we were handed, and the CA must be a CA.
-pub(crate) fn install_join_response(
-    data_dir: &Path,
+fn validate_join_response(
     node_name: &str,
     node_id: NodeId,
     node_kp: &KeyPair,
@@ -115,6 +114,27 @@ pub(crate) fn install_join_response(
         blob_key: random_bytes(),
         cache_key: Some(cache_key),
     };
+    Ok(id)
+}
+
+#[cfg(test)]
+pub(crate) fn install_join_response(
+    data_dir: &Path,
+    node_name: &str,
+    node_id: NodeId,
+    node_kp: &KeyPair,
+    node_cert_der: Vec<u8>,
+    ca_cert_der: Vec<u8>,
+    cache_key: [u8; 32],
+) -> anyhow::Result<Identity> {
+    let id = validate_join_response(
+        node_name,
+        node_id,
+        node_kp,
+        node_cert_der,
+        ca_cert_der,
+        cache_key,
+    )?;
     id.write_files(data_dir)?;
     Ok(id)
 }
@@ -123,6 +143,17 @@ pub(crate) fn install_join_response(
 /// send `JoinRequest`, receive `JoinAccepted`, write identity files. Returns
 /// the identity and the peers the inviter knows (the inviter itself included).
 pub async fn join(
+    data_dir: &Path,
+    node_name: &str,
+    code: &JoinCode,
+) -> anyhow::Result<(Identity, Vec<PeerInfo>)> {
+    let (identity, peers) = prepare_join(data_dir, node_name, code).await?;
+    identity.write_files(data_dir)?;
+    Ok((identity, peers))
+}
+
+/// Fetch and validate identity and peer data without publishing membership.
+pub async fn prepare_join(
     data_dir: &Path,
     node_name: &str,
     code: &JoinCode,
@@ -188,8 +219,7 @@ pub async fn join(
         }
         None => bail!("inviter closed the connection"),
     };
-    let id = install_join_response(
-        data_dir,
+    let id = validate_join_response(
         node_name,
         node_id,
         &node_kp,

@@ -19,7 +19,7 @@ use arguments::check_crate_name;
 pub use arguments::validate_args;
 pub use environment::{
     APPLE_DEPLOYMENT_VARS, MAX_BUILD_ENV, MAX_BUILD_ENV_NAME, build_env_name_ok, design_env,
-    env_name_eq, extra_env_name_ok, validate_env,
+    env_name_eq, env_name_key, extra_env_name_ok, validate_env,
 };
 pub use limits::{MAX_DIRS, MAX_INPUT_FILES, MAX_MATERIALIZED_BYTES, check_caps, check_collisions};
 

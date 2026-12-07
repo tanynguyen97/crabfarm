@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Protocol 12 moves publication of verified output files to the submitting wrapper and records remote/cache success only after explicit acceptance. Update the wrapper and all nodes together. Protocol 12 clients can read status and activity from audited protocol 7–11 nodes.
+- Build acceptance uses planned output paths and platform-correct environment names. Cache format 4 makes older result entries miss without deleting them.
+- Farm membership publishes the peer book and identity under a single commit marker; machine diagnostics cannot initiate toolchain installation. Status watch detects restarts by instance, and Windows verification uses the UI worktree lifecycle gate.
+
 ## 1.1.0
 
 - Show retained-input reuse separately from compiled-result hits in Settings >

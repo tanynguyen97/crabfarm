@@ -93,7 +93,10 @@ impl FakeNode {
                     _ => continue,
                 }
                 let Ok(Some(Message::Submit {
-                    spec, force_local, ..
+                    spec,
+                    outputs,
+                    force_local,
+                    ..
                 })) = conn.recv().await
                 else {
                     continue;
@@ -120,8 +123,28 @@ impl FakeNode {
                         dep_file_name,
                         dep_info,
                     } => {
-                        let dep = spec.out_dir.to_local().join(dep_file_name);
-                        std::fs::write(&dep, dep_info).expect("write the peer's .d");
+                        for (index, path) in outputs.into_iter().enumerate() {
+                            let destination = path.to_local();
+                            let staged =
+                                destination.with_file_name(format!(".crabfarm-{index:012x}.tmp"));
+                            let bytes = if destination.ends_with(&dep_file_name) {
+                                dep_info.as_bytes()
+                            } else {
+                                b"fixture artifact"
+                            };
+                            std::fs::write(&staged, bytes).expect("stage the peer's output");
+                            let _ = conn
+                                .send(&Message::PublishOutput {
+                                    path,
+                                    staged: crabfarm::proto::ClientPath::from_local(
+                                        &staged,
+                                        std::path::Path::new("."),
+                                    )
+                                    .unwrap(),
+                                    early: false,
+                                })
+                                .await;
+                        }
                         let _ = conn.send(&Message::Exit { code: 0 }).await;
                         if let Ok(Some(Message::RetryLocal { .. })) = conn.recv().await {
                             let _ = conn

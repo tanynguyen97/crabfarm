@@ -81,6 +81,7 @@ fn submit(dir: &Path) -> Message {
         spec: spec(dir),
         rustc: "rustc".into(),
         produces: Vec::new(),
+        outputs: Vec::new(),
         externs: Vec::new(),
         input,
         search_dirs: Vec::new(),

@@ -18,45 +18,95 @@ impl StatusReply {
     pub fn counter(&self, key: &str) -> Option<u64> {
         counter(&self.counters, key)
     }
+    /// Values that the node actually reported; missing fields stay unknown.
+    pub fn active_settings(&self) -> ActiveSettings {
+        ActiveSettings {
+            slots: self.local.slots_total,
+            accepting: self.local.accepting,
+            local_slots: self
+                .counter("local_slots")
+                .and_then(|value| value.try_into().ok()),
+            build_mode: self
+                .counter("build_mode")
+                .and_then(crate::config::BuildMode::from_code),
+            proc_macro_policy: flag(&self.counters, "proc_macro_strict").map(|strict| {
+                if strict {
+                    crate::config::ProcMacroPolicy::Strict
+                } else {
+                    crate::config::ProcMacroPolicy::Sandbox
+                }
+            }),
+            cache: flag(&self.counters, "cache_configured"),
+            retain_blobs: flag(&self.counters, "retain_blobs"),
+            cache_worktrees: flag(&self.counters, "cache_worktrees"),
+            cache_max_gb: self.counter("cache_max_gb"),
+            cache_entries_max_gb: self.counter("cache_entries_max_gb"),
+        }
+    }
+
+    pub fn instance(&self) -> Option<u64> {
+        instance(&self.counters)
+    }
+
+    /// Compatibility view for callers choosing defaults from the saved file.
     pub fn effective_settings(&self, saved: &crate::config::Config) -> crate::config::Config {
-        let mut effective = saved.clone();
-        effective.slots = self.local.slots_total;
-        effective.accept_remote_jobs = self.local.accepting;
-        if let Some(value) = self
-            .counter("local_slots")
-            .and_then(|v| u32::try_from(v).ok())
-        {
-            effective.local_slots = value;
+        self.active_settings().with_saved_defaults(saved)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveSettings {
+    pub slots: u32,
+    pub accepting: bool,
+    pub local_slots: Option<u32>,
+    pub build_mode: Option<crate::config::BuildMode>,
+    pub proc_macro_policy: Option<crate::config::ProcMacroPolicy>,
+    pub cache: Option<bool>,
+    pub retain_blobs: Option<bool>,
+    pub cache_worktrees: Option<bool>,
+    pub cache_max_gb: Option<u64>,
+    pub cache_entries_max_gb: Option<u64>,
+}
+
+impl ActiveSettings {
+    pub fn cache_policy(self) -> Option<crate::settings::CacheSettings> {
+        Some(crate::settings::CacheSettings {
+            cache: self.cache?,
+            retain_blobs: self.retain_blobs?,
+            cache_worktrees: self.cache_worktrees?,
+            cache_max_gb: self.cache_max_gb?,
+            cache_entries_max_gb: self.cache_entries_max_gb?,
+        })
+    }
+
+    fn with_saved_defaults(self, saved: &crate::config::Config) -> crate::config::Config {
+        crate::config::Config {
+            slots: self.slots,
+            accept_remote_jobs: self.accepting,
+            local_slots: self.local_slots.unwrap_or(saved.local_slots),
+            build_mode: self.build_mode.or(saved.build_mode),
+            proc_macro_policy: self.proc_macro_policy.unwrap_or(saved.proc_macro_policy),
+            cache: self.cache.unwrap_or(saved.cache),
+            retain_blobs: self.retain_blobs.unwrap_or(saved.retain_blobs),
+            cache_worktrees: self.cache_worktrees.unwrap_or(saved.cache_worktrees),
+            cache_max_gb: self.cache_max_gb.unwrap_or(saved.cache_max_gb),
+            cache_entries_max_gb: self
+                .cache_entries_max_gb
+                .unwrap_or(saved.cache_entries_max_gb),
+            ..saved.clone()
         }
-        if let Some(mode) = self
-            .counter("build_mode")
-            .and_then(crate::config::BuildMode::from_code)
-        {
-            effective.build_mode = Some(mode);
-        }
-        if let Some(strict) = self.counter("proc_macro_strict") {
-            effective.proc_macro_policy = if strict == 1 {
-                crate::config::ProcMacroPolicy::Strict
-            } else {
-                crate::config::ProcMacroPolicy::Sandbox
-            };
-        }
-        for (key, apply) in [
-            (
-                "cache_configured",
-                (|c: &mut crate::config::Config, v| c.cache = v != 0)
-                    as fn(&mut crate::config::Config, u64),
-            ),
-            ("cache_worktrees", |c, v| c.cache_worktrees = v != 0),
-            ("retain_blobs", |c, v| c.retain_blobs = v != 0),
-            ("cache_max_gb", |c, v| c.cache_max_gb = v),
-            ("cache_entries_max_gb", |c, v| c.cache_entries_max_gb = v),
-        ] {
-            if let Some(value) = self.counter(key) {
-                apply(&mut effective, value);
-            }
-        }
-        effective
+    }
+}
+
+pub(super) fn instance(counters: &[(String, u64)]) -> Option<u64> {
+    counter(counters, "timing.instance")
+}
+
+fn flag(counters: &[(String, u64)], key: &str) -> Option<bool> {
+    match counter(counters, key) {
+        Some(0) => Some(false),
+        Some(1) => Some(true),
+        _ => None,
     }
 }
 
@@ -67,10 +117,9 @@ pub fn counter(counters: &[(String, u64)], key: &str) -> Option<u64> {
 }
 pub fn farm_host(counters: &[(String, u64)], peer: Option<crate::proto::NodeId>) -> Option<bool> {
     match peer {
-        Some(peer) => counter(counters, &format!("farm_host.{}", peer.to_hex())),
-        None => counter(counters, "farm_host"),
+        Some(peer) => flag(counters, &format!("farm_host.{}", peer.to_hex())),
+        None => flag(counters, "farm_host"),
     }
-    .map(|value| value != 0)
 }
 
 /// Node ownership can outlast readiness. Activity is absent if it cannot be read.

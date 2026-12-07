@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Start', 'Stop', 'Status', 'Build', 'Test')]
+    [ValidateSet('Start', 'Stop', 'Status', 'Build', 'Test', 'TestUnit', 'VerifyBuild', 'VerifyClippy', 'VerifyTest', 'VerifyCheck')]
     [string]$Action = 'Status'
 )
 
@@ -92,13 +92,19 @@ function Invoke-BoundedCapture([string]$Executable, [string[]]$Arguments) {
     }
 }
 
+function Get-WorktreeRoot {
+    # A hook's GIT_DIR makes Git treat its starting directory as the worktree.
+    $checkout = Split-Path $PSScriptRoot -Parent
+    return (Invoke-BoundedCapture (Get-ApplicationPath 'git') @('-C', $checkout, 'rev-parse', '--show-toplevel')).Trim()
+}
+
 function Test-NeedsCompanionDaemon([string]$RequestedAction) {
     return $RequestedAction -in @('Start', 'Build')
 }
 
 function Invoke-UiWorktree([string]$RequestedAction) {
     if (-not $IsWindows) { throw 'This lifecycle helper currently requires PowerShell 7 on Windows.' }
-    $root = (Invoke-BoundedCapture (Get-ApplicationPath 'git') @('-C', $PSScriptRoot, 'rev-parse', '--show-toplevel')).Trim()
+    $root = Get-WorktreeRoot
     $root = [IO.Path]::GetFullPath($root)
     $key = Get-WorktreeKey $root
     $mutex = [Threading.Mutex]::new($false, "Local\crabfarm-ui-worktree-$key")
@@ -136,9 +142,23 @@ function Invoke-UiWorktree([string]$RequestedAction) {
                 "Stopped: worktree $key (node left running)"
                 return
             }
+            if ($RequestedAction -eq 'TestUnit') {
+                Invoke-BoundedCargo ((Get-UiCargoArguments 'test' $target) + @('--bin', 'crabfarm-ui'))
+                return
+            }
             if ($process) {
                 if ($RequestedAction -eq 'Start') { "Already running: PID $($process.Id), worktree $key"; return }
                 throw 'Stop this worktree UI before rebuilding or running its full test gate.'
+            }
+            if ($RequestedAction.StartsWith('Verify')) {
+                $verification = switch ($RequestedAction) {
+                    'VerifyBuild'  { Get-UiCargoArguments 'build' $target }
+                    'VerifyClippy' { (Get-UiCargoArguments 'clippy' $target) + @('--all-targets', '--', '-D', 'warnings') }
+                    'VerifyTest'   { Get-UiCargoArguments 'test' $target }
+                    'VerifyCheck'  { (Get-UiCargoArguments 'check' $target) + @('--all-targets') }
+                }
+                Invoke-BoundedCargo $verification
+                return
             }
             $cargoAction = if ($RequestedAction -eq 'Test') { 'test' } else { 'build' }
             # Build CLI and daemon beside the UI for setup and maintenance.

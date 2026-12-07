@@ -74,6 +74,34 @@ fn join_code_malformed() {
 }
 
 #[test]
+fn occupied_identity_destination_preserves_existing_files_and_leaves_no_partial_farm() {
+    for directory in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let occupied = dir.path().join("node.id");
+        if directory {
+            std::fs::create_dir(&occupied).unwrap();
+        } else {
+            std::fs::write(&occupied, b"existing identity evidence").unwrap();
+        }
+        std::fs::write(dir.path().join("config.toml"), b"existing settings").unwrap();
+
+        assert!(create(dir.path(), "new").is_err());
+        if !directory {
+            assert_eq!(
+                std::fs::read(&occupied).unwrap(),
+                b"existing identity evidence"
+            );
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert!(load(dir.path()).unwrap().is_none());
+        assert_eq!(
+            std::fs::read(dir.path().join("config.toml")).unwrap(),
+            b"existing settings"
+        );
+    }
+}
+
+#[test]
 fn leave_moves_the_identity_aside_so_create_works_again() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();

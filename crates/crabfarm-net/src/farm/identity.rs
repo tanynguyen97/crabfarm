@@ -12,7 +12,82 @@ use std::path::{Path, PathBuf};
 // ---------------------------------------------------------------- create / load
 
 impl Identity {
+    /// Publish a new identity under the caller's home lock. The certificate is
+    /// the commit marker; on error undo only paths published by this attempt.
+    pub fn publish(
+        &self,
+        data_dir: &Path,
+        book: Option<&crate::discovery::PeerBook>,
+    ) -> anyhow::Result<()> {
+        std::fs::create_dir_all(data_dir)?;
+        let stage = data_dir.join(format!(".identity-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&stage)?;
+        let mut published = Vec::new();
+        let result = (|| {
+            self.write_staged_files(&stage)?;
+            if let Some(book) = book {
+                book.save(&stage)?;
+            }
+            let paths = [
+                "farm",
+                "node.key",
+                "blob.key",
+                "cache.key",
+                "node.id",
+                "peers.toml",
+                "node.crt",
+            ];
+            // Refuse existing files (including dangling links) before moving any.
+            for name in paths {
+                if stage.join(name).exists() {
+                    match std::fs::symlink_metadata(data_dir.join(name)) {
+                        Ok(_) => {
+                            anyhow::bail!("identity publication destination is occupied: {name}")
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(error)
+                                .with_context(|| format!("inspect destination {name}"));
+                        }
+                    }
+                }
+            }
+            for name in paths {
+                let source = stage.join(name);
+                if !source.exists() {
+                    continue;
+                }
+                let dest = data_dir.join(name);
+                ensure!(
+                    !dest.exists(),
+                    "identity publication destination is occupied: {name}"
+                );
+                std::fs::rename(source, &dest).with_context(|| format!("publish {name}"))?;
+                published.push((name, dest));
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for (name, dest) in published.into_iter().rev() {
+                if let Err(error) = std::fs::rename(dest, stage.join(name)) {
+                    tracing::warn!(
+                        file = name,
+                        "could not roll back identity publication: {error}"
+                    );
+                }
+            }
+        }
+        if let Err(error) = std::fs::remove_dir_all(&stage) {
+            tracing::warn!("could not remove staged identity files: {error}");
+        }
+        result
+    }
+
     pub(super) fn write_files(&self, data_dir: &Path) -> anyhow::Result<()> {
+        self.publish(data_dir, None)
+    }
+
+    fn write_staged_files(&self, data_dir: &Path) -> anyhow::Result<()> {
         let p = paths(data_dir);
         write_private(&p.ca_crt, &self.ca_cert_der)?;
         if let Some(k) = &self.ca_key_der {

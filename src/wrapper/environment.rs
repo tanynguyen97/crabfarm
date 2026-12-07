@@ -122,10 +122,8 @@ pub(super) fn build_env_names_from_out_dir(out_dir: &Path) -> Option<Vec<String>
 pub use crabfarm_compiler::artifacts::extra_filename;
 
 /// Where rustc wrote the dep-info of this invocation.
-pub(super) fn dep_info_file(cand: &RemoteCandidate, args: &[String]) -> PathBuf {
-    cand.out_dir
-        .to_local()
-        .join(format!("{}{}.d", cand.crate_name, extra_filename(args)))
+pub(super) fn dep_info_file(cand: &RemoteCandidate) -> Option<PathBuf> {
+    cand.artifacts.dep_info.as_ref().map(ClientPath::to_local)
 }
 
 /// Names recorded for `crate_name` that are set now and are not part of the
@@ -138,7 +136,7 @@ pub(super) fn blocked_env(
 ) -> Vec<String> {
     crate::envlearn::recorded(data_dir, crate_name)
         .into_iter()
-        .filter(|n| is_set(n) && !forwarded.contains(&n.to_ascii_uppercase()))
+        .filter(|n| is_set(n) && !forwarded.contains(crate::guard::env_name_key(n).as_ref()))
         .collect()
 }
 
@@ -183,6 +181,6 @@ pub fn missing_env_deps(
 ) -> Vec<String> {
     rewrite::env_deps(dep_info)
         .into_iter()
-        .filter(|n| is_set(n) && !forwarded.contains(&n.to_ascii_uppercase()))
+        .filter(|n| is_set(n) && !forwarded.contains(crate::guard::env_name_key(n).as_ref()))
         .collect()
 }

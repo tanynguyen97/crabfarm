@@ -127,7 +127,7 @@ async fn an_upload_that_keeps_going_past_the_deadline_is_refused() {
         &[hash],
         Duration::from_secs(30),
         Duration::from_millis(500),
-        |_, _| Ok(()),
+        |_, _| std::future::ready(Ok(())),
     )
     .await;
     feeder.abort();
@@ -158,8 +158,8 @@ async fn a_prompt_upload_completes() {
         Duration::from_secs(5),
         Duration::from_secs(5),
         |h, plain| {
-            got.push((*h, plain.to_vec()));
-            Ok(())
+            got.push((h, plain));
+            std::future::ready(Ok(()))
         },
     )
     .await

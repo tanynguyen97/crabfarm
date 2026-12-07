@@ -158,7 +158,10 @@ impl Dashboard {
                         (
                             "Test this → remote",
                             Action::MachineTest(info.node_id, false),
-                            !s.busy && supported && peer.compatible && peer.accepting,
+                            !s.busy
+                                && supported
+                                && peer.diagnostic_host_supported
+                                && peer.accepting,
                         ),
                         (
                             "Test remote → this",
@@ -166,7 +169,7 @@ impl Dashboard {
                             !s.busy
                                 && supported
                                 && reverse_supported
-                                && peer.compatible
+                                && peer.diagnostic_host_supported
                                 && local.is_some_and(|l| l.accepting),
                         ),
                         (
@@ -218,10 +221,10 @@ impl Dashboard {
                         b,
                         "Update the UI and both nodes to enable all machine tests.",
                     );
-                } else if !peer.compatible {
+                } else if !peer.diagnostic_host_supported {
                     note(
                         b,
-                        "Remote compilation currently requires matching Windows host triples.",
+                        "This machine test requires matching Windows host triples.",
                     );
                 }
             } else {

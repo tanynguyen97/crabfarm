@@ -15,7 +15,6 @@ use zeroize::{Zeroize, Zeroizing};
 const CACHE_REFRESH: Duration = Duration::from_secs(15);
 const STATUS_NOTICE_DURATION: Duration = Duration::from_secs(8);
 const STATUS_ERROR_DURATION: Duration = Duration::from_secs(15);
-const NODE_START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
 pub enum Dialog {
@@ -364,8 +363,7 @@ impl State {
                     self.routing = None;
                 }
                 Ok(Reply::Snapshot(s)) => {
-                    if s.running
-                        && s.local.is_some()
+                    if s.readiness() == crabfarm::daemon::Readiness::Ready
                         && let Some(restart) = self.node_starting
                     {
                         self.set_message(
@@ -445,7 +443,7 @@ impl State {
                         now,
                     );
                     self.node_starting = Some(restart);
-                    self.status_expires = Some(now + NODE_START_CONFIRM_TIMEOUT);
+                    self.status_expires = Some(now + crabfarm::daemon::START_CONFIRM_TIMEOUT);
                     self.send(Request::Snapshot);
                 }
                 Ok(Reply::StartupConfigured(enabled)) => {

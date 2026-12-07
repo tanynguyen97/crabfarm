@@ -26,7 +26,9 @@ pub use outputs::local_output_files;
 
 /// Bump when the key recipe or the entry layout changes: every older entry is
 /// then simply never found.
-pub const CACHE_FORMAT: u32 = 3;
+// Older entries may have been admitted before the wrapper established
+// environment coverage for this invocation. Do not share their key space.
+pub const CACHE_FORMAT: u32 = 4;
 /// An entry with more output bytes than this is not stored.
 pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 /// One output file of an entry, at most: the size a replay can carry (a blob

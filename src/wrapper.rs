@@ -15,6 +15,7 @@ use std::process::Command;
 
 mod capture;
 mod environment;
+mod publication;
 mod submission;
 mod toolchain;
 
@@ -86,6 +87,9 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
             adaptive_passthrough(rustc, args, rejection.reason)
         }
         Ok(cand) => {
+            if !cand.artifacts.complete || cand.artifacts.dep_info.is_none() {
+                return adaptive_passthrough(rustc, args, LocalReason::UnsupportedInvocation);
+            }
             let out_dir_env = std::env::var("OUT_DIR").ok();
             if rustc_args::is_build_script_probe(&cand, out_dir_env.as_deref()) {
                 if debug {

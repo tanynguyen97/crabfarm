@@ -86,7 +86,8 @@ fn build_inputs(
     // Use the same verified closure for strict policy and for shipping inputs.
     // Unknown or changed dependencies cannot enter the cache or go remote.
     let need_rlib = is_proc_macro_crate(spec);
-    let closure = lock(&node.depgraph)
+    let dependencies = lock(&node.depgraph).snapshot_for(&info.externs, need_rlib);
+    let closure = dependencies
         .closure_for(&info.externs, need_rlib)
         .map_err(PrepError::UnknownDep)?;
     let has_proc_macro = closure.iter().any(is_proc_macro_lib);
@@ -239,6 +240,7 @@ impl Node {
         let spec_for_build = spec.clone();
         let info_for_build = SubmitInfo {
             produces: Vec::new(),
+            outputs: Vec::new(),
             externs: info.externs.clone(),
             input: info.input.clone(),
             search_dirs: info.search_dirs.clone(),

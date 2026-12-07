@@ -24,30 +24,32 @@ pub(super) fn format(
         "crabfarm build report: Cargo wall time {:.3} s\n",
         elapsed.as_secs_f64()
     );
-    let Some(StatusReply {
-        counters: before, ..
-    }) = before
-    else {
+    let Some(before) = before else {
         text.push_str("  node timings unavailable\n");
         return text;
     };
-    let Some(StatusReply {
-        counters: after, ..
-    }) = after
-    else {
+    let Some(after) = after else {
         text.push_str("  node timings unavailable after build\n");
         return text;
     };
-    let before: BTreeMap<_, _> = before.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    let after: BTreeMap<_, _> = after.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    if !before.contains_key("timing.instance") {
+    if before.instance().is_none() {
         text.push_str("  node does not report build-stage timings\n");
         return text;
     }
-    if before.get("timing.instance") != after.get("timing.instance") {
+    if before.instance() != after.instance() {
         text.push_str("  node changed during build; stage totals unavailable\n");
         return text;
     }
+    let before: BTreeMap<_, _> = before
+        .counters
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .collect();
+    let after: BTreeMap<_, _> = after
+        .counters
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .collect();
     let delta = |key: &str| {
         after
             .get(key)

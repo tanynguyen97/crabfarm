@@ -3,7 +3,7 @@
 use super::cache::Origin;
 use super::compile_timing::accumulate;
 use super::connection::OPEN_DEADLINE;
-use super::outputs::{OutputBudget, Relay, output_allowed, write_temp};
+use super::outputs::{Delivery, OutputBudget, Relay, Staged, output_allowed, write_temp};
 use super::planning::Plan;
 use super::{Liveness, RemoteScope, RunningGuard, SubmitInfo};
 use crate::cas::{self, Assembler};
@@ -45,6 +45,7 @@ pub(super) struct DoneInfo {
     pub(super) capture: Option<Captured>,
     /// Output bytes that were applied.
     pub(super) bytes: u64,
+    pub(super) _staged: Staged,
 }
 
 /// Where the frames of a run come from.
@@ -338,14 +339,36 @@ impl Node {
                             capture.lines.push((false, line.clone()));
                         }
                     }
-                    if let Some((m, early)) = relay.offer(Message::Stderr { line }, style)? {
-                        if early {
+                    match relay.offer(Message::Stderr { line }, style)? {
+                        Some(Delivery::Early {
+                            publication,
+                            notice,
+                            _file,
+                        }) => {
+                            let answer = tokio::time::timeout(WRAPPER_DELIVERY, async {
+                                wrapper.send(*publication).await?;
+                                anyhow::Ok(wrapper.recv().await)
+                            })
+                            .await;
+                            if !matches!(answer, Ok(Ok(Some(Message::OutputPublished)))) {
+                                let _ = link.tx.try_send(Message::Cancel);
+                                return Ok(wrapper_response(
+                                    answer.ok().and_then(Result::ok).flatten(),
+                                ));
+                            }
                             self.count("early_notices", 1);
+                            if !send_diagnostic(wrapper, notice).await {
+                                let _ = link.tx.try_send(Message::Cancel);
+                                return Ok(RemoteEnd::WrapperGone);
+                            }
                         }
-                        if !send_diagnostic(wrapper, m).await {
-                            let _ = link.tx.try_send(Message::Cancel);
-                            return Ok(RemoteEnd::WrapperGone);
+                        Some(Delivery::Frame(frame)) => {
+                            if !send_diagnostic(wrapper, frame).await {
+                                let _ = link.tx.try_send(Message::Cancel);
+                                return Ok(RemoteEnd::WrapperGone);
+                            }
                         }
+                        None => {}
                     }
                 }
                 Message::Stdout { line } => {
@@ -360,7 +383,8 @@ impl Node {
                             capture.lines.push((true, line.clone()));
                         }
                     }
-                    if let Some((m, _)) = relay.offer(Message::Stdout { line }, style)?
+                    if let Some(Delivery::Frame(m)) =
+                        relay.offer(Message::Stdout { line }, style)?
                         && !send_diagnostic(wrapper, m).await
                     {
                         let _ = link.tx.try_send(Message::Cancel);
@@ -371,7 +395,9 @@ impl Node {
                     if pending.is_some() {
                         bail!("output started inside an output transfer");
                     }
-                    if !output_allowed(&spec.out_dir, &info.produces, &path) {
+                    if !output_allowed(&spec.out_dir, &info.outputs, &path)
+                        && !output_allowed(&spec.out_dir, &info.produces, &path)
+                    {
                         bail!("peer sent an output outside the job's out-dir");
                     }
                     if size > cas::MAX_BLOB_BYTES {
@@ -396,9 +422,8 @@ impl Node {
                         if plain.len() as u64 != *size {
                             bail!("output size differs from its announcement");
                         }
-                        let dest = path.to_local();
                         let n = plain.len() as u64;
-                        let to = dest.clone();
+                        let to = path.to_local();
                         let node = self.clone();
                         let hash = *want;
                         let keep = record;
@@ -417,7 +442,7 @@ impl Node {
                                 anyhow::Ok((tmp, kept, dep))
                             })
                             .await??;
-                        relay.staged.add(path.clone(), tmp, dest);
+                        relay.staged.add(path.clone(), tmp);
                         if !matches!(source, Source::Cache(Origin::Local)) {
                             self.count("bytes_down", n);
                         }
@@ -464,10 +489,7 @@ impl Node {
                         bail!("cache replay returned an unsuccessful exit");
                     }
                     let ok = code == 0;
-                    let held = {
-                        let mut r = std::mem::take(&mut relay);
-                        self.tasks.blocking(move || r.finish(ok)).await??
-                    };
+                    let (held, staged) = relay.finish(ok)?;
                     live.stopped.store(true, Ordering::Release);
                     let delivered = tokio::time::timeout(WRAPPER_DELIVERY, async {
                         for m in held {
@@ -497,6 +519,7 @@ impl Node {
                         compile_elapsed,
                         capture: (record && code == 0).then_some(capture),
                         bytes: applied,
+                        _staged: staged,
                     }));
                 }
                 Message::Error { .. } => bail!("peer refused the job or reported a failure"),
@@ -505,11 +528,8 @@ impl Node {
         }
     }
 
-    /// The wrapper that submitted this job went away (it ran rustc itself after
-    /// a silence, or died), or the node is shutting down. Checked immediately
-    /// before anything is written to the client's directories: a node that was
-    /// only stalled and resumes must not rename remote outputs onto files the
-    /// wrapper's local rustc is writing (CF-25).
+    /// Stop filling staging or relaying notices once the wrapper has moved on.
+    /// Publication itself is exclusive to the wrapper, even if this read races.
     async fn wrapper_stopped(&self, wrapper: &mut Link) -> Option<RemoteEnd> {
         if self.shutdown.is_cancelled() {
             return Some(RemoteEnd::WrapperGone);

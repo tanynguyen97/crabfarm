@@ -332,6 +332,7 @@ async fn compile_timing_local_counts_only_successful_completed_runs() {
         };
         let info = SubmitInfo {
             produces: vec![],
+            outputs: Vec::new(),
             externs: vec![],
             input: ClientPath::parse(PathStyle::Posix, "/src/lib.rs").unwrap(),
             search_dirs: vec![],

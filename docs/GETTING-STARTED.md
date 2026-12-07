@@ -236,7 +236,7 @@ Run it inside a project to also check that project: whether plain `cargo build` 
 - **Everything runs locally (`NoPeer`)**: the machines do not see each other. Check the firewall (step 4), that both are on the same network, or add `peers` (step 5).
 - **`status` shows `dial-back` in the JOBS column**: fine. This machine cannot open connections to that peer (typical for a work notebook on a VPN), but the peer can reach this machine, so it opens the job connections. `FAILING` means neither direction works: check the firewall on both machines (step 4) and that one machine can reach the other's address.
 - **First build is slow**: the first time, the desktop may have to install the Rust version your project needs (via `rustup`). That can take a few minutes once.
-- **Version mismatch**: an error like `peer speaks protocol 10, this node speaks 11` means two machines run different crabfarm versions. Install the same version on both.
+- **Version mismatch**: an error like `peer speaks protocol 11, this node speaks 12` means two machines run different crabfarm versions. Install the same version on both.
 - **The log**: `%APPDATA%\renner\crabfarm\data\logs\node.log`. If the node does not start at all, the reason is the last lines of that file. It holds crate names, sizes and timings, never your code.
 - **Stop the node**: `crabfarm node --stop`.
 

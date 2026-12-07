@@ -142,14 +142,13 @@ pub(super) fn run_local_capturing_with_policy(
         Ok(s) => s.code().unwrap_or(1),
         Err(_) => 1,
     };
-    if let Some((candidate, _)) = policy {
-        let expanded = crate::rustc_args::expand_argfiles(args).unwrap_or_default();
-        let dep = super::environment::dep_info_file(&candidate, &expanded);
-        if let Ok(text) = std::fs::read_to_string(&dep) {
-            let rendered = rewriter.dep_info(&text);
-            if rendered != text && std::fs::write(&dep, rendered).is_err() {
-                return (1, None);
-            }
+    if let Some((candidate, _)) = policy
+        && let Some(dep) = super::environment::dep_info_file(&candidate)
+        && let Ok(text) = std::fs::read_to_string(&dep)
+    {
+        let rendered = rewriter.dep_info(&text);
+        if rendered != text && std::fs::write(&dep, rendered).is_err() {
+            return (1, None);
         }
     }
     let t = tee.into_inner().unwrap_or_else(|e| e.into_inner());

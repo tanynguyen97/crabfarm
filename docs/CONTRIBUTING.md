@@ -194,6 +194,11 @@ scoped Boost-license exceptions for the Windows clipboard adapter. Remaining
 cross-platform UI maintenance-only advisories have documented exceptions; new advisories and vulnerabilities still
 fail the gate. Revisit those exceptions whenever the UI stack is updated.
 
+On Windows, UI compilation in the verification gate runs through the worktree
+helper, under the same mutex and process identity check as Start and Build.
+The commit hook uses the helper's unit-only mode; it does not replace the UI
+executable and can run while that UI is open.
+
 ## Workspace package selection
 
 The planner uses the current workspace's Cargo metadata for

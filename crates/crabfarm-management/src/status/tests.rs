@@ -538,3 +538,22 @@ fn strict_proc_macro_policy_explains_the_coverage_cost() {
     );
     assert!(!format_status(&st("me", 8, 0), &[], &[], 1000).contains("proc-macro policy"));
 }
+
+#[test]
+fn watch_recognizes_a_new_instance_even_if_the_new_counters_are_higher() {
+    let mut watch = WatchState::default();
+    let node = st("same-node", 2, 0);
+    let now = Instant::now();
+    watch.record(
+        &node,
+        &[("timing.instance".into(), 1), ("remote_ok".into(), 2)],
+        now,
+    );
+    let later = watch.record(
+        &node,
+        &[("timing.instance".into(), 2), ("remote_ok".into(), 4)],
+        now + Duration::from_secs(1),
+    );
+    assert!(later.node_restarted);
+    assert_eq!(later.remote_ok, 4);
+}
