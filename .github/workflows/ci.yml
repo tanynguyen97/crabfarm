@@ -97,6 +97,8 @@ jobs:
         run: |
           $nsis = ./scripts/fetch-nsis.ps1 -Destination "$env:RUNNER_TEMP/nsis"
           "CRABFARM_MAKENSIS=$nsis" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Installer helper regressions (no install)
+        run: python -B -m unittest discover -s scripts -p 'test_installer.py'
       - name: Package (release build and makensis)
         shell: pwsh
         run: ./scripts/package.ps1 -Jobs 4

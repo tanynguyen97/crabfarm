@@ -123,7 +123,7 @@ function Clear-DevSnapshots([string]$State, [string]$Root) {
             $directory.Attributes -band [IO.FileAttributes]::ReparsePoint -or
             $directory.FullName -eq $keep) { continue }
         $prefix = $directory.FullName.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-        if (@($processes | Where-Object { $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        if (@($processes | Where-Object { ([IO.Path]::GetFullPath($_.Path)).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
         try { Remove-Item -LiteralPath $directory.FullName -Recurse -Force }
         catch { Write-Warning "Retained dev snapshot $($directory.FullName): $($_.Exception.Message)" }
     }
@@ -164,7 +164,9 @@ function Publish-DevSnapshot([string]$State, [string]$Commit, [string]$BuiltDire
     $bin = Join-Path $State 'bin'
     $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $prefix = [IO.Path]::GetFullPath($bin).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-    if (@(Get-DevProcesses $root | Where-Object { $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count) {
+    # Join-Path/CIM and older PowerShell hosts can use different separators.
+    # Normalize both sides before comparing ownership; raw prefixes miss live files.
+    if (@(Get-DevProcesses $root | Where-Object { ([IO.Path]::GetFullPath($_.Path)).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count) {
         throw 'Dev bin is in use; publication deferred until its executables exit.'
     }
     $generation = Join-Path $State "bin.next-$([guid]::NewGuid().ToString('N'))"
