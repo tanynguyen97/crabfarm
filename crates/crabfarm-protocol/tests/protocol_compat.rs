@@ -5,7 +5,7 @@ use crabfarm_protocol::proto::{
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 13);
+    assert_eq!(PROTO_VERSION, 14);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
         (

@@ -44,13 +44,13 @@ pub fn for_reason(reason: LocalReason) -> Guidance {
         ),
         TestHarness => (
             Intentional,
-            "Test-harness compilation is currently unsupported remotely; tests execute locally.",
-            "No repair is needed. Test-harness eligibility and linking are planned; eligible library dependencies can still delegate.",
+            "This test-harness invocation requests linking; the executable and tests stay local.",
+            "No repair is needed. cargo check --tests can delegate metadata-only harnesses when incremental compilation is off; executable linking is planned separately.",
         ),
         Linking => (
             Intentional,
-            "This crate/output type is currently unsupported remotely, including binaries and static/shared libraries.",
-            "No repair is needed. Broader output eligibility and verified final linking are planned; eligible library dependencies can still delegate.",
+            "This invocation requests an unsupported linked output, such as an executable or static/shared library.",
+            "No repair is needed. cargo check can delegate metadata-only binaries when incremental compilation is off; verified final linking and more library output types are planned separately.",
         ),
         NonRustcDriver => (
             Intentional,

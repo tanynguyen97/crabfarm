@@ -530,8 +530,11 @@ fn unknown_codegen_keys_are_refused() {
 fn link_args_are_judged_by_what_gets_linked() {
     let with = |crate_type: &str, arg: &str| {
         let mut a = good();
-        a.push(p("--crate-type"));
-        a.push(p(crate_type));
+        let value = a
+            .iter_mut()
+            .find(|arg| matches!(arg, Arg::Plain(s) if s == "lib"))
+            .unwrap();
+        *value = p(crate_type);
         a.push(p("-C"));
         a.push(p(arg));
         a
@@ -693,4 +696,35 @@ fn caps_apply_before_anything_is_written() {
         .map(|i| cp(&format!(r"C:\w\d{i}")))
         .collect();
     assert!(check_caps(&s).is_err());
+}
+
+#[test]
+fn metadata_only_binary_and_test_peer_guards_require_explicit_nonlinking_outputs() {
+    for kind in [
+        vec!["--crate-type", "bin"],
+        vec![],
+        vec!["--test"],
+        vec!["--crate-type=lib", "--test"],
+    ] {
+        let mut args = vec![
+            p("--crate-name=probe"),
+            p("src/main.rs"),
+            p("--out-dir=target"),
+        ];
+        args.extend(kind.into_iter().map(p));
+        let mut metadata = args.clone();
+        metadata.push(p("--emit=metadata,dep-info"));
+        assert_eq!(va(&metadata), Ok(()), "{metadata:?}");
+        assert!(va(&args).is_err(), "default output must not link on a peer");
+        for emit in [
+            "--emit=metadata,link",
+            "--emit=dep-info,link",
+            "--emit=obj",
+            "--emit=",
+        ] {
+            let mut linking = args.clone();
+            linking.push(p(emit));
+            assert!(va(&linking).is_err(), "{linking:?}");
+        }
+    }
 }

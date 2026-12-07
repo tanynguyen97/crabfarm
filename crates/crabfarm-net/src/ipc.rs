@@ -286,14 +286,14 @@ impl Observer {
         // Only these audited older versions share the observation schema.
         // Do not infer compatibility from an arbitrary version/error or retry
         // after authentication refusal, malformed data or timeout.
-        let protocol = [7, 8, 9, 10, 11, 12].into_iter().find(|version| {
+        let protocol = [7, 8, 9, 10, 11, 12, 13].into_iter().find(|version| {
             let rejection = format!(
                 "this node speaks protocol {version}, the wrapper speaks protocol {PROTO_VERSION}: \
                  update crabfarm so that the node and the wrapper are the same version"
             );
             matches!(&reply, Some(Message::Error { message }) if *message == rejection)
         });
-        let protocol = protocol.filter(|_| PROTO_VERSION == 13)?;
+        let protocol = protocol.filter(|_| PROTO_VERSION == 14)?;
         self.conn = connect_version(data_dir, protocol).await.ok();
         if let Some(reply) = self.exchange(&request).await
             && Self::expected(&request, &reply)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Delegate metadata-only binaries and test harnesses for Cargo check commands,
+  with verified output publication, exact cache reuse and existing fallback
+  policies. Executable linking remains local. Requires protocol 14.
+
 - Let the submitting operator declare extra files for eligible packages. Exact
   results track each file's content; missing or protected files keep work local.
 

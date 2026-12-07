@@ -11,7 +11,7 @@ mod classify;
 mod parser;
 use classify::classify_inner;
 pub(crate) use parser::{
-    ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, parse_flag,
+    ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, output_types_ok, parse_flag,
 };
 
 /// A typed rejection independent of its diagnostic wording.
@@ -89,7 +89,11 @@ pub struct RemoteCandidate {
     pub emits: Vec<String>,
     pub artifacts: ArtifactPlan,
     pub is_proc_macro: bool,
-    /// Library files this invocation will produce in out_dir
+    /// A metadata-only test harness; never an extern dependency product.
+    pub is_test: bool,
+    /// Library files usable as extern dependencies, produced in out_dir.
+    /// Binary/test metadata outputs belong only to `artifacts.required`.
+    /// Library names
     /// (`lib<name><extra-filename>.rlib/.rmeta`, proc-macro library named per
     /// host OS: `<name><extra>.dll`, `lib<name><extra>.so`, `lib<name><extra>.dylib`),
     /// from `--crate-name`, `-C extra-filename`, crate types and emits.

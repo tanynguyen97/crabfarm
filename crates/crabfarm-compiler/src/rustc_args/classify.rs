@@ -91,6 +91,7 @@ pub(super) fn classify_inner(
     let mut out: Vec<Arg> = Vec::with_capacity(args.len() + 2);
     let mut crate_name: Option<String> = None;
     let mut crate_types: Vec<String> = Vec::new();
+    let mut is_test = false;
     let mut target: Option<String> = None;
     let mut input: Option<ClientPath> = None;
     let mut out_dir: Option<ClientPath> = None;
@@ -111,10 +112,10 @@ pub(super) fn classify_inner(
                 return Err("version or help query".into());
             }
             "--test" => {
-                return Err(LocalClassification::new(
-                    LocalReason::TestHarness,
-                    "test harness build",
-                ));
+                is_test = true;
+                out.push(Arg::Plain(a.clone()));
+                i += 1;
+                continue;
             }
             "-" => return Err("input from stdin".into()),
             "-g" | "-O" | "-v" | "--verbose" => {
@@ -215,6 +216,9 @@ pub(super) fn classify_inner(
                     push_original(&mut out, &tok);
                 }
                 "--emit" => {
+                    if tok.value.split(',').any(str::is_empty) {
+                        return Err("empty --emit kind".into());
+                    }
                     let items: Vec<&str> = tok.value.split(',').filter(|s| !s.is_empty()).collect();
                     let has_path = items.iter().any(|it| it.contains('='));
                     for it in &items {
@@ -360,37 +364,34 @@ pub(super) fn classify_inner(
         .filter(|n| !n.is_empty())
         .ok_or("no --crate-name")?;
     let out_dir = out_dir.ok_or("no --out-dir")?;
-    // rustc's default is a binary; cargo always passes --crate-type for library builds.
+    // Cargo omits --crate-type for test harnesses; plain rustc defaults to bin.
     if crate_types.is_empty() {
-        return Err("no --crate-type".into());
-    }
-    if let Some(t) = crate_types
-        .iter()
-        .find(|t| LINK_CRATE_TYPES.contains(&t.as_str()))
-    {
-        return Err(LocalClassification::new(
-            LocalReason::Linking,
-            format!("crate type {t} links"),
-        ));
-    }
-    if let Some(t) = crate_types
-        .iter()
-        .find(|t| !matches!(t.as_str(), "lib" | "rlib" | "proc-macro"))
-    {
-        return Err(format!("unknown crate type {t}").into());
-    }
-    let is_proc_macro = crate_types.iter().any(|t| t == "proc-macro");
-    if is_proc_macro && crate_types.len() > 1 {
-        return Err("proc-macro mixed with other crate types".into());
-    }
-    // The executor refuses these anyway; saying so here saves the round trip.
-    if is_proc_macro && link_arg_values.iter().any(|v| v.contains(['/', '\\'])) {
-        return Err("-C link-arg with a path for a proc macro".into());
+        crate_types.push("bin".into());
     }
     if emits.is_empty() {
         emits.push("link".into());
     }
-
+    let metadata_only = emits
+        .iter()
+        .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
+    super::output_types_ok(&crate_types, is_test, metadata_only).map_err(|why| {
+        let reason = if is_test {
+            LocalReason::TestHarness
+        } else if crate_types
+            .iter()
+            .any(|kind| LINK_CRATE_TYPES.contains(&kind.as_str()))
+        {
+            LocalReason::Linking
+        } else {
+            LocalReason::UnsupportedInvocation
+        };
+        LocalClassification::new(reason, why)
+    })?;
+    let is_proc_macro = crate_types.iter().any(|kind| kind == "proc-macro");
+    // The executor refuses these anyway; saying so here saves the round trip.
+    if is_proc_macro && link_arg_values.iter().any(|v| v.contains(['/', '\\'])) {
+        return Err("-C link-arg with a path for a proc macro".into());
+    }
     let (target, added_target) = match target {
         Some(t) => (t, false),
         None => {
@@ -400,7 +401,7 @@ pub(super) fn classify_inner(
         }
     };
 
-    let produces = produces(
+    let produced_outputs = produces(
         &cx,
         &out_dir,
         &crate_name,
@@ -423,7 +424,12 @@ pub(super) fn classify_inner(
     } else {
         None
     };
-    let mut required = produces.clone();
+    let produces = if is_test || crate_types.iter().any(|kind| kind == "bin") {
+        Vec::new()
+    } else {
+        produced_outputs.clone()
+    };
+    let mut required = produced_outputs;
     required.extend(dep_info.iter().cloned());
     let artifact_plan = ArtifactPlan {
         dep_info,
@@ -448,6 +454,7 @@ pub(super) fn classify_inner(
         emits,
         artifacts: artifact_plan,
         is_proc_macro,
+        is_test,
         produces,
     })
 }

@@ -1906,3 +1906,230 @@ fn declared_generated_file_is_delegated_and_invalidates_exact_results() {
     assert!(refused.contains("LocalOnlyPath 1"), "{refused}");
     assert!(refused.contains("0 cache hits"), "{refused}");
 }
+
+#[test]
+fn cargo_check_delegates_binary_and_test_metadata_and_keeps_cargo_fresh() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("check-workspace");
+    let target = tmp.path().join("target");
+    write(
+        &work.join("Cargo.toml"),
+        "[package]\nname = 'metadata_fixture'\nversion = '0.1.0'\nedition = '2024'\n[profile.dev]\nincremental = false\n[profile.test]\nincremental = false\n",
+    );
+    write(
+        &work.join("src/lib.rs"),
+        "pub fn value() -> u32 { 42 }\n#[test] fn library_test() { assert_eq!(value(), 42); }\n",
+    );
+    write(
+        &work.join("src/main.rs"),
+        "#[deprecated(note = \"metadata binary warning\")] fn old() {}\nfn main() { old(); assert_eq!(metadata_fixture::value(), 42); }\n#[test] fn binary_test() { main(); }\n",
+    );
+    write(
+        &work.join("tests/integration.rs"),
+        "#[test] fn integration_test() { assert_eq!(metadata_fixture::value(), 42); }\n",
+    );
+    // Independent local Cargo run, with identical source/target paths. It has
+    // no node and cannot consume a crabfarm result from the remote build.
+    let local_home = tmp.path().join("local-baseline");
+    write(&local_home.join("config.toml"), "cache_worktrees = false\n");
+    for tests in [false, true] {
+        let mut local = crabfarm(&local_home);
+        local
+            .current_dir(&work)
+            .args(["cargo", "check", "--color", "never", "-j", "2"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        if tests {
+            local.arg("--tests");
+        }
+        let baseline = run(local, 120);
+        assert!(baseline.ok, "{}", baseline.stderr);
+        assert!(
+            baseline.stderr.contains("metadata binary warning"),
+            "{}",
+            baseline.stderr
+        );
+    }
+    let metadata_files = || {
+        fn walk(root: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>, base: &Path) {
+            for entry in std::fs::read_dir(root).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&path, files, base);
+                } else if path.extension().is_some_and(|ext| ext == "rmeta") {
+                    let contents = std::fs::read(&path).unwrap();
+                    if contents.is_empty() {
+                        files.insert(path.strip_prefix(base).unwrap().to_path_buf(), contents);
+                    }
+                }
+            }
+        }
+        let mut files = BTreeMap::new();
+        walk(&target, &mut files, &target);
+        files
+    };
+    let local_metadata = metadata_files();
+    assert!(local_metadata.len() >= 3, "binary/test metadata expected");
+    wipe(&target);
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "prefer_remote = true\ncache_worktrees = false",
+        "cache = false",
+    );
+    let check = |tests: bool| {
+        let mut cmd = crabfarm(&node.home);
+        cmd.current_dir(&work)
+            .args(["cargo", "check", "--color", "never", "-j", "2"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "")
+            .env_remove("CRABFARM_BUILD_REPORT");
+        if tests {
+            cmd.arg("--tests");
+        }
+        let out = run(cmd, 120);
+        assert!(out.ok, "{}\n{}", out.stderr, node_log(&node.home));
+        out.stderr
+    };
+    let first = check(false);
+    assert_eq!(
+        remote_ok(&node.home),
+        2,
+        "{first}\n{}",
+        node_log(&node.home)
+    );
+    assert!(first.contains("metadata binary warning"), "{first}");
+    let fresh = check(false);
+    assert_eq!(remote_ok(&node.home), 2, "{fresh}");
+    assert!(!fresh.contains("Checking metadata_fixture"), "{fresh}");
+    let tests = check(true);
+    let completed = remote_ok(&node.home);
+    assert!(
+        completed >= 5,
+        "three test harnesses must delegate: {tests}\n{}",
+        node_log(&node.home)
+    );
+    assert_eq!(
+        metadata_files(),
+        local_metadata,
+        "binary/test metadata matches the independent local compiler"
+    );
+    let fresh_tests = check(true);
+    assert_eq!(remote_ok(&node.home), completed, "{fresh_tests}");
+    assert!(
+        !fresh_tests.contains("Checking metadata_fixture"),
+        "{fresh_tests}"
+    );
+    wipe(&target);
+    let replay = check(true);
+    assert_eq!(remote_ok(&node.home), completed, "{replay}");
+    assert!(cache(&node.home).local >= 4, "{replay}");
+    assert!(replay.contains("metadata binary warning"), "{replay}");
+}
+
+#[test]
+fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("metadata-policy");
+    let target = tmp.path().join("target");
+    write(
+        &work.join("Cargo.toml"),
+        "[workspace]\nmembers = ['mac', 'app']\nresolver = '3'\n[profile.dev]\nincremental = false\n",
+    );
+    write(
+        &work.join("mac/Cargo.toml"),
+        "[package]\nname = 'mac'\nversion = '0.1.0'\nedition = '2024'\n[lib]\nproc-macro = true\n",
+    );
+    write(
+        &work.join("mac/src/lib.rs"),
+        "use proc_macro::TokenStream; #[proc_macro] pub fn value(_: TokenStream) -> TokenStream { \"42u32\".parse().unwrap() }\n",
+    );
+    write(
+        &work.join("app/Cargo.toml"),
+        "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nmac = { path = '../mac' }\n",
+    );
+    let app = work.join("app/src/main.rs");
+    write(&app, "fn main() { let _ = mac::value!(); }\n");
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "prefer_remote = true\ncache = false\ncache_worktrees = false",
+        "cache = false",
+    );
+    let check = |variable: bool| {
+        let mut cmd = crabfarm(&node.home);
+        cmd.current_dir(&work)
+            .args(["cargo", "check", "-p", "app", "--color", "never"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "")
+            .env_remove("CRABFARM_BUILD_REPORT")
+            .env_remove("CF_METADATA_ENV");
+        if variable {
+            cmd.env("CF_METADATA_ENV", "test-value");
+        }
+        let output = run(cmd, 120);
+        assert!(output.ok, "{}\n{}", output.stderr, node_log(&node.home));
+        output.stderr
+    };
+    let ordinary = check(false);
+    assert_eq!(
+        remote_ok(&node.home),
+        2,
+        "{ordinary}\n{}",
+        node_log(&node.home)
+    );
+    crabfarm_management::settings::set_proc_macro_policy(
+        &node.home,
+        crabfarm::config::ProcMacroPolicy::Strict,
+    )
+    .unwrap();
+    assert_eq!(
+        crabfarm_management::settings::apply_proc_macro_policy(
+            &node.home,
+            crabfarm::config::ProcMacroPolicy::Strict
+        )
+        .unwrap(),
+        crabfarm_management::settings::ApplyOutcome::Applied
+    );
+    write(&app, "fn main() { let _ = mac::value!(); /* strict */ }\n");
+    let strict = check(false);
+    assert_eq!(remote_ok(&node.home), 2, "{strict}");
+    assert!(strict.contains("StrictProcMacro 1"), "{strict}");
+    crabfarm_management::settings::set_proc_macro_policy(
+        &node.home,
+        crabfarm::config::ProcMacroPolicy::Sandbox,
+    )
+    .unwrap();
+    assert_eq!(
+        crabfarm_management::settings::apply_proc_macro_policy(
+            &node.home,
+            crabfarm::config::ProcMacroPolicy::Sandbox
+        )
+        .unwrap(),
+        crabfarm_management::settings::ApplyOutcome::Applied
+    );
+    write(
+        &app,
+        "fn main() { let _ = mac::value!(); println!(\"{:?}\", option_env!(\"CF_METADATA_ENV\")); }\n",
+    );
+    let environment = check(true);
+    assert_eq!(remote_ok(&node.home), 2, "{environment}");
+    assert!(environment.contains("EnvDependency 1"), "{environment}");
+    // The locally learned name is a local-only decision next time, never an
+    // implicit permission to forward the variable to the peer.
+    write(
+        &app,
+        "fn main() { let _ = mac::value!(); println!(\"{:?}\", option_env!(\"CF_METADATA_ENV\")); /* learned */ }\n",
+    );
+    let learned = check(true);
+    assert_eq!(remote_ok(&node.home), 2, "{learned}");
+    assert!(learned.contains("EnvDependency 1"), "{learned}");
+    assert!(learned.contains("0 unused remote"), "{learned}");
+}

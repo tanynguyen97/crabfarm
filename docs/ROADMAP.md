@@ -3,7 +3,8 @@
 Status: Batch 1 is complete and Batch 2 is in progress. Supported incremental
 libraries now record their local artifacts so eligible downstream libraries can
 delegate. Operator-declared extra files work with the existing sandbox mapping.
-Metadata-only binaries and test harnesses are the next eligibility expansion.
+Metadata-only binaries and test harnesses now delegate, with exact result reuse
+and Cargo freshness checks. Controlled executable linking is the next batch.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -16,8 +17,8 @@ priority over broad cache and input optimizations.
 ## Current baseline
 
 - Library and same-host proc-macro compilation are already remote candidates.
-  Binaries, test harnesses, `staticlib`, `cdylib` and `dylib` are rejected by the
-  classifier regardless of whether the requested outputs actually require linking.
+  Binary and test-harness checks can delegate metadata and dep-info. Final
+  executable linking and `staticlib`, `cdylib` and `dylib` outputs stay local.
 - Incremental compilation stays local by default. The existing explicit
   `remote_incremental = "strip"` option removes incremental state from the remote
   invocation; it does not distribute or preserve incremental state on a peer.
@@ -36,7 +37,7 @@ priority over broad cache and input optimizations.
 | Batch | Status | Work | Dependency and purpose |
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
-| 2 | Local recording and extra inputs done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
+| 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
 | 3 | Planned | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
@@ -140,15 +141,19 @@ make it appear portable.
 
 ### Metadata-only binaries and test harnesses
 
-Base eligibility on the requested outputs as well as crate type. Admit supported
-binary and test-harness invocations that emit only metadata/dep-info and do not
-perform final linking. Handle actual Cargo invocation spellings, including omitted
-crate types, in both classification and artifact planning.
+Implemented: classification and the executing-peer guard admit a single binary
+or supported test-harness invocation only when the explicit requested outputs
+are metadata/dep-info. Omitted crate types use rustc's binary default, and zero-byte
+binary/test metadata is required for acceptance but never recorded as an extern
+library product. Exact result caching includes the original invocation; worktree
+sharing remains restricted to libraries. Protocol 14 gates the new eligibility.
 
-Acceptance: `cargo check` and `cargo check --tests` fixtures delegate their newly
-eligible units, preserve diagnostics and Cargo freshness, and handle proc-macro
-and environment dependencies under the same correctness policy. Invocations that
-request final linking remain outside this batch.
+The loopback fixtures cover `cargo check`, `cargo check --tests`, diagnostics,
+Cargo freshness, clean-target exact replay, independent local metadata comparison,
+proc-macro compilation, live Strict policy and environment rejection/learning.
+Classifier and peer-guard regressions preserve rejection of executable linking,
+static/shared outputs and unsupported combinations. See
+[DESIGN.md section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
 
 ## Batch 3: remote executable linking
 
