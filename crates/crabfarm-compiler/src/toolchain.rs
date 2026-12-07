@@ -343,6 +343,15 @@ impl Toolchains {
         }
     }
 
+    /// Inspect installed toolchains without requesting installation.
+    pub fn installed_for(&self, id: &ToolchainId, target: &str) -> Option<Installed> {
+        self.lock()
+            .installed
+            .iter()
+            .find(|installed| supports_target(&installed.id, &installed.targets, id, target))
+            .cloned()
+    }
+
     /// Resolve a toolchain that can build `target` for `id` right now.
     /// When missing and auto_install is on, start installing (toolchain
     /// and/or target) in the background and return `None`.

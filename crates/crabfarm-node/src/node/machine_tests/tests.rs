@@ -124,7 +124,7 @@ async fn zero_exit_without_verified_metadata_is_a_failed_test() {
         let mut server = crate::transport::FramedConn::new(server);
         assert!(matches!(
             server.recv().await.unwrap(),
-            Some(Message::JobRequest { .. })
+            Some(Message::DiagnosticJob { .. })
         ));
         server.send(&Message::Started).await.unwrap();
         server.send(&Message::Exit { code: 0 }).await.unwrap();

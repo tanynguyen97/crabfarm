@@ -42,6 +42,20 @@ def ui_worktree_target(root, metadata):
     return Path(metadata["target_directory"]).parent / "crabfarm-ui-worktrees" / key
 
 
+def ui_lifecycle_command(command):
+    """Route Windows UI compilation through the worktree mutex and identity check."""
+    if command[:2] not in (["cargo", "test"], ["cargo", "build"], ["cargo", "check"], ["cargo", "clippy"]):
+        return None
+    is_ui = ("--manifest-path" in command and command[command.index("--manifest-path") + 1] == "ui/Cargo.toml") or (
+        "-p" in command and command[command.index("-p") + 1] == "crabfarm-ui")
+    if not is_ui:
+        return None
+    action = {"test": "VerifyTest", "build": "VerifyBuild", "check": "VerifyCheck", "clippy": "VerifyClippy"}[command[1]]
+    if command[1] == "test" and "--bin" in command:
+        action = "TestUnit"
+    return ["pwsh", "-NoProfile", "-File", "scripts/ui-worktree.ps1", action]
+
+
 def isolate_ui_command(command, root, metadata):
     if command[:2] not in (["cargo", "test"], ["cargo", "build"], ["cargo", "check"], ["cargo", "clippy"]):
         return command
@@ -300,7 +314,10 @@ def main():
     metadata = cargo_metadata(root, files)
     commands = build_plan(root, files, verify=args.verify, metadata=metadata)
     if metadata is not None:
-        commands = [isolate_ui_command(c, root, metadata) for c in commands]
+        commands = [
+            (ui_lifecycle_command(c) if os.name == "nt" else None) or isolate_ui_command(c, root, metadata)
+            for c in commands
+        ]
     if not commands:
         print("No changed files require local checks.")
     for command in commands:

@@ -379,3 +379,44 @@ fn the_tee_keeps_every_line_and_flags_what_cannot_be_replayed() {
     );
     assert!(!tee(b"ok\n\xff\xfe\n", &HashSet::new()).valid);
 }
+
+#[test]
+fn dependency_checks_respect_platform_environment_name_identity() {
+    let forwarded = HashSet::from(["CF_INPUT".to_owned()]);
+    let missing = missing_env_deps("# env-dep:cf_input", &forwarded, |_| true);
+    if cfg!(windows) {
+        assert!(missing.is_empty());
+    } else {
+        assert_eq!(missing, ["cf_input"]);
+    }
+}
+
+#[test]
+fn environment_proof_uses_the_explicit_dep_info_destination() {
+    use crate::rustc_args::{ClassifyOptions, classify_typed};
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let style = crate::paths::host_style();
+    let args = [
+        "a.rs",
+        "--crate-name=x",
+        "--crate-type=lib",
+        "--out-dir=out",
+        "--emit=link,dep-info=custom.d",
+    ]
+    .map(str::to_owned);
+    let candidate = classify_typed(
+        &args,
+        &ClassifyOptions {
+            cwd,
+            style,
+            host_triple: "fixture",
+            strip_incremental: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::environment::dep_info_file(&candidate),
+        Some(cwd.join("custom.d"))
+    );
+}

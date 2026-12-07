@@ -85,27 +85,28 @@ async fn run_in_sandbox(
             return Err(anyhow::Error::from(ExecAborted::Cancelled));
         }
         let dst = sandbox_path(map, &input.path)?;
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create {}", parent.display()))?;
-        }
-        let data = ctx
-            .store
-            .get(ctx.owner, &ctx.key, &input.hash)
-            .with_context(|| format!("input {}", input.path.path))?;
-        // The declared sizes were checked up front; the real ones are checked
-        // again before every write.
-        written = written.saturating_add(data.len() as u64);
-        if written > guard::MAX_MATERIALIZED_BYTES {
-            bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
-        }
-        std::fs::write(&dst, &data).with_context(|| format!("write input {}", input.path.path))?;
-        #[cfg(unix)]
-        if input.executable {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
-        }
-        input_info.insert(input.path.clone(), (input.hash, data.len() as u64));
+        let input = input.clone();
+        // Use the borrowed execution scope so this work cannot outlive the
+        // tracked job, its sandbox, or its lifetime input pins.
+        let size = super::blocking_io(|| -> anyhow::Result<u64> {
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let data = ctx.store.get(ctx.owner, &ctx.key, &input.hash)?;
+            let size = data.len() as u64;
+            if written.saturating_add(size) > guard::MAX_MATERIALIZED_BYTES {
+                bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
+            }
+            std::fs::write(&dst, &data)?;
+            #[cfg(unix)]
+            if input.executable {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Ok(size)
+        })?;
+        written += size;
+        input_info.insert(input.path, (input.hash, size));
         // Large jobs have hundreds of files; let other tasks run in between.
         tokio::task::yield_now().await;
     }
@@ -288,7 +289,8 @@ async fn run_in_sandbox(
                 continue;
             };
             let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-            let data = crabfarm_compiler::artifacts::read_output(&f).context("read output")?;
+            let data = super::blocking_io(|| crabfarm_compiler::artifacts::read_output(&f))
+                .context("read output")?;
             // Unchanged inputs living in the out-dir (dependency rlibs in
             // `deps/`) are not outputs.
             if let Some((h, sz)) = input_info.get(&client)

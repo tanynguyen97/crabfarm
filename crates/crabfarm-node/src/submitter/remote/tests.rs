@@ -118,6 +118,7 @@ async fn diagnostic_delivery_failure_is_not_a_completed_result() {
     };
     let info = SubmitInfo {
         produces: vec![],
+        outputs: Vec::new(),
         externs: vec![],
         input: base,
         search_dirs: vec![],
@@ -182,6 +183,7 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
         };
         let info = SubmitInfo {
             produces: vec![],
+            outputs: Vec::new(),
             externs: vec![],
             input: path("/src/lib.rs"),
             search_dirs: vec![],
@@ -228,13 +230,11 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
             panic!("expected delivered result")
         };
         assert_eq!(client.recv().await.unwrap(), Some(Message::Exit { code }));
-        if accept {
-            use tokio::io::AsyncWriteExt;
-            client.stream.shutdown().await.unwrap();
+        if accept && code == 0 {
+            client.send(&Message::ResultAccepted).await.unwrap();
         } else {
             use tokio::io::AsyncWriteExt;
-            client.stream.write_all(&[1]).await.unwrap();
-            drop(client);
+            client.stream.shutdown().await.unwrap();
         }
         let replay = cache.then_some(super::super::cache::Replay::Farm);
         node.after_done(&mut wrapper, &info, &live, None, done, replay)

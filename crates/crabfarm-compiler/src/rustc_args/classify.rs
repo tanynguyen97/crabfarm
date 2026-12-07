@@ -4,7 +4,7 @@ use super::parser::{
     ALLOWED_EMIT, LINK_CRATE_TYPES, SEARCH_KINDS, Tok, codegen_key_remote_ok, looks_absolute,
     parse_flag,
 };
-use super::{ClassifyOptions, LocalClassification, RemoteCandidate};
+use super::{ArtifactPlan, ClassifyOptions, LocalClassification, RemoteCandidate};
 use crate::proto::LocalReason;
 use crate::proto::{Arg, ClientPath, PathStyle};
 
@@ -408,8 +408,31 @@ pub(super) fn classify_inner(
         is_proc_macro,
         &emits,
         &emit_paths,
-        o_path,
+        o_path.clone(),
     )?;
+    let dep_info = if emits.iter().any(|kind| kind == "dep-info") {
+        Some(
+            emit_paths
+                .iter()
+                .rev()
+                .find(|(kind, _)| kind == "dep-info")
+                .map(|(_, path)| path.clone())
+                .or_else(|| cx.join(&out_dir, &format!("{crate_name}{extra}.d")))
+                .ok_or("cannot build dep-info file name")?,
+        )
+    } else {
+        None
+    };
+    let mut required = produces.clone();
+    required.extend(dep_info.iter().cloned());
+    let artifact_plan = ArtifactPlan {
+        dep_info,
+        required,
+        complete: emits
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "metadata" | "link" | "dep-info"))
+            && !(o_path.is_some() && emits.len() != 1),
+    };
 
     Ok(RemoteCandidate {
         args: out,
@@ -423,6 +446,7 @@ pub(super) fn classify_inner(
         search_dirs,
         link_libs,
         emits,
+        artifacts: artifact_plan,
         is_proc_macro,
         produces,
     })
@@ -449,7 +473,7 @@ fn produces(
     };
     let mut out: Vec<ClientPath> = Vec::new();
     for kind in emits.iter().filter(|e| *e == "link" || *e == "metadata") {
-        let path = match emit_paths.iter().find(|(k, _)| k == kind) {
+        let path = match emit_paths.iter().rev().find(|(k, _)| k == kind) {
             Some((_, p)) => p.clone(),
             None => {
                 let file = match (kind.as_str(), is_proc_macro) {

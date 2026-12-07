@@ -51,15 +51,21 @@ impl Node {
 
     /// Write the caches that survive a restart.
     pub fn persist(&self) {
-        if let Err(e) = lock(&self.depgraph).save(&self.depgraph_path()) {
-            tracing::warn!("could not save the dependency graph: {e:#}");
+        let snapshot = lock(&self.depgraph).persistence_snapshot();
+        if let Some((revision, mut snapshot)) = snapshot {
+            match snapshot.save(&self.depgraph_path()) {
+                Ok(()) => lock(&self.depgraph).mark_saved(revision),
+                Err(e) => tracing::warn!("could not save the dependency graph: {e:#}"),
+            }
         }
         let mut hashes = lock(&self.hashes);
         // A cache this big no longer pays for itself; start over.
         if hashes.entries.len() > 500_000 {
             hashes.entries.clear();
         }
-        match postcard::to_stdvec(&*hashes) {
+        let snapshot = hashes.clone();
+        drop(hashes);
+        match postcard::to_stdvec(&snapshot) {
             Ok(bytes) => {
                 let tmp = self.hashcache_path().with_extension("tmp");
                 if std::fs::write(&tmp, bytes)

@@ -322,22 +322,22 @@ fn announced_local_outputs_require_fresh_evidence_and_keep_the_first_hash() {
     let local = artifact.to_local();
     let mut graph = DepGraph::default();
     let generation = graph.begin_announced(output, &[]);
-    graph.announce_owned(&artifact, generation, 1024);
+    graph.announce_owned(generation, Completion::collect_bounded(output, 1024));
     assert_eq!(
         graph.closure(output),
         Err(Unknown::NotRecorded(artifact.clone()))
     );
 
     std::fs::write(&local, "metadata from rustc").unwrap();
-    graph.announce_owned(&artifact, generation, 1024);
+    graph.announce_owned(generation, Completion::collect_bounded(output, 1024));
     assert_eq!(graph.closure(output).unwrap(), output);
     std::fs::write(&local, "different metadata after notification").unwrap();
-    graph.announce_owned(&artifact, generation, 1024);
+    graph.announce_owned(generation, Completion::collect_bounded(output, 1024));
     assert_eq!(
         graph.closure(output),
         Err(Unknown::Changed(artifact.clone()))
     );
-    graph.finish_owned(output, generation, true);
+    graph.complete_owned(generation, Completion::collect(output));
     assert_eq!(
         graph.closure(output),
         Err(Unknown::NotRecorded(artifact.clone()))
@@ -354,26 +354,26 @@ fn announced_local_outputs_survive_success_only_and_never_learn_missing_files() 
     let mut graph = DepGraph::default();
     let generation = graph.begin_announced(output, &[]);
     std::fs::write(&local, "announced before failed codegen").unwrap();
-    graph.announce_owned(&artifact, generation, 1024);
+    graph.announce_owned(generation, Completion::collect_bounded(output, 1024));
     assert!(graph.closure(output).is_ok());
     graph.abandon_owned(output, generation);
     assert!(graph.closure(output).is_err());
 
     let generation = graph.begin_announced(output, &[]);
     std::fs::write(&local, "announced then removed").unwrap();
-    graph.announce_owned(&artifact, generation, 1024);
+    graph.announce_owned(generation, Completion::collect_bounded(output, 1024));
     std::fs::remove_file(&local).unwrap();
     assert_eq!(
         graph.closure(output),
         Err(Unknown::Changed(artifact.clone()))
     );
-    graph.finish_owned(output, generation, true);
+    graph.complete_owned(generation, Completion::collect(output));
     assert!(graph.closure(output).is_err());
 
     let generation = graph.begin_announced(output, &[]);
     std::fs::write(&local, "verified output").unwrap();
-    graph.announce_owned(&artifact, generation, 1024);
-    graph.finish_owned(output, generation, true);
+    graph.announce_owned(generation, Completion::collect_bounded(output, 1024));
+    graph.complete_owned(generation, Completion::collect(output));
     let persisted = dir.path().join("depgraph.bin");
     graph.save(&persisted).unwrap();
     assert_eq!(DepGraph::load(&persisted).closure(output).unwrap(), output);

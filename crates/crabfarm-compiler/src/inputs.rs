@@ -336,7 +336,7 @@ fn collect_with_limits(
 
 /// Hash cache keyed by client path, valid while (size, mtime nanos) match.
 /// Persisted by the node (postcard file).
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct HashCache {
     pub entries: std::collections::HashMap<ClientPath, (u64, i128, BlobHash)>,
 }

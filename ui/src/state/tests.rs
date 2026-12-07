@@ -651,9 +651,13 @@ fn unconfirmed_node_start_times_out_then_expires_its_warning() {
     assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
     state.tick_at(false, false, now + Duration::from_secs(1));
-    assert!(state.tick_at(false, false, now + Duration::from_secs(30)));
+    assert!(state.tick_at(false, false, now + crabfarm::daemon::START_CONFIRM_TIMEOUT));
     assert!(state.message.contains("not confirmed"));
-    assert!(state.tick_at(false, false, now + Duration::from_secs(45)));
+    assert!(state.tick_at(
+        false,
+        false,
+        now + crabfarm::daemon::START_CONFIRM_TIMEOUT + Duration::from_secs(15)
+    ));
     assert!(state.message.is_empty());
 }
 

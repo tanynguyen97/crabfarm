@@ -1,5 +1,6 @@
 use super::*;
 use crate::proto::PathStyle;
+use std::path::PathBuf;
 
 #[test]
 fn relay_rejects_diagnostics_over_the_job_budget() {
@@ -115,9 +116,10 @@ fn staged_outputs_appear_only_on_commit_and_vanish_when_discarded() {
         v.sort();
         v
     };
+    let client = |path| ClientPath::from_local(path, d.path()).unwrap();
     let mut st = Staged::default();
-    st.add(posix("/a"), write_temp(&a, b"rlib").unwrap(), a.clone());
-    st.add(posix("/b"), write_temp(&b, b"rmeta").unwrap(), b.clone());
+    st.add(client(&a), write_temp(&a, b"rlib").unwrap());
+    st.add(client(&b), write_temp(&b, b"rmeta").unwrap());
     assert!(
         !a.exists() && !b.exists(),
         "staged files must not be at their destination"
@@ -132,14 +134,16 @@ fn staged_outputs_appear_only_on_commit_and_vanish_when_discarded() {
     // Dropping staged files (error path) cleans up as well.
     {
         let mut lost = Staged::default();
-        lost.add(posix("/a"), write_temp(&a, b"x").unwrap(), a.clone());
+        lost.add(client(&a), write_temp(&a, b"x").unwrap());
     }
     assert!(names(&d.path().join("deps")).is_empty());
     // A good job: both files are moved into place.
     let mut ok = Staged::default();
-    ok.add(posix("/a"), write_temp(&a, b"rlib").unwrap(), a.clone());
-    ok.add(posix("/b"), write_temp(&b, b"rmeta").unwrap(), b.clone());
-    ok.commit().unwrap();
+    ok.add(client(&a), write_temp(&a, b"rlib").unwrap());
+    ok.add(client(&b), write_temp(&b, b"rmeta").unwrap());
+    for frame in ok.messages().unwrap() {
+        apply(frame);
+    }
     assert_eq!(std::fs::read(&a).unwrap(), b"rlib");
     assert_eq!(
         names(&d.path().join("deps")),
@@ -156,8 +160,7 @@ fn stage(r: &mut Relay, dir: &std::path::Path, name: &str, data: &[u8]) -> (Path
     let dest = dir.join(name);
     let client = ClientPath::from_local(&dest, dir).expect("client path");
     let text = client.path.clone();
-    r.staged
-        .add(client, write_temp(&dest, data).unwrap(), dest.clone());
+    r.staged.add(client, write_temp(&dest, data).unwrap());
     (dest, text)
 }
 
@@ -181,7 +184,7 @@ fn clean_metadata_is_relayed_before_exit_and_the_rest_waits() {
         .offer(notice(&meta_c, "metadata"), style)
         .unwrap()
         .expect("metadata notice goes out at once");
-    assert!(out.1, "counted as an early notice");
+    publish_early(out);
     assert_eq!(std::fs::read(&meta).unwrap(), b"meta");
     assert!(!rlib.exists(), "the link output is still staged");
 
@@ -199,8 +202,9 @@ fn clean_metadata_is_relayed_before_exit_and_the_rest_waits() {
     assert!(r.offer(late, style).unwrap().is_none());
     assert!(!rlib.exists());
 
-    let held = r.finish(true).unwrap();
-    assert_eq!(held.len(), 2);
+    let (mut held, _files) = r.finish(true).unwrap();
+    assert_eq!(held.len(), 3);
+    apply(held.remove(0));
     assert_eq!(std::fs::read(&rlib).unwrap(), b"rlib");
 }
 
@@ -229,10 +233,10 @@ fn a_repeated_artifact_notice_is_dropped() {
     let mut r = Relay::default();
     let (_meta, meta_c) = stage(&mut r, d.path(), "libz.rmeta", b"meta");
     let (_rlib, rlib_c) = stage(&mut r, d.path(), "libz.rlib", b"rlib");
-    assert!(
+    publish_early(
         r.offer(notice(&meta_c, "metadata"), style)
             .unwrap()
-            .is_some()
+            .unwrap(),
     );
     assert!(
         r.offer(notice(&meta_c, "metadata"), style)
@@ -265,7 +269,7 @@ fn an_escaped_artifact_key_is_still_a_notice() {
         .offer(Message::Stderr { line }, style)
         .unwrap()
         .expect("an early notice for a staged file goes out");
-    assert!(out.1, "it was handled as an artifact notice");
+    publish_early(out);
     assert_eq!(std::fs::read(&meta).unwrap(), b"meta");
 }
 
@@ -278,10 +282,10 @@ fn taint_after_an_early_metadata_keeps_only_the_clean_early_file() {
     let mut r = Relay::default();
     let (meta, meta_c) = stage(&mut r, d.path(), "liby.rmeta", b"meta");
     let (rlib, rlib_c) = stage(&mut r, d.path(), "liby.rlib", b"tainted");
-    assert!(
+    publish_early(
         r.offer(notice(&meta_c, "metadata"), style)
             .unwrap()
-            .is_some()
+            .unwrap(),
     );
     assert!(r.offer(notice(&rlib_c, "link"), style).unwrap().is_none());
     r.taint();
@@ -312,16 +316,40 @@ fn staged_outputs_are_capped_by_count_and_size() {
     assert!(b.admit(MAX_OUTPUT_BYTES + 1).is_err());
 }
 
+fn publish_early(delivery: Delivery) {
+    let Delivery::Early {
+        publication, _file, ..
+    } = delivery
+    else {
+        panic!("expected early publication")
+    };
+    assert!(matches!(
+        *publication,
+        Message::PublishOutput { early: true, .. }
+    ));
+    apply(*publication);
+}
+
+fn apply(frame: Message) {
+    let Message::PublishOutput { path, staged, .. } = frame else {
+        panic!("expected publication")
+    };
+    assert!(
+        !path.to_local().exists(),
+        "node must never publish the staged file"
+    );
+    std::fs::rename(staged.to_local(), path.to_local()).unwrap();
+}
+
 #[test]
-fn atomic_write_replaces_and_leaves_no_temp_files() {
+fn abandoned_publication_cannot_replace_the_local_output() {
     let d = tempfile::tempdir().unwrap();
-    let dest = d.path().join("deps").join("a.rlib");
-    write_atomic(&dest, b"one").unwrap();
-    write_atomic(&dest, b"two").unwrap();
-    assert_eq!(std::fs::read(&dest).unwrap(), b"two");
-    let names: Vec<_> = std::fs::read_dir(dest.parent().unwrap())
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names.len(), 1);
+    let mut relay = Relay::default();
+    let (dest, _) = stage(&mut relay, d.path(), "lib.rlib", b"remote");
+    let (frames, files) = relay.finish(true).unwrap();
+    assert_eq!(frames.len(), 1);
+    std::fs::write(&dest, b"local").unwrap();
+    drop(files);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"local");
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
 }

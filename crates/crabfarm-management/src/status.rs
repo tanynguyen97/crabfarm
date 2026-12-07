@@ -1,9 +1,10 @@
 //! `crabfarm status` and `crabfarm status --watch` (DESIGN section 13).
 
-use crate::cargo_cmd::query_status as query_status_message;
 use crate::config;
 use crate::node::Reach;
-use crate::proto::{Message, PeerInfo, Status};
+#[cfg(test)]
+use crate::proto::Message;
+use crate::proto::{PeerInfo, Status};
 use std::time::Duration;
 
 /// Default refresh interval for `crabfarm status --watch`.
@@ -256,8 +257,8 @@ pub fn cache_stats() -> i32 {
         cfg.cache_entries_max_gb,
         cfg.cache
     );
-    match query_status_message(&data_dir) {
-        Some(Message::FarmStatus { counters, .. }) => {
+    match query_status(&data_dir) {
+        Some(StatusReply { counters, .. }) => {
             print!("{}{}", input_reuse_line(&counters), cache_line(&counters))
         }
         _ => println!("The node is not running, so there are no hit counters."),
@@ -304,8 +305,8 @@ pub fn run() -> i32 {
     };
     let now = crate::node::unix_now();
     let note = unresponsive_note(crate::ipc::unresponsive_until(&data_dir), now);
-    match query_status_message(&data_dir) {
-        Some(Message::FarmStatus {
+    match query_status(&data_dir) {
+        Some(StatusReply {
             local,
             peers,
             counters,
@@ -333,8 +334,8 @@ mod terminal;
 mod watch;
 
 pub use client::{
-    IpcStatusClient, IpcWatchSource, Observation, StatusReply, WatchSample, WatchSource,
-    counter as counter_value, farm_host, observe, query_activity, query_status,
+    ActiveSettings, IpcStatusClient, IpcWatchSource, Observation, StatusReply, WatchSample,
+    WatchSource, counter as counter_value, farm_host, observe, query_activity, query_status,
 };
 pub use render::{
     format_elapsed, format_interval, format_rate, format_watch_frame, format_watch_offline,

@@ -60,6 +60,7 @@ impl Drop for TempOutput {
 /// Write `data` next to `dest` into an owned temporary file.
 pub(super) fn write_temp(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<TempOutput> {
     use anyhow::Context;
+    use std::io::Write;
     let parent = dest.parent().context("output path has no parent")?;
     std::fs::create_dir_all(parent).context("create output directory")?;
     let mut tag = [0u8; 6];
@@ -68,64 +69,62 @@ pub(super) fn write_temp(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<
         ".crabfarm-{}.tmp",
         data_encoding::HEXLOWER.encode(&tag)
     ));
-    if let Err(e) = std::fs::write(&tmp, data) {
+    let mut file = std::fs::File::create_new(&tmp).context("claim output staging file")?;
+    if let Err(e) = file.write_all(data) {
+        drop(file);
         let _ = std::fs::remove_file(&tmp);
         return Err(e).context("stage output");
     }
     Ok(TempOutput(tmp))
 }
 
-/// Move a temporary file onto its destination.
-fn commit_temp(tmp: TempOutput, dest: &std::path::Path) -> anyhow::Result<()> {
-    use anyhow::Context;
-    if let Err(e) = std::fs::rename(&tmp.0, dest) {
-        return Err(e).context("replace output");
-    }
-    Ok(())
-}
-
-/// Write `data` to `dest` through a temporary file in the same directory.
-#[cfg(test)]
-fn write_atomic(dest: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
-    commit_temp(write_temp(dest, data)?, dest)
-}
-
-/// Outputs of a remote job that arrived but are not applied yet (CF-10): the
-/// job may turn out to be tainted (the peer found its sandbox path in an
-/// output), and then none of them may reach the client's target directory.
-/// Whatever is still staged when this is dropped is deleted.
+/// Keeps the temporary files alive while the wrapper publishes them. The node
+/// never renames a staged file onto a compiler output path.
 #[derive(Default)]
 pub(super) struct Staged {
-    files: Vec<(ClientPath, TempOutput, PathBuf)>,
+    files: Vec<(ClientPath, TempOutput)>,
 }
 
 impl Staged {
-    pub(super) fn add(&mut self, client: ClientPath, tmp: TempOutput, dest: PathBuf) {
-        self.files.push((client, tmp, dest));
+    pub(super) fn add(&mut self, client: ClientPath, tmp: TempOutput) {
+        self.files.push((client, tmp));
     }
 
-    /// Move every staged file to its destination.
-    fn commit(&mut self) -> anyhow::Result<()> {
-        for (_, tmp, dest) in self.files.drain(..) {
-            commit_temp(tmp, &dest)?;
-        }
-        Ok(())
+    fn publication(path: &ClientPath, temp: &TempOutput, early: bool) -> anyhow::Result<Message> {
+        let staged = ClientPath::from_local(&temp.0, std::path::Path::new("."))
+            .ok_or_else(|| anyhow::anyhow!("invalid staging path"))?;
+        Ok(Message::PublishOutput {
+            path: path.clone(),
+            staged,
+            early,
+        })
     }
 
-    /// Move the one staged file for `client` to its destination; false when
-    /// nothing is staged for that path.
-    fn commit_one(&mut self, client: &ClientPath) -> anyhow::Result<bool> {
-        let Some(i) = self.files.iter().position(|(c, _, _)| c == client) else {
-            return Ok(false);
-        };
-        let (_, tmp, dest) = self.files.remove(i);
-        commit_temp(tmp, &dest)?;
-        Ok(true)
+    fn take(&mut self, client: &ClientPath) -> Option<(ClientPath, TempOutput)> {
+        let i = self.files.iter().position(|(path, _)| path == client)?;
+        Some(self.files.remove(i))
     }
 
-    fn discard(&mut self) {
+    pub(super) fn messages(&self) -> anyhow::Result<Vec<Message>> {
+        self.files
+            .iter()
+            .map(|(path, temp)| Self::publication(path, temp, false))
+            .collect()
+    }
+
+    pub(super) fn discard(&mut self) {
         self.files.clear();
     }
+}
+
+/// A notice can be relayed early only alongside its owned staged file.
+pub(super) enum Delivery {
+    Frame(Message),
+    Early {
+        publication: Box<Message>,
+        notice: Message,
+        _file: TempOutput,
+    },
 }
 
 /// Artifact kinds that are relayed the moment their file is clean (CF-16):
@@ -156,14 +155,12 @@ pub(super) struct Relay {
 }
 
 impl Relay {
-    /// A frame from the peer for the wrapper: `Some((frame, early))` when it
-    /// goes out now (`early` for an artifact notice relayed before `Exit`),
-    /// `None` when it was held.
+    /// An early artifact carries its staging lease until the wrapper replies.
     pub(super) fn offer(
         &mut self,
         m: Message,
         style: crate::proto::PathStyle,
-    ) -> anyhow::Result<Option<(Message, bool)>> {
+    ) -> anyhow::Result<Option<Delivery>> {
         if let Message::Stderr { line } | Message::Stdout { line } = &m {
             self.diagnostics.admit(line.len())?;
         }
@@ -181,18 +178,21 @@ impl Relay {
             return Ok(None);
         }
         if let Some((file, emit)) = notice {
-            let ready = match ClientPath::parse(style, &file) {
-                Some(client) if is_early_emit(&emit) => self.staged.commit_one(&client)?,
-                _ => false,
-            };
-            if !ready {
-                self.holding = true;
-                self.held.push(m);
-                return Ok(None);
+            if is_early_emit(&emit)
+                && let Some(client) = ClientPath::parse(style, &file)
+                && let Some((path, temp)) = self.staged.take(&client)
+            {
+                return Ok(Some(Delivery::Early {
+                    publication: Box::new(Staged::publication(&path, &temp, true)?),
+                    notice: m,
+                    _file: temp,
+                }));
             }
-            return Ok(Some((m, true)));
+            self.holding = true;
+            self.held.push(m);
+            return Ok(None);
         }
-        Ok(Some((m, false)))
+        Ok(Some(Delivery::Frame(m)))
     }
 
     /// The peer found its sandbox path in an output: use none of the staged
@@ -203,15 +203,14 @@ impl Relay {
         self.held.clear();
     }
 
-    /// `Exit` arrived: apply the remaining files (only for a success), then
-    /// hand back the held frames, which announce them.
-    pub(super) fn finish(&mut self, ok: bool) -> anyhow::Result<Vec<Message>> {
-        if ok {
-            self.staged.commit()?;
-        } else {
+    /// Hand final publications to the wrapper before any notice about them.
+    pub(super) fn finish(mut self, ok: bool) -> anyhow::Result<(Vec<Message>, Staged)> {
+        if !ok {
             self.staged.discard();
         }
-        Ok(std::mem::take(&mut self.held))
+        let mut frames = self.staged.messages()?;
+        frames.append(&mut self.held);
+        Ok((frames, self.staged))
     }
 }
 

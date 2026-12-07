@@ -181,11 +181,11 @@ impl Emitter<'_> {
         }
         let hash = BlobHash::of(&data);
         if !self.spec.no_retain {
-            match self
-                .ctx
-                .store
-                .put(self.ctx.owner, &self.ctx.key, &hash, &data)
-            {
+            match super::blocking_io(|| {
+                self.ctx
+                    .store
+                    .put(self.ctx.owner, &self.ctx.key, &hash, &data)
+            }) {
                 Ok(()) => self.stored.push(hash),
                 // The result is still delivered; only the later cache hit is lost.
                 Err(e) => tracing::warn!("could not store output {hash:?}: {e:#}"),
@@ -209,7 +209,8 @@ impl Emitter<'_> {
                 .map
                 .from_sandbox(&abs, self.spec.cwd.style)
                 .context("artifact notification points outside the sandbox")?;
-            let data = crabfarm_compiler::artifacts::read_output(&abs).context("read artifact")?;
+            let data = super::blocking_io(|| crabfarm_compiler::artifacts::read_output(&abs))
+                .context("read artifact")?;
             self.output(client, data).await?;
         }
         self.send(ExecEvent::Stderr(self.rewriter.stderr_line(line)))

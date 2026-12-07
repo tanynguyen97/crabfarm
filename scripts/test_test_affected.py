@@ -10,7 +10,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from test_affected import (build_plan, build_workspace_plan, cargo_metadata,
-                           in_nested_repository, isolate_ui_command, ui_worktree_target)
+                           in_nested_repository, isolate_ui_command, ui_lifecycle_command, ui_worktree_target)
 
 
 class PlanTests(unittest.TestCase):
@@ -130,6 +130,18 @@ class PlanTests(unittest.TestCase):
             self.assertNotIn("--config", isolated)
         formatting = ["cargo", "fmt", "-p", "crabfarm-ui", "--check"]
         self.assertEqual(isolate_ui_command(formatting, self.root, metadata), formatting)
+
+    def test_windows_ui_checks_use_the_helper_and_preserve_unit_scope(self):
+        for args, action in [
+            (["build"], "VerifyBuild"), (["test"], "VerifyTest"),
+            (["test", "--bin", "crabfarm-ui"], "TestUnit"),
+            (["check", "--all-targets"], "VerifyCheck"),
+            (["clippy", "--all-targets", "--", "-D", "warnings"], "VerifyClippy"),
+        ]:
+            command = ["cargo", args[0], "-p", "crabfarm-ui", "--locked", *args[1:]]
+            self.assertEqual(ui_lifecycle_command(command),
+                             ["pwsh", "-NoProfile", "-File", "scripts/ui-worktree.ps1", action])
+        self.assertIsNone(ui_lifecycle_command(["cargo", "build", "-p", "crabfarm"]))
 
     def test_tooling_changes_run_the_planner_tests_once(self):
         self.assertEqual(self.plan(".githooks/pre-commit", "scripts/test_affected.py"), [

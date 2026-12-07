@@ -39,6 +39,9 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn readiness(&self) -> daemon::Readiness {
+        daemon::Readiness::from_observation(self.running, self.local.is_some())
+    }
     pub fn peer_farm_host(&self, id: proto::NodeId) -> Option<bool> {
         crabfarm::status::farm_host(&self.counters, Some(id))
     }
@@ -53,12 +56,14 @@ impl Snapshot {
         info: &proto::PeerInfo,
         status: Option<&proto::Status>,
     ) -> crate::model::Peer {
+        let same_windows_host = status.zip(self.local.as_ref()).is_some_and(|(p, l)| {
+            p.host_triple == l.host_triple && l.host_triple.contains("windows")
+        });
         crate::model::Peer {
+            diagnostic_host_supported: same_windows_host,
             online: status.is_some(),
             accepting: status.is_some_and(|s| s.accepting),
-            compatible: status.zip(self.local.as_ref()).is_some_and(|(p, l)| {
-                p.host_triple == l.host_triple && l.host_triple.contains("windows")
-            }),
+            counted_in_capacity_estimate: same_windows_host,
             failing: node::Reach::from_code(
                 self.counter(&format!("reach.{}", info.node_id.to_hex())),
             ) == node::Reach::Failing,
@@ -330,10 +335,7 @@ fn start(dir: &std::path::Path) -> anyhow::Result<Reply> {
     anyhow::ensure!(farm::has_identity(dir), "no farm");
     if !daemon::node_running(dir) {
         let target = service::current_target()?;
-        service::Host::start_detached(
-            &mut service::RealHost::new(dir.to_path_buf()),
-            &target.daemon,
-        )?;
+        daemon::request_start(dir, &target.daemon)?;
     }
     Ok(Reply::NodeStarting { restart: false })
 }

@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 12;
+pub const PROTO_VERSION: u16 = 13;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -325,6 +325,8 @@ pub enum Message {
         /// The library files this invocation will produce and its
         /// `--extern` files, for the dependency graph (DESIGN section 8).
         produces: Vec<ClientPath>,
+        /// All recognized output destinations, including explicit dep-info.
+        outputs: Vec<ClientPath>,
         externs: Vec<ClientPath>,
         /// Added in package D: what the node needs to collect the inputs
         /// (DESIGN section 8): the primary input file, `-L` dirs with their
@@ -462,6 +464,21 @@ pub enum Message {
     Timing {
         stage: TimingStage,
         elapsed_ms: u64,
+    },
+    /// Local IPC: the waiting wrapper alone can publish this verified staged file.
+    PublishOutput {
+        path: ClientPath,
+        staged: ClientPath,
+        early: bool,
+    },
+    /// Local IPC: the wrapper checked and published a successful result.
+    ResultAccepted,
+    /// Local IPC: the wrapper consumed an early publication frame.
+    OutputPublished,
+    /// Peer diagnostic job. Uses normal execution but only installed toolchains.
+    DiagnosticJob {
+        spec: JobSpec,
+        blob_key: [u8; 32],
     },
     /// Local IPC only: an incremental library stays local but its announced
     /// artifacts can satisfy the dependency graph of later jobs.
@@ -790,6 +807,12 @@ impl std::fmt::Debug for Message {
                 .field("stage", stage)
                 .field("elapsed_ms", elapsed_ms)
                 .finish(),
+            Message::PublishOutput { .. } => f.write_str("PublishOutput"),
+            Message::ResultAccepted => f.write_str("ResultAccepted"),
+            Message::OutputPublished => f.write_str("OutputPublished"),
+            Message::DiagnosticJob { spec, .. } => {
+                f.debug_struct("DiagnosticJob").field("spec", spec).finish()
+            }
             Message::TrackLocalLibrary {
                 job_id,
                 crate_name,

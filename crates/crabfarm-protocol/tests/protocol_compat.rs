@@ -5,7 +5,7 @@ use crabfarm_protocol::proto::{
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 12);
+    assert_eq!(PROTO_VERSION, 13);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
         (
@@ -16,18 +16,18 @@ fn protocol_version_and_existing_frames_remain_compatible() {
                 externs: Vec::new(),
             },
             {
-                let mut bytes = vec![45];
+                let mut bytes = vec![49];
                 bytes.extend_from_slice(&[2; 16]);
                 bytes.extend_from_slice(&[1, b'x', 1, 1, 2, b'/', b'x', 0]);
                 bytes
             },
         ),
-        (Message::LocalArtifactChecked, vec![47]),
+        (Message::LocalArtifactChecked, vec![51]),
         (
             Message::LocalArtifact {
                 path: ClientPath::parse(PathStyle::Posix, "/x").unwrap(),
             },
-            vec![46, 1, 2, b'/', b'x'],
+            vec![50, 1, 2, b'/', b'x'],
         ),
         (Message::ReloadSettings, vec![37]),
         (Message::SettingsReloaded, vec![38]),
@@ -50,6 +50,8 @@ fn protocol_version_and_existing_frames_remain_compatible() {
             },
         ),
         (Message::Exit { code: -1 }, vec![16, 1]),
+        (Message::ResultAccepted, vec![46]),
+        (Message::OutputPublished, vec![47]),
         (
             Message::Timing {
                 stage: TimingStage::Compiler,

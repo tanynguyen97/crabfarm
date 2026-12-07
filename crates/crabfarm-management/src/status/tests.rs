@@ -591,3 +591,22 @@ fn local_guidance_ranks_blockers_and_explains_intentional_work_in_status_and_wat
         );
     }
 }
+
+#[test]
+fn watch_recognizes_a_new_instance_even_if_the_new_counters_are_higher() {
+    let mut watch = WatchState::default();
+    let node = st("same-node", 2, 0);
+    let now = Instant::now();
+    watch.record(
+        &node,
+        &[("timing.instance".into(), 1), ("remote_ok".into(), 2)],
+        now,
+    );
+    let later = watch.record(
+        &node,
+        &[("timing.instance".into(), 2), ("remote_ok".into(), 4)],
+        now + Duration::from_secs(1),
+    );
+    assert!(later.node_restarted);
+    assert_eq!(later.remote_ok, 4);
+}

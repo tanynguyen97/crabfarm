@@ -35,6 +35,7 @@ const RETRY_WAIT: Duration = Duration::from_secs(60);
 /// Everything `Submit` carries besides the spec.
 pub struct SubmitInfo {
     pub produces: Vec<ClientPath>,
+    pub outputs: Vec<ClientPath>,
     pub externs: Vec<ClientPath>,
     pub input: ClientPath,
     pub search_dirs: Vec<(String, ClientPath)>,
@@ -282,6 +283,7 @@ impl Node {
                     spec,
                     rustc: _,
                     produces,
+                    outputs,
                     externs,
                     input,
                     search_dirs,
@@ -290,6 +292,7 @@ impl Node {
                 } => {
                     let info = SubmitInfo {
                         produces,
+                        outputs,
                         externs,
                         input,
                         search_dirs,
@@ -356,9 +359,26 @@ impl Node {
         });
     }
 
-    fn finish_dependencies(&self, info: &SubmitInfo, live: &Liveness, success: bool) {
-        if let Some(&generation) = live.generation.get() {
-            lock(&self.depgraph).finish_owned(&info.produces, generation, success);
+    async fn finish_dependencies(&self, info: &SubmitInfo, live: &Liveness, success: bool) {
+        let Some(&generation) = live.generation.get() else {
+            return;
+        };
+        if !success {
+            lock(&self.depgraph).abandon_owned(&info.produces, generation);
+        } else if !info.produces.is_empty() {
+            let paths = info.produces.clone();
+            let max_bytes = if live.track_local_artifacts {
+                crate::inputs::MAX_FILE
+            } else {
+                u64::MAX
+            };
+            if let Ok(completion) = self
+                .tasks
+                .blocking(move || crate::depgraph::Completion::collect_bounded(&paths, max_bytes))
+                .await
+            {
+                lock(&self.depgraph).complete_owned(generation, completion);
+            }
         }
     }
 
@@ -520,10 +540,8 @@ impl Node {
         }
     }
 
-    /// The wrapper has its answer. It speaks again only to reject the result
-    /// (compile error or env-dep mismatch): then it
-    /// waits for a local slot. Its closing the connection is the acceptance:
-    /// only now is a hit counted and a fresh result stored.
+    /// Keep staging alive until the wrapper acknowledges publication or asks
+    /// for a local retry. A disconnect is never acceptance.
     async fn after_done(
         self: &Arc<Self>,
         wrapper: &mut Link,
@@ -539,7 +557,10 @@ impl Node {
         }
         let answer = tokio::time::timeout(RETRY_WAIT, wrapper.recv_checked()).await;
         if hit.is_none() {
-            self.time_remote(live, done.code == 0 && matches!(answer, Ok(Ok(None))));
+            self.time_remote(
+                live,
+                done.code == 0 && matches!(answer, Ok(Ok(Some(Message::ResultAccepted)))),
+            );
         }
         match answer {
             Ok(Ok(Some(Message::RetryLocal { reason }))) => {
@@ -550,17 +571,10 @@ impl Node {
                 }
                 self.local_phase(wrapper, reason, info, live, ctx).await;
             }
-            Ok(Ok(None)) => {
-                let ok = done.code == 0;
-                self.finish_dependencies(info, live, ok);
-                self.note_activity(live, |job| {
-                    job.state = if ok {
-                        crate::proto::JobState::Succeeded
-                    } else {
-                        crate::proto::JobState::Failed
-                    }
-                });
-                if hit.is_none() && ok {
+            Ok(Ok(Some(Message::ResultAccepted))) if done.code == 0 => {
+                self.finish_dependencies(info, live, true).await;
+                self.note_activity(live, |job| job.state = crate::proto::JobState::Succeeded);
+                if hit.is_none() {
                     self.count("remote_ok", 1);
                     if let Some(elapsed) = done.compile_elapsed {
                         self.record_compile_timing(CompileDestination::Remote, live, elapsed)
@@ -697,11 +711,11 @@ impl Node {
                         let _ = self
                             .tasks
                             .blocking(move || {
-                                lock(&node.depgraph).announce_owned(
-                                    &path,
-                                    generation,
+                                let evidence = crate::depgraph::Completion::collect_bounded(
+                                    &[path],
                                     crate::inputs::MAX_FILE,
                                 );
+                                lock(&node.depgraph).announce_owned(generation, evidence);
                             })
                             .await;
                     }
@@ -714,9 +728,9 @@ impl Node {
             }
         };
         let ok = elapsed.is_some();
-        self.finish_dependencies(info, live, ok);
         drop(permit);
         drop(running);
+        self.finish_dependencies(info, live, ok).await;
         if let Some(elapsed) = elapsed {
             self.record_compile_timing(CompileDestination::Local, live, elapsed)
                 .await;

@@ -36,6 +36,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
     };
     let info = SubmitInfo {
         produces: Vec::new(),
+        outputs: Vec::new(),
         externs: Vec::new(),
         input: posix("/p/src/lib.rs"),
         search_dirs: Vec::new(),

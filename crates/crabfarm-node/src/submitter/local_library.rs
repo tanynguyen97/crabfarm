@@ -57,6 +57,7 @@ impl Node {
         let (produces, externs) = plan.unwrap_or_default();
         let info = SubmitInfo {
             produces,
+            outputs: Vec::new(),
             externs,
             input: ClientPath::parse(PathStyle::Posix, "/").expect("valid root"),
             search_dirs: Vec::new(),

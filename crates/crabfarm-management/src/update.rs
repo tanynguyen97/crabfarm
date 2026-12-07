@@ -278,9 +278,16 @@ fn install(
             std::thread::sleep(Duration::from_millis(250));
         }
         if !crate::daemon::node_running(data_dir) {
-            use crate::service::Host;
-            crate::service::RealHost::new(data_dir.to_path_buf()).start_detached(&daemon)?;
-            println!("Started the node again.");
+            crate::daemon::request_start(data_dir, &daemon)?;
+        }
+        match crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5)) {
+            crate::daemon::Readiness::Ready => println!("The updated node is ready."),
+            crate::daemon::Readiness::OwnedWithoutStatus => println!(
+                "The node owns its data directory; authenticated status is not available yet."
+            ),
+            crate::daemon::Readiness::Stopped => println!(
+                "The update completed, but node startup was not confirmed. Check node status or run crabfarm doctor."
+            ),
         }
     }
     Ok(())
