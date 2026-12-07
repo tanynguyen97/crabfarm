@@ -112,6 +112,7 @@ pub(crate) enum Message {
     Text(usize, text_editor::Action),
     Cell(usize, usize, text_editor::Action),
     Keyboard(iced::keyboard::Event),
+    #[cfg(windows)]
     Noop,
     #[cfg(windows)]
     SystemThemeChanged,
