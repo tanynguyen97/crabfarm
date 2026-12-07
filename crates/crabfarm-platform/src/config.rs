@@ -18,6 +18,8 @@ pub struct Config {
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
     pub max_auto_toolchains: usize,
     pub remote_incremental: RemoteIncremental,
+    /// Opt in to the verified, dependency-free Windows MSVC executable profile.
+    pub remote_linking: bool,
     /// Strict keeps jobs with proc macros in their dependency closure local
     /// and bypasses result caching until their inputs can be verified.
     pub proc_macro_policy: ProcMacroPolicy,
@@ -141,6 +143,7 @@ impl Default for Config {
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,
             remote_incremental: RemoteIncremental::Local,
+            remote_linking: false,
             proc_macro_policy: ProcMacroPolicy::Sandbox,
             local_only: Vec::new(),
             sensitive: Vec::new(),

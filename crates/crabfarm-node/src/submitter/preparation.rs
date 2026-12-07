@@ -144,6 +144,28 @@ fn build_inputs(
     info: &SubmitInfo,
     policy: crate::config::ProcMacroPolicy,
 ) -> Result<Built, PrepError> {
+    if let Some(expected) = spec.link_profile {
+        if !node.cfg.remote_linking
+            || !info.externs.is_empty()
+            || !info.link_libs.is_empty()
+            || info
+                .search_dirs
+                .iter()
+                .any(|(kind, _)| kind != "dependency")
+            || !spec.no_retain
+        {
+            return Err(PrepError::Local(LocalReason::Linking));
+        }
+        let installed = node
+            .toolchains
+            .installed_for(&spec.toolchain, &spec.target)
+            .ok_or(PrepError::Local(LocalReason::Linking))?;
+        let profile = crabfarm_compiler::msvc_linking::discover(&installed.rustc)
+            .map_err(|_| PrepError::Local(LocalReason::Linking))?;
+        if profile.fingerprint != expected {
+            return Err(PrepError::Local(LocalReason::Linking));
+        }
+    }
     // Use the same verified closure for strict policy and for shipping inputs.
     // Unknown or changed dependencies cannot enter the cache or go remote.
     let need_rlib = is_proc_macro_crate(spec);

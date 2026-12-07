@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+- Add opt-in remote linking for dependency-free binaries and test harnesses on
+  Rust 1.100.0 Windows x64 MSVC. Both nodes verify compiler, linker, sysroot and
+  native library contents; the executor audits effective linker inputs before
+  publishing executable outputs. Tests execute locally, unsupported profiles
+  fall back locally, and linked results bypass caching. Requires protocol 15.
+
 - Delegate metadata-only binaries and test harnesses for Cargo check commands,
   with verified output publication, exact cache reuse and existing fallback
-  policies. Executable linking remains local. Requires protocol 14.
+  policies. Other linking requires the controlled profile above. Added in protocol 14.
 
 - Let the submitting operator declare extra files for eligible packages. Exact
   results track each file's content; missing or protected files keep work local.

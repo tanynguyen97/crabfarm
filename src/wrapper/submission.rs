@@ -33,6 +33,21 @@ pub(super) fn submit(
     cwd: &Path,
     expanded: &[String],
 ) -> i32 {
+    let link_profile = if cand.links_executable {
+        let profile = crabfarm_compiler::msvc_linking::discover(Path::new(rustc));
+        let Ok(profile) = profile else {
+            return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
+        };
+        if !cand.args.iter().any(|arg| {
+            matches!(arg, crate::proto::Arg::PrefixedPath { prefix, path }
+            if prefix.ends_with("linker=") && profile.matches_linker(&path.path))
+        }) {
+            return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
+        }
+        Some(profile.fingerprint)
+    } else {
+        None
+    };
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -127,10 +142,11 @@ pub(super) fn submit(
         dirs: Vec::new(),
         out_dir: cand.out_dir.clone(),
         crate_name: cand.crate_name.clone(),
-        no_retain: stripped_incremental,
-        needs_host: cand.is_proc_macro,
+        no_retain: stripped_incremental || cand.links_executable,
+        needs_host: cand.is_proc_macro || cand.links_executable,
         cache_paths,
         shared_cache: false,
+        link_profile,
     };
     let submit = Message::Submit {
         spec,

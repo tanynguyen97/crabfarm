@@ -139,6 +139,23 @@ impl Emitter<'_> {
         path: ClientPath,
         mut data: Vec<u8>,
     ) -> anyhow::Result<()> {
+        if self.spec.link_profile.is_some() {
+            let args = crate::rustc_args::render_args(&self.spec.args, &|p| p.path.clone());
+            let candidate = crate::rustc_args::classify_typed(
+                &args,
+                &crate::rustc_args::ClassifyOptions {
+                    host_triple: &self.spec.toolchain.host,
+                    cwd: &self.spec.cwd.to_local(),
+                    style: self.spec.cwd.style,
+                    strip_incremental: false,
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("invalid executable output plan"))?;
+            anyhow::ensure!(
+                candidate.artifacts.required.contains(&path),
+                "unexpected executable companion output"
+            );
+        }
         self.output_bytes = self.output_bytes.saturating_add(data.len() as u64);
         anyhow::ensure!(
             self.output_bytes <= crabfarm_compiler::artifacts::MAX_OUTPUT_BYTES,

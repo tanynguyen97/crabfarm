@@ -72,6 +72,7 @@ fn spec(dir: &Path) -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 

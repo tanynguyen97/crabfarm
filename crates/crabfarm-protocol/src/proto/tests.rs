@@ -49,6 +49,7 @@ fn debug_redacts_secrets_and_keeps_the_rest_readable() {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
         extra_env: vec![],
         build_env: vec![],
     };

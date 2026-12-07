@@ -374,7 +374,26 @@ pub(super) fn classify_inner(
     let metadata_only = emits
         .iter()
         .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
-    super::output_types_ok(&crate_types, is_test, metadata_only).map_err(|why| {
+    let links_executable =
+        !metadata_only && (is_test || crate_types.iter().any(|kind| kind == "bin"));
+    let controlled_link = links_executable
+        && opts.host_triple == crate::msvc_linking::TARGET
+        && target.as_deref().unwrap_or(opts.host_triple) == crate::msvc_linking::TARGET;
+    // The target is added below; validate the same complete args the peer sees.
+    let mut profile_args = out.clone();
+    if target.is_none() {
+        profile_args.extend([
+            Arg::Plain("--target".into()),
+            Arg::Plain(opts.host_triple.into()),
+        ]);
+    }
+    let controlled_link = controlled_link && crate::msvc_linking::eligible_args(&profile_args);
+    (if controlled_link {
+        Ok(())
+    } else {
+        super::output_types_ok(&crate_types, is_test, metadata_only)
+    })
+    .map_err(|why| {
         let reason = if is_test {
             LocalReason::TestHarness
         } else if crate_types
@@ -407,6 +426,7 @@ pub(super) fn classify_inner(
         &crate_name,
         &extra,
         is_proc_macro,
+        links_executable,
         &emits,
         &emit_paths,
         o_path.clone(),
@@ -455,6 +475,7 @@ pub(super) fn classify_inner(
         artifacts: artifact_plan,
         is_proc_macro,
         is_test,
+        links_executable,
         produces,
     })
 }
@@ -466,6 +487,7 @@ fn produces(
     name: &str,
     extra: &str,
     is_proc_macro: bool,
+    links_executable: bool,
     emits: &[String],
     emit_paths: &[(String, ClientPath)],
     o_path: Option<ClientPath>,
@@ -483,9 +505,10 @@ fn produces(
         let path = match emit_paths.iter().rev().find(|(k, _)| k == kind) {
             Some((_, p)) => p.clone(),
             None => {
-                let file = match (kind.as_str(), is_proc_macro) {
-                    ("metadata", _) => format!("lib{name}{extra}.rmeta"),
-                    (_, true) => proc_macro_file.clone(),
+                let file = match (kind.as_str(), is_proc_macro, links_executable) {
+                    ("metadata", _, _) => format!("lib{name}{extra}.rmeta"),
+                    (_, true, _) => proc_macro_file.clone(),
+                    (_, _, true) => format!("{name}{extra}.exe"),
                     _ => format!("lib{name}{extra}.rlib"),
                 };
                 cx.join(out_dir, &file)

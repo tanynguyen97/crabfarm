@@ -28,6 +28,7 @@ fn is_proc_macro_crate_matches_split_and_equals_forms() {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     };
     assert!(is_proc_macro_crate(&make(&["--crate-type", "proc-macro"])));
     assert!(is_proc_macro_crate(&make(&["--crate-type=proc-macro"])));

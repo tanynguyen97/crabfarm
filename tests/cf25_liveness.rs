@@ -291,6 +291,7 @@ fn submit_for(work: &Path, tc: &ToolchainId) -> Message {
             needs_host: false,
             cache_paths: Vec::new(),
             shared_cache: false,
+            link_profile: None,
         },
         rustc: "rustc".into(),
         produces: Vec::new(),

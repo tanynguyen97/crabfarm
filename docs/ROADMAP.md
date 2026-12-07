@@ -2,8 +2,8 @@
 
 Status: Batch 1 is complete. Batch 2 delivered local recording for incremental
 libraries, operator-declared extra inputs, and metadata-only binary and test
-harness delegation. Batch 3 has a reproducible Windows x64 MSVC baseline;
-executable and test-harness linking still run locally.
+harness delegation. Batch 3 now supports an opt-in, dependency-free Windows
+x64 MSVC linking profile; broader executable dependency closures and debug outputs remain.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -37,7 +37,7 @@ priority over broad cache and input optimizations.
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
 | 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
-| 3 | Baseline verified | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
+| 3 | Controlled dependency-free profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
 | Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
@@ -189,13 +189,25 @@ The linker's reproduction archive also showed implicit inputs from three
 installations: Rust's standard-library archives, MSVC runtime import libraries
 such as `vcruntime.lib`, and Windows SDK import libraries such as `kernel32.lib`
 and `ucrt.lib`. An invocation with no Cargo `-l` arguments still requires these
-files. The next implementation step is to verify a bounded, ordered set of
-linker search roots and the compiler, linker, sysroot and native library content
-they expose. Both ends must resolve the profile from their own installations;
-a remote request must never supply executable or search paths on the peer.
-Reject unknown search roots, ambiguous resolution and incomplete profiles before
-admitting any executable link job. Compare two independent installations and
-exercise a changed library or linker fingerprint before enabling delegation.
+files. Implemented: a bounded, ordered profile verifies
+linker search roots and compiler, linker, sysroot and native library contents. Both ends resolve the profile from their own installations; a request supplies
+only its fingerprint, and the executor substitutes its locally verified linker.
+The reproduction archive checks the libraries actually opened before any artifact
+notices are released. Results bypass caches, and PDBs or other unexpected outputs
+are rejected. Protocol 15 gates these jobs.
+
+The loopback fixture now checks local/remote executable equivalence, diagnostics,
+local test execution, freshness, clean rebuilds without cache reuse, and counted
+fallback when a peer disables linking. A relocated same-version toolchain produces
+identical binary and test executables, while linker replacement/removal and
+same-size native-library changes invalidate profiles. See
+[DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper) for opt-in
+configuration and the initial restrictions. These tests share one physical
+machine's SDK; differing SDK contents require exact profile agreement.
+
+Remaining in this batch: verified Rust dependency closures, debug/companion
+outputs, broader native inputs, and independent-machine validation. The initial
+profile intentionally admits no extern dependencies and makes no speedup claim.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.

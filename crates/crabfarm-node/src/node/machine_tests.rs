@@ -296,6 +296,7 @@ fn fixture_spec(toolchain: ToolchainId) -> JobSpec {
         needs_host: true,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 

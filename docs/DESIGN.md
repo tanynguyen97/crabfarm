@@ -826,7 +826,7 @@ No peer messages, transport rules or protocol version change.
 
 - **Farm CA**: `farm create` generates an Ed25519 CA key and self-signed CA certificate (rcgen). CA key file stays on the creating node (`ca.key`, file permissions owner-only). The farm id is the SHA-256 of the CA certificate DER; its first 16 bytes in lowercase hex are the *short farm id*.
 - **Node identity**: each node has an Ed25519 key and a certificate signed by the CA. Subject CN = node name (default: hostname); SAN contains the node id (random 128-bit, hex). Validity 10 years in P1. Revocation (P2): CA-signed revocation list gossiped between peers.
-- **Join code** format: `cf1-<token>-<fp>@<host>:<port>`, where `<token>` is 16 random bytes and `<fp>` is the first 16 bytes of the inviter node's **certificate** SHA-256, both in unpadded lowercase base32 (RFC 4648 alphabet, `data-encoding` `BASE32_NOPAD` lowercased). The joiner connects with TLS, pins the inviter's cert by `<fp>` (it has no CA yet), sends `JoinRequest { token, node_name, public_key }` (the raw Ed25519 public key; there is no CSR); the inviter checks the token (single use, 10-minute expiry, constant-time compare), **generates the node id itself** (random 128-bit, never equal to an existing member's; the joiner cannot choose it), signs a node certificate with that id, and returns `JoinAccepted { node_id, node_cert, ca_cert, known_peers, cache_key }`. The joiner checks that the certificate carries the returned id and its own key. `PROTO_VERSION` is 14 (14 admits metadata-only binary and test invocations under both classifier and executor guards; 13 adds local-only library tracking over IPC; 12 adds wrapper-owned output publication, acknowledgement and installed-only peer diagnostics; 11 adds executor stage timings on job connections; 10 adds explicit stable compiler-path bindings to `JobSpec` and requester bindings to `CacheFetch`; 9 adds served-job activity, 8 adds local admission reasons; 7 added `DialBack`/`Dialed` (CF-34); 6 added `JoinAccepted.cache_key`, `LocalDone.capture` and the cache messages `CacheQuery`, `CacheHave`, `CacheMiss`, `CacheFetch` (CF-28, section 16); 2 added the CA-chosen node id, 3 added `Submit.force_local` (CF-18) and `Message::Keepalive` (CF-19), 4 added `JobSpec.build_env` (CF-21), 5 lets the executor send `Keepalive` on a job connection (CF-25)). Only a node holding the CA key can issue invites in P1. Invites live in `farm/invites.toml` as SHA-256 hashes of the tokens (so the CLI process and the node process share them without the file holding a redeemable token). Every connection's `Hello` must carry the node id of the certificate it arrived under; only a `JoinRequest` first frame is accepted without a client certificate.
+- **Join code** format: `cf1-<token>-<fp>@<host>:<port>`, where `<token>` is 16 random bytes and `<fp>` is the first 16 bytes of the inviter node's **certificate** SHA-256, both in unpadded lowercase base32 (RFC 4648 alphabet, `data-encoding` `BASE32_NOPAD` lowercased). The joiner connects with TLS, pins the inviter's cert by `<fp>` (it has no CA yet), sends `JoinRequest { token, node_name, public_key }` (the raw Ed25519 public key; there is no CSR); the inviter checks the token (single use, 10-minute expiry, constant-time compare), **generates the node id itself** (random 128-bit, never equal to an existing member's; the joiner cannot choose it), signs a node certificate with that id, and returns `JoinAccepted { node_id, node_cert, ca_cert, known_peers, cache_key }`. The joiner checks that the certificate carries the returned id and its own key. `PROTO_VERSION` is 15 (15 adds the experimental MSVC link profile to `JobSpec`; 14 admits metadata-only binary and test invocations under both classifier and executor guards; 13 adds local-only library tracking over IPC; 12 adds wrapper-owned output publication, acknowledgement and installed-only peer diagnostics; 11 adds executor stage timings on job connections; 10 adds explicit stable compiler-path bindings to `JobSpec` and requester bindings to `CacheFetch`; 9 adds served-job activity, 8 adds local admission reasons; 7 added `DialBack`/`Dialed` (CF-34); 6 added `JoinAccepted.cache_key`, `LocalDone.capture` and the cache messages `CacheQuery`, `CacheHave`, `CacheMiss`, `CacheFetch` (CF-28, section 16); 2 added the CA-chosen node id, 3 added `Submit.force_local` (CF-18) and `Message::Keepalive` (CF-19), 4 added `JobSpec.build_env` (CF-21), 5 lets the executor send `Keepalive` on a job connection (CF-25)). Only a node holding the CA key can issue invites in P1. Invites live in `farm/invites.toml` as SHA-256 hashes of the tokens (so the CLI process and the node process share them without the file holding a redeemable token). Every connection's `Hello` must carry the node id of the certificate it arrived under; only a `JoinRequest` first frame is accepted without a client certificate.
 - **Transport**: TCP + rustls, **TLS 1.3 only**, ring provider, mutual authentication. Both sides require a peer certificate chaining to the farm CA (custom verifier: single-level chain, CA pinned by DER equality, validity checked, ignores hostnames). There is no plaintext or anonymous mode.
 - **Local IPC**: TCP on `127.0.0.1:<ipc_port>` with a 32-byte random token from `ipc.token` in the node data directory (owner-only permissions, regenerated at each node start). The first frame on an IPC connection must carry the token and the protocol version of the caller (`IpcAuth { token, proto }`); otherwise the node closes the connection. A caller with the right token and another protocol version (an older wrapper binary, say, whose frame has no version) gets one `Error` frame that says to install the same version everywhere, and the connection is closed: the wrapper then builds the crate itself, at once, and never misreads the node's later frames. The token is checked first, so a process without it learns nothing, not even the version. The restricted read-only observer can reconnect to the audited protocols 7 through 13 as described under Adaptive local admission; the node still authenticates every connection and rejects mismatched submissions and controls. The node logs the refusal once per start; the wrapper prints it only with `CRABFARM_LOG` set.
 - **At rest on the executing peer**: blobs a peer keeps for later jobs are encrypted with the *submitting* node's blob key (`blob.key`, 32 random bytes, never written on other peers; sent inside the TLS session with each job). XChaCha20-Poly1305, random 24-byte nonce per blob, the blob hash as associated data. Plaintext exists only in the job sandbox while rustc runs; the sandbox is deleted when the job ends (success or failure). Nodes may set `retain_blobs = false` and per-path `sensitive` prefixes (config) so blobs from those submissions are deleted after the job. Recommendation for the owner: BitLocker/FileVault/LUKS on every farm machine, because rustc must read plaintext sources during the job.
@@ -890,7 +890,7 @@ Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
 variants; existing message discriminants and existing reason encodings stay
 stable. Wrappers and nodes must use matching protocol versions; a mismatched node
 rejects IPC and the wrapper retains direct local fallback. Read-only management
-observers may query protocol-7 through -13 nodes from protocol 14: `FarmStatus` and
+observers may query protocol-7 through -14 nodes from protocol 15: `FarmStatus` and
 existing `RecentActivity` records retain their protocol-7 encodings, including all old local
 reasons. After the exact authenticated rejection from one of those versions, the observer
 reconnects with the same owner-only token and that older protocol. Its connection is
@@ -950,7 +950,7 @@ during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
 
-The current `PROTO_VERSION` is 14;
+The current `PROTO_VERSION` is 15;
 references to protocol 7 in the historical dial-back and join descriptions above describe when those features were added.
 
 ## 5. Classifying a rustc invocation (wrapper)
@@ -962,7 +962,7 @@ Expand `@argfile` arguments first (cargo uses them on Windows for long command l
 Always local (passthrough, no node contact):
 - `-vV`, `--version`, any `--print`, input `-` (stdin), no input file.
 - Build-script compiler probes: invocations whose `--out-dir` or primary input lies inside `OUT_DIR` (e.g. `anyhow`, `thiserror`, `proc-macro2`, `autocfg` feature/type probes; CF-42).
-- `--crate-type` contains `dylib`, `cdylib` or `staticlib`. Binary and test-harness invocations stay local unless their explicit emit list contains only `metadata` and/or `dep-info`; omitted emits imply linking.
+- `--crate-type` contains `dylib`, `cdylib` or `staticlib`. Binary and test-harness invocations stay local unless their explicit emit list contains only `metadata` and/or `dep-info`, or they satisfy the opt-in executable profile below; omitted emits imply linking.
 - `--emit` contains anything besides `dep-info`, `metadata`, `link`.
 - `-C incremental=...` unless `config.toml` `remote_incremental = "strip"` (then the flag is removed for the remote run; P1 default `"local"`).
 - Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
@@ -992,6 +992,52 @@ original type, `--test`, emit flags, inputs and environment in the existing key;
 worktree sharing stays restricted to plain `lib`/`rlib` jobs. Protocol 14 prevents
 newly eligible jobs from being sent to older peers. The wire shapes and result
 cache format are unchanged.
+
+**Controlled executable linking.** `remote_linking = false` is
+the default. Opting in on submitting and executing nodes enables a controlled
+profile for dependency-free binaries and test harnesses on Rust 1.100.0
+x86-64 Windows MSVC. It requires the bundled `rust-lld.exe`, no incremental
+state or debug information, explicit dep-info/link outputs and exactly
+`/Brepro` and `/DEBUG:NONE` as additional linker flags. Extern dependencies,
+custom native search paths, source remaps and unsupported codegen options stay
+local. Both nodes must opt in; restart nodes after changing this configuration.
+`LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP` must be absent in the
+submitting and executing processes. MSVC discovery's empty inherited `LIB`
+entry is excluded from the explicit search list on both ends.
+
+Each end resolves its own installed compiler and MSVC library roots. A bounded
+content fingerprint includes ordered library roots, compiler/linker binaries and
+target sysroot files; same-size file edits invalidate it. Jobs carry only the
+fingerprint, require the same host and bypass result caching and retention.
+The executor rechecks the fingerprint before compilation, selects its own
+verified linker and collects a bounded rust-lld reproduction archive. Before
+releasing artifact notices, it verifies that opened libraries match the profile
+and objects belong to the job sandbox. It accepts only the planned executable
+and dep-info outputs, preserving ordinary authenticated transfer, publication,
+cancellation and counted local fallback. Fingerprints are freshly read rather
+than accepted from timestamp-only caches; profile verification precedes opening
+the wrapper IPC connection. An unavailable verified linker is refused, never
+replaced by a default linker. The archive and input materialization remain inside
+the owned job directory and are cleaned up after execution.
+
+The two-node loopback fixture compares the returned executable with an independent
+local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
+freshness, proves clean rebuilds recompile instead of hitting a result cache, and
+checks counted fallback when the executing node disables linking. A relocated
+same-version compiler installation produces identical binary and test executables;
+changing or removing its linker invalidates the profile. Unit tests also cover
+same-size native-library changes, foreign linker inputs and profile/policy
+mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
+machine; equivalence between different SDK contents is intentionally refused.
+
+For a dependency-free package, set `remote_linking = true` in each node's
+`config.toml` and use `[profile.dev]` / `[profile.test]` with `incremental = false`
+and `debug = 0`. Explicitly select the active toolchain's bundled `rust-lld.exe`
+through Cargo's target linker setting and use
+`RUSTFLAGS = "-Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE"` for that build process.
+Existing builds receive neither of these flags automatically. Source and
+native-library verification has an upfront hashing cost, so this initial profile
+establishes correctness and does not promise faster builds for small executables.
 
 Arguments that carry paths and must be mapped (section 6): the input file, `--out-dir`, `-o`, `-L [kind=]path`, `--extern name=path` (and `--extern name` without path stays as is), `--emit kind=path`, `-C linker=` (absolute path is dropped on a remote of a different host or a missing file; bare name kept), existing `--remap-path-prefix FROM=TO` (FROM mapped), `-C link-arg`/`-C link-args` (kept verbatim; rustc hands them to a linker only for a proc macro, so for `lib`/`rlib` they are inert; for a proc macro the job is remote-eligible only when the argument holds no `/` or `\`, and the executor additionally needs the submitter's host triple).
 

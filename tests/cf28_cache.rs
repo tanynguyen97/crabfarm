@@ -2133,3 +2133,137 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
     assert!(learned.contains("EnvDependency 1"), "{learned}");
     assert!(learned.contains("0 unused remote"), "{learned}");
 }
+
+#[cfg(windows)]
+#[test]
+fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("link-workspace");
+    let target = tmp.path().join("target");
+    write(
+        &work.join("Cargo.toml"),
+        "[package]\nname = 'link_fixture'\nversion = '0.1.0'\nedition = '2024'\n[profile.dev]\nincremental = false\ndebug = 0\n[profile.test]\nincremental = false\ndebug = 0\n",
+    );
+    write(
+        &work.join("src/main.rs"),
+        "#[deprecated(note = \"controlled link warning\")] fn old() {}\nfn main() { old(); println!(\"{}\", file!()); }\n#[test] fn local_test() { assert_eq!(file!(), \"src\\\\main.rs\"); }\n",
+    );
+    let query = crabfarm_compiler::toolchain::query(Path::new("rustc")).unwrap();
+    assert_eq!(query.host, crabfarm_compiler::msvc_linking::TARGET);
+    let mut root_cmd = Command::new("rustc");
+    root_cmd.args(["--print", "sysroot"]);
+    let sysroot = run(root_cmd, 30);
+    assert!(sysroot.ok, "{}", sysroot.stderr);
+    let linker = Path::new(sysroot.stdout.trim())
+        .join("lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe");
+    let flags = format!(
+        "-Clinker={}\u{1f}-Clink-arg=/Brepro\u{1f}-Clink-arg=/DEBUG:NONE",
+        linker.display()
+    );
+    let local_home = tmp.path().join("baseline-home");
+    write(
+        &local_home.join("config.toml"),
+        "remote_linking = true\ncache_worktrees = false\n",
+    );
+    let command = |home: &Path, mode: &str| {
+        let mut cmd = crabfarm(home);
+        cmd.current_dir(&work)
+            .args(["cargo", mode, "--color", "never", "-j", "1"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "")
+            .env("CRABFARM_LOG", "debug");
+        cmd
+    };
+    let baseline = run(command(&local_home, "build"), 120);
+    assert!(baseline.ok, "{}", baseline.stderr);
+    let executable = target.join("debug/link_fixture.exe");
+    let local_bytes = std::fs::read(&executable).unwrap();
+    wipe(&target);
+    let (node, mut peer) = two_nodes(
+        tmp.path(),
+        "prefer_remote = true\nremote_linking = true\ncache_worktrees = false",
+        "remote_linking = true",
+    );
+    let build = run(command(&node.home, "build"), 150);
+    assert!(build.ok, "{}\n{}", build.stderr, node_log(&node.home));
+    assert_eq!(
+        remote_ok(&node.home),
+        1,
+        "{}\n{}",
+        build.stderr,
+        node_log(&node.home)
+    );
+    assert!(
+        build.stderr.contains("controlled link warning"),
+        "{}",
+        build.stderr
+    );
+    assert_eq!(std::fs::read(&executable).unwrap(), local_bytes);
+    let binary = run(Command::new(&executable), 10);
+    assert!(
+        binary.ok && binary.stdout.contains("src\\main.rs"),
+        "{}",
+        binary.stdout
+    );
+    let tests = run(command(&node.home, "test"), 150);
+    assert!(tests.ok, "{}\n{}", tests.stderr, node_log(&node.home));
+    assert_eq!(
+        remote_ok(&node.home),
+        2,
+        "{}\n{}",
+        tests.stderr,
+        node_log(&node.home)
+    );
+    assert!(
+        tests.stdout.contains("1 passed; 0 failed"),
+        "{}",
+        tests.stdout
+    );
+    assert_eq!(cache(&node.home).stored, 0);
+    let fresh = run(command(&node.home, "test"), 120);
+    assert!(fresh.ok, "{}", fresh.stderr);
+    assert_eq!(remote_ok(&node.home), 2);
+    wipe(&target);
+    let again = run(command(&node.home, "build"), 150);
+    assert!(again.ok, "{}", again.stderr);
+    assert_eq!(
+        remote_ok(&node.home),
+        3,
+        "must compile again rather than reuse a result"
+    );
+    // A peer which has not opted into linking must refuse the request and cause
+    // a counted local fallback, even though its Rust toolchain is compatible.
+    drop(peer._proc.take());
+    let config = peer.home.join("config.toml");
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("remote_linking = true", "remote_linking = false");
+    std::fs::write(config, text).unwrap();
+    peer._proc = Some(start_node(&peer.home));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !status(&node.home).contains("1 of 1 peers online") {
+        assert!(
+            Instant::now() < deadline,
+            "restarted peer did not reconnect"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    wipe(&target);
+    let fallback = run(command(&node.home, "build"), 150);
+    assert!(fallback.ok, "{}", fallback.stderr);
+    assert_eq!(
+        remote_ok(&node.home),
+        3,
+        "disabled peer must not execute linking"
+    );
+    assert!(
+        status(&node.home).contains("1 remote failed"),
+        "{}",
+        status(&node.home)
+    );
+    assert_eq!(cache(&node.home).stored, 0);
+}

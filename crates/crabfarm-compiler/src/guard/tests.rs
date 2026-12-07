@@ -169,6 +169,7 @@ fn spec(env: Vec<(&str, EnvValue)>, extra: &[&str]) -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 
@@ -727,4 +728,56 @@ fn metadata_only_binary_and_test_peer_guards_require_explicit_nonlinking_outputs
             assert!(va(&linking).is_err(), "{linking:?}");
         }
     }
+}
+
+#[test]
+fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_policy() {
+    let mut job = spec(vec![], &[]);
+    job.toolchain.host = crate::msvc_linking::TARGET.into();
+    job.target = job.toolchain.host.clone();
+    job.args = vec![
+        p("--crate-name=x"),
+        p("--crate-type=bin"),
+        p("--emit=dep-info,link"),
+        p("--out-dir"),
+        Arg::Path(job.out_dir.clone()),
+        p(&format!("--target={}", job.target)),
+        p("-Clink-arg=/Brepro"),
+        p("-Clink-arg=/DEBUG:NONE"),
+        Arg::PrefixedPath {
+            prefix: "-Clinker=".into(),
+            path: cp(r"C:\rust\rust-lld.exe"),
+        },
+        Arg::Path(cp(r"C:\w\main.rs")),
+    ];
+    job.no_retain = true;
+    job.needs_host = true;
+    job.link_profile = Some(crate::proto::BlobHash::of(b"profile"));
+    let none = |_: &str| false;
+    let policy = Policy {
+        peer_host: crate::msvc_linking::TARGET,
+        accept_env: &[],
+        node_has: &none,
+        case_insensitive: true,
+        accept_build_env: true,
+    };
+    validate_spec(&job, &policy).unwrap();
+    let mut no_profile = job.clone();
+    no_profile.link_profile = None;
+    assert!(validate_spec(&no_profile, &policy).is_err());
+    let mut retained = job.clone();
+    retained.no_retain = false;
+    assert!(validate_spec(&retained, &policy).is_err());
+    let mut cross_host = job.clone();
+    cross_host.needs_host = false;
+    assert!(validate_spec(&cross_host, &policy).is_err());
+    let mut shared = job.clone();
+    shared.shared_cache = true;
+    assert!(validate_spec(&shared, &policy).is_err());
+    let mut native = job.clone();
+    native.args.push(p("-lnative"));
+    assert!(validate_spec(&native, &policy).is_err());
+    let mut metadata = job;
+    metadata.args = good();
+    assert!(validate_spec(&metadata, &policy).is_err());
 }

@@ -918,3 +918,35 @@ fn metadata_only_outputs_preserve_explicit_paths_and_reject_link_requests() {
         assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
     }
 }
+
+#[test]
+fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links() {
+    let o = opts(false);
+    let base = "--crate-name app --edition=2024 src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE -Ldependency=E:/o/deps";
+    for args in [v(base), v(&base.replace("--crate-type bin", "--test"))] {
+        let candidate = remote(&args, &o);
+        assert!(candidate.links_executable);
+        assert!(candidate.produces.is_empty());
+        assert_eq!(
+            candidate.artifacts.required,
+            vec![cp(r"E:\o\app.exe"), cp(r"E:\o\app.d")]
+        );
+        assert_eq!(crate::guard::validate_args(&candidate.args, true), Ok(()));
+        assert!(crate::guard::validate_args(&candidate.args, false).is_err());
+    }
+    for unsupported in [
+        base.replace("-Clink-arg=/DEBUG:NONE", ""),
+        base.replace("debuginfo=0", "debuginfo=2"),
+        base.replace("rust-lld.exe", "link.exe"),
+        format!("{base} -Clink-arg=/DLL"),
+        format!("{base} --extern dep=E:/o/libdep.rlib"),
+        format!("{base} -Lnative=E:/native"),
+        format!("{base} -lwinhttp"),
+        format!("{base} -Cprefer-dynamic=yes"),
+        format!("{base} --remap-path-prefix=E:/source=E:/other"),
+        base.replace("--crate-type bin", "--crate-type cdylib"),
+        base.replace("--emit=dep-info,link", "--emit=dep-info,metadata,link"),
+    ] {
+        local(&v(&unsupported), &o);
+    }
+}

@@ -69,7 +69,8 @@ pub struct RemoteCandidate {
     /// diagnostics keep showing the same relative paths as a local run).
     /// A `-C linker=<absolute path>` is kept as `PrefixedPath` with prefix
     /// `-Clinker=` (or `linker=` after a separate `-C`): the executor decides
-    /// whether the file exists on its host and drops the flag if not.
+    /// whether the file exists on its host. Controlled executable jobs select
+    /// a locally verified bundled linker; other jobs may drop an unavailable flag.
     pub args: Vec<Arg>,
     pub crate_name: String,
     pub crate_types: Vec<String>,
@@ -89,8 +90,10 @@ pub struct RemoteCandidate {
     pub emits: Vec<String>,
     pub artifacts: ArtifactPlan,
     pub is_proc_macro: bool,
-    /// A metadata-only test harness; never an extern dependency product.
+    /// A test harness; never an extern dependency product.
     pub is_test: bool,
+    /// A controlled same-host MSVC final link; never result-cacheable.
+    pub links_executable: bool,
     /// Library files usable as extern dependencies, produced in out_dir.
     /// Binary/test metadata outputs belong only to `artifacts.required`.
     /// Library names

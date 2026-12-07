@@ -325,7 +325,9 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
         && emits
             .iter()
             .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
-    crate::rustc_args::output_types_ok(&crate_types, test, metadata_only)?;
+    if !(same_host && crate::msvc_linking::eligible_args(args)) {
+        crate::rustc_args::output_types_ok(&crate_types, test, metadata_only)?;
+    }
     link_args_ok(
         &link_args,
         crate_types.iter().any(|t| t == "proc-macro"),

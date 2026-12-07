@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 14;
+pub const PROTO_VERSION: u16 = 15;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -154,6 +154,8 @@ pub struct JobSpec {
     pub cache_paths: Vec<(ClientPath, ClientPath)>,
     /// The node verified eligibility for cross-worktree result sharing.
     pub shared_cache: bool,
+    /// Protocol 15: independently verified MSVC link environment. No remote paths.
+    pub link_profile: Option<BlobHash>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]

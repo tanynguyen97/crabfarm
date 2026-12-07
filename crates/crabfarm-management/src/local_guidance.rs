@@ -44,13 +44,13 @@ pub fn for_reason(reason: LocalReason) -> Guidance {
         ),
         TestHarness => (
             Intentional,
-            "This test-harness invocation requests linking; the executable and tests stay local.",
-            "No repair is needed. cargo check --tests can delegate metadata-only harnesses when incremental compilation is off; executable linking is planned separately.",
+            "This test-harness invocation is outside the enabled executable linking profile; tests run locally.",
+            "cargo check --tests can delegate metadata-only harnesses with incremental compilation off. The optional Windows MSVC executable profile is described in DESIGN section 5.",
         ),
         Linking => (
             Intentional,
             "This invocation requests an unsupported linked output, such as an executable or static/shared library.",
-            "No repair is needed. cargo check can delegate metadata-only binaries when incremental compilation is off; verified final linking and more library output types are planned separately.",
+            "cargo check can delegate metadata-only binaries with incremental compilation off. For dependency-free Windows MSVC executables, see the optional linking profile in DESIGN section 5; other linked output types stay local.",
         ),
         NonRustcDriver => (
             Intentional,
