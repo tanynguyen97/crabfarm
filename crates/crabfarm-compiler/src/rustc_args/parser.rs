@@ -43,7 +43,7 @@ pub(crate) const CODEGEN_REMOTE_OK: [&str; 23] = [
 pub(crate) fn codegen_key_remote_ok(key: &str) -> bool {
     CODEGEN_REMOTE_OK.contains(&key)
 }
-pub(super) const LINK_CRATE_TYPES: [&str; 4] = ["bin", "dylib", "cdylib", "staticlib"];
+pub(crate) const LINK_CRATE_TYPES: [&str; 4] = ["bin", "dylib", "cdylib", "staticlib"];
 pub(crate) const SEARCH_KINDS: [&str; 5] = ["dependency", "crate", "native", "framework", "all"];
 
 /// Long flags that take a value, with the canonical name used for dispatch.
@@ -154,4 +154,33 @@ pub(crate) fn looks_absolute(style: PathStyle, s: &str) -> bool {
                 || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
         }
     }
+}
+
+/// Output-sensitive crate eligibility, shared with the untrusted-peer guard.
+/// An absent emit list has rustc's default link behavior.
+pub(crate) fn output_types_ok(
+    types: &[String],
+    test: bool,
+    metadata_only: bool,
+) -> Result<(), String> {
+    if types.is_empty() {
+        return Err("no effective crate type".into());
+    }
+    if test || types.iter().any(|kind| kind == "bin") {
+        if !metadata_only {
+            return Err("binary/test output requires linking".into());
+        }
+        if types.len() != 1 || !matches!(types[0].as_str(), "bin" | "lib" | "rlib") {
+            return Err("unsupported binary/test crate type combination".into());
+        }
+    } else if let Some(kind) = types
+        .iter()
+        .find(|kind| !matches!(kind.as_str(), "lib" | "rlib" | "proc-macro"))
+    {
+        return Err(format!("unsupported crate type {kind}"));
+    }
+    if types.iter().any(|kind| kind == "proc-macro") && types.len() != 1 {
+        return Err("proc-macro mixed with other crate types".into());
+    }
+    Ok(())
 }

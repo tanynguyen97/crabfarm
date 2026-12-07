@@ -42,16 +42,7 @@ pub fn set_capacity(
     local_slots: u32,
     accepting: bool,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        slots <= crate::proto::MAX_JOBS,
-        "Serving slots must be at most {}",
-        crate::proto::MAX_JOBS
-    );
-    anyhow::ensure!(
-        (1..=crate::proto::MAX_JOBS).contains(&local_slots),
-        "Local slots must be between 1 and {}",
-        crate::proto::MAX_JOBS
-    );
+    crate::config::validate_capacity(slots, local_slots)?;
     save(dir, |document| {
         set_value(document, "slots", i64::from(slots).into());
         set_value(document, "local_slots", i64::from(local_slots).into());
@@ -83,11 +74,7 @@ impl From<&crate::config::Config> for CacheSettings {
 
 impl CacheSettings {
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.cache_entries_max_gb <= u64::MAX >> 30 && self.cache_max_gb <= u64::MAX >> 30,
-            "Cache limits are too large to express in bytes"
-        );
-        Ok(())
+        crate::config::validate_cache_limits(self.cache_entries_max_gb, self.cache_max_gb)
     }
 }
 
@@ -111,6 +98,32 @@ pub fn set_cache(dir: &Path, settings: CacheSettings) -> anyhow::Result<()> {
     })
 }
 
+/// Save the proc-macro input policy without changing other settings.
+pub fn set_proc_macro_policy(
+    dir: &Path,
+    policy: crate::config::ProcMacroPolicy,
+) -> anyhow::Result<()> {
+    save(dir, |document| {
+        set_value(
+            document,
+            "proc_macro_policy",
+            match policy {
+                crate::config::ProcMacroPolicy::Sandbox => "sandbox",
+                crate::config::ProcMacroPolicy::Strict => "strict",
+            }
+            .into(),
+        )
+    })
+}
+
+/// Confirm live policy support rather than accepting an older node's partial reload.
+pub fn apply_proc_macro_policy(
+    dir: &Path,
+    expected: crate::config::ProcMacroPolicy,
+) -> anyhow::Result<ApplyOutcome> {
+    verify(dir, |active| active.proc_macro_policy == Some(expected))
+}
+
 fn set_value(document: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value) {
     if let Some(previous) = document.get(key).and_then(|item| item.as_value()) {
         *value.decor_mut() = previous.decor().clone();
@@ -119,6 +132,7 @@ fn set_value(document: &mut toml_edit::DocumentMut, key: &str, mut value: toml_e
 }
 
 fn save(dir: &Path, edit: impl FnOnce(&mut toml_edit::DocumentMut)) -> anyhow::Result<()> {
+    let _lock = crabfarm_platform::settings_lock::SettingsLock::acquire(dir)?;
     let path = dir.join("config.toml");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -167,27 +181,40 @@ pub fn apply(dir: &Path) -> anyhow::Result<ApplyOutcome> {
 /// Cache reload support is confirmed by the active counters, including on
 /// older protocol-compatible nodes that only reload scheduling settings.
 pub fn apply_cache(dir: &Path, expected: CacheSettings) -> anyhow::Result<ApplyOutcome> {
+    verify(dir, |active| active.cache_policy() == Some(expected))
+}
+
+pub fn apply_build_mode(
+    dir: &Path,
+    expected: crate::config::BuildMode,
+) -> anyhow::Result<ApplyOutcome> {
+    verify(dir, |active| active.build_mode == Some(expected))
+}
+
+pub fn apply_capacity(
+    dir: &Path,
+    slots: u32,
+    local_slots: u32,
+    accepting: bool,
+) -> anyhow::Result<ApplyOutcome> {
+    verify(dir, |active| {
+        active.slots == slots
+            && active.accepting == accepting
+            && active.local_slots == Some(local_slots)
+    })
+}
+
+fn verify(
+    dir: &Path,
+    confirmed: impl FnOnce(crate::status::ActiveSettings) -> bool,
+) -> anyhow::Result<ApplyOutcome> {
     let outcome = apply(dir)?;
     if outcome == ApplyOutcome::Applied {
-        let Some(crate::proto::Message::FarmStatus { counters, .. }) =
-            crate::cargo_cmd::query_status(dir)
-        else {
-            anyhow::bail!("Cache settings saved, but their active values could not be confirmed");
-        };
-        for (key, value) in [
-            ("cache_configured", u64::from(expected.cache)),
-            ("retain_blobs", u64::from(expected.retain_blobs)),
-            ("cache_worktrees", u64::from(expected.cache_worktrees)),
-            ("cache_entries_max_gb", expected.cache_entries_max_gb),
-            ("cache_max_gb", expected.cache_max_gb),
-        ] {
-            anyhow::ensure!(
-                counters
-                    .iter()
-                    .any(|(name, active)| name == key && *active == value),
-                "Cache settings saved, but the active node did not report them"
-            );
-        }
+        anyhow::ensure!(
+            crate::status::query_status(dir)
+                .is_some_and(|reply| confirmed(reply.active_settings())),
+            "Settings saved, but their active values could not be confirmed"
+        );
     }
     Ok(outcome)
 }

@@ -135,7 +135,7 @@ pub use invites::{Invites, JoinCode};
 use invites::{b32, invite_path};
 #[cfg(test)]
 use joining::install_join_response;
-pub use joining::{handle_join, join};
+pub use joining::{handle_join, join, prepare_join};
 
 #[cfg(test)]
 use crate::proto::Message;

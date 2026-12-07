@@ -244,6 +244,11 @@ impl Dashboard {
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
+                            Action::ProcMacroPolicy(policy) => self
+                                .state
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.settings.proc_macro_policy == *policy),
                             Action::BuildMode(mode) => self
                                 .state
                                 .snapshot
@@ -255,7 +260,8 @@ impl Dashboard {
                             Action::Theme(_)
                             | Action::Accent(_)
                             | Action::CacheMode(_)
-                            | Action::BuildMode(_) => style::Role::Choice(selected),
+                            | Action::BuildMode(_)
+                            | Action::ProcMacroPolicy(_) => style::Role::Choice(selected),
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,

@@ -1,16 +1,12 @@
 //! Authenticated peer control sessions and gossip.
 
 use super::{
-    CONTROL_SILENCE, Node, PeerState, Reach, STATUS_BUSY, STATUS_IDLE, lock, reachable_addrs,
-    unix_now,
+    CONTROL_SILENCE, Node, PeerState, STATUS_BUSY, STATUS_IDLE, lock, reachable_addrs, unix_now,
 };
 use crate::link::Link;
 use crate::proto::{Message, NodeId, PeerInfo};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-
-static CONTROL_CONN_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Node {
     // -------------------------------------------------------------- peers
@@ -72,50 +68,13 @@ impl Node {
         lock(&self.peers).get(&id).is_some_and(|p| p.conns > 0)
     }
 
+    #[cfg(test)]
     pub(super) fn peer_connected(&self, id: NodeId, name: &str, host: &str) {
-        let mut peers = lock(&self.peers);
-        let e = peers.entry(id).or_insert_with(|| {
-            PeerState::new(PeerInfo {
-                node_id: id,
-                node_name: name.to_string(),
-                addrs: Vec::new(),
-                last_seen: unix_now(),
-            })
-        });
-        let was_offline = e.conns == 0;
-        e.conns += 1;
-        e.info.node_name = name.to_string();
-        e.info.last_seen = unix_now();
-        e.host_triple = host.to_string();
-        // A reconnect after being offline means the network may have recovered
-        // (CF-40); duplicate control connections do not reset an active pause.
-        if was_offline {
-            e.reach_failures = 0;
-            if e.reach == Reach::Failing {
-                e.reach = Reach::Untried;
-                e.unreachable_until = None;
-            }
-        }
-        tracing::info!(
-            peer = crate::proto::log_safe(name).as_str(),
-            "peer connected"
-        );
+        self.peer_registry().peer_connected(id, name, host, None);
     }
-
+    #[cfg(test)]
     pub(super) fn peer_disconnected(&self, id: NodeId) {
-        let mut peers = lock(&self.peers);
-        if let Some(e) = peers.get_mut(&id) {
-            e.conns = e.conns.saturating_sub(1);
-            if e.conns == 0 {
-                e.status = None;
-                e.farm_host = None;
-                e.farm_role_retry_at = None;
-                tracing::info!(
-                    peer = crate::proto::log_safe(&e.info.node_name).as_str(),
-                    "peer disconnected"
-                );
-            }
-        }
+        self.peer_registry().peer_disconnected(id, None);
     }
 
     /// Serve one control connection (either direction) until it ends.
@@ -135,23 +94,13 @@ impl Node {
         else {
             return;
         };
-        self.peer_connected(peer, node_name, host_triple);
-        let conn_id = CONTROL_CONN_ID.fetch_add(1, Ordering::Relaxed);
-        if let Some(p) = lock(&self.peers).get_mut(&peer) {
-            p.ctrl.push((conn_id, link.tx.clone()));
-        }
+        let _control = self
+            .peer_registry()
+            .register(peer, node_name, host_triple, link.tx.clone());
         self.start_machine_role_discovery(peer);
         if let Err(e) = self.control_loop(peer, &mut link, first).await {
             tracing::debug!("control connection ended: {e:#}");
         }
-        if let Some(p) = lock(&self.peers).get_mut(&peer) {
-            p.ctrl.retain(|(id, _)| *id != conn_id);
-            if p.ctrl.is_empty() {
-                // Nobody will answer these any more: the askers see a miss.
-                p.cache_waiters.clear();
-            }
-        }
-        self.peer_disconnected(peer);
     }
 
     async fn push_status(&self, link: &Link) -> anyhow::Result<()> {

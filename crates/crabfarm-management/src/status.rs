@@ -1,9 +1,10 @@
 //! `crabfarm status` and `crabfarm status --watch` (DESIGN section 13).
 
-use crate::cargo_cmd::query_status;
 use crate::config;
 use crate::node::Reach;
-use crate::proto::{Message, PeerInfo, Status};
+#[cfg(test)]
+use crate::proto::Message;
+use crate::proto::{PeerInfo, Status};
 use std::time::Duration;
 
 /// Default refresh interval for `crabfarm status --watch`.
@@ -83,7 +84,7 @@ pub fn format_status(
         local.slots_busy,
         local.slots_total,
         counter(counters, "running_local"),
-        counter(counters, "local_slots"),
+        crabfarm_protocol::status::ReportedSettings::local_slots(counters).unwrap_or(0),
     ));
     if !peers.is_empty() {
         let w = peers
@@ -149,13 +150,7 @@ pub fn format_status(
         local_total,
         counter(counters, "running_remote"),
     ));
-    let reasons: Vec<String> = counters
-        .iter()
-        .filter_map(|(k, v)| k.strip_prefix("local.").map(|r| format!("{r} {v}")))
-        .collect();
-    if !reasons.is_empty() {
-        out.push_str(&format!("local because: {}\n", reasons.join(", ")));
-    }
+    out.push_str(&crate::local_guidance::format(counters));
     let (unrecorded, changed) = (
         counter(counters, "unknown_dep.not_recorded"),
         counter(counters, "unknown_dep.changed"),
@@ -170,6 +165,10 @@ pub fn format_status(
         "pipelining: {} artifact notices relayed before their job ended\n",
         counter(counters, "early_notices"),
     ));
+    if let Some(line) = proc_macro_policy_line(counters) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     out.push_str(&input_reuse_line(counters));
     out.push_str(&cache_line(counters));
     out.push_str(&format!(
@@ -179,6 +178,18 @@ pub fn format_status(
         counter(counters, "served")
     ));
     out
+}
+
+/// Explain the strict policy and its coverage cost using node counters.
+/// Counts cover submitted jobs since restart, including intentional local work.
+pub fn proc_macro_policy_line(counters: &[(String, u64)]) -> Option<String> {
+    (crabfarm_protocol::status::ReportedSettings::proc_macro_policy(counters)
+        == Some(config::ProcMacroPolicy::Strict)).then(|| {
+        format!(
+            "proc-macro policy: strict; {} proc-macro dependency jobs kept local since node restart: unverified macro inputs; remote execution and result reuse disabled for these jobs",
+            counter(counters, "proc_macro_strict_local")
+        )
+    })
 }
 
 fn input_bytes(bytes: u64) -> String {
@@ -193,7 +204,7 @@ fn input_bytes(bytes: u64) -> String {
 
 /// Retained inputs reduce uploads; these are uncompressed content bytes.
 pub fn input_reuse_line(counters: &[(String, u64)]) -> String {
-    if counter(counters, "input_reuse_supported") == 0 {
+    if crabfarm_protocol::status::Capabilities::from_counters(counters).input_reuse != Some(true) {
         return "input reuse: unavailable on this node\n".into();
     }
     format!(
@@ -209,7 +220,7 @@ pub fn input_reuse_line(counters: &[(String, u64)]) -> String {
 /// The compile cache line of `crabfarm status` and `crabfarm cache stats`
 /// (DESIGN section 16): hits (this node / the farm), misses, output reused.
 pub fn cache_line(counters: &[(String, u64)]) -> String {
-    if counter(counters, "cache_enabled") == 0 {
+    if Capabilities::from_counters(counters).cache_available != Some(true) {
         return "compile cache: off
 "
         .to_string();
@@ -248,7 +259,7 @@ pub fn cache_stats() -> i32 {
         cfg.cache
     );
     match query_status(&data_dir) {
-        Some(Message::FarmStatus { counters, .. }) => {
+        Some(StatusReply { counters, .. }) => {
             print!("{}{}", input_reuse_line(&counters), cache_line(&counters))
         }
         _ => println!("The node is not running, so there are no hit counters."),
@@ -296,7 +307,7 @@ pub fn run() -> i32 {
     let now = crate::node::unix_now();
     let note = unresponsive_note(crate::ipc::unresponsive_until(&data_dir), now);
     match query_status(&data_dir) {
-        Some(Message::FarmStatus {
+        Some(StatusReply {
             local,
             peers,
             counters,
@@ -323,7 +334,11 @@ mod session;
 mod terminal;
 mod watch;
 
-pub use client::{IpcStatusClient, IpcWatchSource, StatusReply, WatchSample, WatchSource};
+pub use client::{
+    ActiveSettings, Capabilities, IpcStatusClient, IpcWatchSource, Observation, ReportedSettings,
+    StatusReply, WatchSample, WatchSource, counter as counter_value, farm_host, observe,
+    query_activity, query_status,
+};
 pub use render::{
     format_elapsed, format_interval, format_rate, format_watch_frame, format_watch_offline,
     render_ansi_frame, slot_bar,

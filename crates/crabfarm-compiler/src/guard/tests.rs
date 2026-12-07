@@ -169,6 +169,7 @@ fn spec(env: Vec<(&str, EnvValue)>, extra: &[&str]) -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 
@@ -530,8 +531,11 @@ fn unknown_codegen_keys_are_refused() {
 fn link_args_are_judged_by_what_gets_linked() {
     let with = |crate_type: &str, arg: &str| {
         let mut a = good();
-        a.push(p("--crate-type"));
-        a.push(p(crate_type));
+        let value = a
+            .iter_mut()
+            .find(|arg| matches!(arg, Arg::Plain(s) if s == "lib"))
+            .unwrap();
+        *value = p(crate_type);
         a.push(p("-C"));
         a.push(p(arg));
         a
@@ -711,4 +715,87 @@ fn caps_apply_before_anything_is_written() {
         .map(|i| cp(&format!(r"C:\w\d{i}")))
         .collect();
     assert!(check_caps(&s).is_err());
+}
+
+#[test]
+fn metadata_only_binary_and_test_peer_guards_require_explicit_nonlinking_outputs() {
+    for kind in [
+        vec!["--crate-type", "bin"],
+        vec![],
+        vec!["--test"],
+        vec!["--crate-type=lib", "--test"],
+    ] {
+        let mut args = vec![
+            p("--crate-name=probe"),
+            p("src/main.rs"),
+            p("--out-dir=target"),
+        ];
+        args.extend(kind.into_iter().map(p));
+        let mut metadata = args.clone();
+        metadata.push(p("--emit=metadata,dep-info"));
+        assert_eq!(va(&metadata), Ok(()), "{metadata:?}");
+        assert!(va(&args).is_err(), "default output must not link on a peer");
+        for emit in [
+            "--emit=metadata,link",
+            "--emit=dep-info,link",
+            "--emit=obj",
+            "--emit=",
+        ] {
+            let mut linking = args.clone();
+            linking.push(p(emit));
+            assert!(va(&linking).is_err(), "{linking:?}");
+        }
+    }
+}
+
+#[test]
+fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_policy() {
+    let mut job = spec(vec![], &[]);
+    job.toolchain.host = crate::msvc_linking::TARGET.into();
+    job.target = job.toolchain.host.clone();
+    job.args = vec![
+        p("--crate-name=x"),
+        p("--crate-type=bin"),
+        p("--emit=dep-info,link"),
+        p("--out-dir"),
+        Arg::Path(job.out_dir.clone()),
+        p(&format!("--target={}", job.target)),
+        p("-Clink-arg=/Brepro"),
+        p("-Clink-arg=/DEBUG:NONE"),
+        Arg::PrefixedPath {
+            prefix: "-Clinker=".into(),
+            path: cp(r"C:\rust\rust-lld.exe"),
+        },
+        Arg::Path(cp(r"C:\w\main.rs")),
+    ];
+    job.no_retain = true;
+    job.needs_host = true;
+    job.link_profile = Some(crate::proto::BlobHash::of(b"profile"));
+    let none = |_: &str| false;
+    let policy = Policy {
+        peer_host: crate::msvc_linking::TARGET,
+        accept_env: &[],
+        node_has: &none,
+        case_insensitive: true,
+        accept_build_env: true,
+    };
+    validate_spec(&job, &policy).unwrap();
+    let mut no_profile = job.clone();
+    no_profile.link_profile = None;
+    assert!(validate_spec(&no_profile, &policy).is_err());
+    let mut retained = job.clone();
+    retained.no_retain = false;
+    assert!(validate_spec(&retained, &policy).is_err());
+    let mut cross_host = job.clone();
+    cross_host.needs_host = false;
+    assert!(validate_spec(&cross_host, &policy).is_err());
+    let mut shared = job.clone();
+    shared.shared_cache = true;
+    assert!(validate_spec(&shared, &policy).is_err());
+    let mut native = job.clone();
+    native.args.push(p("-lnative"));
+    assert!(validate_spec(&native, &policy).is_err());
+    let mut metadata = job;
+    metadata.args = good();
+    assert!(validate_spec(&metadata, &policy).is_err());
 }

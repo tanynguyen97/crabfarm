@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize)]
 struct Install {
@@ -113,43 +113,14 @@ pub fn common_dir(cwd: &Path) -> Option<PathBuf> {
     ] {
         command.env_remove(name);
     }
-    crate::proctree::configure(&mut command);
-    let mut child = command.spawn().ok()?;
-    let mut tree = match crate::proctree::ProcessTree::adopt_std(&child) {
-        Ok(tree) => tree,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-    };
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                tree.finished();
-                if !status.success() {
-                    return None;
-                }
-                use std::io::Read;
-                let mut text = String::new();
-                child
-                    .stdout
-                    .take()?
-                    .take(32768)
-                    .read_to_string(&mut text)
-                    .ok()?;
-                return PathBuf::from(text.trim()).canonicalize().ok();
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                tree.kill();
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
+    let output =
+        crabfarm_platform::capture::run(&mut command, Duration::from_secs(3), 32768).ok()?;
+    if !output.status.success() {
+        return None;
     }
+    PathBuf::from(String::from_utf8(output.stdout).ok()?.trim())
+        .canonicalize()
+        .ok()
 }
 
 fn registration(home: &Path, common: &Path) -> PathBuf {

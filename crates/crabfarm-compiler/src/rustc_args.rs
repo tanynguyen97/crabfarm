@@ -12,9 +12,43 @@ mod parser;
 mod portable;
 use classify::classify_inner;
 pub(crate) use parser::{
-    ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, parse_flag,
+    ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, output_types_ok, parse_flag,
 };
 pub use portable::translate_relative_paths;
+
+/// A typed rejection independent of its diagnostic wording.
+#[derive(Debug)]
+pub struct LocalClassification {
+    pub reason: crate::proto::LocalReason,
+    pub why: String,
+}
+
+impl LocalClassification {
+    pub(super) fn new(reason: crate::proto::LocalReason, why: impl Into<String>) -> Self {
+        Self {
+            reason,
+            why: why.into(),
+        }
+    }
+}
+impl From<String> for LocalClassification {
+    fn from(why: String) -> Self {
+        Self::new(crate::proto::LocalReason::UnsupportedInvocation, why)
+    }
+}
+impl From<&str> for LocalClassification {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
+/// Classify without coupling scheduling policy to human-readable wording.
+pub fn classify_typed(
+    args: &[String],
+    opts: &ClassifyOptions,
+) -> Result<RemoteCandidate, LocalClassification> {
+    classify_inner(args, opts)
+}
 
 /// Result of classifying one invocation.
 // The candidate is the common large case and is consumed once; boxing it would
@@ -37,7 +71,8 @@ pub struct RemoteCandidate {
     /// diagnostics keep showing the same relative paths as a local run).
     /// A `-C linker=<absolute path>` is kept as `PrefixedPath` with prefix
     /// `-Clinker=` (or `linker=` after a separate `-C`): the executor decides
-    /// whether the file exists on its host and drops the flag if not.
+    /// whether the file exists on its host. Controlled executable jobs select
+    /// a locally verified bundled linker; other jobs may drop an unavailable flag.
     pub args: Vec<Arg>,
     pub crate_name: String,
     pub crate_types: Vec<String>,
@@ -55,12 +90,29 @@ pub struct RemoteCandidate {
     /// modifiers like `static:+bundle` are kept in kind.
     pub link_libs: Vec<(String, String)>,
     pub emits: Vec<String>,
+    pub artifacts: ArtifactPlan,
     pub is_proc_macro: bool,
-    /// Library files this invocation will produce in out_dir
+    /// A test harness; never an extern dependency product.
+    pub is_test: bool,
+    /// A controlled same-host MSVC final link; never result-cacheable.
+    pub links_executable: bool,
+    /// Library files usable as extern dependencies, produced in out_dir.
+    /// Binary/test metadata outputs belong only to `artifacts.required`.
+    /// Library names
     /// (`lib<name><extra-filename>.rlib/.rmeta`, proc-macro library named per
     /// host OS: `<name><extra>.dll`, `lib<name><extra>.so`, `lib<name><extra>.dylib`),
     /// from `--crate-name`, `-C extra-filename`, crate types and emits.
     pub produces: Vec<ClientPath>,
+}
+
+/// Compiler output destinations; `produces` separately tracks only extern artifacts.
+#[derive(Debug, Clone)]
+pub struct ArtifactPlan {
+    pub dep_info: Option<ClientPath>,
+    /// Outputs whose paths we know and require before accepting a remote success.
+    /// Unmodeled output kinds keep the wrapper local.
+    pub required: Vec<ClientPath>,
+    pub complete: bool,
 }
 
 pub struct ClassifyOptions<'a> {
@@ -90,12 +142,85 @@ pub fn expand_argfiles(args: &[String]) -> std::io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// Inspect expanded Rust flags using the same tokenizer as classification.
+pub fn has_incremental(args: &[String]) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        match parse_flag(args, index) {
+            Ok(Some(flag)) => {
+                if flag.name == "-C" && flag.value.split('=').next() == Some("incremental") {
+                    return true;
+                }
+                index += flag.original.len();
+            }
+            _ => index += 1,
+        }
+    }
+    false
+}
+
 /// Classify expanded args (without the rustc path).
 pub fn classify(args: &[String], opts: &ClassifyOptions) -> Classified {
     match classify_inner(args, opts) {
         Ok(c) => Classified::Remote(c),
-        Err(why) => Classified::Local { why },
+        Err(rejection) => Classified::Local { why: rejection.why },
     }
+}
+
+/// Recover the output/extern plan of an incremental plain library without
+/// authorizing a remote invocation or changing any arguments of the local run.
+/// Only Cargo's ordinary named outputs with JSON artifact notices are tracked.
+pub fn incremental_library(
+    expanded: &[String],
+    opts: &ClassifyOptions<'_>,
+) -> Option<RemoteCandidate> {
+    if !has_incremental(expanded) {
+        return None;
+    }
+    let mut artifacts = false;
+    let mut i = 0;
+    while i < expanded.len() {
+        if let Some(flag) = parse_flag(expanded, i).ok()? {
+            match flag.name {
+                "-o" => return None,
+                "--emit" if flag.value.contains('=') => return None,
+                "--json" => artifacts = flag.value.split(',').any(|kind| kind == "artifacts"),
+                _ => {}
+            }
+            i += flag.original.len();
+        } else {
+            i += 1;
+        }
+    }
+    if !artifacts {
+        return None;
+    }
+    let candidate = classify_inner(
+        expanded,
+        &ClassifyOptions {
+            strip_incremental: true,
+            ..*opts
+        },
+    )
+    .ok()?;
+    if candidate.is_proc_macro
+        || !candidate.link_libs.is_empty()
+        || candidate
+            .search_dirs
+            .iter()
+            .any(|(kind, _)| kind != "dependency")
+        || candidate.produces.is_empty()
+        || candidate.produces.len() > crate::proto::MAX_TRACKED_LOCAL_OUTPUTS
+        || candidate.externs.len() > crate::proto::MAX_TRACKED_LOCAL_EXTERNS
+        || candidate
+            .produces
+            .iter()
+            .chain(&candidate.externs)
+            .any(|path| path.path.len() > crate::proto::MAX_TRACKED_LOCAL_PATH)
+    {
+        return None;
+    }
+    Some(candidate)
 }
 
 /// Render structured args to strings, using `map` for each client path

@@ -206,11 +206,15 @@ fn keepalive_to_the_wrapper_needs_a_live_job() {
     assert!(live.keepalive_due(), "peer heard from just now");
     // Age the last frame by hand: 31 s ago.
     let aged = Liveness {
+        generation: Default::default(),
         job: std::sync::Mutex::new(None),
         package_root: None,
+        track_local_artifacts: false,
         base: Instant::now() - Duration::from_secs(40),
         last_ms: AtomicU64::new(9_000),
         remote: AtomicBool::new(true),
+        remote_timing: Default::default(),
+        retried_result: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
     };
     assert!(!aged.keepalive_due(), "peer silent for 31 s");
@@ -317,15 +321,20 @@ async fn compile_timing_local_counts_only_successful_completed_runs() {
         std::fs::write(package.join("lib.rs"), vec![b' '; 96 * 1024]).unwrap();
         std::fs::write(package.join("notes.md"), vec![b' '; 512 * 1024]).unwrap();
         let live = Liveness {
+            generation: Default::default(),
             base: Instant::now() - Duration::from_secs(60),
             package_root: Some(package),
+            track_local_artifacts: false,
             job: std::sync::Mutex::new(None),
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
+            remote_timing: Default::default(),
+            retried_result: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         };
         let info = SubmitInfo {
             produces: vec![],
+            outputs: Vec::new(),
             externs: vec![],
             input: ClientPath::parse(PathStyle::Posix, "/src/lib.rs").unwrap(),
             search_dirs: vec![],

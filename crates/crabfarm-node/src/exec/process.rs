@@ -1,6 +1,6 @@
 //! Sandbox materialization and cancellable, timed compiler execution.
 
-use super::command::{dylib_install_name_args, is_build_var, render_job_args};
+use super::command::{checked_link_args, dylib_install_name_args, is_build_var};
 use super::outputs::{Emitter, Line, sandbox_needles, spawn_reader};
 use super::portable::{Portable, is_rust_source};
 use super::sandbox::{
@@ -75,9 +75,32 @@ async fn run_in_sandbox(
     cancel: &tokio_util::sync::CancellationToken,
     map: &SandboxMap,
 ) -> anyhow::Result<()> {
+    let preparation_started = std::time::Instant::now();
+    let link_profile = if let Some(expected) = spec.link_profile {
+        let profile =
+            super::blocking_io(|| crabfarm_compiler::msvc_linking::discover(&toolchain.rustc))?;
+        anyhow::ensure!(
+            profile.fingerprint == expected,
+            "link profile changed before execution"
+        );
+        Some(profile)
+    } else {
+        None
+    };
     let style = spec.cwd.style;
     let remaps = map.remaps(spec_paths(spec));
-    let mut job_args = render_job_args(spec, map, toolchain, &ctx.jobs_dir);
+    let mut compiler_spec = spec.clone();
+    if let Some(profile) = &link_profile {
+        for arg in &mut compiler_spec.args {
+            if let crate::proto::Arg::PrefixedPath { prefix, path } = arg
+                && prefix.ends_with("linker=")
+            {
+                *path = ClientPath::from_local(&profile.linker, std::path::Path::new("."))
+                    .context("invalid local linker path")?;
+            }
+        }
+    }
+    let mut job_args = checked_link_args(&compiler_spec, map, toolchain, &ctx.jobs_dir)?;
     let mut compiler_remaps = remaps.clone();
     let portable = Portable::prepare(spec, map, &mut job_args, &mut compiler_remaps)?;
 
@@ -89,32 +112,33 @@ async fn run_in_sandbox(
             return Err(anyhow::Error::from(ExecAborted::Cancelled));
         }
         let dst = sandbox_path(map, &input.path)?;
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create {}", parent.display()))?;
-        }
-        let data = ctx
-            .store
-            .get(ctx.owner, &ctx.key, &input.hash)
-            .with_context(|| format!("input {}", input.path.path))?;
-        if let Some(portable) = &portable
-            && is_rust_source(&input.path.path)
-        {
-            portable.validate_source(&data)?;
-        }
-        // The declared sizes were checked up front; the real ones are checked
-        // again before every write.
-        written = written.saturating_add(data.len() as u64);
-        if written > guard::MAX_MATERIALIZED_BYTES {
-            bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
-        }
-        std::fs::write(&dst, &data).with_context(|| format!("write input {}", input.path.path))?;
-        #[cfg(unix)]
-        if input.executable {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
-        }
-        input_info.insert(input.path.clone(), (input.hash, data.len() as u64));
+        let input = input.clone();
+        // Use the borrowed execution scope so this work cannot outlive the
+        // tracked job, its sandbox, or its lifetime input pins.
+        let size = super::blocking_io(|| -> anyhow::Result<u64> {
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let data = ctx.store.get(ctx.owner, &ctx.key, &input.hash)?;
+            if let Some(portable) = &portable
+                && is_rust_source(&input.path.path)
+            {
+                portable.validate_source(&data)?;
+            }
+            let size = data.len() as u64;
+            if written.saturating_add(size) > guard::MAX_MATERIALIZED_BYTES {
+                bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
+            }
+            std::fs::write(&dst, &data)?;
+            #[cfg(unix)]
+            if input.executable {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Ok(size)
+        })?;
+        written += size;
+        input_info.insert(input.path, (input.hash, size));
         // Large jobs have hundreds of files; let other tasks run in between.
         tokio::task::yield_now().await;
     }
@@ -136,8 +160,19 @@ async fn run_in_sandbox(
         args.push("--remap-path-prefix".into());
         args.push(format!("{}={}", map.render(physical), logical.path));
     }
+    if let Some(profile) = &link_profile {
+        args.extend(profile.args());
+    }
     args.extend(job_args);
     args.extend(dylib_install_name_args(spec));
+    let link_repro = if link_profile.is_some() {
+        let dir = map.root.parent().context("missing job root")?.join("link");
+        std::fs::create_dir(&dir)?;
+        args.push(format!("-Clink-arg=/linkrepro:{}", dir.display()));
+        Some(dir.join("repro.tar"))
+    } else {
+        None
+    };
 
     let mut diagnostic_remaps = remaps;
     diagnostic_remaps.extend(
@@ -166,6 +201,9 @@ async fn run_in_sandbox(
             EnvValue::Path(p) => cmd.env(k, map.render(p)),
         };
     }
+    if let Some(profile) = &link_profile {
+        profile.configure(&mut cmd)?;
+    }
     // After the environment: configure() sets the MAKEFLAGS family.
     let jobserver = ctx.jobserver.snapshot();
     jobserver.configure(&mut cmd);
@@ -175,6 +213,8 @@ async fn run_in_sandbox(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let sandbox_elapsed = preparation_started.elapsed();
+    let compiler_started = std::time::Instant::now();
     let mut child = cmd.spawn().with_context(|| {
         format!(
             "spawn rustc for {}",
@@ -224,31 +264,43 @@ async fn run_in_sandbox(
         stored: Vec::new(),
     };
 
+    let mut held_link_stderr = Vec::new();
     let outcome = async {
         em.send(ExecEvent::Started).await?;
+        em.send(ExecEvent::Timing {
+            stage: crate::proto::TimingStage::SandboxPreparation,
+            elapsed_ms: sandbox_elapsed.as_millis() as u64,
+        })
+        .await?;
         loop {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(anyhow::Error::from(ExecAborted::Cancelled)),
                 _ = tokio::time::sleep_until(deadline) => return Err(anyhow::Error::from(ExecAborted::Timeout)),
                 line = rx.recv() => match line {
-                    Some(Line::Err(l)) => { em.diagnostics.admit(l.len())?; em.stderr_line(&l).await?; },
+                    Some(Line::Err(l)) => {
+                        em.diagnostics.admit(l.len())?;
+                        if link_profile.is_some() { held_link_stderr.push(l); }
+                        else { em.stderr_line(&l).await?; }
+                    },
                     Some(Line::Out(l)) => { em.diagnostics.admit(l.len())?; em.send(ExecEvent::Stdout(rewriter.text(&l))).await?; },
                     Some(Line::Oversized) => bail!("diagnostic line exceeds budget"),
                     None => break,
                 },
             }
         }
+        // Reap only after draining the pipes: cancellation must still be
+        // able to kill the owned process group if a child holds a pipe open.
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(anyhow::Error::from(ExecAborted::Cancelled)),
             _ = tokio::time::sleep_until(deadline) => Err(anyhow::Error::from(ExecAborted::Timeout)),
-            st = child.wait() => Ok(st.context("wait for rustc")?),
+            st = child.wait() => Ok((st.context("wait for rustc")?, compiler_started.elapsed())),
         }
     }
     .await;
 
-    let status = match outcome {
+    let (status, compiler_elapsed) = match outcome {
         Ok(s) => s,
         Err(e) => {
             // Kill only the tree of the child this call spawned.
@@ -266,6 +318,22 @@ async fn run_in_sandbox(
     }
     tree.finished();
     let code = status.code().unwrap_or(-1);
+    em.send(ExecEvent::Timing {
+        stage: crate::proto::TimingStage::Compiler,
+        elapsed_ms: compiler_elapsed.as_millis() as u64,
+    })
+    .await?;
+
+    if code == 0
+        && let (Some(profile), Some(archive)) = (&link_profile, &link_repro)
+    {
+        super::blocking_io(|| {
+            crabfarm_compiler::msvc_linking::verify_archive(profile, archive, &map.root)
+        })?;
+    }
+    for line in held_link_stderr {
+        em.stderr_line(&line).await?;
+    }
 
     // 4. Outputs. After a failed compile the out-dir only holds partial files
     // that cargo would ignore, so nothing is collected.
@@ -283,7 +351,8 @@ async fn run_in_sandbox(
                 continue;
             };
             let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-            let data = crabfarm_compiler::artifacts::read_output(&f).context("read output")?;
+            let data = super::blocking_io(|| crabfarm_compiler::artifacts::read_output(&f))
+                .context("read output")?;
             // Unchanged inputs living in the out-dir (dependency rlibs in
             // `deps/`) are not outputs.
             if let Some((h, sz)) = input_info.get(&client)

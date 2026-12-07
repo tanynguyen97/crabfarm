@@ -216,7 +216,8 @@ pub fn install(host: &mut dyn Host, t: &Target) -> anyhow::Result<Vec<String>> {
     Ok(out)
 }
 
-/// Turn autostart off. The running node is left alone (`crabfarm node --stop`).
+/// Remove this installation's startup registration. Unix service managers
+/// also unload/stop their managed instance; Windows only removes registration.
 pub fn uninstall(host: &mut dyn Host, t: &Target) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
     match t.os {
@@ -316,12 +317,15 @@ pub fn status(host: &dyn Host, t: &Target) -> anyhow::Result<Status> {
 /// their own (a failed start counts as a crash); the Windows Run key does not,
 /// so start it here. Returns a line for the user when it did.
 pub fn start_after_setup(host: &mut dyn Host, t: &Target) -> anyhow::Result<Option<String>> {
+    if t.os != Os::Windows {
+        return Ok(None);
+    }
     // Only for the install the Run key points at: a crabfarm that merely
     // runs from somewhere else (a build tree, the tests) starts nothing.
     let ours = host
         .run_key_get()?
         .is_some_and(|v| v == run_value(&t.daemon));
-    if t.os != Os::Windows || !ours || host.node_running() {
+    if !ours || host.node_running() {
         return Ok(None);
     }
     host.start_detached(&t.daemon)?;
@@ -501,6 +505,28 @@ fn spawn_detached_windows(daemon: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(crate) fn launch_detached(daemon: &Path) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        spawn_detached_windows(daemon)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        let mut cmd = std::process::Command::new(daemon);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.process_group(0);
+        // The node is the user's process from here on; nothing is recorded.
+        let _child = cmd
+            .spawn()
+            .with_context(|| format!("start {}", daemon.display()))?;
+        Ok(())
+    }
+}
+
 pub struct RealHost {
     data_dir: PathBuf,
 }
@@ -596,25 +622,7 @@ impl Host for RealHost {
     }
 
     fn start_detached(&mut self, daemon: &Path) -> anyhow::Result<()> {
-        #[cfg(windows)]
-        {
-            spawn_detached_windows(daemon)
-        }
-        #[cfg(not(windows))]
-        {
-            use std::os::unix::process::CommandExt;
-            use std::process::Stdio;
-            let mut cmd = std::process::Command::new(daemon);
-            cmd.stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            cmd.process_group(0);
-            // The node is the user's process from here on; nothing is recorded.
-            let _child = cmd
-                .spawn()
-                .with_context(|| format!("start {}", daemon.display()))?;
-            Ok(())
-        }
+        launch_detached(daemon)
     }
 
     fn node_running(&self) -> bool {

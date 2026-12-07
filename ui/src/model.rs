@@ -3,7 +3,8 @@
 pub struct Peer {
     pub online: bool,
     pub accepting: bool,
-    pub compatible: bool,
+    pub diagnostic_host_supported: bool,
+    pub counted_in_capacity_estimate: bool,
     pub failing: bool,
     pub total: u32,
     pub busy: u32,
@@ -25,7 +26,7 @@ pub fn overview(peers: &[Peer], live: bool) -> Overview {
     for peer in peers.iter().filter(|p| p.online) {
         result.connected += 1;
         result.attention |= peer.failing;
-        if peer.accepting && peer.compatible && !peer.failing {
+        if peer.accepting && peer.counted_in_capacity_estimate && !peer.failing {
             result.ready = true;
             result.slots = result
                 .slots

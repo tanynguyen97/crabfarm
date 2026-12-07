@@ -9,12 +9,14 @@ use crate::config::{self, Config, RemoteIncremental};
 use crate::ipc;
 use crate::paths::host_style;
 use crate::proto::{JobId, LocalReason, Message};
-use crate::rustc_args::{self, Classified, ClassifyOptions};
+use crate::rustc_args::{self, ClassifyOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod capture;
 mod environment;
+mod local_library;
+mod publication;
 mod submission;
 mod toolchain;
 
@@ -77,14 +79,29 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
         style: host_style(),
         strip_incremental: cfg.remote_incremental == RemoteIncremental::Strip,
     };
-    match rustc_args::classify(&expanded, &opts) {
-        Classified::Local { why } => {
+    match rustc_args::classify_typed(&expanded, &opts) {
+        Err(rejection) => {
+            let why = &rejection.why;
             if debug {
                 eprintln!("crabfarm: local ({why})");
             }
-            adaptive_passthrough(rustc, args, adaptive_local_reason(&why))
+            if rejection.reason == LocalReason::Incremental
+                && let Some(code) =
+                    local_library::track(rustc, args, &expanded, &opts, &cfg, &data_dir)
+            {
+                return code;
+            }
+            adaptive_passthrough(rustc, args, rejection.reason)
         }
-        Classified::Remote(cand) => {
+        Ok(cand) => {
+            if cand.links_executable
+                && (!cfg.remote_linking || rustc_args::has_incremental(&expanded))
+            {
+                return adaptive_passthrough(rustc, args, LocalReason::Linking);
+            }
+            if !cand.artifacts.complete || cand.artifacts.dep_info.is_none() {
+                return adaptive_passthrough(rustc, args, LocalReason::UnsupportedInvocation);
+            }
             let out_dir_env = std::env::var("OUT_DIR").ok();
             if rustc_args::is_build_script_probe(&cand, out_dir_env.as_deref()) {
                 if debug {
@@ -156,6 +173,41 @@ fn local_command_with_policy(
     } else {
         effective.extend_from_slice(args);
     }
+    let local_link = (|| {
+        let dir = config::data_dir().ok()?;
+        if !Config::load(&dir).ok()?.remote_linking {
+            return None;
+        }
+        let cwd = std::env::current_dir().ok()?;
+        let expanded = rustc_args::expand_argfiles(args).ok()?;
+        if rustc_args::has_incremental(&expanded) {
+            return None;
+        }
+        let candidate = rustc_args::classify_typed(
+            &expanded,
+            &ClassifyOptions {
+                host_triple: crabfarm_compiler::msvc_linking::TARGET,
+                cwd: &cwd,
+                style: host_style(),
+                strip_incremental: false,
+            },
+        )
+        .ok()?;
+        if !candidate.links_executable {
+            return None;
+        }
+        let profile = crabfarm_compiler::msvc_linking::discover(Path::new(rustc)).ok()?;
+        if !candidate.args.iter().any(|arg| {
+            matches!(arg, crate::proto::Arg::PrefixedPath { prefix, path }
+            if prefix.ends_with("linker=") && profile.matches_linker(&path.path))
+        }) {
+            return None;
+        }
+        Some(profile)
+    })();
+    if let Some(profile) = &local_link {
+        effective.extend(profile.args());
+    }
     let args = &effective;
     let inner = std::env::var(crate::cargo_cmd::INNER_WRAPPER_ENV)
         .ok()
@@ -163,7 +215,7 @@ fn local_command_with_policy(
             !w.is_empty()
                 && !crate::cargo_cmd::is_crabfarm(w, std::env::current_exe().ok().as_deref())
         });
-    match inner {
+    let mut command = match inner {
         Some(w) => {
             let mut c = Command::new(w);
             c.arg(rustc).args(args);
@@ -174,7 +226,12 @@ fn local_command_with_policy(
             c.args(args);
             c
         }
+    };
+    if let Some(profile) = local_link {
+        // Discovery already validated the short list of absolute native roots.
+        let _ = profile.configure(&mut command);
     }
+    command
 }
 
 /// Compute the policy without contacting the node; fallback has identical semantics.
@@ -194,25 +251,13 @@ fn local_cache_policy(rustc: &str, args: &[String]) -> Option<LocalCachePolicy> 
     let expanded = rustc_args::expand_argfiles(args).ok()?;
     let cwd = logical_cwd(std::env::current_dir().ok()?);
     let tc = toolchain_id(rustc, &dir, &cwd)?;
-    if !crabfarm_compiler::cache_paths::supported(&tc) {
-        return None;
-    }
-    let options = ClassifyOptions {
-        host_triple: &tc.host,
-        cwd: &cwd,
-        style: host_style(),
-        strip_incremental: false,
-    };
-    let Classified::Remote(candidate) = rustc_args::classify(&expanded, &options) else {
-        return None;
-    };
     let client_cwd = crate::proto::ClientPath::from_local(&cwd, &cwd)?;
-    let roots = crabfarm_compiler::cache_paths::policy(
-        &candidate,
+    crabfarm_compiler::cache_paths::invocation_policy(
+        &expanded,
+        &tc,
         &client_cwd,
         &forwarded_env(std::env::vars(), &cfg.forward_env),
-    )?;
-    Some((candidate, roots))
+    )
 }
 
 /// Run rustc with inherited stdio.
@@ -239,20 +284,6 @@ fn passthrough(rustc: &str, args: &[String]) -> i32 {
 /// environment never leave this wrapper, and the configured inner wrapper is
 /// retained. Version/probe invocations must not wait behind the compilation
 /// whose build script is asking the probe.
-fn adaptive_local_reason(why: &str) -> LocalReason {
-    match why {
-        "-C incremental" => LocalReason::Incremental,
-        "test harness build" => LocalReason::TestHarness,
-        "-C target-cpu=native" => LocalReason::NativeCpu,
-        "custom target specification file" => LocalReason::CustomTarget,
-        "crate type bin links"
-        | "crate type dylib links"
-        | "crate type cdylib links"
-        | "crate type staticlib links" => LocalReason::Linking,
-        _ => LocalReason::UnsupportedInvocation,
-    }
-}
-
 fn adaptive_passthrough(rustc: &str, args: &[String], reason: LocalReason) -> i32 {
     if args.iter().any(|a| {
         matches!(a.as_str(), "-vV" | "-V" | "--version" | "--print") || a.starts_with("--print=")

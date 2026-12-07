@@ -3,7 +3,7 @@
 use super::preparation::env_path;
 use super::remote::{RemoteEnd, Source};
 use super::{Liveness, SubmitInfo, under_prefix};
-use crate::ccache::{self, CacheKey, Captured, EntryOutput};
+use crate::ccache::{self, CacheKey, Captured, Entry, EntryOutput};
 use crate::link::Link;
 use crate::node::{Node, lock};
 use crate::proto::{BlobHash, JobSpec, LocalReason, NodeId};
@@ -25,6 +25,11 @@ pub(super) const CACHE_SLOW_PAUSE: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Origin {
     Local,
+    Farm,
+}
+
+pub(super) enum Replay {
+    Local(Box<Entry>),
     Farm,
 }
 
@@ -64,6 +69,9 @@ impl Node {
     /// custom name) has content the key does not see (CF-28 R2). Asks the
     /// job's toolchain once for `--print target-list`.
     pub(super) async fn target_cacheable(self: &Arc<Self>, spec: &JobSpec) -> bool {
+        if spec.link_profile.is_some() {
+            return false;
+        }
         let (node, id, target) = (self.clone(), spec.toolchain.clone(), spec.target.clone());
         self.tasks
             .blocking(move || node.toolchains.is_builtin_target(&id, &target))
@@ -124,6 +132,7 @@ impl Node {
         }
         let node = self.clone();
         let key = ctx.key;
+        let lookup = Instant::now();
         let local = self
             .tasks
             .blocking(move || {
@@ -144,9 +153,14 @@ impl Node {
             .ok()
             .flatten();
         let local = local.and_then(|(entry, files)| {
-            crate::executor::relocate_entry(entry, files, &ctx.spec.cache_paths).ok()
+            let original = entry.clone();
+            crate::executor::relocate_entry(entry, files, &ctx.spec.cache_paths)
+                .ok()
+                .map(|(entry, files)| (original, entry, files))
         });
-        if let Some((entry, files)) = local {
+        self.time_since("cache_lookup", lookup);
+        if let Some((original, entry, files)) = local {
+            let replay = Instant::now();
             let (a, b) = tokio::io::duplex(1 << 20);
             let feeder = self.tasks.spawn(async move {
                 let link = Link::new(crate::transport::FramedConn::new(a));
@@ -165,18 +179,33 @@ impl Node {
                     live,
                 )
                 .await;
+            self.time_since("cache_replay", replay);
             feeder.abort();
             let _ = feeder.await;
             if self
-                .finish_hit(wrapper, info, live, ctx, end, Origin::Local)
+                .finish_hit(
+                    wrapper,
+                    info,
+                    live,
+                    ctx,
+                    end,
+                    Replay::Local(Box::new(original)),
+                )
                 .await
             {
                 return true;
             }
         }
-        if self.cache_enabled()
-            && let Some(link) = self.farm_lookup(&ctx.key).await
-        {
+        let lookup = Instant::now();
+        let farm = if self.cache_enabled() {
+            let found = self.farm_lookup(&ctx.key).await;
+            self.time_since("cache_lookup", lookup);
+            found
+        } else {
+            None
+        };
+        if let Some(link) = farm {
+            let replay = Instant::now();
             let end = self
                 .drive_remote(
                     wrapper,
@@ -188,8 +217,9 @@ impl Node {
                     live,
                 )
                 .await;
+            self.time_since("cache_replay", replay);
             if self
-                .finish_hit(wrapper, info, live, ctx, end, Origin::Farm)
+                .finish_hit(wrapper, info, live, ctx, end, Replay::Farm)
                 .await
             {
                 return true;
@@ -207,17 +237,23 @@ impl Node {
         live: &Liveness,
         ctx: &CacheCtx,
         end: RemoteEnd,
-        origin: Origin,
+        replay: Replay,
     ) -> bool {
         match end {
             RemoteEnd::Done(done) => {
-                self.after_done(wrapper, info, live, Some(ctx), done, Some(origin))
+                self.after_done(wrapper, info, live, Some(ctx), done, Some(replay))
+                    .await;
+                true
+            }
+            RemoteEnd::Retry(reason) => {
+                self.reject_replay(ctx, replay).await;
+                self.local_phase(wrapper, reason, info, live, Some(ctx))
                     .await;
                 true
             }
             RemoteEnd::WrapperGone => {
                 self.count("wrapper_gone", 1);
-                lock(&self.depgraph).finish(&info.produces, false);
+
                 true
             }
             RemoteEnd::Fallback(why) => {
@@ -234,37 +270,21 @@ impl Node {
         }
     }
 
-    /// Keep a result that came from a peer (or from a farm hit) as a local entry.
-    pub(super) async fn store_capture(self: &Arc<Self>, ctx: &CacheCtx, cap: Captured) {
-        if ctx.spec.no_retain {
-            return;
-        }
-        let node = self.clone();
-        let (key, spec) = (ctx.key, ctx.spec.clone());
-        let stored = self
-            .tasks
-            .blocking(move || {
-                let cc = node.active_cache()?;
-                let mut exact = spec.clone();
-                exact.shared_cache = false;
-                let exact_key = ccache::cache_key(&exact);
-                let entry =
-                    ccache::entry_from(&exact, &exact_key, cap.clone(), ccache::Ccache::now())?;
-                cc.store(&exact_key, &entry).ok()?;
-                if spec.shared_cache
-                    && let Some(entry) = ccache::entry_from(&spec, &key, cap, ccache::Ccache::now())
-                {
-                    cc.store(&key, &entry).ok()?;
-                }
-                Some(())
-            })
-            .await
-            .ok()
-            .flatten();
-        if stored.is_some() {
-            self.count("cache_stored", 1);
-        } else {
-            tracing::debug!("cache: remote result not stored");
+    pub(super) async fn reject_replay(self: &Arc<Self>, ctx: &CacheCtx, replay: Replay) {
+        self.count("cache_rejected", 1);
+        if let Replay::Local(original) = replay {
+            let (node, key) = (self.clone(), ctx.key);
+            let _ = self
+                .tasks
+                .blocking(move || {
+                    if node
+                        .cache_store()
+                        .is_some_and(|cc| cc.forget_current(&key, &original))
+                    {
+                        node.count("cache_rejected_removed", 1);
+                    }
+                })
+                .await;
         }
     }
 

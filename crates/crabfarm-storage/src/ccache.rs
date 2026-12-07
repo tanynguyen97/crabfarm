@@ -26,7 +26,9 @@ pub use outputs::local_output_files;
 
 /// Bump when the key recipe or the entry layout changes: every older entry is
 /// then simply never found.
-pub const CACHE_FORMAT: u32 = 3;
+// Older entries may have been admitted before the wrapper established
+// environment coverage for this invocation. Do not share their key space.
+pub const CACHE_FORMAT: u32 = 4;
 /// An entry with more output bytes than this is not stored.
 pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 /// One output file of an entry, at most: the size a replay can carry (a blob
@@ -105,7 +107,8 @@ pub struct Captured {
 pub fn entry_from(spec: &JobSpec, key: &CacheKey, c: Captured, now: u64) -> Option<Entry> {
     let total: u64 = c.outputs.iter().map(|o| o.size).sum();
     let line_bytes: usize = c.lines.iter().map(|(_, l)| l.len() + 1).sum();
-    if c.outputs.is_empty()
+    if spec.link_profile.is_some()
+        || c.outputs.is_empty()
         || c.outputs.len() > MAX_ENTRY_FILES
         || total > MAX_ENTRY_BYTES
         || c.outputs.iter().any(|o| o.size > MAX_ENTRY_FILE_BYTES)
@@ -296,13 +299,19 @@ impl Ccache {
     /// only while the file under its key still holds exactly that entry: a
     /// concurrent `store` of a fresh result must survive.
     pub fn forget(&self, key: &CacheKey, entry: &Entry) {
+        self.forget_current(key, entry);
+    }
+
+    /// Remove precisely the entry inspected by the caller, retaining replacements.
+    pub fn forget_current(&self, key: &CacheKey, entry: &Entry) -> bool {
         let path = self.entry_path(key);
         let Ok(raw) = std::fs::read(&path) else {
-            return;
+            return false;
         };
         if self.open_entry(key, &raw).as_ref() == Some(entry) {
-            remove_if_unchanged(&path, &raw);
+            return remove_if_unchanged(&path, &raw);
         }
+        false
     }
 
     /// Least-recently-used eviction of the blobs (the size limit) and of the
@@ -352,8 +361,10 @@ impl Ccache {
 /// file is taken out of the way by an atomic rename first, compared, and put
 /// back (without replacing anything that was stored meanwhile) when it turns
 /// out to be a different file.
-fn remove_if_unchanged(path: &Path, raw: &[u8]) {
-    let Some(parent) = path.parent() else { return };
+fn remove_if_unchanged(path: &Path, raw: &[u8]) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
     let mut tag = [0u8; 8];
     rand::fill(&mut tag[..]);
     let taken = parent.join(format!(
@@ -361,15 +372,16 @@ fn remove_if_unchanged(path: &Path, raw: &[u8]) {
         data_encoding::HEXLOWER.encode(&tag)
     ));
     if std::fs::rename(path, &taken).is_err() {
-        return;
+        return false;
     }
     if std::fs::read(&taken).is_ok_and(|now| now == raw) {
         let _ = std::fs::remove_file(&taken);
-        return;
+        return true;
     }
     // A newer entry: back to its place unless an even newer one is there.
     let _ = std::fs::hard_link(&taken, path);
     let _ = std::fs::remove_file(&taken);
+    false
 }
 
 fn aad(key: &CacheKey) -> Vec<u8> {

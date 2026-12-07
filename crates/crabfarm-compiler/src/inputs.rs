@@ -334,9 +334,78 @@ fn collect_with_limits(
     })
 }
 
+impl Collected {
+    /// Add an operator-approved file without scanning the surrounding directory.
+    pub fn add_declared(
+        &mut self,
+        path: &Path,
+        package: &Path,
+        out_dir: Option<&Path>,
+    ) -> Result<(), CollectError> {
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "declared input is not a regular file",
+            )
+            .into());
+        }
+        if meta.len() > MAX_FILE {
+            return Err(CollectError::FileTooLarge {
+                size: meta.len(),
+                limit: MAX_FILE,
+            });
+        }
+        let mut roots = vec![package, path.parent().unwrap_or(package)];
+        roots.extend(out_dir);
+        if rs_embeds_local_path(path, &path_needles(&roots))? {
+            return Err(CollectError::EmbeddedLocalPath);
+        }
+        if self.files.iter().any(|(existing, _, _)| existing == path) {
+            return Ok(());
+        }
+        let total = self.total.saturating_add(meta.len());
+        if total > MAX_TOTAL {
+            return Err(CollectError::TotalTooLarge {
+                size: total,
+                limit: MAX_TOTAL,
+            });
+        }
+        self.files.push((path.to_path_buf(), meta.len(), false));
+        self.total = total;
+        Ok(())
+    }
+}
+
+/// Hash a declared file afresh, independently of the stamp-based hash cache.
+pub fn hash_declared(path: &Path) -> std::io::Result<(BlobHash, u64)> {
+    let invalid = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "declared input changed during preparation",
+        )
+    };
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.is_file() || before.len() > MAX_FILE {
+        return Err(invalid());
+    }
+    let mut hasher = blake3::Hasher::new();
+    use std::io::Read as _;
+    hasher.update_reader(std::fs::File::open(path)?.take(MAX_FILE + 1))?;
+    let after = std::fs::symlink_metadata(path)?;
+    if !after.is_file()
+        || before.len() != hasher.count()
+        || before.len() != after.len()
+        || mtime_nanos(&before)? != mtime_nanos(&after)?
+    {
+        return Err(invalid());
+    }
+    Ok((BlobHash(*hasher.finalize().as_bytes()), hasher.count()))
+}
+
 /// Hash cache keyed by client path, valid while (size, mtime nanos) match.
 /// Persisted by the node (postcard file).
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct HashCache {
     pub entries: std::collections::HashMap<ClientPath, (u64, i128, BlobHash)>,
 }

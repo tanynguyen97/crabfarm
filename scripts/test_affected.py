@@ -27,10 +27,33 @@ TOOLING = {"scripts/test_affected.py", "scripts/test_test_affected.py",
              "scripts/dev-watch.ps1", "scripts/dev-watch-supervisor.ps1", "scripts/test_dev_watch.py"}
 
 
+def ui_asset(path):
+    return path.startswith(("ui/icons/", "ui/fonts/"))
+
+
+def package_input(path):
+    return (path.endswith(".rs") or Path(path).name in {"Cargo.toml", "Cargo.lock"}
+            or "/tests/" in "/" + path or path in DOC_TEST or ui_asset(path))
+
+
 def ui_worktree_target(root, metadata):
     canonical = os.path.normcase(str(root.resolve())).rstrip("\\/")
     key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
     return Path(metadata["target_directory"]).parent / "crabfarm-ui-worktrees" / key
+
+
+def ui_lifecycle_command(command):
+    """Route Windows UI compilation through the worktree mutex and identity check."""
+    if command[:2] not in (["cargo", "test"], ["cargo", "build"], ["cargo", "check"], ["cargo", "clippy"]):
+        return None
+    is_ui = ("--manifest-path" in command and command[command.index("--manifest-path") + 1] == "ui/Cargo.toml") or (
+        "-p" in command and command[command.index("-p") + 1] == "crabfarm-ui")
+    if not is_ui:
+        return None
+    action = {"test": "VerifyTest", "build": "VerifyBuild", "check": "VerifyCheck", "clippy": "VerifyClippy"}[command[1]]
+    if command[1] == "test" and "--bin" in command:
+        action = "TestUnit"
+    return ["pwsh", "-NoProfile", "-File", "scripts/ui-worktree.ps1", action]
 
 
 def isolate_ui_command(command, root, metadata):
@@ -98,7 +121,7 @@ def build_plan(root, files, *, verify=False, metadata=None):
 
     ui_files = {p for p in files if p.startswith("ui/")}
     ui_rust = any(p.endswith(".rs") or p in {"ui/Cargo.toml", "ui/Cargo.lock"}
-                  or p.startswith("ui/icons/") for p in ui_files)
+                  or ui_asset(p) for p in ui_files)
     if ui_rust:
         prefix = ["--manifest-path", "ui/Cargo.toml"]
         # UI is an independent package; --all would also format its root path
@@ -153,13 +176,13 @@ def build_workspace_plan(root, files, metadata, *, verify=False):
     global_change = bool(files & GLOBAL)
     for path in files:
         # Keep docs and non-Rust ancillary files out of the package test gate.
-        relevant = (path.endswith(".rs") or Path(path).name in {"Cargo.toml", "Cargo.lock"}
-                    or "/tests/" in "/" + path or path in DOC_TEST)
-        if not relevant:
+        if not package_input(path):
             continue
         absolute = (root / path).resolve()
         candidates = [pid for pid, directory in directories.items() if absolute.is_relative_to(directory)]
-        if candidates:
+        if path.startswith("crates/") and not any(directories[pid] != root for pid in candidates):
+            global_change = True
+        elif candidates:
             owner = max(candidates, key=lambda pid: len(directories[pid].parts))
             ownership[owner].add(path)
         elif path.startswith("ui/"):
@@ -230,8 +253,7 @@ def build_workspace_plan(root, files, metadata, *, verify=False):
 
 
 def cargo_metadata(root, files):
-    relevant = any(p.endswith(".rs") or Path(p).name in {"Cargo.toml", "Cargo.lock"}
-                   or p in GLOBAL or p in DOC_TEST for p in files)
+    relevant = any(package_input(p) or p in GLOBAL for p in files)
     if not relevant or not (root / "Cargo.toml").exists():
         return None
     return json.loads(subprocess.check_output(
@@ -292,7 +314,10 @@ def main():
     metadata = cargo_metadata(root, files)
     commands = build_plan(root, files, verify=args.verify, metadata=metadata)
     if metadata is not None:
-        commands = [isolate_ui_command(c, root, metadata) for c in commands]
+        commands = [
+            (ui_lifecycle_command(c) if os.name == "nt" else None) or isolate_ui_command(c, root, metadata)
+            for c in commands
+        ]
     if not commands:
         print("No changed files require local checks.")
     for command in commands:

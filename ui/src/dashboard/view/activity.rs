@@ -174,8 +174,16 @@ impl Dashboard {
                         format!("{:?}", job.state),
                         relative_start_time(job.started_unix_ms, now_unix_ms),
                         format!("{:.2}s", job.elapsed_ms as f64 / 1000.),
-                        job.local_reason
-                            .map_or_else(|| "—".into(), |r| format!("{r:?}")),
+                        job.local_reason.map_or_else(
+                            || "—".into(),
+                            |reason| {
+                                if reason == crabfarm::proto::LocalReason::NotEligible {
+                                    return format!("{reason:?}");
+                                }
+                                let kind = crabfarm::local_guidance::for_reason(reason).kind;
+                                format!("{reason:?} · {}", kind.label())
+                            },
+                        ),
                     ]
                     .map(|s| text_editor::Content::with_text(&s)),
                 });
@@ -200,18 +208,17 @@ impl Dashboard {
                     s.counter("served")
                 ),
             );
-            self.compose_compile_timings(b);
             if let Some(snapshot) = &s.snapshot {
-                for (key, count) in &snapshot.counters {
-                    if let Some(reason) = key.strip_prefix("local.") {
-                        note(b, format!("{reason}: {count}"));
+                let decisions = crabfarm::local_guidance::ranked(&snapshot.counters);
+                if !decisions.is_empty() {
+                    heading(b, "Local decisions, largest first");
+                    for decision in decisions {
+                        note(b, decision.line());
                     }
                 }
             }
-            note(
-                b,
-                "Linking, build scripts and incremental compilation normally stay local. Jobs bypassing this node are not recorded.",
-            );
+            note(b, crabfarm::local_guidance::COVERAGE_NOTE);
+            self.compose_compile_timings(b);
         } else {
             note(b, "No live counters available.");
         }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::node::record_connect_failure;
 
 /// CF-27 F4: one dead address never costs more than the deadline, and a
 /// live address wins at once even when others hang.

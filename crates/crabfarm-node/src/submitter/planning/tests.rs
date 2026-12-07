@@ -33,9 +33,11 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     };
     let info = SubmitInfo {
         produces: Vec::new(),
+        outputs: Vec::new(),
         externs: Vec::new(),
         input: posix("/p/src/lib.rs"),
         search_dirs: Vec::new(),
@@ -51,6 +53,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
             Some(Err(PrepError::UnknownDep(
                 crate::depgraph::Unknown::NotRecorded(dep.clone()),
             ))),
+            crate::config::ProcMacroPolicy::Sandbox,
         )
         .await;
     assert!(matches!(r, Err(LocalReason::NoPeer)));
@@ -84,6 +87,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
             Some(Err(PrepError::UnknownDep(
                 crate::depgraph::Unknown::Changed(dep),
             ))),
+            crate::config::ProcMacroPolicy::Sandbox,
         )
         .await;
     assert!(matches!(r2, Err(LocalReason::UnknownDependency)));

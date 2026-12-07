@@ -96,7 +96,7 @@ fn peer_maps_status_and_reachability_counter() {
     let peer = snapshot.peer(&info, Some(&status));
     assert!(peer.online);
     assert!(!peer.accepting);
-    assert!(peer.compatible);
+    assert!(peer.counted_in_capacity_estimate);
     assert!(peer.failing);
     assert_eq!((peer.total, peer.busy), (8, 2));
 }

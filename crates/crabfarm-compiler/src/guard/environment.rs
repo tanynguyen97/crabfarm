@@ -99,6 +99,15 @@ pub fn env_name_eq(a: &str, b: &str) -> bool {
     }
 }
 
+/// Canonical key under the same platform rules as [`env_name_eq`].
+pub fn env_name_key(name: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) && name.bytes().any(|b| b.is_ascii_lowercase()) {
+        std::borrow::Cow::Owned(name.to_ascii_uppercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
 /// Build-script data names that only become a string in the crate (`env!`).
 /// Every other `GIT_` name is git's own control variable (repository, config,
 /// helpers, transport, tracing, and whatever git adds later), so the rule

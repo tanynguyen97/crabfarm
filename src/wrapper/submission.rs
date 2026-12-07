@@ -3,7 +3,7 @@
 use super::capture::{notice_key, run_local_capturing_with_policy, write_line};
 use super::environment::{blocked_env, forwarded_env, learn_env_deps, missing_env_deps};
 use super::environment::{build_env_names_from_out_dir, dep_info_file};
-use super::passthrough;
+use super::{passthrough, publication::Publication};
 use crate::config::Config;
 use crate::ipc;
 use crate::proto::{ClientPath, JobId, JobSpec, LocalReason, Message, ToolchainId};
@@ -33,6 +33,21 @@ pub(super) fn submit(
     cwd: &Path,
     expanded: &[String],
 ) -> i32 {
+    let link_profile = if cand.links_executable {
+        let profile = crabfarm_compiler::msvc_linking::discover(Path::new(rustc));
+        let Ok(profile) = profile else {
+            return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
+        };
+        if !cand.args.iter().any(|arg| {
+            matches!(arg, crate::proto::Arg::PrefixedPath { prefix, path }
+            if prefix.ends_with("linker=") && profile.matches_linker(&path.path))
+        }) {
+            return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
+        }
+        Some(profile.fingerprint)
+    } else {
+        None
+    };
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -69,7 +84,10 @@ pub(super) fn submit(
     let mut allowed = cfg.forward_env.clone();
     allowed.extend(build_names.iter().cloned());
     let env = forwarded_env(std::env::vars(), &allowed);
-    let forwarded: HashSet<String> = env.iter().map(|(k, _)| k.to_ascii_uppercase()).collect();
+    let forwarded: HashSet<String> = env
+        .iter()
+        .map(|(k, _)| crate::guard::env_name_key(k).into_owned())
+        .collect();
     // A variable this crate was seen to read (from a `.d` file the local rustc
     // wrote) that is set now but would not reach the peer: build locally.
     let force_local = !blocked_env(data_dir, &cand.crate_name, &forwarded, |n| {
@@ -87,11 +105,20 @@ pub(super) fn submit(
         .collect();
     let build_env: Vec<String> = beyond.iter().filter(|k| is_build(k)).cloned().collect();
     let extra_env: Vec<String> = beyond.into_iter().filter(|k| !is_build(k)).collect();
-    let cache_paths = if cfg.cache_worktrees && crabfarm_compiler::cache_paths::supported(&tc) {
-        crabfarm_compiler::cache_paths::policy(&cand, &cwd_client, &env).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let local_policy = cfg
+        .cache_worktrees
+        .then(|| {
+            crabfarm_compiler::cache_paths::invocation_policy(expanded, &tc, &cwd_client, &env)
+        })
+        .flatten();
+    let cache_paths = local_policy
+        .as_ref()
+        .map(|(_, roots)| roots.clone())
+        .unwrap_or_default();
+    // The stripped request is safe to send, but its key cannot describe a local
+    // run with incremental enabled, and should never be reused in its place.
+    let stripped_incremental = cfg.remote_incremental == crate::config::RemoteIncremental::Strip
+        && crabfarm_compiler::rustc_args::has_incremental(expanded);
     // A job that stays local carries no environment at all.
     let (env, extra_env, build_env) = if force_local {
         (Vec::new(), Vec::new(), Vec::new())
@@ -115,15 +142,17 @@ pub(super) fn submit(
         dirs: Vec::new(),
         out_dir: cand.out_dir.clone(),
         crate_name: cand.crate_name.clone(),
-        no_retain: false,
-        needs_host: cand.is_proc_macro,
-        cache_paths: cache_paths.clone(),
+        no_retain: stripped_incremental || cand.links_executable,
+        needs_host: cand.is_proc_macro || cand.links_executable,
+        cache_paths,
         shared_cache: false,
+        link_profile,
     };
     let submit = Message::Submit {
         spec,
         rustc: rustc.to_string(),
         produces: cand.produces.clone(),
+        outputs: cand.artifacts.required.clone(),
         externs: cand.externs.clone(),
         input: cand.input.clone(),
         search_dirs: cand.search_dirs.clone(),
@@ -134,20 +163,19 @@ pub(super) fn submit(
         return passthrough(rustc, args);
     }
 
-    let dep_file = dep_info_file(&cand, expanded);
+    let dep_file = dep_info_file(&cand).expect("submitted artifact plan requires dep-info");
+    let mut publication = Publication::new(&cand);
     // Diagnostics of every crate stay buffered until the remote result is known
     // (CF-21): any remote failure is judged by a local run, registry crates
     // included (they compile with `--cap-lints allow`, so little is buffered).
     let mut buffered: Vec<(bool, String)> = Vec::new();
     let mut diagnostics = crabfarm_compiler::artifacts::DiagnosticBudget::default();
-    let mut budget_retry_pending = false;
-    let mut local_retry_allowed = true;
+    let mut retry_pending = false;
     // Artifact notices cargo has already seen for this job (CF-16): a local
     // rerun rewrites the files but must not announce them a second time.
     let mut relayed_notices: HashSet<(String, String)> = HashSet::new();
-    // The dep-info showed an env dependency that was not forwarded: the result
-    // will be rejected, so no further early notice is passed on.
-    let mut stale_early = false;
+    let mut dep_verified = false;
+    let mut holding_notices = false;
 
     let verdict = loop {
         // The node sends a keepalive every few seconds while it works; silence
@@ -167,23 +195,20 @@ pub(super) fn submit(
         };
         // Frames already queued for the rejected attempt (including Exit)
         // cannot become authoritative while the node arranges local admission.
-        if budget_retry_pending && !matches!(msg, Message::RunLocal { .. } | Message::Error { .. })
-        {
+        if retry_pending && !matches!(msg, Message::RunLocal { .. } | Message::Error { .. }) {
             continue;
         }
         if let Message::Stderr { line } | Message::Stdout { line } = &msg
             && diagnostics.admit(line.len()).is_err()
         {
             buffered.clear();
-            if local_retry_allowed
-                && rt
-                    .block_on(conn.send(&Message::RetryLocal {
-                        reason: LocalReason::RemoteFailed,
-                    }))
-                    .is_ok()
+            if rt
+                .block_on(conn.send(&Message::RetryLocal {
+                    reason: LocalReason::RemoteFailed,
+                }))
+                .is_ok()
             {
-                local_retry_allowed = false;
-                budget_retry_pending = true;
+                retry_pending = true;
                 diagnostics = Default::default();
                 continue;
             }
@@ -196,38 +221,49 @@ pub(super) fn submit(
                     reason: Some(reason),
                 };
             }
-            Message::Stderr { line } => match rewrite::artifact(&line) {
-                // Metadata and dep-info notices are printed at once even when
-                // the diagnostics of a path crate are buffered: the submitter
-                // has already put their (clean) files in place, and cargo
-                // starts dependents on the notice (CF-16).
-                Some((file, emit)) if crabfarm_compiler::artifacts::is_early_emit(&emit) => {
-                    if emit == "dep-info" && local_retry_allowed && !stale_early {
-                        // The dep-info is written before the metadata. A variable
-                        // it lists that was not forwarded means this result is
-                        // rejected at `Exit`; the metadata may differ from a local
-                        // one, so cargo must never see its notice.
-                        let missing = std::fs::read_to_string(&dep_file)
-                            .map(|d| {
-                                missing_env_deps(&d, &forwarded, |n| std::env::var_os(n).is_some())
-                            })
-                            .unwrap_or_default();
-                        // A peer-written `.d`: a reason to distrust this result,
-                        // never a source of names to forward or remember.
-                        if !missing.is_empty() {
-                            stale_early = true;
-                        }
+            Message::PublishOutput {
+                path,
+                staged,
+                early,
+            } => {
+                let accepted = publication.publish(&path, &staged).is_ok();
+                if !accepted {
+                    buffered.clear();
+                    if rt
+                        .block_on(conn.send(&Message::RetryLocal {
+                            reason: LocalReason::RemoteFailed,
+                        }))
+                        .is_err()
+                    {
+                        break Verdict::Local { reason: None };
                     }
-                    if !stale_early {
+                    retry_pending = true;
+                    continue;
+                }
+                if early && rt.block_on(conn.send(&Message::OutputPublished)).is_err() {
+                    break Verdict::Local { reason: None };
+                }
+            }
+            Message::Stderr { line } => match rewrite::artifact(&line) {
+                Some((file, emit)) if crabfarm_compiler::artifacts::is_early_emit(&emit) => {
+                    if emit == "dep-info" && publication.contains_dep_info() {
+                        dep_verified = dep_info_verified(&dep_file, &forwarded);
+                    }
+                    // A notice cannot release Cargo dependents until this attempt
+                    // supplies the dep-info that establishes environment coverage.
+                    if !holding_notices && dep_verified && publication.contains_notice(&file) {
                         relayed_notices.insert(notice_key(&file, &emit));
                         write_line(false, &line);
+                    } else {
+                        holding_notices = true;
+                        buffered.push((false, line));
                     }
                 }
                 _ => buffered.push((false, line)),
             },
             Message::Stdout { line } => buffered.push((true, line)),
             Message::Exit { code } => {
-                if code != 0 && local_retry_allowed {
+                if code != 0 {
                     // A crate may fail remotely for reasons that are not real
                     // (inputs outside the package directory, an environment
                     // variable that did not travel): judge it by a local run,
@@ -241,30 +277,31 @@ pub(super) fn submit(
                     {
                         break Verdict::Local { reason: None };
                     }
-                    local_retry_allowed = false;
+                    retry_pending = true;
                     continue;
                 }
-                if code == 0 && local_retry_allowed {
-                    let missing = std::fs::read_to_string(&dep_file)
-                        .map(|d| {
-                            missing_env_deps(&d, &forwarded, |n| std::env::var_os(n).is_some())
-                        })
-                        .unwrap_or_default();
-                    if !missing.is_empty() {
-                        // Same: only the local rerun's own `.d` is learned from.
-                        buffered.clear();
-                        if rt
-                            .block_on(conn.send(&Message::RetryLocal {
-                                reason: LocalReason::EnvDependency,
-                            }))
-                            .is_err()
-                        {
-                            break Verdict::Local { reason: None };
-                        }
-                        local_retry_allowed = false;
-                        continue;
+                if !publication.complete() || !dep_info_verified(&dep_file, &forwarded) {
+                    buffered.clear();
+                    if rt
+                        .block_on(conn.send(&Message::RetryLocal {
+                            reason: LocalReason::EnvDependency,
+                        }))
+                        .is_err()
+                    {
+                        break Verdict::Local { reason: None };
                     }
+                    retry_pending = true;
+                    continue;
                 }
+                // An acknowledgement failure does not invalidate the already
+                // published artifacts; the node will conservatively skip recording.
+                let _ = rt.block_on(async {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(1),
+                        conn.send(&Message::ResultAccepted),
+                    )
+                    .await
+                });
                 for (out, line) in buffered.drain(..) {
                     write_line(out, &line);
                 }
@@ -287,7 +324,10 @@ pub(super) fn submit(
     };
 
     match verdict {
-        Verdict::Exit(code) => code,
+        Verdict::Exit(code) => {
+            rt.block_on(close_ipc(conn));
+            code
+        }
         Verdict::Local { reason } => {
             // The dep-info at this path may be the peer's (the submitter moves
             // it into place early): remove it, so that what is read after the
@@ -304,12 +344,8 @@ pub(super) fn submit(
                 rt.block_on(close_ipc(conn));
                 None
             };
-            let (code, printed) = run_local_capturing_with_policy(
-                rustc,
-                args,
-                &relayed_notices,
-                (!cache_paths.is_empty()).then(|| (cand.clone(), cache_paths.clone())),
-            );
+            let (code, printed) =
+                run_local_capturing_with_policy(rustc, args, &relayed_notices, local_policy);
             // The compile cache (DESIGN section 16) may keep this run only when
             // it read nothing the cache key does not cover: no variable the
             // dep-info lists was set here without being part of the job.
@@ -351,4 +387,15 @@ pub(super) async fn close_ipc(mut conn: crate::transport::FramedConn<tokio::net:
     })
     .await;
     drop(conn);
+}
+
+fn dep_info_verified(path: &Path, forwarded: &HashSet<String>) -> bool {
+    const MAX_DEP_INFO: u64 = 16 * 1024 * 1024;
+    crate::ccache::read_capped(path, MAX_DEP_INFO)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|text| {
+            !crate::ccache::dep_files(&text).is_empty()
+                && missing_env_deps(&text, forwarded, |name| std::env::var_os(name).is_some())
+                    .is_empty()
+        })
 }

@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 10;
+pub const PROTO_VERSION: u16 = 15;
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).
@@ -114,7 +114,7 @@ pub struct InputFile {
 }
 
 /// Everything a peer needs to run one rustc invocation.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobSpec {
     pub job_id: JobId,
     pub toolchain: ToolchainId,
@@ -154,6 +154,8 @@ pub struct JobSpec {
     pub cache_paths: Vec<(ClientPath, ClientPath)>,
     /// The node verified eligibility for cross-worktree result sharing.
     pub shared_cache: bool,
+    /// Protocol 15: independently verified MSVC link environment. No remote paths.
+    pub link_profile: Option<BlobHash>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -349,6 +351,8 @@ pub enum Message {
         /// The library files this invocation will produce and its
         /// `--extern` files, for the dependency graph (DESIGN section 8).
         produces: Vec<ClientPath>,
+        /// All recognized output destinations, including explicit dep-info.
+        outputs: Vec<ClientPath>,
         externs: Vec<ClientPath>,
         /// Added in package D: what the node needs to collect the inputs
         /// (DESIGN section 8): the primary input file, `-L` dirs with their
@@ -482,6 +486,50 @@ pub enum Message {
         outcome: MachineTestOutcome,
         elapsed_ms: u64,
     },
+    /// Executor -> submitter on a job connection (protocol 11).
+    Timing {
+        stage: TimingStage,
+        elapsed_ms: u64,
+    },
+    /// Local IPC: the waiting wrapper alone can publish this verified staged file.
+    PublishOutput {
+        path: ClientPath,
+        staged: ClientPath,
+        early: bool,
+    },
+    /// Local IPC: the wrapper checked and published a successful result.
+    ResultAccepted,
+    /// Local IPC: the wrapper consumed an early publication frame.
+    OutputPublished,
+    /// Peer diagnostic job. Uses normal execution but only installed toolchains.
+    DiagnosticJob {
+        spec: JobSpec,
+        blob_key: [u8; 32],
+    },
+    /// Local IPC only: an incremental library stays local but its announced
+    /// artifacts can satisfy the dependency graph of later jobs.
+    TrackLocalLibrary {
+        job_id: JobId,
+        crate_name: String,
+        produces: Vec<ClientPath>,
+        externs: Vec<ClientPath>,
+    },
+    /// The wrapper pauses this Cargo artifact notice until the node checks it.
+    LocalArtifact {
+        path: ClientPath,
+    },
+    LocalArtifactChecked,
+}
+
+/// Limits for metadata sent by the local-only library wrapper.
+pub const MAX_TRACKED_LOCAL_OUTPUTS: usize = 2;
+pub const MAX_TRACKED_LOCAL_EXTERNS: usize = 256;
+pub const MAX_TRACKED_LOCAL_PATH: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimingStage {
+    SandboxPreparation,
+    Compiler,
 }
 
 /// Classified diagnostic results; no compiler output or arbitrary error text.
@@ -530,7 +578,7 @@ pub enum JobState {
 
 /// The output of a local rustc run, for the compile cache: lines in the order
 /// rustc printed them (`true` = stdout).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalCapture {
     pub lines: Vec<(bool, String)>,
 }
@@ -585,6 +633,19 @@ impl std::fmt::Debug for SpecSummary<'_> {
     }
 }
 
+impl std::fmt::Debug for JobSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        SpecSummary(self).fmt(f)
+    }
+}
+impl std::fmt::Debug for LocalCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalCapture")
+            .field("lines", &self.lines.len())
+            .finish()
+    }
+}
+
 /// Hand-written so that tokens, keys and environment values can never reach a
 /// log line through `{:?}`; every other variant stays readable. Peer-supplied
 /// text is escaped and truncated.
@@ -607,7 +668,7 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::Error { message } => f
                 .debug_struct("Error")
-                .field("message", &log_safe(message))
+                .field("message", &Len(message.len()))
                 .finish(),
             Message::JoinRequest {
                 node_name,
@@ -669,21 +730,20 @@ impl std::fmt::Debug for Message {
             Message::Started => f.write_str("Started"),
             Message::Stderr { line } => f
                 .debug_struct("Stderr")
-                .field("line", &log_safe(line))
+                .field("line", &Len(line.len()))
                 .finish(),
             Message::Stdout { line } => f
                 .debug_struct("Stdout")
-                .field("line", &log_safe(line))
+                .field("line", &Len(line.len()))
                 .finish(),
-            Message::Output { path, hash, size } => f
+            Message::Output { hash, size, .. } => f
                 .debug_struct("Output")
-                .field("path", path)
                 .field("hash", hash)
                 .field("size", size)
                 .finish(),
             Message::Exit { code } => f.debug_struct("Exit").field("code", code).finish(),
             Message::Cancel => f.write_str("Cancel"),
-            Message::Tainted { path } => f.debug_struct("Tainted").field("path", path).finish(),
+            Message::Tainted { .. } => f.write_str("Tainted"),
             Message::Keepalive => f.write_str("Keepalive"),
             Message::Shutdown => f.write_str("Shutdown"),
             Message::IpcAuth { proto, .. } => f
@@ -693,21 +753,18 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::Submit {
                 spec,
-                rustc,
                 produces,
                 externs,
-                input,
                 search_dirs,
                 link_libs,
                 force_local,
+                ..
             } => f
                 .debug_struct("Submit")
                 .field("force_local", force_local)
                 .field("spec", &SpecSummary(spec))
-                .field("rustc", rustc)
                 .field("produces", &produces.len())
                 .field("externs", &externs.len())
-                .field("input", input)
                 .field("search_dirs", &search_dirs.len())
                 .field("link_libs", &link_libs.len())
                 .finish(),
@@ -771,6 +828,31 @@ impl std::fmt::Debug for Message {
                 .field("outcome", outcome)
                 .field("elapsed_ms", elapsed_ms)
                 .finish(),
+            Message::Timing { stage, elapsed_ms } => f
+                .debug_struct("Timing")
+                .field("stage", stage)
+                .field("elapsed_ms", elapsed_ms)
+                .finish(),
+            Message::PublishOutput { .. } => f.write_str("PublishOutput"),
+            Message::ResultAccepted => f.write_str("ResultAccepted"),
+            Message::OutputPublished => f.write_str("OutputPublished"),
+            Message::DiagnosticJob { spec, .. } => {
+                f.debug_struct("DiagnosticJob").field("spec", spec).finish()
+            }
+            Message::TrackLocalLibrary {
+                job_id,
+                crate_name,
+                produces,
+                externs,
+            } => f
+                .debug_struct("TrackLocalLibrary")
+                .field("job_id", job_id)
+                .field("crate_name", &log_safe(crate_name))
+                .field("produces", &produces.len())
+                .field("externs", &externs.len())
+                .finish(),
+            Message::LocalArtifact { .. } => f.write_str("LocalArtifact"),
+            Message::LocalArtifactChecked => f.write_str("LocalArtifactChecked"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

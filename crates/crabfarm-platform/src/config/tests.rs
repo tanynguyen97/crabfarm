@@ -10,6 +10,17 @@ fn adaptive_mode_is_opt_in() {
 }
 
 #[test]
+fn capacity_defaults_to_half_logical_cpus_with_one_minimum() {
+    let logical_cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let expected = (logical_cpus / 2)
+        .max(1)
+        .min(crate::proto::MAX_JOBS as usize) as u32;
+    let config = Config::default();
+    assert_eq!(config.slots, expected);
+    assert_eq!(config.local_slots, expected);
+}
+
+#[test]
 fn adaptive_limits_reject_zero_budgets_and_invalid_cpu_thresholds() {
     for text in [
         "adaptive_cpu_percent = 0",
@@ -82,4 +93,58 @@ fn worktree_sharing_defaults_on_and_preserves_explicit_disable() {
             .unwrap()
             .cache_worktrees
     );
+}
+
+#[test]
+fn config_loader_enforces_the_same_capacity_and_cache_bounds_as_editors() {
+    for text in [
+        "slots = 129",
+        "local_slots = 0",
+        "local_slots = 129",
+        "cache_max_gb = 17179869184",
+    ] {
+        let config: Config = toml::from_str(text).unwrap();
+        assert!(config.validate().is_err(), "{text}");
+    }
+}
+
+#[test]
+fn proc_macro_policy_rejects_unknown_modes() {
+    assert!(toml::from_str::<Config>("proc_macro_policy = 'unknown'").is_err());
+    assert_eq!(
+        Config::default().proc_macro_policy,
+        ProcMacroPolicy::Sandbox
+    );
+    assert_eq!(
+        toml::from_str::<Config>("proc_macro_policy = 'strict'")
+            .unwrap()
+            .proc_macro_policy,
+        ProcMacroPolicy::Strict
+    );
+}
+
+#[test]
+fn extra_input_declarations_are_bounded_and_absolute() {
+    let root = if cfg!(windows) { "C:/work" } else { "/work" };
+    let declaration = |package: &str, files: &str| {
+        format!("[[extra_inputs]]\npackage = '{package}'\nfiles = [{files}]")
+    };
+    let package = format!("{root}/pkg");
+    let file = format!("'{root}/generated.txt'");
+    let valid = declaration(&package, &file);
+    let config: Config = toml::from_str(&valid).unwrap();
+    config.validate().unwrap();
+    for invalid in [
+        declaration("relative", &file),
+        declaration(&package, "'relative'"),
+        declaration(&package, ""),
+        format!("{valid}\n{valid}"),
+    ] {
+        assert!(
+            toml::from_str::<Config>(&invalid)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
 }

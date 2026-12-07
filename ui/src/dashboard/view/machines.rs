@@ -92,7 +92,7 @@ impl Dashboard {
                     local.slots_busy,
                     local.slots_total,
                     s.counter("running_local"),
-                    s.counter("local_slots"),
+                    snapshot.local_slots().unwrap_or(0),
                     s.counter("running_remote"),
                     local.queue_len
                 ),
@@ -160,7 +160,10 @@ impl Dashboard {
                         (
                             "Test this → remote",
                             Action::MachineTest(info.node_id, false),
-                            !s.busy && supported && peer.compatible && peer.accepting,
+                            !s.busy
+                                && supported
+                                && peer.diagnostic_host_supported
+                                && peer.accepting,
                         ),
                         (
                             "Test remote → this",
@@ -222,7 +225,7 @@ impl Dashboard {
                     );
                 }
                 if supported
-                    && !peer.compatible
+                    && !peer.diagnostic_host_supported
                     && let Some(local) = local
                 {
                     note(

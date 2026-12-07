@@ -1,9 +1,9 @@
 //! Remote job protocol, bounded transfers and result application.
 
 use super::cache::Origin;
-use super::compile_timing::CompileDestination;
+use super::compile_timing::accumulate;
 use super::connection::OPEN_DEADLINE;
-use super::outputs::{OutputBudget, Relay, output_allowed, write_temp};
+use super::outputs::{Delivery, OutputBudget, Relay, Staged, output_allowed, write_temp};
 use super::planning::Plan;
 use super::{Liveness, RemoteScope, RunningGuard, SubmitInfo};
 use crate::cas::{self, Assembler};
@@ -35,14 +35,17 @@ pub(super) const JOB_SLACK: Duration = Duration::from_secs(120);
 /// How long the node listens for the wrapper's end-of-file before it commits
 /// anything to the client's directories (CF-25).
 pub(super) const WRAPPER_CHECK: Duration = Duration::from_millis(10);
+const WRAPPER_DELIVERY: Duration = Duration::from_secs(10);
 
 /// What a finished remote job or cache replay hands back (DESIGN section 16).
-#[derive(Default)]
 pub(super) struct DoneInfo {
+    pub(super) code: i32,
+    pub(super) compile_elapsed: Option<Duration>,
     /// The result, ready to become a cache entry once the wrapper has accepted it.
     pub(super) capture: Option<Captured>,
     /// Output bytes that were applied.
     pub(super) bytes: u64,
+    pub(super) _staged: Staged,
 }
 
 /// Where the frames of a run come from.
@@ -58,6 +61,7 @@ pub(super) enum RemoteEnd {
     /// the node looked silent) or the node is stopping: no output of this job
     /// is written, the peer was told to stop.
     WrapperGone,
+    Retry(crate::proto::LocalReason),
     /// The final `Exit` was relayed to the wrapper.
     Done(DoneInfo),
     /// Nothing usable came back; run locally. The text is for debug logs.
@@ -67,15 +71,18 @@ pub(super) enum RemoteEnd {
     Tainted,
 }
 
-/// The `message` of a rustc JSON diagnostic whose level is `error`, or the text
-/// of a plain `error...` line; `None` for everything else.
-pub(super) fn first_error_message(line: &str) -> Option<String> {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-        return (v.get("level")?.as_str()? == "error")
-            .then(|| v.get("message")?.as_str().map(str::to_string))
-            .flatten();
+fn wrapper_response(message: Option<Message>) -> RemoteEnd {
+    match message {
+        Some(Message::RetryLocal { reason }) => RemoteEnd::Retry(reason),
+        _ => RemoteEnd::WrapperGone,
     }
-    line.starts_with("error").then(|| line.to_string())
+}
+
+async fn send_diagnostic(wrapper: &Link, message: Message) -> bool {
+    matches!(
+        tokio::time::timeout(WRAPPER_DELIVERY, wrapper.send(message)).await,
+        Ok(Ok(()))
+    )
 }
 
 /// `link.send`, but giving up at `deadline`: a frame waits for room in the
@@ -126,12 +133,24 @@ impl Node {
         // addresses: cargo waits for this, so it must be short.
         let deadline = tokio::time::Instant::now() + OPEN_DEADLINE;
         for target in plan.targets.iter().take(2) {
-            let Some(link) = self
+            let started = Instant::now();
+            let was_reserved = lock(&live.remote_timing).reserve.unwrap_or_default();
+            let link = self
                 .open_job_link(*target, plan.spec.job_id, live, deadline)
-                .await
-            else {
-                continue;
-            };
+                .await;
+            {
+                let mut timing = lock(&live.remote_timing);
+                let reserved = timing
+                    .reserve
+                    .unwrap_or_default()
+                    .saturating_sub(was_reserved);
+                accumulate(
+                    &mut timing.connect,
+                    started.elapsed().saturating_sub(reserved),
+                );
+            }
+            let Some(link) = link else { continue };
+
             lock(&plan.pending).take();
             self.note_activity(live, |job| {
                 job.destination = Some(crate::proto::JobDestination::Remote(*target));
@@ -189,7 +208,7 @@ impl Node {
                 end
             }
             Err(e) => {
-                let _ = link.send(Message::Cancel).await;
+                let _ = link.tx.try_send(Message::Cancel);
                 link.close().await;
                 RemoteEnd::Fallback(format!("{e:#}"))
             }
@@ -241,7 +260,7 @@ impl Node {
         // is "alive" to the idle limit but cannot keep the job past this.
         let job_deadline =
             Instant::now() + Duration::from_secs(self.cfg.job_timeout_min.max(1) * 60) + JOB_SLACK;
-        let mut pending: Option<(Assembler, ClientPath, BlobHash, u64)> = None;
+        let mut pending: Option<(Assembler, ClientPath, BlobHash, u64, Instant)> = None;
         // Outputs are applied at `Exit`, except clean metadata and dep-info
         // files, which are applied at their notification line so cargo can
         // pipeline (CF-16). A tainted job leaves no other file behind.
@@ -250,12 +269,15 @@ impl Node {
         // Started with the job: all `NeedBlobs` rounds share it.
         let upload_deadline = Instant::now() + UPLOAD_DEADLINE;
         let style = spec.out_dir.style;
-        // The first `error` diagnostic of the job, for the log when it exits
-        // nonzero: a remote failure that a local run then cures needs a cause.
-        let mut first_error: Option<String> = None;
         let mut compile_started = None;
         loop {
-            let m = next_frame(link, job_deadline).await?;
+            let m = tokio::select! {
+                response = wrapper.recv() => {
+                    let _ = link.tx.try_send(Message::Cancel);
+                    return Ok(wrapper_response(response));
+                }
+                frame = next_frame(link, job_deadline) => frame?,
+            };
             live.touch();
             match m {
                 Message::NeedBlobs { hashes } => {
@@ -267,8 +289,12 @@ impl Node {
                         .ok_or_else(|| anyhow::anyhow!("input request after compiler start"))?
                         .requested(&hashes)?;
                     // The upload has its own deadline; its chunks count as progress.
-                    self.upload_blobs(link, plan, *target, &hashes, upload_deadline, live)
-                        .await?
+                    let began = Instant::now();
+                    let sent = self
+                        .upload_blobs(link, plan, *target, &hashes, upload_deadline, live)
+                        .await;
+                    accumulate(&mut lock(&live.remote_timing).upload, began.elapsed());
+                    sent?;
                 }
                 // The executor's heartbeat: the job is alive, nothing to apply.
                 Message::Started => {
@@ -277,6 +303,21 @@ impl Node {
                         self.count_many(&inputs.counters());
                     }
                 }
+                Message::Timing { stage, elapsed_ms } => {
+                    // Timing is informational. Ignore duplicates, cache frames
+                    // and implausible durations; never affect job acceptance.
+                    if compile_started.is_some()
+                        && Duration::from_millis(elapsed_ms) <= live.base.elapsed()
+                    {
+                        let mut timing = lock(&live.remote_timing);
+                        let slot = match stage {
+                            crate::proto::TimingStage::SandboxPreparation => &mut timing.sandbox,
+                            crate::proto::TimingStage::Compiler => &mut timing.compiler,
+                        };
+                        slot.get_or_insert(Duration::from_millis(elapsed_ms));
+                    }
+                }
+
                 Message::Keepalive => {}
                 Message::Stderr { line } => {
                     if pending.is_some() {
@@ -284,13 +325,11 @@ impl Node {
                     }
                     // An early notice moves a staged file into the client's
                     // directory: only for a wrapper that is still waiting.
-                    if crate::rewrite::artifact(&line).is_some() && self.wrapper_gone(wrapper).await
+                    if crate::rewrite::artifact(&line).is_some()
+                        && let Some(end) = self.wrapper_stopped(wrapper).await
                     {
-                        let _ = link.send(Message::Cancel).await;
-                        return Ok(RemoteEnd::WrapperGone);
-                    }
-                    if first_error.is_none() {
-                        first_error = first_error_message(&line);
+                        let _ = link.tx.try_send(Message::Cancel);
+                        return Ok(end);
                     }
                     if record {
                         line_bytes += line.len() + 1;
@@ -300,14 +339,36 @@ impl Node {
                             capture.lines.push((false, line.clone()));
                         }
                     }
-                    if let Some((m, early)) = relay.offer(Message::Stderr { line }, style)? {
-                        if early {
+                    match relay.offer(Message::Stderr { line }, style)? {
+                        Some(Delivery::Early {
+                            publication,
+                            notice,
+                            _file,
+                        }) => {
+                            let answer = tokio::time::timeout(WRAPPER_DELIVERY, async {
+                                wrapper.send(*publication).await?;
+                                anyhow::Ok(wrapper.recv().await)
+                            })
+                            .await;
+                            if !matches!(answer, Ok(Ok(Some(Message::OutputPublished)))) {
+                                let _ = link.tx.try_send(Message::Cancel);
+                                return Ok(wrapper_response(
+                                    answer.ok().and_then(Result::ok).flatten(),
+                                ));
+                            }
                             self.count("early_notices", 1);
+                            if !send_diagnostic(wrapper, notice).await {
+                                let _ = link.tx.try_send(Message::Cancel);
+                                return Ok(RemoteEnd::WrapperGone);
+                            }
                         }
-                        if wrapper.send(m).await.is_err() {
-                            let _ = link.send(Message::Cancel).await;
-                            return Ok(RemoteEnd::Done(DoneInfo::default()));
+                        Some(Delivery::Frame(frame)) => {
+                            if !send_diagnostic(wrapper, frame).await {
+                                let _ = link.tx.try_send(Message::Cancel);
+                                return Ok(RemoteEnd::WrapperGone);
+                            }
                         }
+                        None => {}
                     }
                 }
                 Message::Stdout { line } => {
@@ -322,25 +383,28 @@ impl Node {
                             capture.lines.push((true, line.clone()));
                         }
                     }
-                    if let Some((m, _)) = relay.offer(Message::Stdout { line }, style)?
-                        && wrapper.send(m).await.is_err()
+                    if let Some(Delivery::Frame(m)) =
+                        relay.offer(Message::Stdout { line }, style)?
+                        && !send_diagnostic(wrapper, m).await
                     {
-                        let _ = link.send(Message::Cancel).await;
-                        return Ok(RemoteEnd::Done(DoneInfo::default()));
+                        let _ = link.tx.try_send(Message::Cancel);
+                        return Ok(RemoteEnd::WrapperGone);
                     }
                 }
                 Message::Output { path, hash, size } => {
                     if pending.is_some() {
                         bail!("output started inside an output transfer");
                     }
-                    if !output_allowed(&spec.out_dir, &info.produces, &path) {
+                    if !output_allowed(&spec.out_dir, &info.outputs, &path)
+                        && !output_allowed(&spec.out_dir, &info.produces, &path)
+                    {
                         bail!("peer sent an output outside the job's out-dir");
                     }
                     if size > cas::MAX_BLOB_BYTES {
                         bail!("output too large");
                     }
                     budget.admit(size)?;
-                    pending = Some((Assembler::default(), path, hash, size));
+                    pending = Some((Assembler::default(), path, hash, size, Instant::now()));
                 }
                 Message::BlobChunk {
                     hash,
@@ -348,7 +412,7 @@ impl Node {
                     last,
                     data,
                 } => {
-                    let Some((asm, path, want, size)) = pending.as_mut() else {
+                    let Some((asm, path, want, size, _)) = pending.as_mut() else {
                         bail!("blob chunk without an output")
                     };
                     if hash != *want || offset > *size {
@@ -358,9 +422,8 @@ impl Node {
                         if plain.len() as u64 != *size {
                             bail!("output size differs from its announcement");
                         }
-                        let dest = path.to_local();
                         let n = plain.len() as u64;
-                        let to = dest.clone();
+                        let to = path.to_local();
                         let node = self.clone();
                         let hash = *want;
                         let keep = record;
@@ -379,7 +442,7 @@ impl Node {
                                 anyhow::Ok((tmp, kept, dep))
                             })
                             .await??;
-                        relay.staged.add(path.clone(), tmp, dest);
+                        relay.staged.add(path.clone(), tmp);
                         if !matches!(source, Source::Cache(Origin::Local)) {
                             self.count("bytes_down", n);
                         }
@@ -398,13 +461,17 @@ impl Node {
                                 record = false;
                             }
                         }
-                        pending = None;
+                        if let Some((_, _, _, _, started)) = pending.take()
+                            && matches!(source, Source::Job { .. })
+                        {
+                            accumulate(&mut lock(&live.remote_timing).output, started.elapsed());
+                        }
                     }
                 }
                 Message::Tainted { .. } => {
                     // The peer's sandbox path is inside an output: use none of them.
                     relay.taint();
-                    let _ = link.send(Message::Cancel).await;
+                    let _ = link.tx.try_send(Message::Cancel);
                     return Ok(RemoteEnd::Tainted);
                 }
                 Message::Exit { code } => {
@@ -414,53 +481,27 @@ impl Node {
                     // Measure through returned outputs, excluding preparation and input upload.
                     let compile_elapsed = compile_started.map(|started| started.elapsed());
                     // Files first, then the lines that announce them, then `Exit`.
-                    if self.wrapper_gone(wrapper).await {
-                        let _ = link.send(Message::Cancel).await;
-                        return Ok(RemoteEnd::WrapperGone);
+                    if let Some(end) = self.wrapper_stopped(wrapper).await {
+                        let _ = link.tx.try_send(Message::Cancel);
+                        return Ok(end);
+                    }
+                    if code != 0 && matches!(source, Source::Cache(_)) {
+                        bail!("cache replay returned an unsuccessful exit");
                     }
                     let ok = code == 0;
-                    self.note_activity(live, |job| {
-                        if matches!(source, Source::Cache(_)) {
-                            job.destination = Some(crate::proto::JobDestination::Cache);
+                    let (held, staged) = relay.finish(ok)?;
+                    live.stopped.store(true, Ordering::Release);
+                    let delivered = tokio::time::timeout(WRAPPER_DELIVERY, async {
+                        for m in held {
+                            wrapper.send(m).await?;
                         }
-                        job.state = if ok {
-                            crate::proto::JobState::Succeeded
-                        } else {
-                            crate::proto::JobState::Failed
-                        };
-                    });
-                    if !ok {
-                        // Info: only the crate name and the first error message
-                        // (peer text, escaped and cut), never more of the output.
-                        tracing::info!(
-                            crate_name = spec.crate_name.as_str(),
-                            code,
-                            "remote compile failed: {}",
-                            crate::proto::log_safe(
-                                first_error.as_deref().unwrap_or("no error line")
-                            )
-                        );
-                    }
-                    let held = {
-                        let mut r = std::mem::take(&mut relay);
-                        self.tasks.blocking(move || r.finish(ok)).await??
-                    };
-                    lock(&self.depgraph).finish(&info.produces, code == 0);
-                    if let Source::Job { .. } = &source {
-                        self.count(
-                            if code == 0 {
-                                "remote_ok"
-                            } else {
-                                "remote_exit_nonzero"
-                            },
-                            1,
-                        );
-                    }
-                    for m in held {
-                        if wrapper.send(m).await.is_err() {
-                            let _ = link.send(Message::Cancel).await;
-                            return Ok(RemoteEnd::Done(DoneInfo::default()));
-                        }
+                        wrapper
+                            .send_flushed(Message::Exit { code }, WRAPPER_DELIVERY)
+                            .await
+                    })
+                    .await;
+                    if !matches!(delivered, Ok(Ok(()))) {
+                        return Ok(RemoteEnd::WrapperGone);
                     }
                     if let Source::Job { target, .. } = &source
                         && !spec.no_retain
@@ -473,38 +514,30 @@ impl Node {
                             p.sent.extend(spec.inputs.iter().map(|i| i.hash));
                         }
                     }
-                    let delivered = wrapper.send(Message::Exit { code }).await.is_ok();
-                    // The wrapper has its answer; it speaks again only to ask
-                    // for a local retry, and `handle_submit` resumes the
-                    // keepalives then.
-                    live.stopped.store(true, Ordering::Release);
-                    if delivered
-                        && ok
-                        && let Some(elapsed) = compile_elapsed
-                    {
-                        self.record_compile_timing(CompileDestination::Remote, live, elapsed)
-                            .await;
-                    }
                     return Ok(RemoteEnd::Done(DoneInfo {
+                        code,
+                        compile_elapsed,
                         capture: (record && code == 0).then_some(capture),
                         bytes: applied,
+                        _staged: staged,
                     }));
                 }
-                Message::Error { message } => {
-                    bail!("peer reported: {}", crate::proto::log_safe(&message))
-                }
+                Message::Error { .. } => bail!("peer refused the job or reported a failure"),
                 _ => bail!("unexpected message from the peer"),
             }
         }
     }
 
-    /// The wrapper that submitted this job went away (it ran rustc itself after
-    /// a silence, or died), or the node is shutting down. Checked immediately
-    /// before anything is written to the client's directories: a node that was
-    /// only stalled and resumes must not rename remote outputs onto files the
-    /// wrapper's local rustc is writing (CF-25).
-    pub(super) async fn wrapper_gone(&self, wrapper: &mut Link) -> bool {
-        self.shutdown.is_cancelled() || wrapper.peer_gone(WRAPPER_CHECK).await
+    /// Stop filling staging or relaying notices once the wrapper has moved on.
+    /// Publication itself is exclusive to the wrapper, even if this read races.
+    async fn wrapper_stopped(&self, wrapper: &mut Link) -> Option<RemoteEnd> {
+        if self.shutdown.is_cancelled() {
+            return Some(RemoteEnd::WrapperGone);
+        }
+        match tokio::time::timeout(WRAPPER_CHECK, wrapper.recv()).await {
+            Ok(response) => Some(wrapper_response(response)),
+            Err(_) => None,
+        }
     }
 
     pub(super) async fn upload_blobs(

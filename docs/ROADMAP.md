@@ -1,8 +1,11 @@
 # Build delegation and performance roadmap
 
-Status: proposed, 2026-12-06. These items describe future work, not supported
-behavior. [DESIGN.md](DESIGN.md) remains the specification for implemented
-behavior; update it with each behavior change.
+Status: Batch 1 is complete. Batch 2 delivered local recording for incremental
+libraries, operator-declared extra inputs, and metadata-only binary and test
+harness delegation. Batch 3 now supports an opt-in, dependency-free Windows
+x64 MSVC linking profile; broader executable dependency closures and debug outputs remain.
+[DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
+update it with each behavior change.
 
 The goal is to delegate more useful Cargo work while preserving equivalence to
 local compilation, then reduce the overhead of preparing, placing and replaying
@@ -13,8 +16,8 @@ priority over broad cache and input optimizations.
 ## Current baseline
 
 - Library and same-host proc-macro compilation are already remote candidates.
-  Binaries, test harnesses, `staticlib`, `cdylib` and `dylib` are rejected by the
-  classifier regardless of whether the requested outputs actually require linking.
+  Binary and test-harness checks can delegate metadata and dep-info. Final
+  executable linking and `staticlib`, `cdylib` and `dylib` outputs stay local.
 - Incremental compilation stays local by default. The existing explicit
   `remote_incremental = "strip"` option removes incremental state from the remote
   invocation; it does not distribute or preserve incremental state on a peer.
@@ -30,14 +33,14 @@ priority over broad cache and input optimizations.
 
 ## Delivery order
 
-| Batch | Work | Dependency and purpose |
-| --- | --- | --- |
-| 1 | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
-| 2 | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
-| 3 | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
-| 4 | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
-| 5 | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
-| Later | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
+| Batch | Status | Work | Dependency and purpose |
+| --- | --- | --- | --- |
+| 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
+| 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
+| 3 | Controlled dependency-free profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
+| 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
+| 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
+| Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
 
 Timing collection and fallback presentation can proceed alongside eligibility
 work. Scheduler improvements can move earlier if the baseline identifies poor
@@ -48,55 +51,82 @@ changes rather than one change covering every item.
 
 ### Proc-macro input safeguard
 
-Add a regression for a macro that optionally reads a file outside shipped inputs.
-The macro may succeed remotely without that file while producing a different
-result locally, so remote success alone is insufficient proof of equivalence.
+Implemented: **Settings → Builds → Proc-macro inputs** lets you select
+Sandbox (default) or Strict on the submitting node. The choice is saved as
+`proc_macro_policy` and applies to new submissions without a restart. Strict
+keeps direct and transitive proc-macro consumers local and skips local/farm
+result lookup and storage for those jobs. Unknown or
+changed dependency closures also stay local. The existing `"sandbox"` default
+retains its known optional-file gap. Status, status watch and the UI show the
+policy and its delegation/reuse cost. `tests/cf28_cache.rs` covers an optional
+outside-file read and a live policy change both with caching disabled and with
+previously seeded local and farm entries. See [DESIGN.md section 16](DESIGN.md#16-compile-cache-cf-28) for the
+policy and its limits.
 
-Introduce an explicit strict policy that keeps crates with a proc macro in their
-dependency closure local until the relevant inputs can be verified. Make the
-coverage/performance tradeoff visible. Investigate declared macro inputs plus
-file-access enforcement afterward; declarations or dep-info alone do not prove
-that arbitrary native macro code reads nothing else.
+Remaining investigation: declared macro inputs and file-access enforcement.
 
-Acceptance: changing the optional file cannot yield an accepted different remote
-result or stale replay under the strict policy. Exercise direct execution and cache
-replay. Do not claim this initial policy eliminates the gap in other modes.
+Declarations or dep-info alone do not prove that native macro code reads
+nothing else.
 
 ### Timing baseline
 
-Record bounded timings for input preparation, cache lookup/replay, connection,
-reservation wait, upload, sandbox preparation, compilation, output transfer and
-local retry. Distinguish cache hits from compiler runs and successful remote runs
-from attempts that ultimately fall back. Reuse existing input-reuse and fallback
-counters instead of inventing estimates of time saved from byte counts.
+Implemented: `crabfarm cargo` build commands print reports by default: Cargo wall
+time, measured stage totals, input reuse, cache hits and ranked local decisions.
+It separates accepted remote work, unused attempts, cache replay and local
+retries. Each save prunes private aggregate reports at least seven days old
+and evicts oldest reports above 1 MiB or 1,000 records. Set
+`CRABFARM_BUILD_REPORT=0` to suppress printing and saving. The cold, warm and
+Cargo-fresh integration test checks default reporting, history, opt-out and
+that a failed save preserves Cargo's status. See
+[DESIGN.md section 13](DESIGN.md#13-observability) for the limits.
 
-Compare a small fixed set of representative local/remote builds with cold and
-warm caches. No load tests or CPU-burning benchmark suite is required.
+The light baseline uses the same release workspace and clean Cargo target for
+four builds: one node and two loopback nodes, each with a cold and a warm crabfarm
+cache. It exercises plain libraries, a proc macro and its consumer, a build-script
+input and an intentional remote retry. To reproduce, set
+`CRABFARM_COMPARE_FIXTURE=1` and run
+`cargo test -p crabfarm --test cf28_cache --locked a_clean_rebuild_is_served_from_the_cache -- --nocapture`.
 
-Acceptance: a build report identifies the dominant stages, eligibility blockers
-and actual end-to-end difference. Capture only permitted names, sizes, shortened
-hashes and timings; never job contents, environment values or credentials.
+Two Windows x64 MSVC runs (two Cargo jobs, one local slot) measured cold
+local/remote times of 2.37/3.13 s and 2.95/2.52 s; warm times were 1.33/1.53 s
+and 1.13/1.25 s. Cold placement results varied with machine conditions. In both
+runs, compilation (1.17–1.49 s summed across four accepted jobs) and output
+receipt (0.95–1.00 s) were the largest measured cold remote stages. One job
+retried locally after an embedded sandbox path was detected. On both warm
+remote runs, five local result hits replaced peer compilation, and cache lookup
+and replay dominated. These are loopback observations for a tiny fixture; they
+do not predict LAN speedups.
 
 ### Actionable fallback guidance
 
-Rank existing fallback reasons and explain specific next steps in management,
-CLI and UI: incremental profile settings, missing toolchains/targets, dependency
-artifacts not recorded through the wrapper, declared input requirements and
-explicit environment forwarding where permitted. Distinguish intentional local
-work from failed delegation; do not suggest weakening security checks.
-
-Acceptance: users can identify the largest blocker and its remedy, with an
-explanation when the invocation is intentionally unsupported. Existing counters
-must not be presented as a complete history of jobs that bypassed the node.
+Implemented: shared management guidance ranks observed local decisions by count
+in status, status watch, default build reports and UI Activity. Each reason has
+an explanation and next step, distinguishing intentional local restrictions and
+placement from blocked delegation and local retries. Remedies cover incremental
+profiles, the explicit strip option and its reuse cost, toolchain/target inspection
+and installation, wrapper dependency recording, generated/native input coverage,
+and explicit permitted environment forwarding. The guidance points to the submitting node’s extra input declarations and keeps
+strict macro rules and equivalence checks in force. Counted strict-policy decisions are split from generic `NotEligible`
+without double-counting. `NoPeer` does not claim a particular missing toolchain.
+Build reports use interval deltas; all surfaces explain that node bypasses and
+build scripts are outside the observed rustc history. See
+[DESIGN.md section 13](DESIGN.md#13-observability).
 
 ## Batch 2: more crates without final linking
 
 ### Broader library eligibility
 
-- Improve dependency recording for relevant local and pipelined invocations so
-  their downstream libraries are not unnecessarily blocked as unknown.
-- Support explicitly declared extra file inputs for eligible crates, including
-  generated inputs where their path use can be mapped and verified.
+- Implemented for supported incremental libraries: keep the producer local and
+  record its verified artifacts through authenticated IPC before Cargo releases
+  pipelined consumers. A debug workspace fixture delegates the downstream
+  library, checks local linking and Cargo freshness, and rebuilds after input
+  changes. Unsupported local commands remain outside this recording path. See
+  [DESIGN.md section 4](DESIGN.md#4-discovery-membership-and-load-balancing).
+- Implemented: submitting operators can approve individual extra files by exact
+  package in `[[extra_inputs]]`. A loopback fixture builds with a generated file
+  outside the package, invalidates exact results after a same-size edit and
+  falls back when a declaration is missing or a file is protected. See
+  [DESIGN.md section 12](DESIGN.md#12-configuration-configtoml).
 - Explain the existing incremental-strip option in the CLI/UI. Keep it an
   explicit choice, and measure the loss of local incremental reuse.
 - Expand supported flags only with argument parsing, peer guard checks and
@@ -110,15 +140,19 @@ make it appear portable.
 
 ### Metadata-only binaries and test harnesses
 
-Base eligibility on the requested outputs as well as crate type. Admit supported
-binary and test-harness invocations that emit only metadata/dep-info and do not
-perform final linking. Handle actual Cargo invocation spellings, including omitted
-crate types, in both classification and artifact planning.
+Implemented: classification and the executing-peer guard admit a single binary
+or supported test-harness invocation only when the explicit requested outputs
+are metadata/dep-info. Omitted crate types use rustc's binary default, and zero-byte
+binary/test metadata is required for acceptance but never recorded as an extern
+library product. Exact result caching includes the original invocation; worktree
+sharing remains restricted to libraries. Protocol 14 gates the new eligibility.
 
-Acceptance: `cargo check` and `cargo check --tests` fixtures delegate their newly
-eligible units, preserve diagnostics and Cargo freshness, and handle proc-macro
-and environment dependencies under the same correctness policy. Invocations that
-request final linking remain outside this batch.
+The loopback fixtures cover `cargo check`, `cargo check --tests`, diagnostics,
+Cargo freshness, clean-target exact replay, independent local metadata comparison,
+proc-macro compilation, live Strict policy and environment rejection/learning.
+Classifier and peer-guard regressions preserve rejection of executable linking,
+static/shared outputs and unsupported combinations. See
+[DESIGN.md section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
 
 ## Batch 3: remote executable linking
 
@@ -133,10 +167,47 @@ Local Cargo
   -> local Cargo continues; tests run locally
 ```
 
-Start opt-in with one controlled same-host/target environment, initially simple
-binaries and test harnesses without arbitrary external native libraries, linker
-scripts or custom linker flags. Windows x64 MSVC is a candidate for the first
-configuration, subject to verifying its linker and SDK inputs.
+Start opt-in on Windows x64 MSVC with the bundled `rust-lld.exe`, zero debug
+info and exactly `/Brepro` and `/DEBUG:NONE` as additional linker flags. Keep
+custom linker flags, PDB-producing profiles, native dependencies outside the
+verified toolchain and SDK, and proc-macro consumers outside the first profile.
+Do not add these flags to existing builds automatically: the local and remote
+invocations must use the same profile explicitly.
+
+The [independent baseline](../scripts/probe-msvc-linking.ps1) can be run with
+`pwsh -NoProfile -File scripts/probe-msvc-linking.ps1`. With Rust 1.100.0,
+Visual Studio 2022 Build Tools and Windows SDK 10.0.20348.0, a simple binary
+and test harness built in separate directories produced byte-identical `.exe`
+files with the controlled flags, matching dep-info after path mapping, and
+both ran from the submitting directory. Without `/DEBUG:NONE`, both emitted
+PDBs even with `debuginfo=0`; `/Brepro` alone still yielded different executable
+and PDB bytes across directories. This baseline exercises the compiler and
+linker on a single machine. It does not validate farm transfer or a second
+installation.
+
+The linker's reproduction archive also showed implicit inputs from three
+installations: Rust's standard-library archives, MSVC runtime import libraries
+such as `vcruntime.lib`, and Windows SDK import libraries such as `kernel32.lib`
+and `ucrt.lib`. An invocation with no Cargo `-l` arguments still requires these
+files. Implemented: a bounded, ordered profile verifies
+linker search roots and compiler, linker, sysroot and native library contents. Both ends resolve the profile from their own installations; a request supplies
+only its fingerprint, and the executor substitutes its locally verified linker.
+The reproduction archive checks the libraries actually opened before any artifact
+notices are released. Results bypass caches, and PDBs or other unexpected outputs
+are rejected. Protocol 15 gates these jobs.
+
+The loopback fixture now checks local/remote executable equivalence, diagnostics,
+local test execution, freshness, clean rebuilds without cache reuse, and counted
+fallback when a peer disables linking. A relocated same-version toolchain produces
+identical binary and test executables, while linker replacement/removal and
+same-size native-library changes invalidate profiles. See
+[DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper) for opt-in
+configuration and the initial restrictions. These tests share one physical
+machine's SDK; differing SDK contents require exact profile agreement.
+
+Remaining in this batch: verified Rust dependency closures, debug/companion
+outputs, broader native inputs, and independent-machine validation. The initial
+profile intentionally admits no extern dependencies and makes no speedup claim.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.

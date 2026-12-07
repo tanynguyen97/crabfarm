@@ -10,7 +10,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from test_affected import (build_plan, build_workspace_plan, cargo_metadata,
-                           in_nested_repository, isolate_ui_command, ui_worktree_target)
+                           in_nested_repository, isolate_ui_command, ui_lifecycle_command, ui_worktree_target)
 
 
 class PlanTests(unittest.TestCase):
@@ -131,6 +131,18 @@ class PlanTests(unittest.TestCase):
         formatting = ["cargo", "fmt", "-p", "crabfarm-ui", "--check"]
         self.assertEqual(isolate_ui_command(formatting, self.root, metadata), formatting)
 
+    def test_windows_ui_checks_use_the_helper_and_preserve_unit_scope(self):
+        for args, action in [
+            (["build"], "VerifyBuild"), (["test"], "VerifyTest"),
+            (["test", "--bin", "crabfarm-ui"], "TestUnit"),
+            (["check", "--all-targets"], "VerifyCheck"),
+            (["clippy", "--all-targets", "--", "-D", "warnings"], "VerifyClippy"),
+        ]:
+            command = ["cargo", args[0], "-p", "crabfarm-ui", "--locked", *args[1:]]
+            self.assertEqual(ui_lifecycle_command(command),
+                             ["pwsh", "-NoProfile", "-File", "scripts/ui-worktree.ps1", action])
+        self.assertIsNone(ui_lifecycle_command(["cargo", "build", "-p", "crabfarm"]))
+
     def test_tooling_changes_run_the_planner_tests_once(self):
         self.assertEqual(self.plan(".githooks/pre-commit", "scripts/test_affected.py"), [
             ["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_test_affected.py"],
@@ -173,6 +185,19 @@ class WorkspaceTests(unittest.TestCase):
 
     def plan(self, *files, verify=False):
         return build_workspace_plan(self.root, files, self.metadata, verify=verify)
+
+    def test_ui_assets_and_removed_library_have_package_owners(self):
+        self.metadata["workspace_members"] += ["root", "ui"]
+        for name, folder in [("root", self.root), ("ui", self.root / "ui")]:
+            self.metadata["packages"].append({
+                "id": name, "name": "crabfarm-ui" if name == "ui" else name,
+                "manifest_path": str(folder / "Cargo.toml"), "targets": [], "dependencies": [],
+            })
+        for path in ["ui/fonts/Inter-Regular.ttf", "ui/icons/tray.rgba"]:
+            self.assertIn(["cargo", "build", "--locked", "-p", "crabfarm-ui"],
+                          self.plan(path, verify=True))
+        plan = self.plan("crates/removed/src/lib.rs")
+        self.assertEqual(sum(c[:2] == ["cargo", "test"] for c in plan), 5)
 
     def test_changed_package_tests_once(self):
         self.assertEqual(self.plan("crates/core/src/lib.rs", "crates/core/src/config.rs"), [

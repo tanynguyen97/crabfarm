@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- Add opt-in remote linking for dependency-free binaries and test harnesses on
+  Rust 1.100.0 Windows x64 MSVC. Both nodes verify compiler, linker, sysroot and
+  native library contents; the executor audits effective linker inputs before
+  publishing executable outputs. Tests execute locally, unsupported profiles
+  fall back locally, and linked results bypass caching. Requires protocol 15.
+
+- Delegate metadata-only binaries and test harnesses for Cargo check commands,
+  with verified output publication, exact cache reuse and existing fallback
+  policies. Other linking requires the controlled profile above. Added in protocol 14.
+
+- Let the submitting operator declare extra files for eligible packages. Exact
+  results track each file's content; missing or protected files keep work local.
+
+- Record verified artifacts from supported local incremental libraries so their
+  downstream libraries can delegate during Cargo's pipelined builds. Requires
+  matching protocol 13 wrappers and nodes.
+
+- Rank the reasons builds stayed local in build reports, status/watch and UI
+  Activity. Show what to check and distinguish intentional local work from
+  blocked delegation and retries.
+- Protocol 12 moves publication of verified output files to the submitting wrapper and records remote/cache success only after explicit acceptance. Update the wrapper and all nodes together. Protocol 13 clients can read status and activity from audited protocol 7–12 nodes.
+- Build acceptance uses planned output paths and platform-correct environment names. Cache format 4 makes older result entries miss without deleting them.
+- Farm membership publishes the peer book and identity under a single commit marker; machine diagnostics cannot initiate toolchain installation. Status watch detects restarts by instance, and Windows verification uses the UI worktree lifecycle gate.
+
 ## 1.1.0
 
 - Show retained-input reuse separately from compiled-result hits in Settings >

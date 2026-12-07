@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 /// Frames queued per direction before the sender waits (backpressure).
@@ -54,6 +54,8 @@ pub struct Link {
     writer: Option<JoinHandle<()>>,
     reader: JoinHandle<()>,
     activity: Arc<Activity>,
+    flush: mpsc::Sender<oneshot::Sender<()>>,
+    read_end: Option<oneshot::Receiver<bool>>,
 }
 
 impl Drop for Link {
@@ -90,35 +92,54 @@ impl Link {
         let mut wr = FramedConn::new(wr);
         let (tx, mut out_rx) = mpsc::channel::<Message>(QUEUE);
         let (in_tx, rx) = mpsc::channel::<Message>(QUEUE);
+        let (flush, mut flush_rx) = mpsc::channel::<oneshot::Sender<()>>(1);
+        let (end_tx, read_end) = oneshot::channel();
         let act_w = activity.clone();
         let writer = tokio::spawn(async move {
-            while let Some(m) = out_rx.recv().await {
-                act_w.touch();
-                if let Err(e) = wr.send(&m).await {
-                    tracing::debug!("link write failed: {e:#}");
-                    break;
+            loop {
+                tokio::select! {
+                    biased;
+                    request = flush_rx.recv() => {
+                        let Some(request) = request else { break };
+                        // A flush request is sent after queuing the terminal frame.
+                        // Everything already queued must cross the stream first.
+                        for _ in 0..out_rx.len() {
+                            let Ok(frame) = out_rx.try_recv() else { break };
+                            if wr.send(&frame).await.is_err() { return; }
+                            act_w.touch();
+                        }
+                        let _ = request.send(());
+                    }
+                    frame = out_rx.recv() => {
+                        let Some(frame) = frame else { break };
+                        if let Err(error) = wr.send(&frame).await {
+                            tracing::debug!("link write failed: {error:#}");
+                            return;
+                        }
+                        act_w.touch();
+                    }
                 }
             }
-            // Closing the write half lets the peer see a clean EOF.
             let _ = tokio::io::AsyncWriteExt::shutdown(&mut wr.stream).await;
         });
         let act_r = activity.clone();
         let reader = tokio::spawn(async move {
-            loop {
+            let clean = loop {
                 match rd.recv().await {
                     Ok(Some(m)) => {
                         act_r.touch();
                         if in_tx.send(m).await.is_err() {
-                            break;
+                            break false;
                         }
                     }
-                    Ok(None) => break,
+                    Ok(None) => break true,
                     Err(e) => {
                         tracing::debug!("link read failed: {e:#}");
-                        break;
+                        break false;
                     }
                 }
-            }
+            };
+            let _ = end_tx.send(clean);
         });
         if idle.is_some() {
             // The reader cannot time out itself (`recv` is not cancel-safe), so
@@ -153,6 +174,8 @@ impl Link {
             writer: Some(writer),
             reader,
             activity,
+            flush,
+            read_end: Some(read_end),
         }
     }
 
@@ -211,6 +234,35 @@ impl Link {
     /// Next frame; `None` when the connection ended.
     pub async fn recv(&mut self) -> Option<Message> {
         self.rx.recv().await
+    }
+
+    /// Send a terminal frame and wait until the writer actually flushes it.
+    pub async fn send_flushed(&self, frame: Message, wait: Duration) -> anyhow::Result<()> {
+        tokio::time::timeout(wait, async {
+            self.send(frame).await?;
+            let (done, flushed) = oneshot::channel();
+            self.flush.send(done).await?;
+            flushed.await?;
+            anyhow::Ok(())
+        })
+        .await?
+    }
+
+    /// Like `recv`, but a reset, malformed frame or aborted reader is an error.
+    /// Callers finish the exchange on EOF rather than reading again.
+    pub async fn recv_checked(&mut self) -> anyhow::Result<Option<Message>> {
+        match self.recv().await {
+            Some(frame) => Ok(Some(frame)),
+            None => {
+                anyhow::ensure!(
+                    self.read_end
+                        .take()
+                        .is_some_and(|mut end| end.try_recv() == Ok(true)),
+                    "link ended without clean EOF"
+                );
+                Ok(None)
+            }
+        }
     }
 
     /// Flush everything queued, then close.

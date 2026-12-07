@@ -1,20 +1,6 @@
 use super::*;
 
 #[test]
-fn adaptive_admission_preserves_classifier_reasons_without_arguments() {
-    for (why, expected) in [
-        ("-C incremental", "Incremental"),
-        ("test harness build", "TestHarness"),
-        ("crate type bin links", "Linking"),
-        ("-C target-cpu=native", "NativeCpu"),
-        ("custom target specification file", "CustomTarget"),
-        ("-Z flag (allow list is empty)", "UnsupportedInvocation"),
-    ] {
-        assert_eq!(format!("{:?}", adaptive_local_reason(why)), expected);
-    }
-}
-
-#[test]
 fn adaptive_reason_tracks_real_classifier_rejections() {
     let opts = ClassifyOptions {
         host_triple: "x86_64-pc-windows-msvc",
@@ -46,10 +32,10 @@ fn adaptive_reason_tracks_real_classifier_rejections() {
             .split_whitespace()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let Classified::Local { why } = rustc_args::classify(&args, &opts) else {
+        let Err(rejection) = rustc_args::classify_typed(&args, &opts) else {
             panic!("expected local classification");
         };
-        assert_eq!(adaptive_local_reason(&why), expected);
+        assert_eq!(rejection.reason, expected);
     }
 }
 
@@ -392,4 +378,45 @@ fn the_tee_keeps_every_line_and_flags_what_cannot_be_replayed() {
         ]
     );
     assert!(!tee(b"ok\n\xff\xfe\n", &HashSet::new()).valid);
+}
+
+#[test]
+fn dependency_checks_respect_platform_environment_name_identity() {
+    let forwarded = HashSet::from(["CF_INPUT".to_owned()]);
+    let missing = missing_env_deps("# env-dep:cf_input", &forwarded, |_| true);
+    if cfg!(windows) {
+        assert!(missing.is_empty());
+    } else {
+        assert_eq!(missing, ["cf_input"]);
+    }
+}
+
+#[test]
+fn environment_proof_uses_the_explicit_dep_info_destination() {
+    use crate::rustc_args::{ClassifyOptions, classify_typed};
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let style = crate::paths::host_style();
+    let args = [
+        "a.rs",
+        "--crate-name=x",
+        "--crate-type=lib",
+        "--out-dir=out",
+        "--emit=link,dep-info=custom.d",
+    ]
+    .map(str::to_owned);
+    let candidate = classify_typed(
+        &args,
+        &ClassifyOptions {
+            cwd,
+            style,
+            host_triple: "fixture",
+            strip_incremental: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        super::environment::dep_info_file(&candidate),
+        Some(cwd.join("custom.d"))
+    );
 }

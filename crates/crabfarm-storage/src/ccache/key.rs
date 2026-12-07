@@ -61,6 +61,9 @@ pub fn cache_key(original: &JobSpec) -> CacheKey {
     };
     let mut e = Enc(blake3::Hasher::new_derive_key("crabfarm compile cache key"));
     e.num(1, CACHE_FORMAT as u64);
+    if let Some(profile) = spec.link_profile {
+        e.bytes(43, &profile.0);
+    }
     e.num(40, u64::from(spec.shared_cache));
     e.num(41, spec.cache_paths.len() as u64);
     for (_, logical) in &spec.cache_paths {

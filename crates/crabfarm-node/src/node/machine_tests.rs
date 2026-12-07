@@ -168,7 +168,7 @@ impl Node {
     }
 
     async fn drive_machine_job(&self, link: &mut Link, spec: &JobSpec) -> anyhow::Result<Outcome> {
-        link.send(Message::JobRequest {
+        link.send(Message::DiagnosticJob {
             spec: spec.clone(),
             blob_key: self.id.blob_key,
         })
@@ -220,7 +220,10 @@ impl Node {
                         output = None;
                     }
                 }
-                Message::Keepalive | Message::Stderr { .. } | Message::Stdout { .. } => {}
+                Message::Keepalive
+                | Message::Timing { .. }
+                | Message::Stderr { .. }
+                | Message::Stdout { .. } => {}
                 Message::Exit { code: 0 } if started && verified && output.is_none() => {
                     return Ok(Outcome::Passed);
                 }
@@ -285,6 +288,7 @@ fn fixture_spec(toolchain: ToolchainId) -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 

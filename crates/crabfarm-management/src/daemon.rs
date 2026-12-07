@@ -12,6 +12,57 @@ pub fn node_running(data_dir: &Path) -> bool {
     crabfarm_platform::node_lock::NodeLock::is_held(data_dir)
 }
 
+/// A reachable status and ownership are distinct: the node can be starting,
+/// stopping, or unavailable while another operation owns the home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readiness {
+    Stopped,
+    OwnedWithoutStatus,
+    Ready,
+}
+
+impl Readiness {
+    pub fn from_observation(owned: bool, reachable: bool) -> Self {
+        match (owned, reachable) {
+            (true, true) => Self::Ready,
+            (true, false) => Self::OwnedWithoutStatus,
+            (false, _) => Self::Stopped,
+        }
+    }
+}
+
+pub const START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(150);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Launch {
+    Requested,
+    HomeAlreadyOwned,
+}
+
+/// A successful spawn only requests a start; callers may observe readiness
+/// asynchronously or use their own bounded wait.
+pub fn request_start(data_dir: &Path, daemon: &Path) -> anyhow::Result<Launch> {
+    if node_running(data_dir) {
+        return Ok(Launch::HomeAlreadyOwned);
+    }
+    crate::service::launch_detached(daemon)?;
+    Ok(Launch::Requested)
+}
+
+pub fn wait_for_readiness(data_dir: &Path, timeout: Duration) -> Readiness {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let owned = node_running(data_dir);
+        if owned && crate::status::query_status(data_dir).is_some() {
+            return Readiness::Ready;
+        }
+        if Instant::now() >= deadline {
+            return Readiness::from_observation(owned, false);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 pub fn stop_node(data_dir: &Path, timeout: Duration) -> anyhow::Result<bool> {
     if !node_running(data_dir) {
         return Ok(false);
@@ -20,14 +71,47 @@ pub fn stop_node(data_dir: &Path, timeout: Duration) -> anyhow::Result<bool> {
         .enable_all()
         .build()
         .context("start async runtime")?;
-    rt.block_on(async {
-        let mut conn = ipc::connect(data_dir)
-            .await
-            .context("a node holds the data directory but does not answer on local IPC")?;
-        conn.send(&Message::Shutdown).await?;
-        anyhow::Ok(())
-    })?;
     let deadline = Instant::now() + timeout;
+    rt.block_on(async {
+        loop {
+            // Ownership precedes IPC publication at startup. Retry connection
+            // failures within the same deadline, never bypass authentication.
+            if !node_running(data_dir) {
+                return anyhow::Ok(());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(remaining, ipc::connect(data_dir)).await {
+                Ok(Ok(mut conn)) => {
+                    tokio::time::timeout(
+                        deadline.saturating_duration_since(Instant::now()),
+                        conn.send(&Message::Shutdown),
+                    )
+                    .await
+                    .context("timed out sending authenticated node shutdown")??;
+                    return Ok(());
+                }
+                Ok(Err(error)) if Instant::now() >= deadline => {
+                    return Err(error).context(
+                        "a node holds the data directory but does not answer on local IPC",
+                    );
+                }
+                Err(_) => anyhow::bail!(
+                    "a node holds the data directory but does not answer on local IPC within {} s",
+                    timeout.as_secs()
+                ),
+                Ok(Err(_)) => {
+                    tokio::time::sleep(
+                        Duration::from_millis(100)
+                            .min(deadline.saturating_duration_since(Instant::now())),
+                    )
+                    .await;
+                }
+            }
+        }
+    })?;
+    if !node_running(data_dir) {
+        return Ok(true);
+    }
     while Instant::now() < deadline {
         if !node_running(data_dir) {
             return Ok(true);

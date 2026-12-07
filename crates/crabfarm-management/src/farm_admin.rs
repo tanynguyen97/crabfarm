@@ -31,13 +31,15 @@ async fn join_locked(
     code: &farm::JoinCode,
 ) -> anyhow::Result<farm::Identity> {
     let (identity, peers) =
-        tokio::time::timeout(Duration::from_secs(30), farm::join(dir, name, code)).await??;
-    let mut book = discovery::PeerBook::load(dir)?;
+        tokio::time::timeout(Duration::from_secs(30), farm::prepare_join(dir, name, code))
+            .await??;
+    // Join starts a new membership; peer discovery belongs to that identity.
+    let mut book = discovery::PeerBook::default();
     book.merge(
         &discovery::sanitize_gossip(&peers, discovery::is_loopback_peer(&code.addr)),
         identity.node_id,
     );
-    book.save(dir)?;
+    identity.publish(dir, Some(&book))?;
     Ok(identity)
 }
 

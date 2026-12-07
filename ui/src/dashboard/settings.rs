@@ -120,7 +120,7 @@ impl Dashboard {
             "Turning retention off also disables result caching and removes unpinned job inputs. Turning only the compile cache off keeps existing results for later reuse. Use Clear cache to remove them.",
         );
         if snapshot.local.is_some()
-            && snapshot.counter("cache_enabled") == 0
+            && snapshot.capabilities().cache_available != Some(true)
             && config.cache
             && config.retain_blobs
         {
@@ -254,6 +254,40 @@ impl Dashboard {
                 b,
                 "Selecting a mode saves it and applies it immediately. Active builds continue.",
             );
+            heading(b, "Proc-macro inputs");
+            use crabfarm::config::ProcMacroPolicy;
+            note(
+                b,
+                format!("Input policy: {:?}", snapshot.settings.proc_macro_policy),
+            );
+            buttons(
+                b,
+                vec![
+                    (
+                        "Sandbox",
+                        Action::ProcMacroPolicy(ProcMacroPolicy::Sandbox),
+                        enabled,
+                    ),
+                    (
+                        "Strict",
+                        Action::ProcMacroPolicy(ProcMacroPolicy::Strict),
+                        enabled,
+                    ),
+                ],
+            );
+            note(
+                b,
+                "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage.",
+            );
+            note(
+                b,
+                "Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
+            );
+            heading(b, "Build reports");
+            note(
+                b,
+                "Cargo build reports are on by default. Saved aggregate reports expire after 7 days, with a 1 MiB / 1,000-report cap; history is pruned when the next report is saved.",
+            );
         } else {
             note(
                 b,
@@ -336,6 +370,13 @@ impl Dashboard {
             b,
             "Input sizes are uncompressed; network traffic is measured separately.",
         );
+        if let Some(line) = s
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| crabfarm::status::proc_macro_policy_line(&snapshot.counters))
+        {
+            note(b, line);
+        }
         heading(b, "Compiled-result reuse");
         note(
             b,

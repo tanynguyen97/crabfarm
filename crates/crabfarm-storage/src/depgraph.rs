@@ -26,6 +26,8 @@ const FORMAT_HEADER: &[u8] = b"crabfarm-depgraph-v2\0";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Entry {
+    #[serde(skip)]
+    generation: u64,
     size: u64,
     mtime_ns: i128,
     externs: Vec<ClientPath>,
@@ -33,6 +35,10 @@ struct Entry {
     pending_since: Option<u64>,
     /// Captured at completion, never learned from a subsequently changed file.
     content_hash: Option<[u8; 32]>,
+    /// Local-only producers need affirmative evidence for each pending product.
+    /// The optional stamp is the file that existed before the compiler started.
+    #[serde(skip)]
+    announced_only: Option<Option<(u64, i128)>>,
 }
 
 // Postcard is positional: adding a field cannot deserialize old entries safely.
@@ -69,11 +75,52 @@ impl std::fmt::Display for Unknown {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct DepGraph {
     entries: HashMap<ClientPath, Entry>,
     #[serde(skip)]
     dirty: bool,
+    #[serde(skip)]
+    generation: u64,
+    #[serde(skip)]
+    revision: u64,
+}
+
+/// Completion evidence collected on a blocking worker before taking the graph lock.
+pub struct Completion(Vec<(ClientPath, Option<ArtifactStamp>)>);
+
+struct ArtifactStamp {
+    size: u64,
+    mtime: i128,
+    hash: [u8; 32],
+}
+
+impl Completion {
+    pub fn collect(paths: &[ClientPath]) -> Self {
+        Self::collect_bounded(paths, u64::MAX)
+    }
+
+    pub fn collect_bounded(paths: &[ClientPath], max_bytes: u64) -> Self {
+        Self(
+            paths
+                .iter()
+                .map(|path| {
+                    let local = path.to_local();
+                    let evidence = stamp(&local).and_then(|(size, mtime)| {
+                        if size > max_bytes {
+                            return None;
+                        }
+                        stable_hash(&local, (size, mtime)).map(|hash| ArtifactStamp {
+                            size,
+                            mtime,
+                            hash,
+                        })
+                    });
+                    (path.clone(), evidence)
+                })
+                .collect(),
+        )
+    }
 }
 
 fn now_secs() -> u64 {
@@ -165,16 +212,20 @@ impl DepGraph {
                             (
                                 p,
                                 Entry {
+                                    generation: 0,
                                     size: e.size,
                                     mtime_ns: e.mtime_ns,
                                     externs: e.externs,
                                     pending_since: e.pending_since,
                                     content_hash: None,
+                                    announced_only: None,
                                 },
                             )
                         })
                         .collect(),
                     dirty: true,
+                    generation: 0,
+                    revision: 0,
                 })
             })
             .unwrap_or_default()
@@ -193,6 +244,8 @@ impl DepGraph {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             dirty: false,
+            generation: 0,
+            revision: 0,
         };
         let mut bytes = FORMAT_HEADER.to_vec();
         bytes.extend(postcard::to_stdvec(&snapshot)?);
@@ -201,6 +254,67 @@ impl DepGraph {
         std::fs::rename(&tmp, path)?;
         self.dirty = false;
         Ok(())
+    }
+
+    pub fn persistence_snapshot(&self) -> Option<(u64, Self)> {
+        self.dirty.then(|| (self.revision, self.clone()))
+    }
+
+    pub fn mark_saved(&mut self, revision: u64) {
+        if self.revision == revision {
+            self.dirty = false;
+        }
+    }
+
+    fn changed(&mut self) {
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Capture only graph entries reachable from this invocation. The caller
+    /// can then verify files without holding the live graph lock.
+    pub fn snapshot_for(&self, externs: &[ClientPath], need_rlib: bool) -> Self {
+        let mut snapshot = Self::default();
+        let mut stack: Vec<_> = externs.iter().cloned().map(|path| (path, true)).collect();
+        while let Some((raw, direct)) = stack.pop() {
+            let path = if need_rlib && !direct {
+                sibling_rlib(&raw).unwrap_or(raw)
+            } else {
+                raw
+            };
+            if !snapshot.entries.contains_key(&path)
+                && let Some(entry) = self.entries.get(&path)
+            {
+                stack.extend(entry.externs.iter().cloned().map(|path| (path, false)));
+                snapshot.entries.insert(path, entry.clone());
+            }
+        }
+        snapshot
+    }
+
+    pub fn complete_owned(&mut self, generation: u64, completion: Completion) {
+        for (path, evidence) in completion.0 {
+            let Some(entry) = self.entries.get_mut(&path) else {
+                continue;
+            };
+            if entry.pending_since.is_none() || entry.generation != generation {
+                continue;
+            }
+            let evidence = evidence.filter(|stamp| {
+                entry.announced_only.is_none()
+                    || (entry.size == stamp.size && entry.content_hash == Some(stamp.hash))
+            });
+            if let Some(ArtifactStamp { size, mtime, hash }) = evidence {
+                entry.announced_only = None;
+                entry.size = size;
+                entry.mtime_ns = mtime;
+                entry.content_hash = Some(hash);
+                entry.pending_since = None;
+            } else {
+                self.entries.remove(&path);
+            }
+            self.changed();
+        }
     }
 
     /// The files with an entry (`crabfarm doctor`).
@@ -212,8 +326,11 @@ impl DepGraph {
     /// `Some(false)`: changed since it was recorded.
     pub fn state_of(&self, p: &ClientPath) -> Option<bool> {
         let e = self.entries.get(p)?;
-        if e.pending_since.is_some() {
+        if e.pending_since.is_some() && e.announced_only.is_none() {
             return Some(true);
+        }
+        if e.announced_only.is_some() && e.content_hash.is_none() {
+            return None;
         }
         Some(e.unchanged(&p.to_local()))
     }
@@ -228,24 +345,89 @@ impl DepGraph {
 
     /// An invocation was submitted: its products will have these externs.
     pub fn begin(&mut self, produces: &[ClientPath], externs: &[ClientPath]) {
+        self.generation = self.generation.wrapping_add(1);
         self.begin_at(produces, externs, now_secs());
+    }
+
+    /// Start a scope whose cancellation cannot discard a newer producer.
+    pub fn begin_owned(&mut self, produces: &[ClientPath], externs: &[ClientPath]) -> u64 {
+        self.begin(produces, externs);
+        self.generation
+    }
+
+    /// Register expected outputs before a local-only compiler starts. Files
+    /// already present are not proof that this invocation produced them.
+    pub fn begin_announced(&mut self, produces: &[ClientPath], externs: &[ClientPath]) -> u64 {
+        let generation = self.begin_owned(produces, externs);
+        for path in produces {
+            if let Some(entry) = self.entries.get_mut(path) {
+                entry.announced_only = Some(stamp(&path.to_local()));
+            }
+        }
+        generation
+    }
+
+    /// Bind the first observed notification to a new, nonempty library file.
+    /// Later notices cannot reset the baseline; it is checked again at finish.
+    pub fn announce_owned(&mut self, generation: u64, evidence: Completion) {
+        for (path, stamp) in evidence.0 {
+            let Some(ArtifactStamp { size, mtime, hash }) = stamp else {
+                continue;
+            };
+            let Some(entry) = self.entries.get_mut(&path) else {
+                continue;
+            };
+            let Some(previous) = entry.announced_only else {
+                continue;
+            };
+            if entry.generation == generation
+                && entry.content_hash.is_none()
+                && size != 0
+                && Some((size, mtime)) != previous
+            {
+                entry.size = size;
+                entry.mtime_ns = mtime;
+                entry.content_hash = Some(hash);
+            }
+        }
+    }
+
+    /// Discard only still-pending entries belonging to this submission.
+    pub fn abandon_owned(&mut self, produces: &[ClientPath], generation: u64) {
+        self.finish_owned(produces, generation, false);
+    }
+
+    pub fn finish_owned(&mut self, produces: &[ClientPath], generation: u64, ok: bool) {
+        for path in produces {
+            if self.entries.get(path).is_some_and(|entry| {
+                entry.pending_since.is_some() && entry.generation == generation
+            }) {
+                self.finish(std::slice::from_ref(path), ok);
+            }
+        }
     }
 
     fn begin_at(&mut self, produces: &[ClientPath], externs: &[ClientPath], now: u64) {
         if self.entries.len() > MAX_ENTRIES {
             self.entries.clear();
+            self.changed();
         }
         for p in produces {
-            self.entries.insert(
+            let previous = self.entries.insert(
                 p.clone(),
                 Entry {
+                    generation: self.generation,
                     size: 0,
                     mtime_ns: 0,
                     externs: externs.to_vec(),
                     pending_since: Some(now),
                     content_hash: None,
+                    announced_only: None,
                 },
             );
+            if previous.is_some_and(|entry| entry.pending_since.is_none()) {
+                self.changed();
+            }
         }
     }
 
@@ -253,18 +435,32 @@ impl DepGraph {
     /// when a file is missing) the pending entry is dropped.
     pub fn finish(&mut self, produces: &[ClientPath], ok: bool) {
         for p in produces {
-            let stamped = if ok { stamp(&p.to_local()) } else { None };
+            let local = p.to_local();
+            let stamped = if ok { stamp(&local) } else { None };
             match (self.entries.get_mut(p), stamped) {
+                (Some(e), Some(_))
+                    if e.announced_only
+                        .is_some_and(|_| e.content_hash.is_some() && e.unchanged(&local)) =>
+                {
+                    e.pending_since = None;
+                    e.announced_only = None;
+                    self.dirty = true;
+                }
+                (Some(e), _) if e.announced_only.is_some() => {
+                    // Do not stamp missing, unannounced or unexpectedly changed files.
+                    self.entries.remove(p);
+                    self.dirty = true;
+                }
                 (Some(e), Some((size, mtime_ns))) => {
                     e.size = size;
                     e.mtime_ns = mtime_ns;
                     e.pending_since = None;
                     e.content_hash = stable_hash(&p.to_local(), (size, mtime_ns));
-                    self.dirty = true;
+                    self.changed();
                 }
                 (Some(_), None) => {
                     self.entries.remove(p);
-                    self.dirty = true;
+                    self.changed();
                 }
                 (None, _) => {}
             }
@@ -319,7 +515,16 @@ impl DepGraph {
                 .get(&p)
                 .ok_or_else(|| Unknown::NotRecorded(p.clone()))?;
             match e.pending_since {
-                Some(t) if now.saturating_sub(t) <= PENDING_TTL_SECS => {}
+                Some(t) if now.saturating_sub(t) <= PENDING_TTL_SECS => {
+                    if e.announced_only.is_some() {
+                        if e.content_hash.is_none() {
+                            return Err(Unknown::NotRecorded(p));
+                        }
+                        if !e.unchanged(&p.to_local()) {
+                            return Err(Unknown::Changed(p));
+                        }
+                    }
+                }
                 Some(_) => return Err(Unknown::NotRecorded(p)),
                 None => {
                     if !e.unchanged(&p.to_local()) {

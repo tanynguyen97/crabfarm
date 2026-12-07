@@ -291,9 +291,11 @@ fn submit_for(work: &Path, tc: &ToolchainId) -> Message {
             needs_host: false,
             cache_paths: Vec::new(),
             shared_cache: false,
+            link_profile: None,
         },
         rustc: "rustc".into(),
         produces: Vec::new(),
+        outputs: Vec::new(),
         externs: Vec::new(),
         input,
         search_dirs: Vec::new(),
@@ -341,7 +343,20 @@ async fn answer_after_wrapper(keep_wrapper: bool) -> (PathBuf, bool) {
         // The relayed `Exit` shows the node is done with the job.
         loop {
             match crabfarm::ipc::recv_within(&mut conn, Duration::from_secs(20)).await {
-                Some(Message::Exit { code: 0 }) => break,
+                Some(Message::PublishOutput {
+                    path,
+                    staged,
+                    early,
+                }) => {
+                    std::fs::rename(staged.to_local(), path.to_local()).unwrap();
+                    if early {
+                        conn.send(&Message::OutputPublished).await.unwrap();
+                    }
+                }
+                Some(Message::Exit { code: 0 }) => {
+                    conn.send(&Message::ResultAccepted).await.unwrap();
+                    break;
+                }
                 Some(Message::Keepalive) => {}
                 other => panic!("expected the peer's Exit, got {other:?}"),
             }

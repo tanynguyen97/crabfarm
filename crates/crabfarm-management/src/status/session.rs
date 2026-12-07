@@ -8,6 +8,7 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WatchSnapshot {
     node_id: NodeId,
+    instance: Option<u64>,
     remote_ok: u64,
     remote_failed: u64,
     local_total: u64,
@@ -34,6 +35,7 @@ impl WatchSnapshot {
             .sum();
         Self {
             node_id: local.node_id,
+            instance: super::client::instance(counters),
             remote_ok: counter(counters, "remote_ok"),
             remote_failed: counter(counters, "remote_failed")
                 + counter(counters, "remote_exit_nonzero"),
@@ -53,9 +55,10 @@ impl WatchSnapshot {
         }
     }
 
-    fn zeros(node_id: NodeId) -> Self {
+    fn zeros(node_id: NodeId, instance: Option<u64>) -> Self {
         Self {
             node_id,
+            instance,
             remote_ok: 0,
             remote_failed: 0,
             local_total: 0,
@@ -77,6 +80,10 @@ impl WatchSnapshot {
     /// True if any monotonic counter dropped or the node id changed (node restarted).
     fn reset_since(&self, earlier: &Self) -> bool {
         self.node_id != earlier.node_id
+            || self
+                .instance
+                .zip(earlier.instance)
+                .is_some_and(|(a, b)| a != b)
             || self.remote_ok < earlier.remote_ok
             || self.remote_failed < earlier.remote_failed
             || self.local_total < earlier.local_total
@@ -143,7 +150,7 @@ impl WatchState {
                         .is_some_and(|(_, prev)| cur.reset_since(prev)) =>
             {
                 // The node restarted: count all activity on the new node run.
-                let zero = WatchSnapshot::zeros(cur.node_id);
+                let zero = WatchSnapshot::zeros(cur.node_id, cur.instance);
                 self.baseline = Some(zero);
                 self.prev = None;
                 self.restarted = true;

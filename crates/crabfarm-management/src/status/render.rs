@@ -200,7 +200,8 @@ pub fn format_watch_frame(
         .sum();
     let running_local = counter(counters, "running_local");
     let running_remote = counter(counters, "running_remote");
-    let local_slots = counter(counters, "local_slots") as u32;
+    let local_slots =
+        crabfarm_protocol::status::ReportedSettings::local_slots(counters).unwrap_or(0);
 
     let peers_part = format!("{online_count}/{} peers online", peers.len());
     let peers_styled = if peers.is_empty() || online_count == 0 {
@@ -358,13 +359,7 @@ pub fn format_watch_frame(
         running_remote,
     ));
 
-    let reasons: Vec<String> = counters
-        .iter()
-        .filter_map(|(k, v)| k.strip_prefix("local.").map(|r| format!("{r} {v}")))
-        .collect();
-    if !reasons.is_empty() {
-        out.push_str(&format!("local because: {}\n", reasons.join(", ")));
-    }
+    out.push_str(&crate::local_guidance::format(counters));
     let (unrecorded, changed) = (
         counter(counters, "unknown_dep.not_recorded"),
         counter(counters, "unknown_dep.changed"),
@@ -382,6 +377,10 @@ pub fn format_watch_frame(
         delta_suffix(delta.early_notices, theme),
     ));
 
+    if let Some(line) = super::proc_macro_policy_line(counters) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     out.push_str(&super::input_reuse_line(counters));
     if delta.input_bytes_reused > 0 || delta.input_jobs_reused > 0 {
         out.push_str(&format!(
@@ -390,7 +389,7 @@ pub fn format_watch_frame(
             delta.input_jobs_reused
         ));
     }
-    if counter(counters, "cache_enabled") == 0 {
+    if super::Capabilities::from_counters(counters).cache_available != Some(true) {
         out.push_str("compile cache: off\n");
     } else {
         let cl = counter(counters, "cache_hit_local");

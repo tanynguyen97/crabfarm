@@ -85,11 +85,11 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         store: BlobStore::open(&dir.join("cache"), 1 << 24).unwrap(),
         jobserver: NodeJobserver::new(slots.max(1)).unwrap(),
         toolchains: Toolchains::with_installed(dir, false, Vec::new()),
-        peers: Mutex::new(HashMap::new()),
+        peers: Default::default(),
         book: Mutex::new(PeerBook::load(dir).unwrap()),
         dialers: Mutex::new(HashSet::new()),
-        depgraph: Mutex::new(DepGraph::default()),
-        hashes: Mutex::new(HashCache::default()),
+        depgraph: Arc::new(Mutex::new(DepGraph::default())),
+        hashes: Arc::new(Mutex::new(HashCache::default())),
         local_sem: Arc::new(super::capacity::Capacity::new(1)),
         resources: crate::resources::Resources::default(),
         queued_local: AtomicU32::new(0),
@@ -97,6 +97,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         running_local: AtomicU32::new(0),
         running_remote: AtomicU32::new(0),
         counters: Mutex::new(BTreeMap::new()),
+        instance: rand::random(),
         activity: Mutex::new(Default::default()),
         invites: Mutex::new(Invites::load(dir).unwrap()),
         prep_sem: Semaphore::new(4),
@@ -506,7 +507,7 @@ async fn authenticated_reload_acknowledges_active_values_and_rejects_bad_config(
     let handler = tokio::spawn(node.clone().ipc_listener(listener, token));
     std::fs::write(
         dir.path().join("config.toml"),
-        "slots = 5\nlocal_slots = 3\nbuild_mode = 'prefer_local'\n",
+        "slots = 5\nlocal_slots = 3\nbuild_mode = 'prefer_local'\nproc_macro_policy = 'strict'\n",
     )
     .unwrap();
     let port: u16 = std::fs::read_to_string(crate::ipc::port_path(dir.path()))
@@ -530,6 +531,10 @@ async fn authenticated_reload_acknowledges_active_values_and_rejects_bad_config(
         Some(Message::SettingsReloaded)
     );
     assert_eq!(node.own_status().slots_total, 5);
+    assert!(
+        node.counters_snapshot()
+            .contains(&("proc_macro_strict".into(), 1))
+    );
     assert!(
         node.counters_snapshot()
             .contains(&("local_slots".into(), 3))

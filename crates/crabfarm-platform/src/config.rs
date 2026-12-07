@@ -18,8 +18,15 @@ pub struct Config {
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
     pub max_auto_toolchains: usize,
     pub remote_incremental: RemoteIncremental,
+    /// Opt in to the verified, dependency-free Windows MSVC executable profile.
+    pub remote_linking: bool,
+    /// Strict keeps jobs with proc macros in their dependency closure local
+    /// and bypasses result caching until their inputs can be verified.
+    pub proc_macro_policy: ProcMacroPolicy,
     pub local_only: Vec<String>,
     pub sensitive: Vec<String>,
+    /// Operator-approved extra files for exact package directories.
+    pub extra_inputs: Vec<ExtraInputs>,
     pub retain_blobs: bool,
     pub cache_max_gb: u64,
     /// The compile cache (DESIGN section 16, CF-28): store every successful
@@ -40,7 +47,7 @@ pub struct Config {
     /// trust each other (SECURITY.md); false makes every job that declares one
     /// run on its submitter (CF-25).
     pub accept_build_env: bool,
-    /// Concurrent local rustc runs on this machine (default logical CPUs).
+    /// Concurrent local rustc runs on this machine (default half the logical CPUs).
     pub local_slots: u32,
     /// Announce and browse via mDNS (tests set false).
     pub mdns: bool,
@@ -56,25 +63,15 @@ pub struct Config {
     pub adaptive_job_memory_mb: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BuildMode {
-    #[default]
-    Automatic,
-    PreferRemote,
-    PreferLocal,
-    Adaptive,
+/// A package-specific list from the submitting node's configuration.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraInputs {
+    pub package: String,
+    pub files: Vec<String>,
 }
 
-impl From<bool> for BuildMode {
-    fn from(prefer_remote: bool) -> Self {
-        if prefer_remote {
-            Self::PreferRemote
-        } else {
-            Self::Automatic
-        }
-    }
-}
+pub use crabfarm_protocol::status::{BuildMode, ProcMacroPolicy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,19 +82,23 @@ pub enum RemoteIncremental {
 
 impl Default for Config {
     fn default() -> Self {
+        let slots = std::thread::available_parallelism().map_or(2, |n| {
+            (n.get() / 2).max(1).min(crate::proto::MAX_JOBS as usize) as u32
+        });
         Config {
             node_name: hostname(),
             listen: format!("0.0.0.0:{}", crate::proto::DEFAULT_PORT),
-            slots: std::thread::available_parallelism()
-                .map(|n| n.get() as u32)
-                .unwrap_or(4),
+            slots,
             accept_remote_jobs: true,
             peers: Vec::new(),
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,
             remote_incremental: RemoteIncremental::Local,
+            remote_linking: false,
+            proc_macro_policy: ProcMacroPolicy::Sandbox,
             local_only: Vec::new(),
             sensitive: Vec::new(),
+            extra_inputs: Vec::new(),
             retain_blobs: true,
             cache_max_gb: 20,
             cache: true,
@@ -107,9 +108,7 @@ impl Default for Config {
             forward_env: Vec::new(),
             accept_env: Vec::new(),
             accept_build_env: true,
-            local_slots: std::thread::available_parallelism()
-                .map(|n| n.get() as u32)
-                .unwrap_or(4),
+            local_slots: slots,
             mdns: true,
             prefer_remote: false,
             build_mode: None,
@@ -120,8 +119,32 @@ impl Default for Config {
     }
 }
 
+/// Shared bounds for file loading and administration editors.
+pub fn validate_capacity(slots: u32, local_slots: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        slots <= crate::proto::MAX_JOBS,
+        "Serving slots must be at most {}",
+        crate::proto::MAX_JOBS
+    );
+    anyhow::ensure!(
+        (1..=crate::proto::MAX_JOBS).contains(&local_slots),
+        "Local slots must be between 1 and {}",
+        crate::proto::MAX_JOBS
+    );
+    Ok(())
+}
+pub fn validate_cache_limits(entries_gb: u64, blobs_gb: u64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        entries_gb <= u64::MAX >> 30 && blobs_gb <= u64::MAX >> 30,
+        "Cache limits are too large to express in bytes"
+    );
+    Ok(())
+}
+
 impl Config {
     pub fn validate(&self) -> anyhow::Result<()> {
+        validate_capacity(self.slots, self.local_slots)?;
+        validate_cache_limits(self.cache_entries_max_gb, self.cache_max_gb)?;
         anyhow::ensure!(
             (1..=100).contains(&self.adaptive_cpu_percent),
             "adaptive_cpu_percent must be between 1 and 100"
@@ -130,6 +153,44 @@ impl Config {
             self.adaptive_job_memory_mb > 0,
             "adaptive_job_memory_mb must be positive"
         );
+        let style = crabfarm_protocol::paths::host_style();
+        let mut packages = Vec::new();
+        anyhow::ensure!(
+            self.extra_inputs.len() <= 64,
+            "extra_inputs supports at most 64 packages"
+        );
+        for entry in &self.extra_inputs {
+            let parse = |path: &str| {
+                (path.len() <= 4096 && Path::new(path).is_absolute())
+                    .then(|| crate::proto::ClientPath::parse(style, path))
+                    .flatten()
+            };
+            let package = parse(&entry.package).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "extra_inputs package must be an absolute local path (at most 4096 bytes)"
+                )
+            })?;
+            anyhow::ensure!(
+                package != package.root(),
+                "extra_inputs package cannot be a filesystem root"
+            );
+            anyhow::ensure!(
+                !packages
+                    .iter()
+                    .any(|p: &crate::proto::ClientPath| p.starts_with(&package)
+                        && package.starts_with(p)),
+                "duplicate extra_inputs package"
+            );
+            packages.push(package);
+            anyhow::ensure!(
+                (1..=64).contains(&entry.files.len()),
+                "extra_inputs supports 1 to 64 files per package"
+            );
+            anyhow::ensure!(
+                entry.files.iter().all(|path| parse(path).is_some()),
+                "extra_inputs files must be absolute local paths (at most 4096 bytes each)"
+            );
+        }
         Ok(())
     }
     pub fn build_mode(&self) -> BuildMode {

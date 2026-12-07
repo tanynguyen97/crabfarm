@@ -1,27 +1,5 @@
 use super::*;
 
-/// CF-29: the cause of a remote failure is the first `error` diagnostic.
-#[test]
-fn first_error_message_picks_errors_only() {
-    let warn = r#"{"level":"warning","message":"unused variable"}"#;
-    let err = r#"{"level":"error","message":"couldn't read `x.rs`: path too long"}"#;
-    assert_eq!(super::first_error_message(warn), None);
-    assert_eq!(
-        super::first_error_message(err).as_deref(),
-        Some("couldn't read `x.rs`: path too long")
-    );
-    assert_eq!(
-        super::first_error_message("error: linking failed").as_deref(),
-        Some("error: linking failed")
-    );
-    assert_eq!(super::first_error_message("note: hi"), None);
-    // An artifact notice has no level.
-    assert_eq!(
-        super::first_error_message(r#"{"artifact":"a","emit":"link"}"#),
-        None
-    );
-}
-
 /// CF-19: an upload to a peer that does not read ends at the deadline
 /// instead of waiting for room in the queue for ever.
 #[tokio::test]
@@ -103,13 +81,79 @@ async fn a_peer_that_trickles_frames_cannot_outlive_the_job_deadline() {
 }
 
 #[tokio::test]
-async fn compile_timing_remote_excludes_failed_unstarted_and_cached_jobs() {
+async fn diagnostic_delivery_failure_is_not_a_completed_result() {
+    use crate::node::tests::make_test_node;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = crate::farm::create(dir.path(), "delivery-regression").unwrap();
+    let node = make_test_node(dir.path(), identity, 1);
+    let (mut wrapper, _wrapper_side) = duplex_link();
+    // Close only the send queue; the wrapper read side remains live.
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    drop(rx);
+    wrapper.tx = tx;
+    let (mut link, mut peer) = duplex_link();
+    let base = ClientPath::parse(crate::proto::PathStyle::Posix, "/fixture").unwrap();
+    let spec = JobSpec {
+        job_id: crate::proto::JobId([0; 16]),
+        toolchain: crate::proto::ToolchainId {
+            release: String::new(),
+            commit_hash: String::new(),
+            commit_date: String::new(),
+            host: String::new(),
+        },
+        target: String::new(),
+        args: vec![],
+        cwd: base.clone(),
+        env: vec![],
+        extra_env: vec![],
+        build_env: vec![],
+        inputs: vec![],
+        dirs: vec![],
+        out_dir: base.clone(),
+        crate_name: "fixture".into(),
+        no_retain: true,
+        needs_host: false,
+        cache_paths: vec![],
+        shared_cache: false,
+        link_profile: None,
+    };
+    let info = SubmitInfo {
+        produces: vec![],
+        outputs: Vec::new(),
+        externs: vec![],
+        input: base,
+        search_dirs: vec![],
+        link_libs: vec![],
+    };
+    peer.send(&Message::Stdout {
+        line: "fixture".into(),
+    })
+    .await
+    .unwrap();
+    let end = node
+        .drive_remote_inner(
+            &mut wrapper,
+            &mut link,
+            &spec,
+            &info,
+            Source::Cache(Origin::Local),
+            false,
+            &Liveness::new(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(end, RemoteEnd::WrapperGone));
+}
+
+#[tokio::test]
+async fn compile_timing_remote_requires_a_successful_accepted_job() {
     use crate::proto::{JobId, PathStyle, ToolchainId};
-    for (code, started, cache) in [
-        (0, true, false),
-        (1, true, false),
-        (0, false, false),
-        (0, true, true),
+    for (code, started, cache, accept) in [
+        (0, true, false, true),
+        (1, true, false, true),
+        (0, false, false, true),
+        (0, true, true, true),
+        (0, true, false, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "timing", "peer");
@@ -137,9 +181,11 @@ async fn compile_timing_remote_excludes_failed_unstarted_and_cached_jobs() {
             needs_host: false,
             cache_paths: vec![],
             shared_cache: false,
+            link_profile: None,
         };
         let info = SubmitInfo {
             produces: vec![],
+            outputs: Vec::new(),
             externs: vec![],
             input: path("/src/lib.rs"),
             search_dirs: vec![],
@@ -160,7 +206,7 @@ async fn compile_timing_remote_excludes_failed_unstarted_and_cached_jobs() {
             }
         };
         let (mut link, mut peer) = duplex_link();
-        let (mut wrapper, _client) = duplex_link();
+        let (mut wrapper, mut client) = duplex_link();
         let peer_task = tokio::spawn(async move {
             if !cache {
                 assert!(matches!(
@@ -178,12 +224,23 @@ async fn compile_timing_remote_excludes_failed_unstarted_and_cached_jobs() {
         std::fs::create_dir(&package).unwrap();
         std::fs::write(package.join("lib.rs"), b"pub fn test() {}").unwrap();
         let live = Liveness::with_package_root(Some(package));
-        assert!(matches!(
-            node.drive_remote_inner(&mut wrapper, &mut link, &spec, &info, source, false, &live)
-                .await
-                .unwrap(),
-            RemoteEnd::Done(_)
-        ));
+        let RemoteEnd::Done(done) = node
+            .drive_remote_inner(&mut wrapper, &mut link, &spec, &info, source, false, &live)
+            .await
+            .unwrap()
+        else {
+            panic!("expected delivered result")
+        };
+        assert_eq!(client.recv().await.unwrap(), Some(Message::Exit { code }));
+        if accept && code == 0 {
+            client.send(&Message::ResultAccepted).await.unwrap();
+        } else {
+            use tokio::io::AsyncWriteExt;
+            client.stream.shutdown().await.unwrap();
+        }
+        let replay = cache.then_some(super::super::cache::Replay::Farm);
+        node.after_done(&mut wrapper, &info, &live, None, done, replay)
+            .await;
         peer_task.await.unwrap();
         let counters = node.counters_snapshot();
         let count = |name: &str| {
@@ -192,7 +249,7 @@ async fn compile_timing_remote_excludes_failed_unstarted_and_cached_jobs() {
                 .find(|(key, _)| key == name)
                 .map_or(0, |(_, v)| *v)
         };
-        let measured = code == 0 && started && !cache;
+        let measured = code == 0 && started && !cache && accept;
         assert_eq!(count("compile_remote_samples"), u64::from(measured));
         assert_eq!(
             count("compile_remote_source.small.samples"),

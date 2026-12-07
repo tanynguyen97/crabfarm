@@ -434,3 +434,26 @@ async fn status_queries_can_observe_a_protocol7_node() {
 async fn activity_queries_can_observe_a_protocol7_node() {
     query_protocol7_node(true).await;
 }
+
+#[test]
+fn reports_default_to_build_commands_with_a_process_opt_out() {
+    let enabled = |args: &[&str], value: Option<&str>| {
+        build_report::enabled(
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            value.map(std::ffi::OsStr::new),
+        )
+    };
+    assert!(enabled(&["+stable", "build"], None));
+    assert!(enabled(&["check"], Some("1")));
+    assert!(!enabled(&["build"], Some("0")));
+    for args in [
+        vec!["build", "--help"],
+        vec!["--version"],
+        vec!["help", "build"],
+        vec!["metadata"],
+        vec!["clean"],
+    ] {
+        assert!(!enabled(&args, None));
+    }
+    assert!(enabled(&["run", "--", "--help"], None));
+}

@@ -139,6 +139,28 @@ pub(super) fn render_job_args(
     out
 }
 
+/// Final executable links must never fall back to rustc's default linker.
+pub(super) fn checked_link_args(
+    spec: &JobSpec,
+    map: &SandboxMap,
+    toolchain: &Installed,
+    jobs_dir: &Path,
+) -> anyhow::Result<Vec<String>> {
+    if spec.link_profile.is_some() {
+        for arg in &spec.args {
+            if let Arg::PrefixedPath { prefix, path } = arg
+                && prefix.ends_with("linker=")
+            {
+                anyhow::ensure!(
+                    linker_on_this_peer(spec, toolchain, jobs_dir, path).is_some(),
+                    "verified linker is unavailable"
+                );
+            }
+        }
+    }
+    Ok(render_job_args(spec, map, toolchain, jobs_dir))
+}
+
 /// A macOS dynamic library records the path it was linked to as its own
 /// install name, which would be the sandbox path (CF-29). Nothing resolves a
 /// proc-macro through its install name (rustc loads it by path), so the name is

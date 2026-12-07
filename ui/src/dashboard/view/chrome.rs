@@ -110,11 +110,23 @@ impl Dashboard {
             } else {
                 style::Role::Primary
             };
+            let enabled = !s.busy && s.dialog.is_none();
             let mut control = button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
                 .padding([9, 12])
                 .width(Length::Fill)
-                .style(move |theme, status| style::control(theme, status, role));
-            let message = (!s.busy && s.dialog.is_none()).then_some(Message::Act(action));
+                .style(move |theme, status| {
+                    // Iced defaults a rebuilt button to Disabled until its next redraw event.
+                    // Use the action's availability so preference changes do not dim it.
+                    let status = if !enabled {
+                        button::Status::Disabled
+                    } else if matches!(status, button::Status::Disabled) {
+                        button::Status::Active
+                    } else {
+                        status
+                    };
+                    style::control(theme, status, role)
+                });
+            let message = enabled.then_some(Message::Act(action));
             if let Some(message) = &message {
                 control = control.on_press(message.clone());
             }
@@ -143,17 +155,19 @@ impl Dashboard {
                 container(
                     text(if s.busy {
                         "Working…"
-                    } else if s.snapshot.as_ref().is_some_and(|s| s.running) {
-                        "●  Node running"
                     } else {
-                        "○  Node stopped"
+                        match &s.snapshot {
+                            Some(snapshot) if snapshot.local.is_some() => "●  Node running",
+                            Some(snapshot) if !snapshot.running => "○  Node stopped",
+                            _ => "○  Node status unavailable",
+                        }
                     })
                     .size(style::CAPTION_SIZE)
                 )
                 .padding([8, 4])
                 .style(|theme| container::Style {
                     text_color: Some(
-                        if !s.busy && s.snapshot.as_ref().is_some_and(|s| s.running) {
+                        if !s.busy && s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
                             style::colors(theme).success
                         } else {
                             style::colors(theme).muted

@@ -1,6 +1,6 @@
 //! Input collection and hashing for scheduling and compile-cache keys.
 
-use super::SubmitInfo;
+use super::{SubmitInfo, under_prefix};
 use crate::depgraph::is_proc_macro_lib;
 use crate::inputs::{self, CollectError};
 use crate::node::{Node, lock};
@@ -8,6 +8,41 @@ use crate::proto::{BlobHash, ClientPath, EnvValue, InputFile, JobSpec, LocalReas
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Input preparation has no access to transport, admission, activity or node lifecycle.
+struct PreparationContext {
+    policy: PreparationPolicy,
+    data_dir: PathBuf,
+    dependencies: Arc<std::sync::Mutex<crate::depgraph::DepGraph>>,
+    hashes: Arc<std::sync::Mutex<inputs::HashCache>>,
+    link_compiler: Option<crate::toolchain::Installed>,
+}
+
+struct PreparationPolicy {
+    extra_inputs: Vec<crate::config::ExtraInputs>,
+    local_only: Vec<String>,
+    sensitive: Vec<String>,
+    remote_linking: bool,
+}
+
+impl PreparationContext {
+    fn from_node(node: &Node, spec: &JobSpec) -> Self {
+        Self {
+            policy: PreparationPolicy {
+                extra_inputs: node.cfg.extra_inputs.clone(),
+                local_only: node.cfg.local_only.clone(),
+                sensitive: node.cfg.sensitive.clone(),
+                remote_linking: node.cfg.remote_linking,
+            },
+            data_dir: node.data_dir.clone(),
+            dependencies: node.depgraph.clone(),
+            hashes: node.hashes.clone(),
+            link_compiler: spec
+                .link_profile
+                .and_then(|_| node.toolchains.installed_for(&spec.toolchain, &spec.target)),
+        }
+    }
+}
 
 pub(super) fn env_path(spec: &JobSpec, name: &str) -> Option<ClientPath> {
     spec.env
@@ -38,6 +73,7 @@ struct Built {
     files: HashMap<BlobHash, PathBuf>,
     has_proc_macro: bool,
     macros: Vec<BlobHash>,
+    has_declared: bool,
 }
 
 /// Why preparing a job's inputs failed. Kept richer than `LocalReason` so
@@ -47,6 +83,7 @@ struct Built {
 pub(super) enum PrepError {
     Local(LocalReason),
     UnknownDep(crate::depgraph::Unknown),
+    StrictProcMacro,
 }
 
 /// True when `spec.args` compiles a `proc-macro` crate (which links and needs
@@ -75,10 +112,111 @@ fn is_proc_macro_crate(spec: &JobSpec) -> bool {
     false
 }
 
+fn same_path(a: &ClientPath, b: &ClientPath) -> bool {
+    a.starts_with(b) && b.starts_with(a)
+}
+
+/// Resolve the operator's exact package match. Do not allow a declaration to
+/// follow aliases or to override a policy on either spelling of a file.
+fn declared_files(
+    context: &PreparationContext,
+    package: &std::path::Path,
+    spec: &JobSpec,
+    info: &SubmitInfo,
+) -> Result<HashSet<ClientPath>, PrepError> {
+    let fail = PrepError::Local(LocalReason::NotEligible);
+    let Some(package) = ClientPath::from_local(package, std::path::Path::new(".")) else {
+        return Err(fail);
+    };
+    let Some(entry) = context.policy.extra_inputs.iter().find(|entry| {
+        ClientPath::parse(package.style, &entry.package).is_some_and(|p| same_path(&package, &p))
+    }) else {
+        return Ok(HashSet::new());
+    };
+    let canonical = |path: &ClientPath| {
+        ClientPath::from_local(
+            &path.to_local().canonicalize().ok()?,
+            std::path::Path::new("."),
+        )
+    };
+    let home = ClientPath::from_local(&context.data_dir, std::path::Path::new("."))
+        .ok_or(PrepError::Local(LocalReason::NotEligible))?;
+    let real_home = canonical(&home).ok_or(PrepError::Local(LocalReason::NotEligible))?;
+    let protected = |path: &ClientPath| {
+        under_prefix(&context.policy.local_only, path)
+            || under_prefix(&context.policy.sensitive, path)
+            || path.starts_with(&home)
+            || path.starts_with(&real_home)
+    };
+    if !canonical(&package).is_some_and(|p| same_path(&package, &p)) {
+        return Err(fail);
+    }
+    entry
+        .files
+        .iter()
+        .map(|file| {
+            let path = ClientPath::parse(package.style, file)
+                .ok_or(PrepError::Local(LocalReason::NotEligible))?;
+            let resolved = canonical(&path).ok_or(PrepError::Local(LocalReason::NotEligible))?;
+            if protected(&path) || protected(&resolved) {
+                return Err(PrepError::Local(LocalReason::LocalOnlyPath));
+            }
+            if !same_path(&path, &resolved)
+                || path.starts_with(&spec.out_dir)
+                || info.outputs.iter().any(|output| same_path(&path, output))
+            {
+                return Err(PrepError::Local(LocalReason::NotEligible));
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
 /// Collect and hash everything the job needs (DESIGN section 8).
-fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built, PrepError> {
-    let pkg = env_path(spec, "CARGO_MANIFEST_DIR")
-        .map(|p| p.to_local())
+fn build_inputs(
+    context: &PreparationContext,
+    spec: &JobSpec,
+    info: &SubmitInfo,
+    policy: crate::config::ProcMacroPolicy,
+) -> Result<Built, PrepError> {
+    if let Some(expected) = spec.link_profile {
+        if !context.policy.remote_linking
+            || !info.externs.is_empty()
+            || !info.link_libs.is_empty()
+            || info
+                .search_dirs
+                .iter()
+                .any(|(kind, _)| kind != "dependency")
+            || !spec.no_retain
+        {
+            return Err(PrepError::Local(LocalReason::Linking));
+        }
+        let installed = context
+            .link_compiler
+            .as_ref()
+            .ok_or(PrepError::Local(LocalReason::Linking))?;
+        let profile = crabfarm_compiler::msvc_linking::discover(&installed.rustc)
+            .map_err(|_| PrepError::Local(LocalReason::Linking))?;
+        if profile.fingerprint != expected {
+            return Err(PrepError::Local(LocalReason::Linking));
+        }
+    }
+    // Use the same verified closure for strict policy and for shipping inputs.
+    // Unknown or changed dependencies cannot enter the cache or go remote.
+    let need_rlib = is_proc_macro_crate(spec);
+    let dependencies = lock(&context.dependencies).snapshot_for(&info.externs, need_rlib);
+    let closure = dependencies
+        .closure_for(&info.externs, need_rlib)
+        .map_err(PrepError::UnknownDep)?;
+    let has_proc_macro = closure.iter().any(is_proc_macro_lib);
+    if has_proc_macro && policy == crate::config::ProcMacroPolicy::Strict {
+        return Err(PrepError::StrictProcMacro);
+    }
+
+    let manifest = env_path(spec, "CARGO_MANIFEST_DIR");
+    let pkg = manifest
+        .as_ref()
+        .map(ClientPath::to_local)
         .or_else(|| info.input.to_local().parent().map(PathBuf::from))
         .ok_or(PrepError::Local(LocalReason::NotEligible))?;
     let out_dir_env = env_path(spec, "OUT_DIR").map(|p| p.to_local());
@@ -88,14 +226,22 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
         .filter(|(k, _)| k == "native" || k == "all")
         .map(|(k, p)| (k.clone(), p.to_local()))
         .collect();
+    let declared = if manifest
+        .as_ref()
+        .is_some_and(|root| info.input.starts_with(root))
+    {
+        declared_files(context, &pkg, spec, info)?
+    } else {
+        HashSet::new()
+    };
     let collected = inputs::collect(
         &pkg,
         out_dir_env.as_deref(),
         &search,
         &info.link_libs,
         spec.target.contains("msvc"),
-    )
-    .map_err(|e| match e {
+    );
+    let collect_error = |e| match e {
         CollectError::FileTooLarge { .. } | CollectError::TotalTooLarge { .. } => {
             tracing::info!(
                 crate_name = spec.crate_name.as_str(),
@@ -117,13 +263,17 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
             );
             PrepError::Local(LocalReason::NotEligible)
         }
-    })?;
+    };
+    let mut collected = collected.map_err(collect_error)?;
+    for path in &declared {
+        if let Err(error) = collected.add_declared(&path.to_local(), &pkg, out_dir_env.as_deref()) {
+            return Err(match error {
+                CollectError::Io(_) => PrepError::Local(LocalReason::NotEligible),
+                other => collect_error(other),
+            });
+        }
+    }
 
-    let need_rlib = is_proc_macro_crate(spec);
-    let closure = lock(&node.depgraph)
-        .closure_for(&info.externs, need_rlib)
-        .map_err(PrepError::UnknownDep)?;
-    let has_proc_macro = closure.iter().any(is_proc_macro_lib);
     let macro_paths: Vec<ClientPath> = closure
         .iter()
         .filter(|c| is_proc_macro_lib(c))
@@ -134,15 +284,21 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
     let mut inputs_out: Vec<InputFile> = Vec::new();
     let mut files: HashMap<BlobHash, PathBuf> = HashMap::new();
     let mut total = collected.total;
-    let mut add = |path: PathBuf, executable: bool| -> Result<(), PrepError> {
+    let mut add = |path: PathBuf, executable: bool, collected_size: u64| -> Result<(), PrepError> {
         let client = ClientPath::from_local(&path, std::path::Path::new("."))
             .ok_or(PrepError::Local(LocalReason::NotEligible))?;
         if !seen.insert(client.clone()) {
             return Ok(());
         }
-        let (hash, size) = lock(&node.hashes)
-            .hash(&client, &path)
-            .map_err(|_| PrepError::Local(LocalReason::NotEligible))?;
+        let (hash, size) = if declared.iter().any(|p| same_path(p, &client)) {
+            inputs::hash_declared(&path)
+        } else {
+            lock(&context.hashes).hash(&client, &path)
+        }
+        .map_err(|_| PrepError::Local(LocalReason::NotEligible))?;
+        if size != collected_size {
+            return Err(PrepError::Local(LocalReason::NotEligible));
+        }
         inputs_out.push(InputFile {
             path: client,
             hash,
@@ -152,8 +308,8 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
         files.entry(hash).or_insert(path);
         Ok(())
     };
-    for (path, _size, exec) in collected.files {
-        add(path, exec)?;
+    for (path, size, exec) in collected.files {
+        add(path, exec, size)?;
     }
     for c in closure {
         let local = c.to_local();
@@ -179,7 +335,7 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
             );
             return Err(PrepError::Local(LocalReason::TooLarge));
         }
-        add(local, false)?;
+        add(local, false, size)?;
     }
     let mut macros: Vec<BlobHash> = inputs_out
         .iter()
@@ -193,10 +349,20 @@ fn build_inputs(node: &Node, spec: &JobSpec, info: &SubmitInfo) -> Result<Built,
         files,
         has_proc_macro,
         macros,
+        has_declared: !declared.is_empty(),
     })
 }
 
 impl Node {
+    pub(super) fn note_strict_proc_macro(&self, crate_name: &str) -> LocalReason {
+        self.count("proc_macro_strict_local", 1);
+        tracing::info!(
+            crate_name,
+            "running locally: strict proc-macro input policy"
+        );
+        LocalReason::NotEligible
+    }
+
     /// Collect and hash the inputs of a job and complete its spec with them
     /// (DESIGN section 8). Shared by the scheduler and the compile cache, whose
     /// key needs the same hashes.
@@ -205,17 +371,20 @@ impl Node {
         mut spec: JobSpec,
         info: &SubmitInfo,
         sensitive: bool,
+        policy: crate::config::ProcMacroPolicy,
     ) -> Result<Prepared, PrepError> {
         // Inputs cost disk and CPU.
+        let started = std::time::Instant::now();
         let _prep = self
             .prep_sem
             .acquire()
             .await
             .map_err(|_| PrepError::Local(LocalReason::NotEligible))?;
-        let node = self.clone();
+        let context = PreparationContext::from_node(self, &spec);
         let spec_for_build = spec.clone();
         let info_for_build = SubmitInfo {
             produces: Vec::new(),
+            outputs: Vec::new(),
             externs: info.externs.clone(),
             input: info.input.clone(),
             search_dirs: info.search_dirs.clone(),
@@ -223,12 +392,14 @@ impl Node {
         };
         let built = self
             .tasks
-            .blocking(move || build_inputs(&node, &spec_for_build, &info_for_build))
-            .await
-            .map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
+            .blocking(move || build_inputs(&context, &spec_for_build, &info_for_build, policy))
+            .await;
+        self.time_since("prepare", started);
+        let built = built.map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
 
         spec.needs_host |= built.has_proc_macro;
         spec.shared_cache = !spec.cache_paths.is_empty()
+            && !built.has_declared
             && !spec.needs_host
             && spec.extra_env.is_empty()
             && spec.build_env.is_empty()
@@ -245,7 +416,7 @@ impl Node {
                 1,
             );
         }
-        spec.no_retain = !self.settings().retain_blobs || sensitive;
+        spec.no_retain |= !self.settings().retain_blobs || sensitive;
         let mut dirs: Vec<ClientPath> = vec![spec.out_dir.clone()];
         dirs.extend(info.search_dirs.iter().map(|(_, p)| p.clone()));
         dirs.extend(env_path(&spec, "OUT_DIR"));

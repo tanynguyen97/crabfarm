@@ -7,11 +7,10 @@
 //! ([`diagnose`], tested), so the checks never change anything by looking.
 //! Nothing here edits PATH, the environment, the firewall or a project file.
 
-use crate::cargo_cmd;
 use crate::proto::{PeerInfo, Status};
 use crate::{config, ipc, service};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -110,17 +109,14 @@ pub struct Facts {
 // ------------------------------------------------------------------ command
 
 fn apply(fix: Fix, data_dir: &Path, exe: &Path) -> anyhow::Result<String> {
-    use service::Host;
     match fix {
         Fix::StartNode => {
             let daemon = service::daemon_path(exe)?;
-            service::RealHost::new(data_dir.to_path_buf()).start_detached(&daemon)?;
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                if cargo_cmd::query_status(data_dir).is_some() {
-                    return Ok("started the node".into());
-                }
-                std::thread::sleep(Duration::from_millis(250));
+            crate::daemon::request_start(data_dir, &daemon)?;
+            if crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(10))
+                == crate::daemon::Readiness::Ready
+            {
+                return Ok("started the node".into());
             }
             anyhow::bail!(
                 "started crabfarmd, but it does not answer yet; see the log in {}",

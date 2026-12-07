@@ -49,9 +49,11 @@ fn debug_redacts_secrets_and_keeps_the_rest_readable() {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
         extra_env: vec![],
         build_env: vec![],
     };
+    assert!(!format!("{spec:?}").contains("hunter2"));
     let job = format!(
         "{:?}",
         Message::JobRequest {
@@ -86,4 +88,30 @@ fn peer_text_is_escaped_and_truncated() {
         }
     );
     assert!(e.len() < 260 && !e.contains("FORGED"), "{e}");
+}
+
+#[test]
+fn diagnostic_payloads_are_never_debug_logged() {
+    for message in [
+        Message::Stdout {
+            line: "PRIVATE_SENTINEL".into(),
+        },
+        Message::Stderr {
+            line: "PRIVATE_SENTINEL".into(),
+        },
+        Message::Error {
+            message: "PRIVATE_SENTINEL".into(),
+        },
+    ] {
+        assert!(!format!("{message:?}").contains("PRIVATE_SENTINEL"));
+    }
+    assert!(
+        !format!(
+            "{:?}",
+            LocalCapture {
+                lines: vec![(false, "PRIVATE_SENTINEL".into())]
+            }
+        )
+        .contains("PRIVATE_SENTINEL")
+    );
 }

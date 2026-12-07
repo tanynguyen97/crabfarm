@@ -19,7 +19,7 @@ use arguments::check_crate_name;
 pub use arguments::validate_args;
 pub use environment::{
     APPLE_DEPLOYMENT_VARS, MAX_BUILD_ENV, MAX_BUILD_ENV_NAME, build_env_name_ok, design_env,
-    env_name_eq, extra_env_name_ok, validate_env,
+    env_name_eq, env_name_key, extra_env_name_ok, validate_env,
 };
 pub use limits::{MAX_DIRS, MAX_INPUT_FILES, MAX_MATERIALIZED_BYTES, check_caps, check_collisions};
 
@@ -43,6 +43,20 @@ pub struct Policy<'a> {
 /// Everything that can be decided without touching the file system.
 pub fn validate_spec(spec: &JobSpec, policy: &Policy) -> Result<(), String> {
     check_caps(spec)?;
+    if spec.link_profile.is_some() != crate::msvc_linking::eligible_args(&spec.args) {
+        return Err("executable profile and invocation disagree".into());
+    }
+    if spec.link_profile.is_some()
+        && (spec.target != crate::msvc_linking::TARGET
+            || spec.toolchain.host != policy.peer_host
+            || spec.target != policy.peer_host
+            || !spec.no_retain
+            || !spec.needs_host
+            || spec.shared_cache
+            || !spec.cache_paths.is_empty())
+    {
+        return Err("invalid executable linking policy".into());
+    }
     let same_host = spec.toolchain.host == policy.peer_host;
     if !same_host {
         if spec.needs_host

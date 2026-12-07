@@ -30,13 +30,7 @@ pub fn eligible(status: &Status, needs: &JobNeeds) -> bool {
     if needs.needs_host && status.host_triple != needs.local_host {
         return false;
     }
-    status
-        .toolchains
-        .iter()
-        .zip(&status.targets)
-        .any(|(t, targets)| {
-            t.same_compiler(needs.toolchain) && targets.iter().any(|x| x == needs.target)
-        })
+    crabfarm_compiler::toolchain::advertised_target(status, needs.toolchain, needs.target)
 }
 
 /// Score points lost for uploading `upload_bytes`: one reference slot per second.

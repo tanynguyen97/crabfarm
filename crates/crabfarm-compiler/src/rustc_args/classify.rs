@@ -4,7 +4,8 @@ use super::parser::{
     ALLOWED_EMIT, LINK_CRATE_TYPES, SEARCH_KINDS, Tok, codegen_key_remote_ok, looks_absolute,
     parse_flag,
 };
-use super::{ClassifyOptions, RemoteCandidate};
+use super::{ArtifactPlan, ClassifyOptions, LocalClassification, RemoteCandidate};
+use crate::proto::LocalReason;
 use crate::proto::{Arg, ClientPath, PathStyle};
 
 struct Ctx<'a> {
@@ -77,7 +78,7 @@ fn push_original(out: &mut Vec<Arg>, tok: &Tok) {
 pub(super) fn classify_inner(
     args: &[String],
     opts: &ClassifyOptions,
-) -> Result<RemoteCandidate, String> {
+) -> Result<RemoteCandidate, LocalClassification> {
     let cwd_str = opts.cwd.to_str().ok_or("cwd is not UTF-8")?;
     let cwd = ClientPath::parse(opts.style, cwd_str)
         .ok_or("cwd is not an absolute path of the client style")?;
@@ -90,6 +91,7 @@ pub(super) fn classify_inner(
     let mut out: Vec<Arg> = Vec::with_capacity(args.len() + 2);
     let mut crate_name: Option<String> = None;
     let mut crate_types: Vec<String> = Vec::new();
+    let mut is_test = false;
     let mut target: Option<String> = None;
     let mut input: Option<ClientPath> = None;
     let mut out_dir: Option<ClientPath> = None;
@@ -109,7 +111,12 @@ pub(super) fn classify_inner(
             "-vV" | "-V" | "--version" | "-h" | "--help" => {
                 return Err("version or help query".into());
             }
-            "--test" => return Err("test harness build".into()),
+            "--test" => {
+                is_test = true;
+                out.push(Arg::Plain(a.clone()));
+                i += 1;
+                continue;
+            }
             "-" => return Err("input from stdin".into()),
             "-g" | "-O" | "-v" | "--verbose" => {
                 out.push(Arg::Plain(a.clone()));
@@ -149,7 +156,10 @@ pub(super) fn classify_inner(
                 "--target" => {
                     let v = &tok.value;
                     if v.ends_with(".json") || v.contains('/') || v.contains('\\') {
-                        return Err("custom target specification file".into());
+                        return Err(LocalClassification::new(
+                            LocalReason::CustomTarget,
+                            "custom target specification file",
+                        ));
                     }
                     target = Some(v.clone());
                     push_original(&mut out, &tok);
@@ -206,12 +216,15 @@ pub(super) fn classify_inner(
                     push_original(&mut out, &tok);
                 }
                 "--emit" => {
+                    if tok.value.split(',').any(str::is_empty) {
+                        return Err("empty --emit kind".into());
+                    }
                     let items: Vec<&str> = tok.value.split(',').filter(|s| !s.is_empty()).collect();
                     let has_path = items.iter().any(|it| it.contains('='));
                     for it in &items {
                         let kind = it.split_once('=').map_or(*it, |(k, _)| k);
                         if !ALLOWED_EMIT.contains(&kind) {
-                            return Err(format!("--emit {kind}"));
+                            return Err(format!("--emit {kind}").into());
                         }
                         if !emits.iter().any(|e| e == kind) {
                             emits.push(kind.to_string());
@@ -270,13 +283,21 @@ pub(super) fn classify_inner(
                             if cx.opts.strip_incremental {
                                 // Dropped for the remote run; the local fallback still has it.
                             } else {
-                                return Err("-C incremental".into());
+                                return Err(LocalClassification::new(
+                                    LocalReason::Incremental,
+                                    "-C incremental",
+                                ));
                             }
                         }
                         "target-cpu" if val == "native" => {
-                            return Err("-C target-cpu=native".into());
+                            return Err(LocalClassification::new(
+                                LocalReason::NativeCpu,
+                                "-C target-cpu=native",
+                            ));
                         }
-                        "profile-generate" | "profile-use" => return Err(format!("-C {key}")),
+                        "profile-generate" | "profile-use" => {
+                            return Err(format!("-C {key}").into());
+                        }
                         "linker" if looks_absolute(cx.style, val) => {
                             let (arg, _) = cx.path_arg(&tok, "linker=", val)?;
                             push_flag_and(&mut out, &tok, arg);
@@ -292,10 +313,10 @@ pub(super) fn classify_inner(
                             push_original(&mut out, &tok);
                         }
                         _ if !codegen_key_remote_ok(key) => {
-                            return Err(format!("-C {key} is not allowed on a peer"));
+                            return Err(format!("-C {key} is not allowed on a peer").into());
                         }
                         _ if looks_absolute(cx.style, val) => {
-                            return Err(format!("-C {key} takes a path"));
+                            return Err(format!("-C {key} takes a path").into());
                         }
                         _ => push_original(&mut out, &tok),
                     }
@@ -311,13 +332,13 @@ pub(super) fn classify_inner(
             if let Some((flag, v)) = a.split_once('=')
                 && looks_absolute(cx.style, v)
             {
-                return Err(format!("unknown flag {flag} with a path value"));
+                return Err(format!("unknown flag {flag} with a path value").into());
             }
             if let Some(next) = args.get(i + 1)
                 && !next.starts_with('-')
                 && looks_absolute(cx.style, next)
             {
-                return Err(format!("unknown flag {a} followed by a path"));
+                return Err(format!("unknown flag {a} followed by a path").into());
             }
             out.push(Arg::Plain(a.clone()));
             i += 1;
@@ -343,34 +364,53 @@ pub(super) fn classify_inner(
         .filter(|n| !n.is_empty())
         .ok_or("no --crate-name")?;
     let out_dir = out_dir.ok_or("no --out-dir")?;
-    // rustc's default is a binary; cargo always passes --crate-type for library builds.
+    // Cargo omits --crate-type for test harnesses; plain rustc defaults to bin.
     if crate_types.is_empty() {
-        return Err("no --crate-type".into());
-    }
-    if let Some(t) = crate_types
-        .iter()
-        .find(|t| LINK_CRATE_TYPES.contains(&t.as_str()))
-    {
-        return Err(format!("crate type {t} links"));
-    }
-    if let Some(t) = crate_types
-        .iter()
-        .find(|t| !matches!(t.as_str(), "lib" | "rlib" | "proc-macro"))
-    {
-        return Err(format!("unknown crate type {t}"));
-    }
-    let is_proc_macro = crate_types.iter().any(|t| t == "proc-macro");
-    if is_proc_macro && crate_types.len() > 1 {
-        return Err("proc-macro mixed with other crate types".into());
-    }
-    // The executor refuses these anyway; saying so here saves the round trip.
-    if is_proc_macro && link_arg_values.iter().any(|v| v.contains(['/', '\\'])) {
-        return Err("-C link-arg with a path for a proc macro".into());
+        crate_types.push("bin".into());
     }
     if emits.is_empty() {
         emits.push("link".into());
     }
-
+    let metadata_only = emits
+        .iter()
+        .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
+    let links_executable =
+        !metadata_only && (is_test || crate_types.iter().any(|kind| kind == "bin"));
+    let controlled_link = links_executable
+        && opts.host_triple == crate::msvc_linking::TARGET
+        && target.as_deref().unwrap_or(opts.host_triple) == crate::msvc_linking::TARGET;
+    // The target is added below; validate the same complete args the peer sees.
+    let mut profile_args = out.clone();
+    if target.is_none() {
+        profile_args.extend([
+            Arg::Plain("--target".into()),
+            Arg::Plain(opts.host_triple.into()),
+        ]);
+    }
+    let controlled_link = controlled_link && crate::msvc_linking::eligible_args(&profile_args);
+    (if controlled_link {
+        Ok(())
+    } else {
+        super::output_types_ok(&crate_types, is_test, metadata_only)
+    })
+    .map_err(|why| {
+        let reason = if is_test {
+            LocalReason::TestHarness
+        } else if crate_types
+            .iter()
+            .any(|kind| LINK_CRATE_TYPES.contains(&kind.as_str()))
+        {
+            LocalReason::Linking
+        } else {
+            LocalReason::UnsupportedInvocation
+        };
+        LocalClassification::new(reason, why)
+    })?;
+    let is_proc_macro = crate_types.iter().any(|kind| kind == "proc-macro");
+    // The executor refuses these anyway; saying so here saves the round trip.
+    if is_proc_macro && link_arg_values.iter().any(|v| v.contains(['/', '\\'])) {
+        return Err("-C link-arg with a path for a proc macro".into());
+    }
     let (target, added_target) = match target {
         Some(t) => (t, false),
         None => {
@@ -380,16 +420,45 @@ pub(super) fn classify_inner(
         }
     };
 
-    let produces = produces(
+    let produced_outputs = produces(
         &cx,
         &out_dir,
         &crate_name,
         &extra,
         is_proc_macro,
+        links_executable,
         &emits,
         &emit_paths,
-        o_path,
+        o_path.clone(),
     )?;
+    let dep_info = if emits.iter().any(|kind| kind == "dep-info") {
+        Some(
+            emit_paths
+                .iter()
+                .rev()
+                .find(|(kind, _)| kind == "dep-info")
+                .map(|(_, path)| path.clone())
+                .or_else(|| cx.join(&out_dir, &format!("{crate_name}{extra}.d")))
+                .ok_or("cannot build dep-info file name")?,
+        )
+    } else {
+        None
+    };
+    let produces = if is_test || crate_types.iter().any(|kind| kind == "bin") {
+        Vec::new()
+    } else {
+        produced_outputs.clone()
+    };
+    let mut required = produced_outputs;
+    required.extend(dep_info.iter().cloned());
+    let artifact_plan = ArtifactPlan {
+        dep_info,
+        required,
+        complete: emits
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "metadata" | "link" | "dep-info"))
+            && !(o_path.is_some() && emits.len() != 1),
+    };
 
     Ok(RemoteCandidate {
         args: out,
@@ -403,7 +472,10 @@ pub(super) fn classify_inner(
         search_dirs,
         link_libs,
         emits,
+        artifacts: artifact_plan,
         is_proc_macro,
+        is_test,
+        links_executable,
         produces,
     })
 }
@@ -415,6 +487,7 @@ fn produces(
     name: &str,
     extra: &str,
     is_proc_macro: bool,
+    links_executable: bool,
     emits: &[String],
     emit_paths: &[(String, ClientPath)],
     o_path: Option<ClientPath>,
@@ -429,12 +502,13 @@ fn produces(
     };
     let mut out: Vec<ClientPath> = Vec::new();
     for kind in emits.iter().filter(|e| *e == "link" || *e == "metadata") {
-        let path = match emit_paths.iter().find(|(k, _)| k == kind) {
+        let path = match emit_paths.iter().rev().find(|(k, _)| k == kind) {
             Some((_, p)) => p.clone(),
             None => {
-                let file = match (kind.as_str(), is_proc_macro) {
-                    ("metadata", _) => format!("lib{name}{extra}.rmeta"),
-                    (_, true) => proc_macro_file.clone(),
+                let file = match (kind.as_str(), is_proc_macro, links_executable) {
+                    ("metadata", _, _) => format!("lib{name}{extra}.rmeta"),
+                    (_, true, _) => proc_macro_file.clone(),
+                    (_, _, true) => format!("{name}{extra}.exe"),
                     _ => format!("lib{name}{extra}.rlib"),
                 };
                 cx.join(out_dir, &file)

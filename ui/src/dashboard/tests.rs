@@ -468,6 +468,66 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
 }
 
 #[test]
+fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Activity;
+    ui.state.snapshot = Some(Box::new(backend::Snapshot {
+        in_farm: true,
+        can_invite: false,
+        running: true,
+        autostart: Err(crate::backend::StartupUnavailable::DataHome),
+        local: Some(crabfarm::proto::Status {
+            node_id: crabfarm::proto::NodeId([1; 16]),
+            node_name: "fixture".into(),
+            host_triple: "fixture".into(),
+            slots_total: 1,
+            slots_busy: 0,
+            queue_len: 0,
+            speed: 100,
+            toolchains: vec![],
+            targets: vec![],
+            accepting: true,
+        }),
+        peers: vec![],
+        counters: vec![
+            ("local.RemoteFailed".into(), 1),
+            ("local.Incremental".into(), 9),
+            ("local.NotEligible".into(), 3),
+            ("proc_macro_strict_local".into(), 3),
+        ],
+        settings: Default::default(),
+        cache_path: std::path::absolute("fixture-cache").unwrap(),
+        jobs: Some(vec![crabfarm::proto::JobActivity {
+            job_id: crabfarm::proto::JobId([2; 16]),
+            crate_name: "fixture".into(),
+            started_unix_ms: 1,
+            elapsed_ms: 1,
+            destination: Some(crabfarm::proto::JobDestination::Local),
+            state: crabfarm::proto::JobState::Succeeded,
+            local_reason: Some(crabfarm::proto::LocalReason::Incremental),
+        }]),
+    }));
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("[profile.dev] incremental = false"), "{text}");
+    assert!(
+        text.contains("StrictProcMacro 3 · intentional local work"),
+        "{text}"
+    );
+    assert!(text.contains("RemoteFailed 1 · local retry"), "{text}");
+    assert!(!text.contains("NotEligible 3"), "{text}");
+    assert!(text.find("Incremental 9").unwrap() < text.find("RemoteFailed 1").unwrap());
+    assert!(
+        text.contains("Jobs bypassing this node are not recorded"),
+        "{text}"
+    );
+    assert!(ui.blocks.iter().any(|b| matches!(
+        b, Block::JobRow { id: Some(_), cells, .. }
+        if cells[5].text() == "Incremental · intentional local work"
+    )));
+}
+
+#[test]
 fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
@@ -666,6 +726,58 @@ fn returning_from_cache_review_keeps_destination_and_mode() {
     assert_eq!(ui.cache_destination, destination);
     assert_eq!(ui.cache_mode, crabfarm::cache_admin::ChangeMode::Empty);
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn appearance_saves_keep_start_stop_and_restart_available() {
+    let appearance_actions = [
+        Action::Theme(ThemeChoice::Dark),
+        Action::Accent(AccentChoice::Blue),
+        #[cfg(windows)]
+        Action::MinimizeToTray(true),
+    ];
+    for appearance in appearance_actions {
+        for node_action in [Action::Start, Action::Stop, Action::Restart] {
+            let (state, requests, replies) = State::for_test();
+            let mut ui = Dashboard::with_state(state, window::Id::unique());
+            let mut snapshot = snapshot();
+            snapshot.in_farm = true;
+            snapshot.running = !matches!(node_action, Action::Start);
+            ui.state.snapshot = Some(Box::new(snapshot));
+            ui.state.tab = Tab::Settings;
+            let _ = ui.update(Message::Act(appearance));
+            let _ = ui.update(Message::Tick);
+            assert!(matches!(
+                requests.try_recv(),
+                Ok(Request::SaveAppearance(_))
+            ));
+            assert!(
+                !ui.state.busy,
+                "saving appearance must not disable node controls"
+            );
+            if !matches!(node_action, Action::Start) {
+                let _ = ui.update(Message::Act(Action::NodeControl));
+                assert!(matches!(ui.state.dialog, Some(Dialog::NodeControl)));
+            }
+            let _ = ui.update(Message::Act(node_action));
+            match node_action {
+                Action::Start => assert!(matches!(requests.try_recv(), Ok(Request::Start))),
+                Action::Stop => assert!(matches!(requests.try_recv(), Ok(Request::Stop))),
+                Action::Restart => assert!(matches!(requests.try_recv(), Ok(Request::Restart))),
+                _ => unreachable!(),
+            }
+            assert!(ui.state.busy);
+            replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(
+                ui.state.busy,
+                "save reply must not complete the node operation"
+            );
+            replies.send(Err(crate::state::Failure::Operation)).unwrap();
+            let _ = ui.update(Message::Tick);
+            assert!(!ui.state.busy);
+        }
+    }
 }
 
 #[test]
@@ -1098,6 +1210,104 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
 }
 
 #[test]
+#[cfg(windows)]
+fn minimize_to_tray_keeps_node_control_style_across_rebuilds() {
+    use iced::advanced::{Layout, Shell, layout, mouse, renderer, widget::Tree};
+
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.active = false; // Keep periodic status polling out of the rendering fixture.
+    ui.state.tab = Tab::Settings;
+    let mut snapshot = snapshot();
+    snapshot.in_farm = true;
+    snapshot.running = true;
+    ui.state.snapshot = Some(Box::new(snapshot));
+    ui.rebuild();
+    let theme = style::theme(AccentChoice::Orange, false);
+    let mut renderer = iced::Renderer::new(iced::Font::default(), iced::Pixels(14.));
+    let size = iced::Size::new(1000., 800.);
+    let viewport = iced::Rectangle::with_size(size);
+    let mut tree = Tree::new(ui.view(ui.window).as_widget());
+
+    let mut draw_control = |ui: &Dashboard, redraw: bool| {
+        use iced::advanced::Renderer as _;
+        renderer.reset(viewport);
+        let mut view = ui.view(ui.window);
+        tree.diff(view.as_widget());
+        let node = view.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, size),
+        );
+        if redraw {
+            view.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(window::Event::RedrawRequested(std::time::Instant::now())),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut vec![]),
+                &viewport,
+            );
+        }
+        view.as_widget().draw(
+            &tree,
+            &mut renderer,
+            &theme,
+            &renderer::Style::default(),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &viewport,
+        );
+        // The bottom button in the 200px sidebar is Stop/Restart node.
+        renderer
+            .layers()
+            .iter()
+            .flat_map(|layer| &layer.quads)
+            .filter(|(quad, _)| quad.bounds.x == 14. && quad.bounds.width == 172.)
+            .max_by(|a, b| a.0.bounds.y.total_cmp(&b.0.bounds.y))
+            .map(|(quad, background)| (quad.bounds, quad.border, *background))
+            .expect("node control must be rendered")
+    };
+
+    let original = draw_control(&ui, true);
+    for enabled in [true, false] {
+        let _ = ui.update(Message::Act(Action::MinimizeToTray(enabled)));
+        assert_eq!(
+            draw_control(&ui, false),
+            original,
+            "toggle must not dim the node control"
+        );
+        let _ = ui.update(Message::Tick);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::SaveAppearance(_))
+        ));
+        assert_eq!(
+            draw_control(&ui, false),
+            original,
+            "saving must not dim the node control"
+        );
+        replies.send(Ok(backend::Reply::AppearanceSaved)).unwrap();
+        let _ = ui.update(Message::Tick);
+        assert_eq!(
+            draw_control(&ui, false),
+            original,
+            "save reply must not dim the node control"
+        );
+    }
+    ui.state.busy = true;
+    let disabled = draw_control(&ui, true);
+    assert_ne!(
+        disabled, original,
+        "a node operation must still dim the control"
+    );
+    let _ = ui.update(Message::Act(Action::MinimizeToTray(true)));
+    assert_eq!(draw_control(&ui, false), disabled);
+}
+
+#[test]
 fn startup_settings_offer_confirmed_actions_and_explain_unavailability() {
     let (mut ui, requests) = fixture();
     ui.settings_section = SettingsSection::Startup;
@@ -1396,5 +1606,35 @@ fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
     ui.rebuild();
     assert!(!page_text(&ui).contains("s/job average"));
     assert!(page_text(&ui).contains("No live counters available."));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn builds_settings_offer_strict_macro_policy_with_its_tradeoff() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    ui.settings_section = SettingsSection::Builds;
+    let mut blocks = Vec::new();
+    ui.compose_settings(&mut blocks);
+    assert!(
+        blocks
+            .iter()
+            .any(|block| matches!(block, Block::Buttons(actions)
+        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)))
+    );
+    assert!(blocks.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text().contains("Strict keeps these consumers local"))));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn strict_macro_policy_sends_typed_request_and_respects_busy_state() {
+    let (mut ui, requests) = fixture();
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let strict = crabfarm::config::ProcMacroPolicy::Strict;
+    let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
+    assert!(
+        matches!(requests.try_recv().unwrap(), Request::ProcMacroPolicy(policy) if policy == strict)
+    );
+    let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
     assert!(requests.try_recv().is_err());
 }

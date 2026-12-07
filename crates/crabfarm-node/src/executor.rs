@@ -81,11 +81,11 @@ impl Node {
             return;
         };
         let result = self.serve_reserved(submitter, &mut link, job_id).await;
-        if let Err(e) = result {
-            tracing::debug!("job connection failed: {e:#}");
+        if result.is_err() {
+            tracing::debug!("job connection failed");
             let _ = link
                 .send(Message::Error {
-                    message: format!("{e:#}"),
+                    message: "job refused or execution failed".into(),
                 })
                 .await;
         }
@@ -103,9 +103,14 @@ impl Node {
         let first = tokio::time::timeout(REQUEST_WAIT, link.recv())
             .await
             .context("no JobRequest after Reserve")?;
-        let Some(Message::JobRequest { spec, blob_key }) = first else {
-            bail!("expected JobRequest")
+        let (mut spec, blob_key, install) = match first {
+            Some(Message::JobRequest { spec, blob_key }) => (spec, blob_key, true),
+            Some(Message::DiagnosticJob { spec, blob_key }) => (spec, blob_key, false),
+            _ => bail!("expected a job request"),
         };
+        if !install {
+            spec.no_retain = true;
+        }
         if spec.job_id != job_id {
             bail!("JobRequest for a different job");
         }
@@ -122,9 +127,30 @@ impl Node {
             &self.host_triple,
             &self.data_dir.join("jobs"),
         )?;
+        if let Some(expected) = spec.link_profile {
+            anyhow::ensure!(self.cfg.remote_linking, "executable linking disabled");
+            let installed = self
+                .toolchains
+                .installed_for(&spec.toolchain, &spec.target)
+                .context("link profile requires an installed toolchain")?;
+            let profile = self
+                .tasks
+                .blocking(move || crabfarm_compiler::msvc_linking::discover(&installed.rustc))
+                .await??;
+            anyhow::ensure!(profile.fingerprint == expected, "link profile mismatch");
+        }
+        let toolchain = if install {
+            None
+        } else {
+            Some(
+                self.toolchains
+                    .installed_for(&spec.toolchain, &spec.target)
+                    .context("diagnostic requires an installed compiler and target")?,
+            )
+        };
         let mut activity = ServingActivity::new(self, submitter, &spec);
         let result = self
-            .serve_validated(submitter, link, spec, blob_key, &activity)
+            .serve_validated(submitter, link, spec, blob_key, toolchain, &activity)
             .await;
         activity.state = match &result {
             Ok(state) => *state,
@@ -147,6 +173,7 @@ impl Node {
         link: &mut Link,
         spec: JobSpec,
         blob_key: [u8; 32],
+        installed_only: Option<crate::toolchain::Installed>,
         activity: &ServingActivity,
     ) -> anyhow::Result<JobState> {
         // From here on no other job's cleanup or an eviction may delete a blob
@@ -183,7 +210,9 @@ impl Node {
                 .await?;
         }
 
-        let Some(toolchain) = self.toolchains.resolve(&spec.toolchain, &spec.target) else {
+        let Some(toolchain) =
+            installed_only.or_else(|| self.toolchains.resolve(&spec.toolchain, &spec.target))
+        else {
             // The submitter falls back; resolve() has started an install if allowed.
             self.status_changed();
             bail!("toolchain or target not available on this node");
@@ -219,8 +248,7 @@ impl Node {
         // What this job produced, for the farm's compile cache (DESIGN
         // section 16): never for a job the submitter marked `no_retain` and
         // never when this node keeps nothing (`retain_blobs = false`).
-        let mut rec = (self.cache_enabled() && !spec.no_retain)
-            .then(|| Recorder::new(ccache::cache_key(&spec)));
+        let mut rec = (self.cache_enabled() && !spec.no_retain).then(Recorder::new);
         loop {
             tokio::select! {
                 ev = erx.recv() => {
@@ -229,6 +257,9 @@ impl Node {
                         ExecEvent::Started => {
                             activity.running();
                             link.send(Message::Started).await
+                        },
+                        ExecEvent::Timing { stage, elapsed_ms } => {
+                            link.send(Message::Timing { stage, elapsed_ms }).await
                         },
                         ExecEvent::Stderr(line) => {
                             if let Some(r) = rec.as_mut() {
@@ -315,15 +346,32 @@ impl Node {
 
     /// Receive exactly the requested blobs into the store.
     async fn receive_blobs(
-        &self,
+        self: &Arc<Self>,
         link: &mut Link,
         owner: NodeId,
         key: &[u8; 32],
         spec: &JobSpec,
         missing: &[BlobHash],
     ) -> anyhow::Result<()> {
+        let key = *key;
         receive_blobs_into(link, spec, missing, BLOB_WAIT, BLOB_TOTAL, |hash, plain| {
-            self.store.put(owner, key, hash, plain)
+            let node = self.clone();
+            // The receive scope can be cancelled while this write is in flight.
+            // Keep its pin (and non-retention cleanup) with the write itself.
+            let no_retain = spec.no_retain || !self.settings().retain_blobs;
+            let pin_node = node.clone();
+            async move {
+                node.tasks
+                    .blocking(move || {
+                        let _pin = pin_node.store.pin(owner, [hash]);
+                        let result = pin_node.store.put(owner, &key, &hash, &plain);
+                        if no_retain || !pin_node.settings().retain_blobs {
+                            let _ = pin_node.store.remove(owner, &hash);
+                        }
+                        result
+                    })
+                    .await?
+            }
         })
         .await
     }
@@ -353,13 +401,13 @@ impl Drop for InputRetention<'_> {
 /// `frame_wait`, and the whole upload may not take longer than `total_wait`, so
 /// a submitter that sends one chunk every few seconds cannot hold a reserved
 /// slot for ever.
-async fn receive_blobs_into(
+async fn receive_blobs_into<F: std::future::Future<Output = anyhow::Result<()>>>(
     link: &mut Link,
     spec: &JobSpec,
     missing: &[BlobHash],
     frame_wait: Duration,
     total_wait: Duration,
-    mut put: impl FnMut(&BlobHash, &[u8]) -> anyhow::Result<()>,
+    mut put: impl FnMut(BlobHash, Vec<u8>) -> F,
 ) -> anyhow::Result<()> {
     let mut want: HashMap<BlobHash, u64> = HashMap::new();
     for h in missing {
@@ -399,7 +447,7 @@ async fn receive_blobs_into(
                     if plain.len() as u64 != size {
                         bail!("blob size differs from the job's declaration");
                     }
-                    put(&hash, &plain)?;
+                    put(hash, plain).await?;
                     want.remove(&hash);
                     asm.remove(&hash);
                 }
@@ -415,16 +463,14 @@ async fn receive_blobs_into(
 /// cache entry when the job ends well. Blobs go into the cache store as they
 /// arrive, so nothing but their hashes is kept in memory.
 struct Recorder {
-    key: CacheKey,
     capture: Captured,
     line_bytes: usize,
     ok: bool,
 }
 
 impl Recorder {
-    fn new(key: CacheKey) -> Recorder {
+    fn new() -> Recorder {
         Recorder {
-            key,
             capture: Captured {
                 outputs: Vec::new(),
                 lines: Vec::new(),
@@ -481,32 +527,7 @@ impl Recorder {
         if !self.ok {
             return;
         }
-        let n = node.clone();
-        let spec = spec.clone();
-        let stored = node
-            .tasks
-            .blocking(move || {
-                let cc = n.active_cache()?;
-                let mut exact = spec.clone();
-                exact.shared_cache = false;
-                let key = ccache::cache_key(&exact);
-                let entry =
-                    ccache::entry_from(&exact, &key, self.capture.clone(), ccache::Ccache::now())?;
-                cc.store(&key, &entry).ok()?;
-                if spec.shared_cache
-                    && let Some(entry) =
-                        ccache::entry_from(&spec, &self.key, self.capture, ccache::Ccache::now())
-                {
-                    cc.store(&self.key, &entry).ok()?;
-                }
-                Some(())
-            })
-            .await
-            .ok()
-            .flatten();
-        if stored.is_some() {
-            node.count("cache_stored", 1);
-        }
+        node.store_result(spec, self.capture).await;
     }
 }
 

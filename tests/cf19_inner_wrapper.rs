@@ -85,6 +85,8 @@ async fn a_remote_result_does_not_involve_the_inner_wrapper() {
         vec![Behavior::PeerSuccess {
             dep_file_name: "x-abc.d".into(),
             dep_info: "out/libx-abc.rmeta: src/lib.rs
+
+src/lib.rs:
 "
             .into(),
         }],

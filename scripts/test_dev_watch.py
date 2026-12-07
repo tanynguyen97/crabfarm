@@ -94,6 +94,34 @@ class DevSupervisorTests(unittest.TestCase):
 
 
 class DevWatchTests(unittest.TestCase):
+    def test_live_paths_with_mixed_separators(self):
+        with tempfile.TemporaryDirectory() as directory:
+            command = f"""
+            $ErrorActionPreference = 'Stop'
+            . '{ROOT / 'scripts/dev-watch.ps1'}'
+            function Get-DevProcesses {{ return @() }}
+            $state = '{directory}'
+            $built = Join-Path $state 'built'
+            $null = New-Item -ItemType Directory -Path $built
+            foreach ($name in @('crabfarm.exe','crabfarmd.exe','cargo-crabfarm.exe','crabfarm-ui.exe')) {{
+                Set-Content (Join-Path $built $name) 'old'
+            }}
+            $bin = Publish-DevSnapshot $state ('a' * 40) $built
+            $livePath = $bin.Replace('\\', '/') + '/crabfarmd.exe'
+            function Get-DevProcesses {{ [pscustomobject]@{{ Path = $livePath }} }}
+            $failed = $false
+            try {{ Publish-DevSnapshot $state ('b' * 40) $built }} catch {{ $failed = $true }}
+            if (-not $failed) {{ throw 'mixed-separator live bin replaced' }}
+            $snapshot = Join-Path $state ('snapshots/' + ('a' * 40) + '-' + ('c' * 32))
+            $null = New-Item -ItemType Directory -Force -Path $snapshot
+            $livePath = $snapshot.Replace('\\', '/') + '/crabfarm-ui.exe'
+            Clear-DevSnapshots $state '{ROOT}'
+            if (-not (Test-Path -LiteralPath $snapshot)) {{ throw 'mixed-separator live snapshot removed' }}
+            """
+            result = subprocess.run(['pwsh', '-NoProfile', '-Command', command],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_snapshot_failure_preserves_latest(self):
         with tempfile.TemporaryDirectory() as directory:
             command = f"""

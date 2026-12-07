@@ -72,6 +72,7 @@ fn spec(dir: &Path) -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 
@@ -81,6 +82,7 @@ fn submit(dir: &Path) -> Message {
         spec: spec(dir),
         rustc: "rustc".into(),
         produces: Vec::new(),
+        outputs: Vec::new(),
         externs: Vec::new(),
         input,
         search_dirs: Vec::new(),

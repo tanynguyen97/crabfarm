@@ -15,7 +15,6 @@ use zeroize::{Zeroize, Zeroizing};
 const CACHE_REFRESH: Duration = Duration::from_secs(15);
 const STATUS_NOTICE_DURATION: Duration = Duration::from_secs(8);
 const STATUS_ERROR_DURATION: Duration = Duration::from_secs(15);
-const NODE_START_CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
 pub enum Dialog {
@@ -35,6 +34,14 @@ pub enum Confirmation {
     RouteInstall(bool),
     ClearCache,
     Startup(bool),
+}
+
+#[derive(Clone, Copy)]
+enum RequestContext {
+    Foreground { invite_generation: Option<u64> },
+    Status,
+    Cache,
+    AppearanceSave,
 }
 
 pub struct State {
@@ -72,7 +79,9 @@ pub struct State {
     worker_available: bool,
     background_poll: bool,
     cache_poll: bool,
-    accept_invite: bool,
+    requests: std::collections::VecDeque<RequestContext>,
+    dialog_generation: u64,
+    appearance_save: bool,
     last_poll: Instant,
     invite_expires: Option<Instant>,
 }
@@ -93,6 +102,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
         {
             deadline = Some(Instant::now());
         }
@@ -100,6 +110,7 @@ impl State {
             && self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.appearance_save
         {
             let poll = self.last_poll + Duration::from_secs(3);
             deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
@@ -150,7 +161,9 @@ impl State {
             worker_available: true,
             background_poll: false,
             cache_poll: false,
-            accept_invite: false,
+            requests: Default::default(),
+            dialog_generation: 0,
+            appearance_save: false,
             last_poll: Instant::now(),
             invite_expires: None,
         }
@@ -212,10 +225,19 @@ impl State {
             return true;
         }
         let invite = matches!(request, Request::Invite(_));
+        let appearance_save = matches!(request, Request::SaveAppearance(_));
         match self.worker.try_send(request) {
             Ok(()) => {
-                self.busy = true;
-                self.accept_invite = invite;
+                let context = if appearance_save {
+                    self.appearance_save = true;
+                    RequestContext::AppearanceSave
+                } else {
+                    self.busy = true;
+                    RequestContext::Foreground {
+                        invite_generation: invite.then_some(self.dialog_generation),
+                    }
+                };
+                self.requests.push_back(context);
                 true
             }
             Err(TrySendError::Full(_)) => {
@@ -236,7 +258,8 @@ impl State {
         self.busy = false;
         self.background_poll = false;
         self.cache_poll = false;
-        self.accept_invite = false;
+        self.requests.clear();
+        self.appearance_save = false;
         self.snapshot = None;
         self.job_history.clear();
         self.set_error_message(
@@ -259,7 +282,8 @@ impl State {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy || self.background_poll || self.cache_poll {
+                    if self.busy || self.background_poll || self.cache_poll || self.appearance_save
+                    {
                         self.worker_disconnected(now);
                         changed = true;
                     }
@@ -267,9 +291,25 @@ impl State {
                 }
             };
             changed = true;
-            let background = std::mem::take(&mut self.background_poll);
-            let cache_poll = std::mem::take(&mut self.cache_poll);
-            if !background && !cache_poll {
+            let context = self
+                .requests
+                .pop_front()
+                .unwrap_or(RequestContext::Foreground {
+                    invite_generation: None,
+                });
+            let background = matches!(context, RequestContext::Status);
+            let cache_poll = matches!(context, RequestContext::Cache);
+            if background {
+                self.background_poll = false;
+            }
+            if cache_poll {
+                self.cache_poll = false;
+            }
+            let appearance_save = matches!(context, RequestContext::AppearanceSave);
+            if appearance_save {
+                self.appearance_save = false;
+            }
+            if !background && !cache_poll && !appearance_save {
                 self.busy = false;
                 if self.status_progress {
                     // Every foreground reply ends the progress notice, even if
@@ -277,11 +317,11 @@ impl State {
                     self.set_message(self.message.clone(), now);
                 }
             }
-            if !cache_poll {
-                // A cache scan is not a status poll and must not delay the next one.
+            if !cache_poll && !appearance_save {
+                // Cache scans and preference saves must not delay the next status poll.
                 self.last_poll = now;
             }
-            let accept_invite = !background && std::mem::take(&mut self.accept_invite);
+            let accept_invite = matches!(context, RequestContext::Foreground { invite_generation: Some(generation) } if generation == self.dialog_generation);
             match reply {
                 Ok(Reply::Appearance(value)) => {
                     if self.pending_appearance.is_none() {
@@ -305,6 +345,13 @@ impl State {
                     self.set_message("Machine test complete. Results are shown on Machines.", now);
                     self.send(Request::Snapshot);
                 }
+                Ok(Reply::MachineTestUnavailable) => {
+                    self.testing_machine = None;
+                    self.set_error_message(
+                        "Could not read the machine test result. Check node status and retry.",
+                        now,
+                    );
+                }
                 Ok(Reply::Route(status)) => {
                     self.reset_checks();
                     self.set_message(status.summary(), now);
@@ -316,8 +363,7 @@ impl State {
                     self.routing = None;
                 }
                 Ok(Reply::Snapshot(s)) => {
-                    if s.running
-                        && s.local.is_some()
+                    if s.readiness() == crabfarm::daemon::Readiness::Ready
                         && let Some(restart) = self.node_starting
                     {
                         self.set_message(
@@ -397,7 +443,7 @@ impl State {
                         now,
                     );
                     self.node_starting = Some(restart);
-                    self.status_expires = Some(now + NODE_START_CONFIRM_TIMEOUT);
+                    self.status_expires = Some(now + crabfarm::daemon::START_CONFIRM_TIMEOUT);
                     self.send(Request::Snapshot);
                 }
                 Ok(Reply::StartupConfigured(enabled)) => {
@@ -424,10 +470,6 @@ impl State {
                     );
                 }
                 Err(failure) => {
-                    if let Some(key) = self.testing_machine.take() {
-                        self.machine_tests
-                            .insert(key, (crabfarm::proto::MachineTestOutcome::Unsupported, 0));
-                    }
                     if cache_poll {
                         // A silent background scan must not replace the status
                         // message; retry after the normal interval.
@@ -468,6 +510,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
             && let Some(value) = self.pending_appearance
             && self.try_send(Request::SaveAppearance(value))
         {
@@ -492,12 +535,14 @@ impl State {
         if self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.appearance_save
             && (active || self.node_starting.is_some())
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
             if self.try_send(Request::Snapshot) {
                 self.busy = false;
                 self.background_poll = true;
+                *self.requests.back_mut().expect("accepted poll") = RequestContext::Status;
             } else {
                 changed = true;
             }
@@ -506,6 +551,7 @@ impl State {
             && !self.busy
             && !self.background_poll
             && !self.cache_poll
+            && !self.appearance_save
             && active
             && cache_visible
             && self
@@ -515,6 +561,7 @@ impl State {
             // Silent like a status poll: a full queue is skipped, never reported.
             if self.worker.try_send(Request::Cache).is_ok() {
                 self.cache_poll = true;
+                self.requests.push_back(RequestContext::Cache);
             }
         }
         changed
@@ -541,7 +588,7 @@ impl State {
 
     pub fn close_dialog(&mut self) {
         self.dialog = None;
-        self.accept_invite = false;
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
         self.clear_invite();
     }
 

@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 mod admission;
 mod cache;
+mod cache_policy;
 mod capacity;
 mod control;
 mod dialing;
@@ -43,6 +44,9 @@ pub use admission::{InboundLimits, InboundPermit};
 pub use cache::CACHE_ASKS_PER_PEER;
 pub use logging::init_logging;
 pub use peers::PeerState;
+#[cfg(test)]
+pub(crate) use peers::record_connect_failure;
+pub(crate) use peers::{PeerRegistry, PeerView, PendingGuard, ProbeGuard};
 pub use runtime::run;
 pub use status::SlotGuard;
 
@@ -123,11 +127,11 @@ pub struct Node {
     pub cache_probe_sem: Arc<Semaphore>,
     pub jobserver: NodeJobserver,
     pub toolchains: Toolchains,
-    pub peers: Mutex<HashMap<NodeId, PeerState>>,
+    pub peers: Arc<Mutex<HashMap<NodeId, PeerState>>>,
     book: Mutex<PeerBook>,
     dialers: Mutex<HashSet<String>>,
-    pub depgraph: Mutex<DepGraph>,
-    pub hashes: Mutex<HashCache>,
+    pub depgraph: Arc<Mutex<DepGraph>>,
+    pub hashes: Arc<Mutex<HashCache>>,
     /// FIFO permits for local rustc runs (`config.local_slots`).
     pub(crate) local_sem: Arc<capacity::Capacity>,
     pub(crate) resources: crate::resources::Resources,
@@ -137,6 +141,7 @@ pub struct Node {
     pub running_local: AtomicU32,
     pub running_remote: AtomicU32,
     counters: Mutex<BTreeMap<String, u64>>,
+    instance: u64,
     pub activity: Mutex<crate::activity::History>,
     invites: Mutex<Invites>,
     /// Limits concurrent input collection and hashing.
@@ -162,6 +167,12 @@ pub struct Node {
     inbound_refused_log: RateLimitedLog,
     dialback_refused_log: RateLimitedLog,
     ipc_refused_log: RateLimitedLog,
+}
+
+impl Node {
+    pub(crate) fn peer_registry(&self) -> PeerRegistry {
+        PeerRegistry::new(self.peers.clone())
+    }
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

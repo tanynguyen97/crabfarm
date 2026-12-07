@@ -21,7 +21,8 @@ fn stale_and_unusable_capacity_is_not_presented_as_ready() {
     let base = Peer {
         online: true,
         accepting: true,
-        compatible: true,
+        diagnostic_host_supported: true,
+        counted_in_capacity_estimate: true,
         total: 8,
         busy: 2,
         failing: false,
@@ -37,7 +38,7 @@ fn stale_and_unusable_capacity_is_not_presented_as_ready() {
             ..base
         },
         Peer {
-            compatible: false,
+            counted_in_capacity_estimate: false,
             ..base
         },
         Peer {
@@ -63,7 +64,8 @@ fn empty_and_overcommitted_farms_are_safe() {
     let peer = Peer {
         online: true,
         accepting: true,
-        compatible: true,
+        diagnostic_host_supported: true,
+        counted_in_capacity_estimate: true,
         total: 2,
         busy: 9,
         failing: false,

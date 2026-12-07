@@ -515,3 +515,115 @@ fn input_reuse_distinguishes_unavailable_zero_and_uncompressed_savings() {
     assert!(reset.node_restarted);
     assert_eq!(reset.input_bytes_reused, 0);
 }
+
+#[test]
+fn strict_proc_macro_policy_explains_the_coverage_cost() {
+    let text = format_status(
+        &st("me", 8, 0),
+        &[],
+        &[
+            ("proc_macro_strict".into(), 1),
+            ("proc_macro_strict_local".into(), 4),
+        ],
+        1000,
+    );
+    assert!(
+        text.contains("4 proc-macro dependency jobs kept local"),
+        "{text}"
+    );
+    assert!(text.contains("unverified macro inputs"), "{text}");
+    assert!(
+        text.contains("remote execution and result reuse disabled"),
+        "{text}"
+    );
+    assert!(!format_status(&st("me", 8, 0), &[], &[], 1000).contains("proc-macro policy"));
+}
+
+#[test]
+fn local_guidance_ranks_blockers_and_explains_intentional_work_in_status_and_watch() {
+    let counters = [
+        ("local.Linking".into(), 2),
+        ("local.Incremental".into(), 9),
+        ("local.NoPeer".into(), 4),
+        ("local.RemoteFailed".into(), 1),
+        ("local.EnvDependency".into(), 0),
+    ];
+    let local = st("me", 8, 0);
+    let status = format_status(&local, &[], &counters, 1000);
+    let watch = format_watch_frame(
+        &local,
+        &[],
+        &counters,
+        1000,
+        Duration::from_secs(1),
+        Duration::ZERO,
+        &WatchDelta::default(),
+        None,
+        false,
+        false,
+    );
+    for output in [status, watch] {
+        assert!(
+            output.contains("Incremental 9 · intentional local work"),
+            "{output}"
+        );
+        assert!(
+            output.contains("[profile.dev] incremental = false"),
+            "{output}"
+        );
+        assert!(
+            output.contains("remote_incremental = \"strip\""),
+            "{output}"
+        );
+        assert!(output.contains("loss of incremental reuse"), "{output}");
+        assert!(output.contains("NoPeer 4 · delegation blocked"), "{output}");
+        assert!(output.contains("rustup target add"), "{output}");
+        assert!(
+            output.contains("Linking 2 · intentional local work"),
+            "{output}"
+        );
+        assert!(output.contains("RemoteFailed 1 · local retry"), "{output}");
+        assert!(!output.contains("EnvDependency 0"), "{output}");
+        assert!(output.find("Incremental 9").unwrap() < output.find("NoPeer 4").unwrap());
+        assert!(
+            output.contains("Jobs bypassing this node are not recorded"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn watch_recognizes_a_new_instance_even_if_the_new_counters_are_higher() {
+    let mut watch = WatchState::default();
+    let node = st("same-node", 2, 0);
+    let now = Instant::now();
+    watch.record(
+        &node,
+        &[("timing.instance".into(), 1), ("remote_ok".into(), 2)],
+        now,
+    );
+    let later = watch.record(
+        &node,
+        &[("timing.instance".into(), 2), ("remote_ok".into(), 4)],
+        now + Duration::from_secs(1),
+    );
+    assert!(later.node_restarted);
+    assert_eq!(later.remote_ok, 4);
+}
+
+#[test]
+fn ambiguous_active_settings_cannot_confirm_an_apply() {
+    let reply = StatusReply {
+        local: st("me", 4, 0),
+        peers: vec![],
+        counters: vec![
+            ("cache_configured".into(), 1),
+            ("cache_configured".into(), 0),
+            ("build_mode".into(), 1),
+            ("build_mode".into(), 2),
+        ],
+    };
+    let settings = reply.active_settings();
+    assert_eq!(settings.cache, None);
+    assert_eq!(settings.build_mode, None);
+}
