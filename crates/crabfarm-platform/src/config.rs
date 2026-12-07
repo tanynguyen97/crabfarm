@@ -43,7 +43,7 @@ pub struct Config {
     /// trust each other (SECURITY.md); false makes every job that declares one
     /// run on its submitter (CF-25).
     pub accept_build_env: bool,
-    /// Concurrent local rustc runs on this machine (default logical CPUs).
+    /// Concurrent local rustc runs on this machine (default half the logical CPUs).
     pub local_slots: u32,
     /// Announce and browse via mDNS (tests set false).
     pub mdns: bool,
@@ -120,8 +120,9 @@ pub enum ProcMacroPolicy {
 
 impl Default for Config {
     fn default() -> Self {
-        let slots = std::thread::available_parallelism()
-            .map_or(4, |n| n.get().min(crate::proto::MAX_JOBS as usize) as u32);
+        let slots = std::thread::available_parallelism().map_or(2, |n| {
+            (n.get() / 2).max(1).min(crate::proto::MAX_JOBS as usize) as u32
+        });
         Config {
             node_name: hostname(),
             listen: format!("0.0.0.0:{}", crate::proto::DEFAULT_PORT),
