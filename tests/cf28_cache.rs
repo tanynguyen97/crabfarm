@@ -1751,6 +1751,8 @@ incremental = true
             .args(["cargo", "build", "-p", "app", "--color", "never", "-j", "2"])
             .env("CARGO_TARGET_DIR", &target)
             .env("CARGO_NET_OFFLINE", "true")
+            // CI disables incremental compilation for the outer build.
+            .env_remove("CARGO_INCREMENTAL")
             .env_remove("CRABFARM_BUILD_REPORT")
             .env("RUSTC_WRAPPER", "")
             .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
