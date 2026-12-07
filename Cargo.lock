@@ -981,6 +981,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "time",
+ "tiny-skia",
  "tokio",
  "tray-icon",
  "windows-sys 0.61.2",

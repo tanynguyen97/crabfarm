@@ -653,7 +653,9 @@ stay outside the scrolling content so they remain reachable at the minimum
 window size.
 Dialogs use a blocking overlay so background controls cannot execute behind them.
 Every dialog preserves the page and sidebar brightness in both themes; the opaque
-panel and its shadow distinguish it from the blocked background.
+panel and its border distinguish it from the blocked background. Panels omit
+shadows because the software renderer can redraw them outside the damaged area,
+progressively darkening background pixels during cursor blinks or hover updates.
 The sidebar keeps setup/node controls pinned above the status bar; status
 refreshes automatically and on demand from the tray menu.
 The bottom-left of the status bar displays the companion's build version from

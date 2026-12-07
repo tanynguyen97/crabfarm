@@ -746,7 +746,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                 );
             }
             if dialog.is_some() {
-                // Blank margins are outside the centered dialog and its shadow. Background
+                // Blank margins are outside the centered dialog. Background
                 // controls stay blocked, but neither the page nor sidebar should darken.
                 for (x, y, expected) in [
                     (width - 10, 10, style::colors(&theme).background),
@@ -760,7 +760,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         section.label(),
                     );
                 }
-                // Sample the panel's blank left padding, away from text, borders and shadow.
+                // Sample the panel's blank left padding, away from text and borders.
                 let offset = ((height / 2 * width + width / 2 - 228) * 4) as usize;
                 assert_eq!(
                     &pixels[offset..offset + 4],
@@ -799,6 +799,101 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             drop(element);
             if let Some(saved) = saved_snapshot {
                 ui.state.snapshot = saved;
+            }
+        }
+    }
+}
+
+#[test]
+fn modal_partial_redraws_preserve_background_pixels() {
+    use iced::advanced::{Layout, graphics::Viewport};
+
+    let dialogs = [
+        Dialog::Setup,
+        Dialog::JoinFarm,
+        Dialog::JoinFarmConfirm,
+        Dialog::ChangeCache,
+        Dialog::ChangeCacheConfirm,
+        Dialog::Invite,
+        Dialog::NodeControl,
+        Dialog::RouteEnable(true),
+        Dialog::RouteEnable(false),
+        Dialog::Confirm(Confirmation::RouteInstall(true)),
+        Dialog::Confirm(Confirmation::RouteInstall(false)),
+        Dialog::Confirm(Confirmation::ClearCache),
+        Dialog::Confirm(Confirmation::Startup(true)),
+        Dialog::Confirm(Confirmation::Startup(false)),
+    ];
+    let size = iced::Size::new(1080., 760.);
+    let bounds = iced::Rectangle::with_size(size);
+    let viewport = Viewport::with_physical_size(iced::Size::new(1080, 760), 1.);
+    let damage = iced::Rectangle {
+        x: 500.,
+        y: 350.,
+        width: 20.,
+        height: 30.,
+    };
+
+    let mut ui = fixture();
+    ui.state.tab = Tab::Machines;
+    let snapshot = ui.state.snapshot.as_mut().unwrap();
+    snapshot.in_farm = true;
+    snapshot.can_invite = true;
+    for dialog in dialogs {
+        ui.state.dialog = Some(dialog);
+        for dark in [false, true] {
+            ui.state.theme = if dark {
+                ThemeChoice::Dark
+            } else {
+                ThemeChoice::Light
+            };
+            ui.rebuild();
+            let theme = ui.theme(ui.window).unwrap();
+            let mut renderer = styled_renderer();
+            let mut element = ui.view(ui.window);
+            let mut tree = Tree::new(element.as_widget());
+            let node = element.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(size, size),
+            );
+            element.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &theme,
+                &iced::advanced::renderer::Style {
+                    text_color: style::colors(&theme).text,
+                },
+                Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &bounds,
+            );
+            let background = style::colors(&theme).background;
+            let mut pixels = tiny_skia::Pixmap::new(1080, 760).unwrap();
+            let mut mask = tiny_skia::Mask::new(1080, 760).unwrap();
+            renderer.draw(
+                &mut pixels.as_mut(),
+                &mut mask,
+                &viewport,
+                &[bounds],
+                background,
+            );
+            // Cursor blinks and input hover changes redraw only part of the panel.
+            // Pixels beneath or outside the modal must keep their original color.
+            let before = pixels.pixel(290, 380).unwrap();
+            for _ in 0..3 {
+                renderer.draw(
+                    &mut pixels.as_mut(),
+                    &mut mask,
+                    &viewport,
+                    &[damage],
+                    background,
+                );
+                assert_eq!(
+                    pixels.pixel(290, 380).unwrap(),
+                    before,
+                    "modal background changed after a partial redraw ({theme})",
+                );
             }
         }
     }
