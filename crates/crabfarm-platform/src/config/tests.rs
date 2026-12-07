@@ -122,3 +122,29 @@ fn proc_macro_policy_rejects_unknown_modes() {
         ProcMacroPolicy::Strict
     );
 }
+
+#[test]
+fn extra_input_declarations_are_bounded_and_absolute() {
+    let root = if cfg!(windows) { "C:/work" } else { "/work" };
+    let declaration = |package: &str, files: &str| {
+        format!("[[extra_inputs]]\npackage = '{package}'\nfiles = [{files}]")
+    };
+    let package = format!("{root}/pkg");
+    let file = format!("'{root}/generated.txt'");
+    let valid = declaration(&package, &file);
+    let config: Config = toml::from_str(&valid).unwrap();
+    config.validate().unwrap();
+    for invalid in [
+        declaration("relative", &file),
+        declaration(&package, "'relative'"),
+        declaration(&package, ""),
+        format!("{valid}\n{valid}"),
+    ] {
+        assert!(
+            toml::from_str::<Config>(&invalid)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}

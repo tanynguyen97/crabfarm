@@ -115,6 +115,7 @@ async fn diagnostic_delivery_failure_is_not_a_completed_result() {
         needs_host: false,
         cache_paths: vec![],
         shared_cache: false,
+        link_profile: None,
     };
     let info = SubmitInfo {
         produces: vec![],
@@ -180,6 +181,7 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
             needs_host: false,
             cache_paths: vec![],
             shared_cache: false,
+            link_profile: None,
         };
         let info = SubmitInfo {
             produces: vec![],

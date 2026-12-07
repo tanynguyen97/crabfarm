@@ -1,6 +1,6 @@
 //! Sandbox materialization and cancellable, timed compiler execution.
 
-use super::command::{dylib_install_name_args, is_build_var, render_job_args};
+use super::command::{checked_link_args, dylib_install_name_args, is_build_var};
 use super::outputs::{Emitter, Line, sandbox_needles, spawn_reader};
 use super::sandbox::{
     DirGuard, RunningGuard, job_hex, remove_job_dir, sandbox_path, validate_paths,
@@ -75,6 +75,17 @@ async fn run_in_sandbox(
     map: &SandboxMap,
 ) -> anyhow::Result<()> {
     let preparation_started = std::time::Instant::now();
+    let link_profile = if let Some(expected) = spec.link_profile {
+        let profile =
+            super::blocking_io(|| crabfarm_compiler::msvc_linking::discover(&toolchain.rustc))?;
+        anyhow::ensure!(
+            profile.fingerprint == expected,
+            "link profile changed before execution"
+        );
+        Some(profile)
+    } else {
+        None
+    };
     let style = spec.cwd.style;
 
     // 1. Materialize inputs.
@@ -129,8 +140,35 @@ async fn run_in_sandbox(
         args.push("--remap-path-prefix".into());
         args.push(format!("{}={}", map.render(physical), logical.path));
     }
-    args.extend(render_job_args(spec, map, toolchain, &ctx.jobs_dir));
+    if let Some(profile) = &link_profile {
+        args.extend(profile.args());
+    }
+    let mut compiler_spec = spec.clone();
+    if let Some(profile) = &link_profile {
+        for arg in &mut compiler_spec.args {
+            if let crate::proto::Arg::PrefixedPath { prefix, path } = arg
+                && prefix.ends_with("linker=")
+            {
+                *path = ClientPath::from_local(&profile.linker, std::path::Path::new("."))
+                    .context("invalid local linker path")?;
+            }
+        }
+    }
+    args.extend(checked_link_args(
+        &compiler_spec,
+        map,
+        toolchain,
+        &ctx.jobs_dir,
+    )?);
     args.extend(dylib_install_name_args(spec));
+    let link_repro = if link_profile.is_some() {
+        let dir = map.root.parent().context("missing job root")?.join("link");
+        std::fs::create_dir(&dir)?;
+        args.push(format!("-Clink-arg=/linkrepro:{}", dir.display()));
+        Some(dir.join("repro.tar"))
+    } else {
+        None
+    };
 
     let mut diagnostic_remaps = remaps;
     diagnostic_remaps.extend(
@@ -158,6 +196,9 @@ async fn run_in_sandbox(
             EnvValue::Plain(s) => cmd.env(k, s),
             EnvValue::Path(p) => cmd.env(k, map.render(p)),
         };
+    }
+    if let Some(profile) = &link_profile {
+        profile.configure(&mut cmd)?;
     }
     // After the environment: configure() sets the MAKEFLAGS family.
     let jobserver = ctx.jobserver.snapshot();
@@ -218,6 +259,7 @@ async fn run_in_sandbox(
         stored: Vec::new(),
     };
 
+    let mut held_link_stderr = Vec::new();
     let outcome = async {
         em.send(ExecEvent::Started).await?;
         em.send(ExecEvent::Timing {
@@ -231,7 +273,11 @@ async fn run_in_sandbox(
                 _ = cancel.cancelled() => return Err(anyhow::Error::from(ExecAborted::Cancelled)),
                 _ = tokio::time::sleep_until(deadline) => return Err(anyhow::Error::from(ExecAborted::Timeout)),
                 line = rx.recv() => match line {
-                    Some(Line::Err(l)) => { em.diagnostics.admit(l.len())?; em.stderr_line(&l).await?; },
+                    Some(Line::Err(l)) => {
+                        em.diagnostics.admit(l.len())?;
+                        if link_profile.is_some() { held_link_stderr.push(l); }
+                        else { em.stderr_line(&l).await?; }
+                    },
                     Some(Line::Out(l)) => { em.diagnostics.admit(l.len())?; em.send(ExecEvent::Stdout(rewriter.text(&l))).await?; },
                     Some(Line::Oversized) => bail!("diagnostic line exceeds budget"),
                     None => break,
@@ -272,6 +318,17 @@ async fn run_in_sandbox(
         elapsed_ms: compiler_elapsed.as_millis() as u64,
     })
     .await?;
+
+    if code == 0
+        && let (Some(profile), Some(archive)) = (&link_profile, &link_repro)
+    {
+        super::blocking_io(|| {
+            crabfarm_compiler::msvc_linking::verify_archive(profile, archive, &map.root)
+        })?;
+    }
+    for line in held_link_stderr {
+        em.stderr_line(&line).await?;
+    }
 
     // 4. Outputs. After a failed compile the out-dir only holds partial files
     // that cargo would ignore, so nothing is collected.

@@ -127,6 +127,18 @@ impl Node {
             &self.host_triple,
             &self.data_dir.join("jobs"),
         )?;
+        if let Some(expected) = spec.link_profile {
+            anyhow::ensure!(self.cfg.remote_linking, "executable linking disabled");
+            let installed = self
+                .toolchains
+                .installed_for(&spec.toolchain, &spec.target)
+                .context("link profile requires an installed toolchain")?;
+            let profile = self
+                .tasks
+                .blocking(move || crabfarm_compiler::msvc_linking::discover(&installed.rustc))
+                .await??;
+            anyhow::ensure!(profile.fingerprint == expected, "link profile mismatch");
+        }
         let toolchain = if install {
             None
         } else {

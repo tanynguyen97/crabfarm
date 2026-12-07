@@ -55,6 +55,7 @@ fn spec() -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 
@@ -571,4 +572,23 @@ fn shared_entries_decline_reads_of_environment_values_with_variable_paths() {
     assert!(entry_from(&job, &cache_key(&job), capture(), 0).is_none());
     job.shared_cache = false;
     assert!(entry_from(&job, &cache_key(&job), capture(), 0).is_some());
+}
+
+#[test]
+fn executable_link_profiles_cannot_construct_cache_entries() {
+    let mut job = spec();
+    let capture = Captured {
+        outputs: vec![EntryOutput {
+            path: cp(r"C:\o\app.exe"),
+            hash: BlobHash::of(b"exe"),
+            size: 3,
+        }],
+        lines: vec![],
+        dep_info: Some("C:\\p\\src\\lib.rs:\n".into()),
+    };
+    assert!(entry_from(&job, &cache_key(&job), capture.clone(), 1).is_some());
+    let ordinary_key = cache_key(&job);
+    job.link_profile = Some(BlobHash::of(b"verified executable environment"));
+    assert_ne!(cache_key(&job), ordinary_key);
+    assert!(entry_from(&job, &cache_key(&job), capture, 1).is_none());
 }

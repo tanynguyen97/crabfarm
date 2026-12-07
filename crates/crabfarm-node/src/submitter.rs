@@ -6,6 +6,7 @@
 mod cache;
 mod compile_timing;
 mod connection;
+mod local_library;
 mod outputs;
 mod planning;
 mod preparation;
@@ -113,6 +114,7 @@ pub(crate) struct Liveness {
     base: Instant,
     generation: std::sync::OnceLock<u64>,
     package_root: Option<std::path::PathBuf>,
+    track_local_artifacts: bool,
     last_ms: AtomicU64,
     /// A remote attempt is in flight (waiting on a peer).
     remote: AtomicBool,
@@ -128,11 +130,19 @@ impl Liveness {
     }
 
     fn with_package_root(package_root: Option<std::path::PathBuf>) -> Arc<Liveness> {
+        Self::for_compiler(package_root, false)
+    }
+
+    fn for_compiler(
+        package_root: Option<std::path::PathBuf>,
+        track_local_artifacts: bool,
+    ) -> Arc<Self> {
         Arc::new(Liveness {
             job: std::sync::Mutex::new(None),
             base: Instant::now(),
             generation: Default::default(),
             package_root,
+            track_local_artifacts,
             last_ms: AtomicU64::new(0),
             remote: AtomicBool::new(false),
             remote_timing: Default::default(),
@@ -246,39 +256,27 @@ impl Node {
                     crate_name,
                     reason,
                 } => {
-                    // Admission only: never collect inputs, cache this job, or
-                    // make a locally classified invocation eligible for peers.
-                    let live = Liveness::new();
-                    *lock(&live.job) = Some(job_id);
-                    lock(&self.activity).push(crate::proto::JobActivity {
-                        job_id,
-                        crate_name: crate::proto::log_safe(&crate_name),
-                        started_unix_ms: std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64,
-                        elapsed_ms: 0,
-                        destination: None,
-                        state: crate::proto::JobState::Queued,
-                        local_reason: Some(reason),
-                    });
-                    let gate = live.clone();
-                    let _ticker = link
-                        .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || {
-                            gate.keepalive_due()
-                        });
-                    let info = SubmitInfo {
-                        produces: Vec::new(),
-                        outputs: Vec::new(),
-                        externs: Vec::new(),
-                        input: ClientPath::parse(crate::proto::PathStyle::Posix, "/")
-                            .expect("valid root"),
-                        search_dirs: Vec::new(),
-                        link_libs: Vec::new(),
-                    };
-                    self.local_phase(&mut link, reason, &info, &live, None)
+                    self.handle_local_compiler(&mut link, job_id, crate_name, reason, None)
                         .await;
-                    self.note_disconnected(&live);
+                    break;
+                }
+                Message::TrackLocalLibrary {
+                    job_id,
+                    crate_name,
+                    produces,
+                    externs,
+                } => {
+                    if !local_library::valid_plan(&produces, &externs) {
+                        break;
+                    }
+                    self.handle_local_compiler(
+                        &mut link,
+                        job_id,
+                        crate_name,
+                        LocalReason::Incremental,
+                        Some((produces, externs)),
+                    )
+                    .await;
                     break;
                 }
                 Message::Submit {
@@ -369,9 +367,14 @@ impl Node {
             lock(&self.depgraph).abandon_owned(&info.produces, generation);
         } else if !info.produces.is_empty() {
             let paths = info.produces.clone();
+            let max_bytes = if live.track_local_artifacts {
+                crate::inputs::MAX_FILE
+            } else {
+                u64::MAX
+            };
             if let Ok(completion) = self
                 .tasks
-                .blocking(move || crate::depgraph::Completion::collect(&paths))
+                .blocking(move || crate::depgraph::Completion::collect_bounded(&paths, max_bytes))
                 .await
             {
                 lock(&self.depgraph).complete_owned(generation, completion);
@@ -699,6 +702,26 @@ impl Node {
                     };
                     self.time_stage(stage, elapsed);
                     break (code == 0).then_some(elapsed);
+                }
+                Some(Message::LocalArtifact { path }) if live.track_local_artifacts => {
+                    if info.produces.contains(&path)
+                        && let Some(&generation) = live.generation.get()
+                    {
+                        let node = self.clone();
+                        let _ = self
+                            .tasks
+                            .blocking(move || {
+                                let evidence = crate::depgraph::Completion::collect_bounded(
+                                    &[path],
+                                    crate::inputs::MAX_FILE,
+                                );
+                                lock(&node.depgraph).announce_owned(generation, evidence);
+                            })
+                            .await;
+                    }
+                    if wrapper.send(Message::LocalArtifactChecked).await.is_err() {
+                        break None;
+                    }
                 }
                 Some(_) => continue,
                 None => break None,

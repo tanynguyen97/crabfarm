@@ -59,6 +59,11 @@ pub fn policy(
         || !candidate.input.starts_with(package)
         || candidate.search_dirs.len() + candidate.externs.len() > 30
         || candidate.is_proc_macro
+        || candidate.is_test
+        || candidate
+            .crate_types
+            .iter()
+            .any(|kind| !matches!(kind.as_str(), "lib" | "rlib"))
         || !candidate.link_libs.is_empty()
         || env
             .iter()

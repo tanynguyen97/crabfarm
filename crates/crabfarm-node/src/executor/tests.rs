@@ -92,6 +92,7 @@ fn spec_with(data: &[u8]) -> (JobSpec, BlobHash) {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     };
     (spec, hash)
 }

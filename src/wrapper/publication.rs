@@ -19,11 +19,12 @@ impl<'a> Publication<'a> {
 
     pub(super) fn publish(&mut self, path: &ClientPath, staged: &ClientPath) -> anyhow::Result<()> {
         anyhow::ensure!(
-            crate::submitter::output_allowed(
-                &self.candidate.out_dir,
-                &self.candidate.artifacts.required,
-                path
-            ),
+            (!self.candidate.links_executable || self.candidate.artifacts.required.contains(path))
+                && crate::submitter::output_allowed(
+                    &self.candidate.out_dir,
+                    &self.candidate.artifacts.required,
+                    path
+                ),
             "unexpected output destination"
         );
         anyhow::ensure!(

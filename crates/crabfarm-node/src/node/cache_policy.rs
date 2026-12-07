@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 impl Node {
     pub(crate) async fn store_result(self: &Arc<Self>, spec: &JobSpec, capture: ccache::Captured) {
+        if spec.link_profile.is_some() {
+            return;
+        }
         if spec.no_retain {
             return;
         }

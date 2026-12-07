@@ -35,6 +35,10 @@ struct Entry {
     pending_since: Option<u64>,
     /// Captured at completion, never learned from a subsequently changed file.
     content_hash: Option<[u8; 32]>,
+    /// Local-only producers need affirmative evidence for each pending product.
+    /// The optional stamp is the file that existed before the compiler started.
+    #[serde(skip)]
+    announced_only: Option<Option<(u64, i128)>>,
 }
 
 // Postcard is positional: adding a field cannot deserialize old entries safely.
@@ -93,12 +97,19 @@ struct ArtifactStamp {
 
 impl Completion {
     pub fn collect(paths: &[ClientPath]) -> Self {
+        Self::collect_bounded(paths, u64::MAX)
+    }
+
+    pub fn collect_bounded(paths: &[ClientPath], max_bytes: u64) -> Self {
         Self(
             paths
                 .iter()
                 .map(|path| {
                     let local = path.to_local();
                     let evidence = stamp(&local).and_then(|(size, mtime)| {
+                        if size > max_bytes {
+                            return None;
+                        }
                         stable_hash(&local, (size, mtime)).map(|hash| ArtifactStamp {
                             size,
                             mtime,
@@ -210,6 +221,7 @@ impl DepGraph {
                                     externs: e.externs,
                                     pending_since: e.pending_since,
                                     content_hash: None,
+                                    announced_only: None,
                                 },
                             )
                         })
@@ -291,7 +303,12 @@ impl DepGraph {
             if entry.pending_since.is_none() || entry.generation != generation {
                 continue;
             }
+            let evidence = evidence.filter(|stamp| {
+                entry.announced_only.is_none()
+                    || (entry.size == stamp.size && entry.content_hash == Some(stamp.hash))
+            });
             if let Some(ArtifactStamp { size, mtime, hash }) = evidence {
+                entry.announced_only = None;
                 entry.size = size;
                 entry.mtime_ns = mtime;
                 entry.content_hash = Some(hash);
@@ -312,8 +329,11 @@ impl DepGraph {
     /// `Some(false)`: changed since it was recorded.
     pub fn state_of(&self, p: &ClientPath) -> Option<bool> {
         let e = self.entries.get(p)?;
-        if e.pending_since.is_some() {
+        if e.pending_since.is_some() && e.announced_only.is_none() {
             return Some(true);
+        }
+        if e.announced_only.is_some() && e.content_hash.is_none() {
+            return None;
         }
         Some(e.unchanged(&p.to_local()))
     }
@@ -336,6 +356,43 @@ impl DepGraph {
     pub fn begin_owned(&mut self, produces: &[ClientPath], externs: &[ClientPath]) -> u64 {
         self.begin(produces, externs);
         self.generation
+    }
+
+    /// Register expected outputs before a local-only compiler starts. Files
+    /// already present are not proof that this invocation produced them.
+    pub fn begin_announced(&mut self, produces: &[ClientPath], externs: &[ClientPath]) -> u64 {
+        let generation = self.begin_owned(produces, externs);
+        for path in produces {
+            if let Some(entry) = self.entries.get_mut(path) {
+                entry.announced_only = Some(stamp(&path.to_local()));
+            }
+        }
+        generation
+    }
+
+    /// Bind the first observed notification to a new, nonempty library file.
+    /// Later notices cannot reset the baseline; it is checked again at finish.
+    pub fn announce_owned(&mut self, generation: u64, evidence: Completion) {
+        for (path, stamp) in evidence.0 {
+            let Some(ArtifactStamp { size, mtime, hash }) = stamp else {
+                continue;
+            };
+            let Some(entry) = self.entries.get_mut(&path) else {
+                continue;
+            };
+            let Some(previous) = entry.announced_only else {
+                continue;
+            };
+            if entry.generation == generation
+                && entry.content_hash.is_none()
+                && size != 0
+                && Some((size, mtime)) != previous
+            {
+                entry.size = size;
+                entry.mtime_ns = mtime;
+                entry.content_hash = Some(hash);
+            }
+        }
     }
 
     /// Discard only still-pending entries belonging to this submission.
@@ -368,6 +425,7 @@ impl DepGraph {
                     externs: externs.to_vec(),
                     pending_since: Some(now),
                     content_hash: None,
+                    announced_only: None,
                 },
             );
             if previous.is_some_and(|entry| entry.pending_since.is_none()) {
@@ -380,8 +438,22 @@ impl DepGraph {
     /// when a file is missing) the pending entry is dropped.
     pub fn finish(&mut self, produces: &[ClientPath], ok: bool) {
         for p in produces {
-            let stamped = if ok { stamp(&p.to_local()) } else { None };
+            let local = p.to_local();
+            let stamped = if ok { stamp(&local) } else { None };
             match (self.entries.get_mut(p), stamped) {
+                (Some(e), Some(_))
+                    if e.announced_only
+                        .is_some_and(|_| e.content_hash.is_some() && e.unchanged(&local)) =>
+                {
+                    e.pending_since = None;
+                    e.announced_only = None;
+                    self.dirty = true;
+                }
+                (Some(e), _) if e.announced_only.is_some() => {
+                    // Do not stamp missing, unannounced or unexpectedly changed files.
+                    self.entries.remove(p);
+                    self.dirty = true;
+                }
                 (Some(e), Some((size, mtime_ns))) => {
                     e.size = size;
                     e.mtime_ns = mtime_ns;
@@ -446,7 +518,16 @@ impl DepGraph {
                 .get(&p)
                 .ok_or_else(|| Unknown::NotRecorded(p.clone()))?;
             match e.pending_since {
-                Some(t) if now.saturating_sub(t) <= PENDING_TTL_SECS => {}
+                Some(t) if now.saturating_sub(t) <= PENDING_TTL_SECS => {
+                    if e.announced_only.is_some() {
+                        if e.content_hash.is_none() {
+                            return Err(Unknown::NotRecorded(p));
+                        }
+                        if !e.unchanged(&p.to_local()) {
+                            return Err(Unknown::Changed(p));
+                        }
+                    }
+                }
                 Some(_) => return Err(Unknown::NotRecorded(p)),
                 None => {
                     if !e.unchanged(&p.to_local()) {

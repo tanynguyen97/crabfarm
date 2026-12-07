@@ -69,6 +69,9 @@ impl Node {
     /// custom name) has content the key does not see (CF-28 R2). Asks the
     /// job's toolchain once for `--print target-list`.
     pub(super) async fn target_cacheable(self: &Arc<Self>, spec: &JobSpec) -> bool {
+        if spec.link_profile.is_some() {
+            return false;
+        }
         let (node, id, target) = (self.clone(), spec.toolchain.clone(), spec.target.clone());
         self.tasks
             .blocking(move || node.toolchains.is_builtin_target(&id, &target))

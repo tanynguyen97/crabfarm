@@ -107,7 +107,8 @@ pub struct Captured {
 pub fn entry_from(spec: &JobSpec, key: &CacheKey, c: Captured, now: u64) -> Option<Entry> {
     let total: u64 = c.outputs.iter().map(|o| o.size).sum();
     let line_bytes: usize = c.lines.iter().map(|(_, l)| l.len() + 1).sum();
-    if c.outputs.is_empty()
+    if spec.link_profile.is_some()
+        || c.outputs.is_empty()
         || c.outputs.len() > MAX_ENTRY_FILES
         || total > MAX_ENTRY_BYTES
         || c.outputs.iter().any(|o| o.size > MAX_ENTRY_FILE_BYTES)

@@ -115,6 +115,7 @@ fn lib_spec(f: &Fixture, src: &str, no_retain: bool) -> JobSpec {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     }
 }
 
@@ -1091,4 +1092,59 @@ fn jobserver_resize_keeps_existing_generation_alive() {
     assert_eq!(old.available().unwrap(), 1);
     drop(held);
     assert_eq!(old.available().unwrap(), 2);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn executable_profile_mismatch_is_refused_before_running_rustc() {
+    let f = fixture();
+    let linker =
+        f.tc.rustc
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe");
+    let mut spec = lib_spec(&f, "fn main() {}", true);
+    spec.args = vec![
+        Arg::Plain("--crate-name=fixture".into()),
+        Arg::Plain("--crate-type=bin".into()),
+        Arg::Plain("--emit=dep-info,link".into()),
+        Arg::Plain("--out-dir".into()),
+        Arg::Path(spec.out_dir.clone()),
+        Arg::Plain(format!("--target={}", f.tc.id.host)),
+        Arg::Plain("-Clink-arg=/Brepro".into()),
+        Arg::Plain("-Clink-arg=/DEBUG:NONE".into()),
+        Arg::PrefixedPath {
+            prefix: "-Clinker=".into(),
+            path: cp(&linker),
+        },
+        Arg::Path(spec.inputs[0].path.clone()),
+    ];
+    spec.needs_host = true;
+    spec.link_profile = Some(BlobHash::of(
+        b"different compiler or native library installation",
+    ));
+    let (result, events) = collect(
+        &ctx(&f, Duration::from_secs(120)),
+        &spec,
+        &f.tc,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(format!("{:#}", result.unwrap_err()).contains("link profile changed"));
+    assert!(
+        events.is_empty(),
+        "a mismatched profile must not run rustc or publish artifacts"
+    );
+    spec.link_profile = None;
+    assert!(validate_spec(&spec, &[], true, &f.tc.id.host, &f.jobs).is_err());
+    spec.link_profile = Some(BlobHash::of(b"profile"));
+    spec.args.iter_mut().for_each(|arg| {
+        if let Arg::PrefixedPath { path, .. } = arg {
+            *path = cp(&f.root.join("rust-lld.exe"));
+        }
+    });
+    let map = SandboxMap::new(f.jobs.join("checked-linker"));
+    assert!(super::command::checked_link_args(&spec, &map, &f.tc, &f.jobs).is_err());
 }

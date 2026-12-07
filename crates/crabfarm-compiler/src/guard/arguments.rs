@@ -165,13 +165,20 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
 
     let mut input = false;
     let mut crate_types: Vec<String> = Vec::new();
+    let mut emits = Vec::new();
+    let mut test = false;
     let mut link_args: Vec<String> = Vec::new();
     let mut i = 0;
     while i < v.len() {
         let a = v[i].as_str();
         match a {
-            "-vV" | "-V" | "--version" | "-h" | "--help" | "--test" | "-" => {
+            "-vV" | "-V" | "--version" | "-h" | "--help" | "-" => {
                 return Err(format!("flag {a}"));
+            }
+            "--test" => {
+                test = true;
+                i += 1;
+                continue;
             }
             "-g" | "-O" | "-v" | "--verbose" => {
                 i += 1;
@@ -195,10 +202,9 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
                         return Err("--crate-type".into());
                     }
                     for t in val.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-                        if !matches!(t, "lib" | "rlib" | "proc-macro") {
-                            return Err(format!("crate type {t}"));
+                        if !crate_types.iter().any(|kind| kind == t) {
+                            crate_types.push(t.to_string());
                         }
-                        crate_types.push(t.to_string());
                     }
                 }
                 "--crate-name" => {
@@ -243,12 +249,16 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
                     }
                 }
                 "--emit" => {
+                    if tok.value.split(',').any(str::is_empty) {
+                        return Err("empty --emit kind".into());
+                    }
                     for it in val.split(',').filter(|s| !s.is_empty()) {
                         let (kind, path) =
                             it.split_once('=').map_or((it, None), |(k, p)| (k, Some(p)));
                         if !ALLOWED_EMIT.contains(&kind) {
                             return Err(format!("--emit {kind}"));
                         }
+                        emits.push(kind.to_string());
                         if path.is_some_and(|p| !path_value(p)) {
                             return Err("--emit path is not mapped".into());
                         }
@@ -309,7 +319,14 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
         return Err("no input file".into());
     }
     if crate_types.is_empty() {
-        return Err("no --crate-type".into());
+        crate_types.push("bin".into());
+    }
+    let metadata_only = !emits.is_empty()
+        && emits
+            .iter()
+            .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
+    if !(same_host && crate::msvc_linking::eligible_args(args)) {
+        crate::rustc_args::output_types_ok(&crate_types, test, metadata_only)?;
     }
     link_args_ok(
         &link_args,

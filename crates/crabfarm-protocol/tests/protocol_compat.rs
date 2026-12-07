@@ -5,9 +5,30 @@ use crabfarm_protocol::proto::{
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 12);
+    assert_eq!(PROTO_VERSION, 15);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
+        (
+            Message::TrackLocalLibrary {
+                job_id: JobId([2; 16]),
+                crate_name: "x".into(),
+                produces: vec![ClientPath::parse(PathStyle::Posix, "/x").unwrap()],
+                externs: Vec::new(),
+            },
+            {
+                let mut bytes = vec![49];
+                bytes.extend_from_slice(&[2; 16]);
+                bytes.extend_from_slice(&[1, b'x', 1, 1, 2, b'/', b'x', 0]);
+                bytes
+            },
+        ),
+        (Message::LocalArtifactChecked, vec![51]),
+        (
+            Message::LocalArtifact {
+                path: ClientPath::parse(PathStyle::Posix, "/x").unwrap(),
+            },
+            vec![50, 1, 2, b'/', b'x'],
+        ),
         (Message::ReloadSettings, vec![37]),
         (Message::SettingsReloaded, vec![38]),
         (Message::Keepalive, vec![26]),
@@ -172,4 +193,51 @@ fn activity_destinations_preserve_existing_tags_and_round_trip_serving() {
             destination
         );
     }
+}
+
+#[test]
+fn protocol15_job_spec_appends_the_link_environment_fingerprint() {
+    use crabfarm_protocol::proto::{BlobHash, JobSpec, ToolchainId};
+    let mut spec = JobSpec {
+        job_id: JobId([1; 16]),
+        toolchain: ToolchainId {
+            release: "r".into(),
+            commit_hash: "h".into(),
+            commit_date: "d".into(),
+            host: "t".into(),
+        },
+        target: "t".into(),
+        args: vec![],
+        cwd: ClientPath::parse(PathStyle::Posix, "/").unwrap(),
+        env: vec![],
+        extra_env: vec![],
+        build_env: vec![],
+        inputs: vec![],
+        dirs: vec![],
+        out_dir: ClientPath::parse(PathStyle::Posix, "/").unwrap(),
+        crate_name: "x".into(),
+        no_retain: true,
+        needs_host: true,
+        cache_paths: vec![],
+        shared_cache: false,
+        link_profile: None,
+    };
+    let mut old_shape = vec![1; 16];
+    old_shape.extend_from_slice(&[
+        1, b'r', 1, b'h', 1, b'd', 1, b't', 1, b't', 0, 1, 1, b'/', 0, 0, 0, 0, 0, 1, 1, b'/', 1,
+        b'x', 1, 1, 0, 0,
+    ]);
+    assert!(
+        postcard::from_bytes::<JobSpec>(&old_shape).is_err(),
+        "old jobs cannot silently lose the profile binding"
+    );
+    let mut no_profile = old_shape.clone();
+    no_profile.push(0);
+    assert_eq!(postcard::to_stdvec(&spec).unwrap(), no_profile);
+    spec.link_profile = Some(BlobHash([3; 32]));
+    let mut linked = old_shape;
+    linked.push(1);
+    linked.extend_from_slice(&[3; 32]);
+    assert_eq!(postcard::to_stdvec(&spec).unwrap(), linked);
+    assert_eq!(postcard::from_bytes::<JobSpec>(&linked).unwrap(), spec);
 }

@@ -18,11 +18,15 @@ pub struct Config {
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
     pub max_auto_toolchains: usize,
     pub remote_incremental: RemoteIncremental,
+    /// Opt in to the verified, dependency-free Windows MSVC executable profile.
+    pub remote_linking: bool,
     /// Strict keeps jobs with proc macros in their dependency closure local
     /// and bypasses result caching until their inputs can be verified.
     pub proc_macro_policy: ProcMacroPolicy,
     pub local_only: Vec<String>,
     pub sensitive: Vec<String>,
+    /// Operator-approved extra files for exact package directories.
+    pub extra_inputs: Vec<ExtraInputs>,
     pub retain_blobs: bool,
     pub cache_max_gb: u64,
     /// The compile cache (DESIGN section 16, CF-28): store every successful
@@ -57,6 +61,14 @@ pub struct Config {
     pub adaptive_memory_reserve_mb: u64,
     /// Conservative per-compiler RAM budget, not a hard process limit.
     pub adaptive_job_memory_mb: u64,
+}
+
+/// A package-specific list from the submitting node's configuration.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraInputs {
+    pub package: String,
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,9 +144,11 @@ impl Default for Config {
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,
             remote_incremental: RemoteIncremental::Local,
+            remote_linking: false,
             proc_macro_policy: ProcMacroPolicy::Sandbox,
             local_only: Vec::new(),
             sensitive: Vec::new(),
+            extra_inputs: Vec::new(),
             retain_blobs: true,
             cache_max_gb: 20,
             cache: true,
@@ -189,6 +203,44 @@ impl Config {
             self.adaptive_job_memory_mb > 0,
             "adaptive_job_memory_mb must be positive"
         );
+        let style = crabfarm_protocol::paths::host_style();
+        let mut packages = Vec::new();
+        anyhow::ensure!(
+            self.extra_inputs.len() <= 64,
+            "extra_inputs supports at most 64 packages"
+        );
+        for entry in &self.extra_inputs {
+            let parse = |path: &str| {
+                (path.len() <= 4096 && Path::new(path).is_absolute())
+                    .then(|| crate::proto::ClientPath::parse(style, path))
+                    .flatten()
+            };
+            let package = parse(&entry.package).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "extra_inputs package must be an absolute local path (at most 4096 bytes)"
+                )
+            })?;
+            anyhow::ensure!(
+                package != package.root(),
+                "extra_inputs package cannot be a filesystem root"
+            );
+            anyhow::ensure!(
+                !packages
+                    .iter()
+                    .any(|p: &crate::proto::ClientPath| p.starts_with(&package)
+                        && package.starts_with(p)),
+                "duplicate extra_inputs package"
+            );
+            packages.push(package);
+            anyhow::ensure!(
+                (1..=64).contains(&entry.files.len()),
+                "extra_inputs supports 1 to 64 files per package"
+            );
+            anyhow::ensure!(
+                entry.files.iter().all(|path| parse(path).is_some()),
+                "extra_inputs files must be absolute local paths (at most 4096 bytes each)"
+            );
+        }
         Ok(())
     }
     pub fn build_mode(&self) -> BuildMode {

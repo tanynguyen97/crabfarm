@@ -121,6 +121,11 @@ pub fn render_dump(d: &DumpData) -> String {
     let _ = writeln!(out, "peers = {:?}", c.peers);
     let _ = writeln!(out, "local_only = {:?}", c.local_only);
     let _ = writeln!(out, "sensitive = {:?}", c.sensitive);
+    let _ = writeln!(
+        out,
+        "extra_inputs = {} package declarations (file names omitted)",
+        c.extra_inputs.len()
+    );
     let _ = writeln!(out, "forward_env (names) = {:?}", c.forward_env);
     let _ = writeln!(out, "accept_env (names) = {:?}", c.accept_env);
 

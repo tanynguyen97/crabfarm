@@ -10,3 +10,4 @@ pub mod rustc_args;
 pub mod toolchain;
 
 pub mod cache_paths;
+pub mod msvc_linking;

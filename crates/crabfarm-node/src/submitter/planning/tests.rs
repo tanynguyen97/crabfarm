@@ -33,6 +33,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
         needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
+        link_profile: None,
     };
     let info = SubmitInfo {
         produces: Vec::new(),

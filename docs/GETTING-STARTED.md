@@ -164,9 +164,11 @@ including local fallback reasons. **Machines** shows connection health and
 capacity; **Test this → remote** runs a tiny actual remote Rust compile to check
 the connection without building a project.
 
-Some work is expected to remain local: linking, build scripts and incremental
-workspace compilation. Remote failures trigger a local retry rather than using
-an uncertain result. Repeated failures or missing peers warrant setup checks
+Some work is expected to remain local: most linking, build scripts and incremental
+workspace compilation. Remote linking is opt-in and currently limited to
+dependency-free Windows x64 MSVC binaries and test harnesses with the verified
+linking profile (see [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)).
+Remote failures trigger a local retry rather than using an uncertain result. Repeated failures or missing peers warrant setup checks
 (step 9).
 
 ### See where a build spends time
@@ -223,7 +225,7 @@ Run Doctor inside the affected project to include project checks.
 - **Everything runs locally (`NoPeer`)**: check that both nodes are running, the firewall (step 4) and the peer addresses (step 5).
 - **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
 - **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.
-- **Version mismatch**: an error like `peer speaks protocol 11, this node speaks 12` means the machines run incompatible protocols. Install matching crabfarm versions on all machines and restart their nodes.
+- **Version mismatch**: an error like `peer speaks protocol 14, this node speaks 15` means the machines run incompatible protocols. Install matching crabfarm versions on all machines and restart their nodes.
 - **The log**: `%APPDATA%\renner\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
 
 Stop or restart a node with **Stop/Restart node** in the sidebar. This does not

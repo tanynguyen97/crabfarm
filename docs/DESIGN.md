@@ -837,9 +837,9 @@ No peer messages, transport rules or protocol version change.
 
 - **Farm CA**: `farm create` generates an Ed25519 CA key and self-signed CA certificate (rcgen). CA key file stays on the creating node (`ca.key`, file permissions owner-only). The farm id is the SHA-256 of the CA certificate DER; its first 16 bytes in lowercase hex are the *short farm id*.
 - **Node identity**: each node has an Ed25519 key and a certificate signed by the CA. Subject CN = node name (default: hostname); SAN contains the node id (random 128-bit, hex). Validity 10 years in P1. Revocation (P2): CA-signed revocation list gossiped between peers.
-- **Join code** format: `cf1-<token>-<fp>@<host>:<port>`, where `<token>` is 16 random bytes and `<fp>` is the first 16 bytes of the inviter node's **certificate** SHA-256, both in unpadded lowercase base32 (RFC 4648 alphabet, `data-encoding` `BASE32_NOPAD` lowercased). The joiner connects with TLS, pins the inviter's cert by `<fp>` (it has no CA yet), sends `JoinRequest { token, node_name, public_key }` (the raw Ed25519 public key; there is no CSR); the inviter checks the token (single use, 10-minute expiry, constant-time compare), **generates the node id itself** (random 128-bit, never equal to an existing member's; the joiner cannot choose it), signs a node certificate with that id, and returns `JoinAccepted { node_id, node_cert, ca_cert, known_peers, cache_key }`. The joiner checks that the certificate carries the returned id and its own key. `PROTO_VERSION` is 12 (12 adds wrapper-owned output publication, acknowledgement and installed-only peer diagnostics; 11 adds executor stage timings on job connections; 10 adds explicit stable compiler-path bindings to `JobSpec` and requester bindings to `CacheFetch`; 9 adds served-job activity, 8 adds local admission reasons; 7 added `DialBack`/`Dialed` (CF-34); 6 added `JoinAccepted.cache_key`, `LocalDone.capture` and the cache messages `CacheQuery`, `CacheHave`, `CacheMiss`, `CacheFetch` (CF-28, section 16); 2 added the CA-chosen node id, 3 added `Submit.force_local` (CF-18) and `Message::Keepalive` (CF-19), 4 added `JobSpec.build_env` (CF-21), 5 lets the executor send `Keepalive` on a job connection (CF-25)). Only a node holding the CA key can issue invites in P1. Invites live in `farm/invites.toml` as SHA-256 hashes of the tokens (so the CLI process and the node process share them without the file holding a redeemable token). Every connection's `Hello` must carry the node id of the certificate it arrived under; only a `JoinRequest` first frame is accepted without a client certificate.
+- **Join code** format: `cf1-<token>-<fp>@<host>:<port>`, where `<token>` is 16 random bytes and `<fp>` is the first 16 bytes of the inviter node's **certificate** SHA-256, both in unpadded lowercase base32 (RFC 4648 alphabet, `data-encoding` `BASE32_NOPAD` lowercased). The joiner connects with TLS, pins the inviter's cert by `<fp>` (it has no CA yet), sends `JoinRequest { token, node_name, public_key }` (the raw Ed25519 public key; there is no CSR); the inviter checks the token (single use, 10-minute expiry, constant-time compare), **generates the node id itself** (random 128-bit, never equal to an existing member's; the joiner cannot choose it), signs a node certificate with that id, and returns `JoinAccepted { node_id, node_cert, ca_cert, known_peers, cache_key }`. The joiner checks that the certificate carries the returned id and its own key. `PROTO_VERSION` is 15 (15 adds the experimental MSVC link profile to `JobSpec`; 14 admits metadata-only binary and test invocations under both classifier and executor guards; 13 adds local-only library tracking over IPC; 12 adds wrapper-owned output publication, acknowledgement and installed-only peer diagnostics; 11 adds executor stage timings on job connections; 10 adds explicit stable compiler-path bindings to `JobSpec` and requester bindings to `CacheFetch`; 9 adds served-job activity, 8 adds local admission reasons; 7 added `DialBack`/`Dialed` (CF-34); 6 added `JoinAccepted.cache_key`, `LocalDone.capture` and the cache messages `CacheQuery`, `CacheHave`, `CacheMiss`, `CacheFetch` (CF-28, section 16); 2 added the CA-chosen node id, 3 added `Submit.force_local` (CF-18) and `Message::Keepalive` (CF-19), 4 added `JobSpec.build_env` (CF-21), 5 lets the executor send `Keepalive` on a job connection (CF-25)). Only a node holding the CA key can issue invites in P1. Invites live in `farm/invites.toml` as SHA-256 hashes of the tokens (so the CLI process and the node process share them without the file holding a redeemable token). Every connection's `Hello` must carry the node id of the certificate it arrived under; only a `JoinRequest` first frame is accepted without a client certificate.
 - **Transport**: TCP + rustls, **TLS 1.3 only**, ring provider, mutual authentication. Both sides require a peer certificate chaining to the farm CA (custom verifier: single-level chain, CA pinned by DER equality, validity checked, ignores hostnames). There is no plaintext or anonymous mode.
-- **Local IPC**: TCP on `127.0.0.1:<ipc_port>` with a 32-byte random token from `ipc.token` in the node data directory (owner-only permissions, regenerated at each node start). The first frame on an IPC connection must carry the token and the protocol version of the caller (`IpcAuth { token, proto }`); otherwise the node closes the connection. A caller with the right token and another protocol version (an older wrapper binary, say, whose frame has no version) gets one `Error` frame that says to install the same version everywhere, and the connection is closed: the wrapper then builds the crate itself, at once, and never misreads the node's later frames. The token is checked first, so a process without it learns nothing, not even the version. The restricted read-only observer can reconnect to the audited protocols 7 through 11 as described under Adaptive local admission; the node still authenticates every connection and rejects mismatched submissions and controls. The node logs the refusal once per start; the wrapper prints it only with `CRABFARM_LOG` set.
+- **Local IPC**: TCP on `127.0.0.1:<ipc_port>` with a 32-byte random token from `ipc.token` in the node data directory (owner-only permissions, regenerated at each node start). The first frame on an IPC connection must carry the token and the protocol version of the caller (`IpcAuth { token, proto }`); otherwise the node closes the connection. A caller with the right token and another protocol version (an older wrapper binary, say, whose frame has no version) gets one `Error` frame that says to install the same version everywhere, and the connection is closed: the wrapper then builds the crate itself, at once, and never misreads the node's later frames. The token is checked first, so a process without it learns nothing, not even the version. The restricted read-only observer can reconnect to the audited protocols 7 through 13 as described under Adaptive local admission; the node still authenticates every connection and rejects mismatched submissions and controls. The node logs the refusal once per start; the wrapper prints it only with `CRABFARM_LOG` set.
 - **At rest on the executing peer**: blobs a peer keeps for later jobs are encrypted with the *submitting* node's blob key (`blob.key`, 32 random bytes, never written on other peers; sent inside the TLS session with each job). XChaCha20-Poly1305, random 24-byte nonce per blob, the blob hash as associated data. Plaintext exists only in the job sandbox while rustc runs; the sandbox is deleted when the job ends (success or failure). Nodes may set `retain_blobs = false` and per-path `sensitive` prefixes (config) so blobs from those submissions are deleted after the job. Recommendation for the owner: BitLocker/FileVault/LUKS on every farm machine, because rustc must read plaintext sources during the job.
 - **Resource limits against misbehaving peers**: a node serves at most 256 inbound connections at once and at most 8 that have not yet proved to be farm members (TLS handshake and first frame pending, or a join in progress); more are dropped at accept. A job connection with no frame in either direction for 10 minutes is closed (the executor lifts this while rustc runs; the job timeout bounds that phase, and the executor's 5 s keepalive plus the submitter's 30 s idle limit detect a vanished peer, section 4). At most 128 local IPC connections may wait for their `IpcAuth` at once (2 s each; matching `MAX_JOBS = 128`, CF-44); more are dropped at accept and logged at `warn` (CF-19). The blob upload of one job has an overall deadline of 10 minutes on both sides, in addition to the per-frame wait (executor: `receive_blobs`; submitter: every chunk send), so a slow trickle cannot hold a reserved slot. A `Link` that is dropped aborts its reader task, so a silent peer cannot keep the socket open. `JobSpec.crate_name` must be a valid crate name (letters, digits, `_`, at most 128 characters) equal to the `--crate-name` argument, and is logged only through `log_safe`. Blob reassembly accepts only full `CHUNK_SIZE` chunks before the last one, at most 256 MiB per blob, and at most 64 blobs / 1 GiB in flight per node. `invites.toml` changes run under an exclusive lock on `farm/invites.lock`. Peer names are escaped and cut to 200 characters before logging. Job errors and compiler diagnostics are reported without their payloads in operational logs; `Debug` output also omits tokens, blob keys, and environment values.
 - **Trust model**: any farm member can run arbitrary code on any other member via proc macros. Only join machines you own.
@@ -888,8 +888,8 @@ Wrappers sharing a data home share its FIFO local compiler admission queue,
 including incremental builds, linking and Clippy. Version and `--print` probes
 and build-script probes bypass admission to avoid circular waits. Build-script
 execution, external C/C++ tools and unrelated processes are not queued.
-Local-only invocations use the appended authenticated-IPC-only `QueueLocal`
-message (job ID, crate name and structured local reason only); they never collect
+Other than the library tracking path below, local-only invocations use the
+appended authenticated-IPC-only `QueueLocal` message (job ID, crate name and structured local reason only); they never collect
 inputs, enter the compile cache, or become eligible for remote execution. Reasons
 distinguish `Incremental`, `TestHarness`, `Linking`, `NonRustcDriver`, `NativeCpu`,
 `CustomTarget` and other `UnsupportedInvocation` cases. The reason is visible
@@ -901,7 +901,7 @@ Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
 variants; existing message discriminants and existing reason encodings stay
 stable. Wrappers and nodes must use matching protocol versions; a mismatched node
 rejects IPC and the wrapper retains direct local fallback. Read-only management
-observers may query protocol-7 through -11 nodes from protocol 12: `FarmStatus` and
+observers may query protocol-7 through -14 nodes from protocol 15: `FarmStatus` and
 existing `RecentActivity` records retain their protocol-7 encodings, including all old local
 reasons. After the exact authenticated rejection from one of those versions, the observer
 reconnects with the same owner-only token and that older protocol. Its connection is
@@ -909,6 +909,32 @@ private and exposes only status/activity queries; submissions, node controls,
 other errors and all other version pairs retain strict version checks. Persistent
 CLI status observations reuse this connection and rediscover it on node restart. Old activity records remain readable but their lost reasons cannot
 be recovered.
+
+**Local incremental libraries.** In every build mode the wrapper can send
+`TrackLocalLibrary` over authenticated local IPC for a plain rustc library that
+would be eligible except for incremental compilation. It uses the local slot
+queue and executes the original compiler arguments and inner wrapper. It never
+prepares a remote job or looks up/stores a compiler result. Initially it requires
+ordinary named `.rmeta`/`.rlib` outputs with JSON artifact notices, and excludes
+proc macros, native inputs, explicit output paths, build-script probes and
+`sensitive`/`local_only` producers. It sends only the crate name, expected output
+paths and extern paths (at most two outputs and 256 externs, each at most 4096
+bytes). No raw arguments, diagnostics, environment or source paths are sent.
+
+A pending entry from this path cannot satisfy a dependency until the wrapper
+reports the matching rustc artifact notice. The node verifies that the file is
+nonempty, within the per-file transfer cap and has a different stamp from the
+pre-compilation file, and records its content hash before acknowledging. The
+wrapper then delivers the original notice to Cargo. A missing acknowledgement
+is bounded and disables tracking without altering the compiler exit status.
+Once verified, pending metadata can satisfy a pipelined consumer; success
+retains the verified record. Failure, disconnect or a changed artifact invalidates
+the record. Completion and repeated notices cannot establish a new baseline from
+a changed file. The graph persists only completed records in the existing local
+format. Other unsupported invocations and node bypasses still leave unrecorded
+artifacts. Protocol 13 appends the three local tracking messages and leaves past
+frame encodings unchanged. Older nodes refuse the new wrapper's IPC version;
+normal local fallback still works.
 
 A single node-owned blocking sampler reads machine-wide CPU usage and available
 physical RAM every second, without enumerating processes. The FIFO head must
@@ -935,7 +961,7 @@ during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
 
-The current `PROTO_VERSION` is 12;
+The current `PROTO_VERSION` is 15;
 references to protocol 7 in the historical dial-back and join descriptions above describe when those features were added.
 
 ## 5. Classifying a rustc invocation (wrapper)
@@ -947,7 +973,7 @@ Expand `@argfile` arguments first (cargo uses them on Windows for long command l
 Always local (passthrough, no node contact):
 - `-vV`, `--version`, any `--print`, input `-` (stdin), no input file.
 - Build-script compiler probes: invocations whose `--out-dir` or primary input lies inside `OUT_DIR` (e.g. `anyhow`, `thiserror`, `proc-macro2`, `autocfg` feature/type probes; CF-42).
-- `--crate-type` contains `bin`, `dylib`, `cdylib`, `staticlib` (anything that links), or any test harness build (`--test`).
+- `--crate-type` contains `dylib`, `cdylib` or `staticlib`. Binary and test-harness invocations stay local unless their explicit emit list contains only `metadata` and/or `dep-info`, or they satisfy the opt-in executable profile below; omitted emits imply linking.
 - `--emit` contains anything besides `dep-info`, `metadata`, `link`.
 - `-C incremental=...` unless `config.toml` `remote_incremental = "strip"` (then the flag is removed for the remote run; P1 default `"local"`).
 - Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
@@ -956,13 +982,79 @@ Always local (passthrough, no node contact):
 - Crate-type `proc-macro` or `lib` with `--extern` of a proc-macro library when no same-host peer is available (scheduler decides; wrapper marks the job `needs_host = true`).
 - Path in a `config.toml` `local_only` prefix list.
 
-Remote-eligible: `--crate-type lib|rlib|proc-macro` (default `lib` when absent with `--crate-name` and a `.rs` input), emit subset of `{dep-info, metadata, link}`.
+Remote-eligible: `--crate-type lib|rlib|proc-macro`, emit subset of
+`{dep-info, metadata, link}`. Additionally, a single `bin`, or a `--test`
+invocation whose single effective crate type is `bin`, `lib` or `rlib`, can
+emit only `metadata` and/or `dep-info`. With no crate type, the effective type
+is `bin` (including Cargo's test-harness spelling); the original arguments are
+preserved. Empty emit kinds, unknown types and binary/library mixtures are
+refused. Repeated emit flags are checked conservatively: any `link` request
+keeps a binary or test local even if another flag requests metadata.
+
+These invocations retain ordinary incremental, input, environment, proc-macro,
+timeout and output validation. They do no final linking or test execution on
+the peer. Rustc's binary/test `.rmeta` outputs can be empty: the wrapper requires
+publication of each planned file and its dep-info before acceptance, without
+using their size as evidence of completeness. Metadata is normally named
+`lib<crate><extra>.rmeta` and dep-info `<crate><extra>.d`; explicit output paths
+use the same artifact plan. Binary/test outputs are never entered as extern
+library products in the dependency graph. Exact-path result caching uses the
+original type, `--test`, emit flags, inputs and environment in the existing key;
+worktree sharing stays restricted to plain `lib`/`rlib` jobs. Protocol 14 prevents
+newly eligible jobs from being sent to older peers. The wire shapes and result
+cache format are unchanged.
+
+**Controlled executable linking.** `remote_linking = false` is
+the default. Opting in on submitting and executing nodes enables a controlled
+profile for dependency-free binaries and test harnesses on Rust 1.100.0
+x86-64 Windows MSVC. It requires the bundled `rust-lld.exe`, no incremental
+state or debug information, explicit dep-info/link outputs and exactly
+`/Brepro` and `/DEBUG:NONE` as additional linker flags. Extern dependencies,
+custom native search paths, source remaps and unsupported codegen options stay
+local. Both nodes must opt in; restart nodes after changing this configuration.
+`LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP` must be absent in the
+submitting and executing processes. MSVC discovery's empty inherited `LIB`
+entry is excluded from the explicit search list on both ends.
+
+Each end resolves its own installed compiler and MSVC library roots. A bounded
+content fingerprint includes ordered library roots, compiler/linker binaries and
+target sysroot files; same-size file edits invalidate it. Jobs carry only the
+fingerprint, require the same host and bypass result caching and retention.
+The executor rechecks the fingerprint before compilation, selects its own
+verified linker and collects a bounded rust-lld reproduction archive. Before
+releasing artifact notices, it verifies that opened libraries match the profile
+and objects belong to the job sandbox. It accepts only the planned executable
+and dep-info outputs, preserving ordinary authenticated transfer, publication,
+cancellation and counted local fallback. Fingerprints are freshly read rather
+than accepted from timestamp-only caches; profile verification precedes opening
+the wrapper IPC connection. An unavailable verified linker is refused, never
+replaced by a default linker. The archive and input materialization remain inside
+the owned job directory and are cleaned up after execution.
+
+The two-node loopback fixture compares the returned executable with an independent
+local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
+freshness, proves clean rebuilds recompile instead of hitting a result cache, and
+checks counted fallback when the executing node disables linking. A relocated
+same-version compiler installation produces identical binary and test executables;
+changing or removing its linker invalidates the profile. Unit tests also cover
+same-size native-library changes, foreign linker inputs and profile/policy
+mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
+machine; equivalence between different SDK contents is intentionally refused.
+
+For a dependency-free package, set `remote_linking = true` in each node's
+`config.toml` and use `[profile.dev]` / `[profile.test]` with `incremental = false`
+and `debug = 0`. Explicitly select the active toolchain's bundled `rust-lld.exe`
+through Cargo's target linker setting and use
+`RUSTFLAGS = "-Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE"` for that build process.
+Existing builds receive neither of these flags automatically. Source and
+native-library verification has an upfront hashing cost, so this initial profile
+establishes correctness and does not promise faster builds for small executables.
 
 Arguments that carry paths and must be mapped (section 6): the input file, `--out-dir`, `-o`, `-L [kind=]path`, `--extern name=path` (and `--extern name` without path stays as is), `--emit kind=path`, `-C linker=` (absolute path is dropped on a remote of a different host or a missing file; bare name kept), existing `--remap-path-prefix FROM=TO` (FROM mapped), `-C link-arg`/`-C link-args` (kept verbatim; rustc hands them to a linker only for a proc macro, so for `lib`/`rlib` they are inert; for a proc macro the job is remote-eligible only when the argument holds no `/` or `\`, and the executor additionally needs the submitter's host triple).
 
 The wrapper only handles a program whose file stem is `rustc`. `clippy-driver` (or any other driver behind `RUSTC_WRAPPER`) always runs locally: the peers have no such driver, and a remote `rustc` run would lint nothing.
 
-The executing peer does not trust the wrapper (CF-8): `guard.rs` re-checks the whole argument list with the same flag parser as the classifier and refuses the job (`Error`, the submitter runs locally) when a path-carrying flag (`--out-dir`, `-o`, `-L`, `--extern name=`, `--emit kind=`, `-C linker=`) holds anything but a structured path or a safe relative path (no root, drive, `..`), or when the list contains `@file`, `-Z`, `--sysroot`, `--print`, `-C incremental`, a `-C` key that is not on the allow-list of section 5 or whose value is a path, `-C link-arg(s)` of a proc macro from another host or with a path separator, `target-cpu=native`, crate types other than `lib`/`rlib`/`proc-macro`, an `--emit` kind outside the allowed set, a second input, or an unknown flag with an absolute path attached.
+The executing peer does not trust the wrapper (CF-8): `guard.rs` re-checks the whole argument list with the same flag parser as the classifier and refuses the job (`Error`, the submitter runs locally) when a path-carrying flag (`--out-dir`, `-o`, `-L`, `--extern name=`, `--emit kind=`, `-C linker=`) holds anything but a structured path or a safe relative path (no root, drive, `..`), or when the list contains `@file`, `-Z`, `--sysroot`, `--print`, `-C incremental`, a `-C` key that is not on the allow-list of section 5 or whose value is a path, `-C link-arg(s)` of a proc macro from another host or with a path separator, `target-cpu=native`, crate/output combinations outside the shared eligibility rules above, an `--emit` kind outside the allowed set, a second input, or an unknown flag with an absolute path attached.
 
 Target: if no `--target` is given, the wrapper adds `--target <client host triple>` for the remote run (a remote of another OS would otherwise build for its own host). Cargo's sysroot detection is not affected because the explicit target equals the default.
 
@@ -995,9 +1087,22 @@ A compiler identity and its target must match within the same installation. Reso
 - **Inputs of a job**:
   1. Source files: all regular files under the package directory (`CARGO_MANIFEST_DIR`, or the input file's directory when not set), skipping `target/`, `.git/`, any directory starting with `.` at any depth, every file starting with `.` directly in the package directory (`.env`, `.npmrc`, `.netrc`, ...: credentials and local settings that rustc never reads; CF-19; dot-files deeper down are source and are sent), and files over 256 MiB. Hard cap: 2 GiB total including generated files, native libraries and dependency artifacts, else local. Required `OUT_DIR` files, static native libraries and dependency artifacts over 256 MiB also force local execution, matching the network blob cap. Size-cap logs distinguish a single oversized input from an oversized total, report actual and limit sizes in bytes, and identify dependency-triggered overflow; both retain the wire/activity reason `TooLarge`.
   2. `OUT_DIR` contents (recursively) if set. Generated `.rs` files in `OUT_DIR` are checked on non-comment lines for embedded local paths (`CARGO_MANIFEST_DIR` / package dir or `OUT_DIR`, e.g. `khronos_api` build scripts); if found, the job runs locally so a peer never tries to read a submitter path outside its sandbox (CF-43).
-  3. Dependency libraries: every file passed with `--extern`, plus the **transitive closure** that rustc finds through `-L dependency=` (it needs the metadata of indirect dependencies, and proc macros re-exported by a dependency, e.g. `serde` re-exporting `serde_derive`). The closure comes from the node's **dependency graph** (`depgraph.rs`): for every rustc invocation that goes through the wrapper and is remote-eligible (local or remote), the node records `produced library file → its --extern files` (keyed by client path, with size and mtime). The entry is created as *pending* when the wrapper submits and stamped when the invocation ends, so a pipelined dependent that starts when the metadata is announced already finds it; a pending entry older than 30 minutes is unknown. A failed invocation drops its entries. Invocations the wrapper classifies as local without contacting the node (for example debug builds with incremental) are not recorded, so their dependents run locally. Closure = transitive walk of that map from the job's `--extern` files. For `--crate-type proc-macro` crates (which link), transitive `.rmeta` entries recorded during pipelined builds are promoted to their sibling `.rlib` path so proc-macro compilation on a peer has the `.rlib` format rustc requires; if that `.rlib` is missing or changed in `depgraph`, the job fails safe to local (CF-41). If any file in the walk is unknown (built before crabfarm was used) or changed since it was recorded, the job runs locally (and is recorded). If the closure contains a proc-macro library, the job gets `needs_host = true`.
+  3. Dependency libraries: every file passed with `--extern`, plus the **transitive closure** that rustc finds through `-L dependency=` (it needs the metadata of indirect dependencies, and proc macros re-exported by a dependency, e.g. `serde` re-exporting `serde_derive`). The closure comes from the node's **dependency graph** (`depgraph.rs`): for every submitted remote-eligible rustc invocation (local or remote) and supported tracked incremental library, the node records `produced library file → its --extern files` (keyed by client path, with size and mtime). The entry is created as *pending* when the wrapper submits and stamped when the invocation ends, so a pipelined dependent that starts when the metadata is announced already finds it; a pending entry older than 30 minutes is unknown. A failed invocation drops its entries. Tracked local libraries also require a verified artifact notice before their pending records can be used (section 4). Invocations that bypass the node are not recorded, so their dependents run locally. Closure = transitive walk of that map from the job's `--extern` files. For `--crate-type proc-macro` crates (which link), transitive `.rmeta` entries recorded during pipelined builds are promoted to their sibling `.rlib` path so proc-macro compilation on a peer has the `.rlib` format rustc requires; if that `.rlib` is missing or changed in `depgraph`, the job fails safe to local (CF-41). If any file in the walk is unknown (built before crabfarm was used) or changed since it was recorded, the job runs locally (and is recorded). If the closure contains a proc-macro library, the job gets `needs_host = true`.
       Completed dependency records also capture a streaming BLAKE3 content hash. Exact size/mtime matches remain the fast path; when only mtime differs (Cargo can rewind check-mode `.rmeta` timestamps after the wrapper exits), the node accepts the dependency only if its size and freshly verified content hash match the completed record. Missing, unreadable, size-changed or hash-changed files still force local execution. Hashing checks size/mtime before and after the read and fails closed on an observed concurrent change; it never learns a new baseline from a changed dependency. Diagnostics use the same validation. The versioned local `depgraph.bin` format preserves legacy entries without hashes: they remain valid only at their exact recorded stamps until rebuilt through crabfarm. Old executables treat the new format as an empty cache; the wire protocol is unchanged.
-   4. Native libraries: for each `-l [static=]name`, the file `name.lib` (msvc) or `libname.a` (others) found in `-L native=`/`-L all=`/`-L` directories.
+   4. Explicit extra files: the submitter can add files for an exact package via
+      `[[extra_inputs]]` in its own `config.toml` (section 12). The job needs a
+      Cargo manifest directory containing its primary source. Each file is
+      materialized at its normal mapped path and enters the manifest and exact
+      result key with a fresh BLAKE3 digest. Worktree sharing is disabled for
+      these jobs. A missing, unreadable, non-regular, aliased or oversized file
+      forces local execution before cache lookup or dispatch. A declaration
+      cannot name an output of the job or a file in its compiler output directory.
+      Declared `.rs`
+      files are also checked for embedded package, parent and `OUT_DIR` paths.
+      Declarations cannot override `local_only`, `sensitive`, or the node's data
+      directory boundary. Only the listed files are added; existing dep-info,
+      sandbox-output validation and strict macro policy still apply.
+   5. Native libraries: for each `-l [static=]name`, the file `name.lib` (msvc) or `libname.a` (others) found in `-L native=`/`-L all=`/`-L` directories.
 - The submitting node caches file hashes by (path, size, mtime) so unchanged files cost no hashing.
 - **Have/need**: the submitter sends the manifest (path, hash, size, executable); the peer answers `NeedBlobs [hash]` for blobs not in its store; the submitter streams those. Outputs a peer produced stay in its store (encrypted with the submitter's key), so dependency rlibs are almost never uploaded.
 - **Input reuse accounting**: on the submitter, each remote attempt tracks the unique input hash/size set and the union of `NeedBlobs` requests. Conflicting sizes or unknown requests fail closed. Only the first `Started` publishes the attempt atomically: `input_jobs_started`, `input_jobs_reused`, `input_blobs_reused`, `input_bytes_reused`, `input_blobs_requested`, `input_bytes_requested`. Requested/reused bytes are uncompressed unique content, never an estimate of compressed traffic or of time saved. An upload that never reaches rustc Started contributes nothing; a compilation that later fails or retries still avoided that upload and counts. Keepalives, local runs and compile-cache replays do not count. `input_reuse_supported = 1` is always present, including at zero jobs; older nodes lacking it report unavailable. All counters reset with the node. Status, watch and cache stats show these separately from compiled-result hits; watch deltas reset on counter decreases. The companion shows both groups on Settings > Cache.
@@ -1099,6 +1204,28 @@ adaptive_memory_reserve_mb = 1024 # Adaptive: reserve this or 10% of RAM, whiche
 adaptive_job_memory_mb = 1024    # Adaptive: estimated RAM budget per local compiler
 ```
 
+The submitting operator can approve additional files per package. Add tables
+at the end of the node's `config.toml` and restart that node:
+
+```toml
+[[extra_inputs]]
+package = "/work/project/reader"
+files = ["/work/project/generated/data.txt"]
+```
+
+Use canonical absolute local paths (on Windows, for example,
+`C:/work/project/generated/data.txt`). The package matches exactly; it does not
+apply to its dependencies. Up to 64 packages with up to 64 files each are
+supported. There is no directory or glob expansion, and no declaration is read
+from project files or the network. Only approve files that may be sent to farm
+peers. For generated files, finish generation before rustc starts and use paths
+that remain valid in the mapped layout, such as a relative `include_str!`.
+An embedded machine-specific path still causes fallback; source and binary
+contents are never patched to make them portable. The normal peer transfer,
+retention and size policies apply. Existing cache rules still require dep-info
+coverage; extra declarations do not add Cargo freshness tracking for files
+that rustc or the build script did not report.
+
 ## 13. Observability
 
 Management can sample authenticated status and activity over one connection. Node ownership and readiness are separate observations; launch does not prove readiness. Settings confirmation decodes typed active values from the existing status encoding and does not substitute saved values for missing active ones. Watch and build reports use the reported node instance to detect restarts (watch falls back to counter resets with older nodes). A missing counter does not prove zero. Operational logs record a remote compiler exit code without its diagnostics. Diagnostic payloads remain available to the wrapper and are omitted from debug formatting.
@@ -1106,6 +1233,31 @@ Management can sample authenticated status and activity over one connection. Nod
 - `crabfarm status`: table of peers (name, OS/host, slots busy/total, speed, RTT, bandwidth), local running jobs (crate, where, elapsed), counters (remote ok, local by reason, bytes up/down) and the compile cache line (section 16). `crabfarm status --watch` (`-w`, optional `--interval`/`-n` in `0.1..=3600` seconds, default `1`) reuses one authenticated IPC connection (reconnecting automatically if the node stops or restarts) and renders a live view with ASCII slot bars for this node and each peer, session counter deltas `(+N)` since watch started (reset if the node restarts), and instantaneous upload/download rates. On a TTY it uses alternate-screen ANSI updates (enabling Windows VT processing via `SetConsoleMode` and restoring it on exit; respecting `NO_COLOR`) and prints the final snapshot to scrollback on Ctrl+C; on non-TTY stdout it emits plain newline-separated snapshots and exits cleanly on `BrokenPipe`.
 - Logs: `tracing` to stderr and appended to `<data>/logs/node.log` (**rotation is P2**), level from `CRABFARM_LOG` (default `info`; the wrapper prints its local-classification reasons to stderr when `CRABFARM_LOG` is set). Info level logs crate names, sizes, timings, failed job-connection causes, `TooLarge`, embedded local paths in `OUT_DIR`, and the first 64 distinct `UnknownDependency` paths per node run — never stderr contents, environment values, keys or tokens (CF-45).
 - `status` also shows peers that are known but offline, and a one-line summary first. While the `node-unresponsive` marker (section 10, CF-25) is live it starts with a warning line saying how long wrappers still skip the node, also when the node does not answer the status query. The counter `wrapper_gone` counts remote jobs dropped because their wrapper had left. `crabfarm doctor` walks the resolved Cargo target directory (or a supplied profile directory) without requiring profile names or layout markers. It collects regular `lib*.rlib` and nonempty `lib*.rmeta` files directly from every visited directory, covering host, cross-target and custom profiles, examples, `deps/`, and unit outputs such as `build/<crate>/<unit-hash>/out`, including nested output directories. Normalized absolute paths are counted once. The walk skips symlinks (including a symlink root), prunes directories named `incremental` and build-script output trees shaped as `build/<crate-hash>/out`, and visits at most eight directory levels below the root and 100,000 directory entries in total. Deeper or excess entries are omitted, so counts describe only the visited portion when either limit is reached. Discovery uses names, file types and metadata rather than reading arbitrary file contents; each candidate is compared with the dependency graph using its existing stamp/hash validation to distinguish recorded, changed and unrecorded libraries. Empty `.rmeta` placeholders from `clippy --all-targets` `--test` targets are ignored (CF-44). Doctor notes online peers with `accept_remote_jobs = false`, and prints a `CRABFARM_LOG=debug` + `node.log` note whenever it reports a warning or problem (CF-45). `crabfarm doctor --dump` (optional `--out <PATH>` and `--log-lines <N>`, default 200, conflicts with `--fix`) emits a strictly read-only, secret-free diagnostic bundle covering findings, effective `config.toml`, cargo/wrapper env & global/project configs, local and peer toolchains/targets with compatibility checks, all counters, on-disk metadata (never reading keys, `ipc.token`, or `invites.toml`), and the last `N` lines (capped at 256 KiB from EOF) of `logs/node.log` (CF-47).
+
+**Actionable local decisions.** Management supplies the same guidance for
+`crabfarm status`, status watch, build reports and UI Activity. Positive
+`local.*` counters are ranked by count (name breaks ties), with an explanation
+and a next step. Intentional compiler/output restrictions and placement choices
+are distinguished from blocked delegation and local retries. Guidance covers
+incremental profile settings and the explicit incremental-strip option (including
+lost reuse), toolchain/target checks, unrecorded or changed dependency artifacts,
+generated/native input coverage, and explicit non-secret environment declarations
+and forwarding. It explains operator-approved extra inputs and never
+suggests weakening authentication, input validation or the strict macro safeguard.
+`NoPeer` remains an aggregate compatibility/availability reason, not a diagnosis
+of a particular missing compiler or target. Unknown future reasons stay visible
+as unclassified, with control characters removed and names limited to 64 characters.
+
+When `proc_macro_strict_local` is observed alongside `local.NotEligible`, at most
+that many decisions are split out as intentional `StrictProcMacro` work; their
+count is subtracted from the generic category, so totals do not grow. Neither
+absent counters nor a strict-policy setting alone manufacture historical jobs.
+The activity table labels the intent of recorded reasons where known; a per-job
+`NotEligible` keeps its raw label because the wire reason is aggregate.
+Status and UI counts cover this node since restart; build-report guidance uses
+before/after deltas and is withheld when the node interval is unavailable or
+changes. These are observed decisions, not complete job history: wrappers that
+bypass the node are invisible, and build scripts run outside the rustc boundary.
 
 **Build timing report.** Reports are enabled by default for build-capable `crabfarm cargo`
 invocations (also through `cargo crabfarm` or the enabled Cargo dispatcher).
@@ -1166,7 +1318,7 @@ saved. Timings do not carry crate contents, paths, environment or credentials.
 
 A built-in cache of rustc results, on this machine and across the farm. It is part of 1.0.0 and on by default (`cache = true`). The idea is sccache's, the place is different: the node already sees every eligible rustc invocation, already hashes all its inputs and already moves results around, so the cache sits there and works for local runs, remote runs and the farm alike, with the same eligibility rules and no extra process.
 
-**What is cacheable.** Exactly the remote-eligible invocations (section 5): no incremental, crate types `lib`/`rlib`/`proc-macro`, not under a `local_only` prefix and not under a `sensitive` prefix, and not a job whose crate the wrapper knows reads an unforwarded variable (`force_local`, section 9). With `retain_blobs = false` nothing is cached on this node either (such a node asked to keep nothing). Jobs with `no_retain` (such as sensitive sources or invocations stripped of incremental flags) are never stored or served, by the submitter or by any executor. Everything else (linking, build scripts, tests, `clippy-driver`) runs as before.
+**What is cacheable.** Exactly the remote-eligible invocations (section 5), including metadata-only binaries/tests: no incremental, not under a `local_only` prefix and not under a `sensitive` prefix, and not a job whose crate the wrapper knows reads an unforwarded variable (`force_local`, section 9). With `retain_blobs = false` nothing is cached on this node either (such a node asked to keep nothing). Jobs with `no_retain` (such as sensitive sources or invocations stripped of incremental flags) are never stored or served, by the submitter or by any executor. Executable linking, test execution, build scripts and `clippy-driver` run locally as before.
 
 **Key.** BLAKE3 (`derive_key` context `crabfarm compile cache key`) over a canonical encoding in which every field is tagged and length-prefixed (so no two field lists give the same bytes) of:
 
