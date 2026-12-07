@@ -68,11 +68,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/Temp/opencode" | Out-Null
           python -B -m unittest discover -s scripts -p 'test_*.py'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       # The release lockfile regression uses offline, all-platform resolution.
       - run: cargo fetch --locked
       - run: pwsh -NoProfile -File scripts/test-release-versions.ps1
       - run: pwsh -NoProfile -File scripts/test-ui-worktree.ps1
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - run: cargo clippy -p crabfarm-ui --all-targets --locked -- -D warnings
       - run: cargo test -p crabfarm-ui --bin crabfarm-ui --locked
   # The Windows installer lifecycle on a disposable runner: silent install,
@@ -97,6 +97,8 @@ jobs:
         run: |
           $nsis = ./scripts/fetch-nsis.ps1 -Destination "$env:RUNNER_TEMP/nsis"
           "CRABFARM_MAKENSIS=$nsis" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Installer helper regressions (no install)
+        run: python -B -m unittest discover -s scripts -p 'test_installer.py'
       - name: Package (release build and makensis)
         shell: pwsh
         run: ./scripts/package.ps1 -Jobs 4

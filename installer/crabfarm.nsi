@@ -132,6 +132,9 @@ Function ${un}MoveAside
       ${IfNot} ${Errors}
         DetailPrint "$R0 is in use; moved aside to $R2"
         Delete /REBOOTOK "$R2"
+        ; Reboot scheduling can be denied to this per-user installer. The original
+        ; path is already free; retained leftovers are retried on the next run.
+        ClearErrors
         Return
       ${EndIf}
     ${EndIf}

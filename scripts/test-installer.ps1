@@ -26,8 +26,11 @@ if ((Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $key)) {
 
 function Invoke-BoundedProcess([string]$File, [string[]]$Arguments, [int]$Seconds = 120) {
     $p = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
-    if (!$p.WaitForExit($Seconds * 1000)) { $p.Kill(); throw "$File $Arguments timed out" }
-    return $p.ExitCode
+    try {
+        if (!$p.WaitForExit($Seconds * 1000)) { $p.Kill(); throw "$File $Arguments timed out" }
+        if ($p.ExitCode -ne 0) { throw "$(Split-Path -Leaf $File) failed (exit code $($p.ExitCode))" }
+        return $p.ExitCode
+    } finally { $p.Dispose() }
 }
 
 function Invoke-CrabfarmCli([string[]]$Arguments) {
