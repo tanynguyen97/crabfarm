@@ -13,7 +13,9 @@ fork. Build and setup instructions below apply to this repository.
 
 The CLI and daemon build on Windows, macOS and Linux. **Distributed compilation
 currently targets Windows-to-Windows farms with matching Rust compilers.**
-Mixed-OS delegation remains planned. Linking, build scripts, test execution and
+Mixed-OS library delegation is experimental; see the
+[Mac worker trial](docs/GETTING-STARTED.md#try-a-mac-as-a-worker-for-a-windows-build)
+and [observed results](docs/FIELD-NOTES-MACOS.md). Linking, build scripts, test execution and
 other ineligible work stay on the submitting machine.
 
 ## What you get

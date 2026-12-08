@@ -133,6 +133,23 @@ fn resolve_matches_compiler_and_target_without_install() {
     assert!(!tc.is_installing());
 }
 
+#[test]
+fn resolve_uses_the_installation_with_the_requested_cross_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = "x86_64-pc-windows-msvc";
+    let mut first = fake("1.100.0", "abc", &["aarch64-apple-darwin"]);
+    first.name = "first".into();
+    let mut second = fake("1.100.0", "abc", &["aarch64-apple-darwin", target]);
+    second.name = "second".into();
+    let mut want = first.id.clone();
+    want.host = target.into();
+    let tc = Toolchains::with_installed(dir.path(), false, vec![first, second]);
+    assert_eq!(
+        tc.resolve(&want, target).map(|t| t.name).as_deref(),
+        Some("second")
+    );
+}
+
 pub(super) const HASH: &str = "0ef1bc386059596dada8fb65b50425aab2ea637a";
 
 pub(super) fn wanted(release: &str, hash: &str, date: &str) -> ToolchainId {

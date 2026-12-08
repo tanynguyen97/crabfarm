@@ -72,14 +72,14 @@ impl Snapshot {
         info: &proto::PeerInfo,
         status: Option<&proto::Status>,
     ) -> crate::model::Peer {
-        let same_windows_host = status.zip(self.local.as_ref()).is_some_and(|(p, l)| {
-            p.host_triple == l.host_triple && l.host_triple.contains("windows")
-        });
+        let compatible = status
+            .zip(self.local.as_ref())
+            .is_some_and(|(p, l)| l.compiler_for_host_target_on(p).is_some());
         crate::model::Peer {
-            diagnostic_host_supported: same_windows_host,
+            diagnostic_host_supported: compatible,
             online: status.is_some(),
             accepting: status.is_some_and(|s| s.accepting),
-            counted_in_capacity_estimate: same_windows_host,
+            counted_in_capacity_estimate: compatible,
             failing: node::Reach::from_code(
                 self.counter(&format!("reach.{}", info.node_id.to_hex())),
             ) == node::Reach::Failing,

@@ -68,16 +68,29 @@ fn peer_maps_status_and_reachability_counter() {
     snapshot
         .counters
         .push((format!("reach.{}", peer_id.to_hex()), 3));
+    let local = snapshot.local.as_mut().unwrap();
+    let compiler = proto::ToolchainId {
+        release: "1.100.0".into(),
+        commit_hash: "a".repeat(40),
+        commit_date: "2026-11-09".into(),
+        host: local.host_triple.clone(),
+    };
+    local.toolchains = vec![compiler.clone()];
+    local.targets = vec![vec![local.host_triple.clone()]];
+    let mac_host = "aarch64-apple-darwin".to_string();
     let status = Status {
         node_id: peer_id,
         node_name: "peer".into(),
-        host_triple: "x86_64-pc-windows-msvc".into(),
+        host_triple: mac_host.clone(),
         slots_total: 8,
         slots_busy: 2,
         queue_len: 1,
         speed: 90,
-        toolchains: vec![],
-        targets: vec![],
+        targets: vec![vec![compiler.host.clone(), mac_host.clone()]],
+        toolchains: vec![proto::ToolchainId {
+            host: mac_host,
+            ..compiler
+        }],
         accepting: false,
     };
 

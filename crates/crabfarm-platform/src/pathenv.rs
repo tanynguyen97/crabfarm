@@ -124,7 +124,9 @@ fn has_entry(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
 /// would lose name resolution to it. Empty entries (a trailing or doubled
 /// separator) are not directories and never count.
 fn shadowed(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
-    let name = format!("crabfarm{}", std::env::consts::EXE_SUFFIX);
+    // This edits the Windows registry PATH even when its fake backend is tested
+    // on another OS; executable lookup must use Windows naming as well.
+    let name = "crabfarm.exe";
     let want = norm(&backend.expand(dir));
     for entry in value.split(';') {
         if entry.trim().is_empty() {
@@ -134,7 +136,7 @@ fn shadowed(backend: &dyn EnvBackend, value: &str, dir: &str) -> bool {
         if norm(&expanded) == want {
             return false;
         }
-        if backend.has_file(&expanded, &name) {
+        if backend.has_file(&expanded, name) {
             return true;
         }
     }

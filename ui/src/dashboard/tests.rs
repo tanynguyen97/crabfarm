@@ -1391,25 +1391,35 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     let (state, requests, replies) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());
     let id = crabfarm::proto::NodeId([7; 16]);
-    let local = crabfarm::proto::Status {
+    let windows = "x86_64-pc-windows-msvc".to_string();
+    let mac = "aarch64-apple-darwin".to_string();
+    let mut local = crabfarm::proto::Status {
         node_id: crabfarm::proto::NodeId([1; 16]),
         node_name: "Garden PC".into(),
-        host_triple: "x86_64-pc-windows-msvc".into(),
+        host_triple: windows.clone(),
         slots_total: 2,
         slots_busy: 0,
         queue_len: 0,
         speed: 100,
-        toolchains: vec![],
-        targets: vec![],
+        toolchains: vec![crabfarm::proto::ToolchainId {
+            release: "1.100.0".into(),
+            commit_hash: "a".repeat(40),
+            commit_date: "2026-11-09".into(),
+            host: windows.clone(),
+        }],
+        targets: vec![vec![windows]],
         accepting: true,
     };
     let mut remote = local.clone();
     remote.node_id = id;
-    remote.node_name = "Worker PC".into();
+    remote.node_name = "Worker Mac".into();
+    remote.host_triple = mac.clone();
+    remote.toolchains[0].host = mac.clone();
+    remote.targets[0].push(mac.clone());
     let mut status = snapshot();
     status.in_farm = true;
     status.running = true;
-    status.local = Some(local);
+    status.local = Some(local.clone());
     status.peers.push((
         crabfarm::proto::PeerInfo {
             node_id: id,
@@ -1427,8 +1437,16 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     ui.state.tab = Tab::Machines;
     ui.rebuild();
     assert!(page_text(&ui).contains("Farm owner"));
+    let enabled = |ui: &Dashboard, reverse| {
+        ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::MachineTest(peer, direction) if *peer == id && *direction == reverse) && *enabled)))
+    };
+    assert!(enabled(&ui, false));
+    assert!(!enabled(&ui, true));
+    local.targets[0].push(mac);
+    ui.state.snapshot.as_mut().unwrap().local = Some(local);
+    ui.rebuild();
     for reverse in [false, true] {
-        assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::MachineTest(peer, direction) if *peer == id && *direction == reverse) && *enabled))));
+        assert!(enabled(&ui, reverse));
         let _ = ui.update(Message::Act(Action::MachineTest(id, reverse)));
         assert!(
             matches!(requests.try_recv(), Ok(Request::MachineTest { peer, reverse: direction }) if peer == id && direction == reverse)
@@ -1452,8 +1470,8 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
         ui.rebuild();
     }
     let text = page_text(&ui);
-    assert!(text.contains("This machine → Worker PC"));
-    assert!(text.contains("Worker PC → this machine"));
+    assert!(text.contains("This machine → Worker Mac"));
+    assert!(text.contains("Worker Mac → this machine"));
     assert!(text.contains("Passed"));
     assert!(text.contains("install the same Rust compiler"));
     ui.state.snapshot.as_mut().unwrap().local = None;

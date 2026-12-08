@@ -2,6 +2,7 @@
 
 use super::command::{checked_link_args, dylib_install_name_args, is_build_var};
 use super::outputs::{Emitter, Line, sandbox_needles, spawn_reader};
+use super::portable::{Portable, is_rust_source};
 use super::sandbox::{
     DirGuard, RunningGuard, job_hex, remove_job_dir, sandbox_path, validate_paths,
 };
@@ -87,6 +88,21 @@ async fn run_in_sandbox(
         None
     };
     let style = spec.cwd.style;
+    let remaps = map.remaps(spec_paths(spec));
+    let mut compiler_spec = spec.clone();
+    if let Some(profile) = &link_profile {
+        for arg in &mut compiler_spec.args {
+            if let crate::proto::Arg::PrefixedPath { prefix, path } = arg
+                && prefix.ends_with("linker=")
+            {
+                *path = ClientPath::from_local(&profile.linker, std::path::Path::new("."))
+                    .context("invalid local linker path")?;
+            }
+        }
+    }
+    let mut job_args = checked_link_args(&compiler_spec, map, toolchain, &ctx.jobs_dir)?;
+    let mut compiler_remaps = remaps.clone();
+    let portable = Portable::prepare(spec, map, &mut job_args, &mut compiler_remaps)?;
 
     // 1. Materialize inputs.
     let mut input_info: HashMap<ClientPath, (BlobHash, u64)> = HashMap::new();
@@ -104,6 +120,11 @@ async fn run_in_sandbox(
                 std::fs::create_dir_all(parent)?;
             }
             let data = ctx.store.get(ctx.owner, &ctx.key, &input.hash)?;
+            if let Some(portable) = &portable
+                && is_rust_source(&input.path.path)
+            {
+                portable.validate_source(&data)?;
+            }
             let size = data.len() as u64;
             if written.saturating_add(size) > guard::MAX_MATERIALIZED_BYTES {
                 bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
@@ -127,9 +148,8 @@ async fn run_in_sandbox(
     }
 
     // 2. Arguments: our remaps first, so the user's own remaps (later) win.
-    let remaps = map.remaps(spec_paths(spec));
     let mut args: Vec<String> = Vec::new();
-    for (from, to) in &remaps {
+    for (from, to) in &compiler_remaps {
         args.push("--remap-path-prefix".into());
         args.push(format!("{from}={to}"));
     }
@@ -143,23 +163,7 @@ async fn run_in_sandbox(
     if let Some(profile) = &link_profile {
         args.extend(profile.args());
     }
-    let mut compiler_spec = spec.clone();
-    if let Some(profile) = &link_profile {
-        for arg in &mut compiler_spec.args {
-            if let crate::proto::Arg::PrefixedPath { prefix, path } = arg
-                && prefix.ends_with("linker=")
-            {
-                *path = ClientPath::from_local(&profile.linker, std::path::Path::new("."))
-                    .context("invalid local linker path")?;
-            }
-        }
-    }
-    args.extend(checked_link_args(
-        &compiler_spec,
-        map,
-        toolchain,
-        &ctx.jobs_dir,
-    )?);
+    args.extend(job_args);
     args.extend(dylib_install_name_args(spec));
     let link_repro = if link_profile.is_some() {
         let dir = map.root.parent().context("missing job root")?.join("link");
@@ -253,6 +257,7 @@ async fn run_in_sandbox(
         spec,
         map,
         rewriter: &rewriter,
+        portable: portable.as_ref(),
         events,
         emitted: HashMap::new(),
         needles: sandbox_needles(map),
@@ -358,9 +363,7 @@ async fn run_in_sandbox(
             }
             // `.d` content changes through rewriting, so compare what would be sent.
             let sent = if client.path.ends_with(".d") {
-                rewriter
-                    .dep_info(&String::from_utf8_lossy(&data))
-                    .into_bytes()
+                em.dep_info(&data).into_bytes()
             } else {
                 data.clone()
             };

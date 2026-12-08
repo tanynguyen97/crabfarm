@@ -38,7 +38,8 @@ theme and main color. Settings previews cover all four main colors; the full dia
 matrix uses the default Orange accent.
 Dialogs keep the page and sidebar at their normal brightness while blocking
 background mouse and keyboard input. Rendering tests check background brightness
-and opaque dialog surfaces in both themes. No live farm data is included.
+and opaque dialog surfaces in both themes. Partial-redraw regression tests cover
+every dialog variant so repeated cursor/hover updates cannot darken the\nbackground. No live farm data is included.
 
 The feature-parity audit against the final GPUI implementation (`ee69576^`)
 restores a shared horizontal Activity table scroller (not one per row), contextual

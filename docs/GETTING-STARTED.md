@@ -245,6 +245,63 @@ It runs the new setup silently and keeps your choices (PATH entry, autostart); a
 Release updates do not include the separately built companion. Rebuild it from
 the matching source version and keep its backend binaries together.
 
+### Try a Mac as a worker for a Windows build
+
+Start with an x86-64 Windows MSVC submitter and a Mac worker. Install the
+same Crabfarm revision and protocol on both machines, then join the Mac to the
+Windows farm using an invitation. On Windows, use `rustc -vV` from the project directory to
+find the Rust release, commit hash and host. Then on the Mac, install the
+corresponding version and add the Windows target to it (using `1.100.0` as an
+example):
+
+```sh
+rustup toolchain install 1.100.0 --profile minimal
+rustup target add --toolchain 1.100.0 x86_64-pc-windows-msvc
+rustc +1.100.0 -vV
+```
+
+Compare the release and commit hash with Windows. Restart the Mac node after
+installing the target (`crabfarm node --stop`, then `crabfarm node` in a
+terminal). `crabfarm status` should show the Mac online; `crabfarm doctor --dump`
+shows the advertised compiler and installed targets. In a companion build
+with mixed-host diagnostics, **Machines → Test this → remote** on Windows runs
+a real metadata compile on the Mac. Only the destination needs the extra
+target. The reverse direction would require the Mac's host target on Windows.
+
+For a smoke test, use a fresh small binary project with an ordinary
+`src/lib.rs`. Put `pub fn answer() -> u32 { 42 }` there and call it from
+`src/main.rs` using the library's crate name. Keep the trial free of proc macros
+and native dependencies. Set these in the Windows node's `config.toml` and
+restart it before the trial:
+
+```toml
+build_mode = "prefer_remote"
+cache = false
+cache_worktrees = false
+```
+
+This prefers an eligible remote worker and ensures a cache hit cannot stand in
+for remote work. On a farm with multiple workers, inspect the job destination in
+Activity; another Windows worker may be selected instead of the Mac. Run
+`crabfarm cargo build --release` on Windows and check that `remote ok` on Windows
+and `jobs served for peers` on the Mac increase. Then
+run the resulting executable on Windows, where the linker and SDK stay. Build
+scripts, final linking, proc macros, and crates that use them stay on Windows.
+Crates with explicit rustc path remaps or Rust `include!` also stay on the
+source host when the peer uses another path style. If a library runs locally,
+check the fallback reason in `crabfarm status`.
+
+For the reverse trial, install `aarch64-apple-darwin` (Apple Silicon) or
+`x86_64-apple-darwin` (Intel) on the Windows worker under the same Rust release,
+then run the build on the Mac. The Mac still needs the local Apple linker and
+SDK (Xcode Command Line Tools); use the same `MACOSX_DEPLOYMENT_TARGET` for
+local comparisons. Only the worker needs the additional rustup target.
+
+The [2026-12-07 trial](FIELD-NOTES-MACOS.md) passed directed Windows-to-Mac
+metadata compilation. Full live library/link/freshness acceptance remains open.
+The old test artifacts used protocol 10; they cannot communicate with the newer
+protocol in current `main`. Rebuild all participating nodes and wrappers together.
+
 ## 11. Uninstall
 
 Before removing Crabfarm, remove its Cargo routing through **Settings → Cargo
@@ -353,7 +410,7 @@ Build the companion separately using [ui/README.md](../ui/README.md#run), or use
 the CLI reference above. Optional `crabfarm service install` starts the node at
 login through a LaunchAgent on macOS or a systemd user service on Linux.
 
-The binaries run on these platforms, but distributed builds currently target
-matching Windows machines; mixed-OS farms are planned. Config paths are
+For experimental mixed-OS delegation, see the [Mac worker trial](#try-a-mac-as-a-worker-for-a-windows-build).
+Config paths are
 `~/.local/share/crabfarm/config.toml` on Linux and
 `~/Library/Application Support/dev.renner.crabfarm/config.toml` on macOS.

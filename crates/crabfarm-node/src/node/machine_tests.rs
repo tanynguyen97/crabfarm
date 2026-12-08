@@ -235,32 +235,24 @@ impl Node {
 }
 
 fn common_toolchain(local: &Status, remote: &Status) -> Result<ToolchainId, Outcome> {
-    if local.host_triple != remote.host_triple || !local.host_triple.contains("windows") {
-        return Err(Outcome::Incompatible);
-    }
     if !remote.accepting {
         return Err(Outcome::NotAccepting);
     }
     local
-        .toolchains
-        .iter()
-        .enumerate()
-        .find_map(|(i, tc)| {
-            let local_target = local
-                .targets
-                .get(i)
-                .is_some_and(|ts| ts.contains(&local.host_triple));
-            (local_target
-                && crabfarm_compiler::toolchain::advertised_target(remote, tc, &local.host_triple))
-            .then(|| tc.clone())
-        })
+        .compiler_for_host_target_on(remote)
+        .cloned()
         .ok_or(Outcome::NoToolchain)
 }
 
 fn fixture_spec(toolchain: ToolchainId) -> JobSpec {
     let job_id = JobId(rand::random());
-    let root = format!("C:\\crabfarm-machine-test\\{}", NodeId(job_id.0).to_hex());
-    let cwd = ClientPath::parse(PathStyle::Windows, &root).expect("fixture path");
+    let id = NodeId(job_id.0).to_hex();
+    let (style, root) = if toolchain.host.contains("-windows-") {
+        (PathStyle::Windows, format!("C:/crabfarm-machine-test/{id}"))
+    } else {
+        (PathStyle::Posix, format!("/crabfarm-machine-test/{id}"))
+    };
+    let cwd = ClientPath::parse(style, &root).expect("fixture path");
     let input = child_path(&cwd, "lib.rs");
     let out_dir = child_path(&cwd, "out");
     let target = toolchain.host.clone();
@@ -293,7 +285,7 @@ fn fixture_spec(toolchain: ToolchainId) -> JobSpec {
         out_dir,
         crate_name: "crabfarm_machine_test".into(),
         no_retain: true,
-        needs_host: true,
+        needs_host: false,
         cache_paths: Vec::new(),
         shared_cache: false,
         link_profile: None,
@@ -301,7 +293,7 @@ fn fixture_spec(toolchain: ToolchainId) -> JobSpec {
 }
 
 fn child_path(parent: &ClientPath, name: &str) -> ClientPath {
-    ClientPath::parse(parent.style, &format!("{}\\{name}", parent.path)).expect("fixture path")
+    ClientPath::parse(parent.style, &format!("{}/{name}", parent.path)).expect("fixture path")
 }
 
 #[cfg(test)]

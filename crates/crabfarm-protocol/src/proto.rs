@@ -181,6 +181,30 @@ pub struct Status {
     pub accepting: bool,
 }
 
+impl Status {
+    /// A compiler installed on both nodes that can build this node's host
+    /// target on the worker. This describes ordinary rustc jobs only; it says
+    /// nothing about proc macros, native linking, or whether a slot is free.
+    pub fn compiler_for_host_target_on(&self, worker: &Status) -> Option<&ToolchainId> {
+        let target = &self.host_triple;
+        self.toolchains
+            .iter()
+            .zip(&self.targets)
+            .find_map(|(id, targets)| {
+                (id.host == *target
+                    && targets.contains(target)
+                    && worker
+                        .toolchains
+                        .iter()
+                        .zip(&worker.targets)
+                        .any(|(other, targets)| {
+                            id.same_compiler(other) && targets.contains(target)
+                        }))
+                .then_some(id)
+            })
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub struct PeerInfo {
     pub node_id: NodeId,

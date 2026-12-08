@@ -1,5 +1,6 @@
 //! Bounded diagnostics, rewritten artifacts and sandbox-path rejection.
 
+use super::portable::Portable;
 use super::sandbox::sandbox_path;
 use super::{ExecAborted, ExecContext, ExecEvent};
 use crate::paths::SandboxMap;
@@ -114,6 +115,7 @@ pub(super) struct Emitter<'a> {
     pub(super) spec: &'a JobSpec,
     pub(super) map: &'a SandboxMap,
     pub(super) rewriter: &'a Rewriter,
+    pub(super) portable: Option<&'a Portable>,
     pub(super) events: &'a mpsc::Sender<ExecEvent>,
     /// Outputs already sent (hash of what was sent).
     pub(super) emitted: HashMap<ClientPath, BlobHash>,
@@ -123,6 +125,14 @@ pub(super) struct Emitter<'a> {
 }
 
 impl Emitter<'_> {
+    pub(super) fn dep_info(&self, data: &[u8]) -> String {
+        let mapped = self.rewriter.dep_info(&String::from_utf8_lossy(data));
+        match self.portable {
+            Some(portable) => portable.dep_info(&mapped),
+            None => mapped,
+        }
+    }
+
     pub(super) async fn send(&self, ev: ExecEvent) -> anyhow::Result<()> {
         // The receiver is gone: nobody wants this job any more.
         tokio::select! {
@@ -162,10 +172,7 @@ impl Emitter<'_> {
             "job outputs exceed budget"
         );
         if path.path.ends_with(".d") {
-            data = self
-                .rewriter
-                .dep_info(&String::from_utf8_lossy(&data))
-                .into_bytes();
+            data = self.dep_info(&data).into_bytes();
         }
         // Rewriting removed the sandbox path from `.d` files; anything left in a
         // file is a path rustc did not remap and a local build would not contain.
@@ -228,6 +235,17 @@ impl Emitter<'_> {
                 .context("artifact notification points outside the sandbox")?;
             let data = super::blocking_io(|| crabfarm_compiler::artifacts::read_output(&abs))
                 .context("read artifact")?;
+            if self.portable.is_some() && !p.is_absolute() {
+                // Relative paths in the worker's notice name a file under its
+                // sandbox cwd. Announce the same validated client path as the
+                // Output so Cargo can still pipeline relative output dirs.
+                let mut notice: serde_json::Value = serde_json::from_str(line)?;
+                notice["artifact"] = serde_json::Value::String(client.path.clone());
+                self.output(client, data).await?;
+                return self
+                    .send(ExecEvent::Stderr(serde_json::to_string(&notice)?))
+                    .await;
+            }
             self.output(client, data).await?;
         }
         self.send(ExecEvent::Stderr(self.rewriter.stderr_line(line)))

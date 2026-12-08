@@ -69,8 +69,31 @@ fn parse_toolchain_list(out: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(any(test, target_os = "macos"))]
+fn macos_rustup(cargo_home: Option<&Path>) -> PathBuf {
+    cargo_home
+        .map(|home| home.join("bin/rustup"))
+        .filter(|exe| exe.is_file())
+        .unwrap_or_else(|| PathBuf::from("rustup"))
+}
+
+pub(super) fn rustup_command() -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        // LaunchAgents start without the login shell's PATH. Find the
+        // standard per-user install while honoring an explicit CARGO_HOME.
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().join(".cargo")));
+        Command::new(macos_rustup(cargo_home.as_deref()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Command::new("rustup")
+}
+
 pub(super) fn scan_installed(data_dir: &Path) -> anyhow::Result<Vec<Installed>> {
-    let mut cmd = Command::new("rustup");
+    let mut cmd = rustup_command();
     cmd.args(["toolchain", "list"]);
     let list = run_capture(cmd, QUERY_TIMEOUT).context("rustup toolchain list")?;
     let names = parse_toolchain_list(&list);
@@ -136,7 +159,7 @@ pub(super) fn scan_installed(data_dir: &Path) -> anyhow::Result<Vec<Installed>> 
 
 fn fresh_entry(name: &str, rustc: &Path, stamp: String) -> anyhow::Result<CacheEntry> {
     let id = query(rustc)?;
-    let mut cmd = Command::new("rustup");
+    let mut cmd = rustup_command();
     cmd.args(["target", "list", "--installed", "--toolchain", name]);
     let list = run_capture(cmd, QUERY_TIMEOUT).context("rustup target list")?;
     let targets = list

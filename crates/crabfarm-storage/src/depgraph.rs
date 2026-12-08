@@ -171,10 +171,7 @@ impl Entry {
 }
 
 /// Proc-macro libraries are dynamic libraries; rlib and rmeta are not.
-pub fn is_proc_macro_lib(p: &ClientPath) -> bool {
-    let lower = p.path.to_ascii_lowercase();
-    lower.ends_with(".dll") || lower.ends_with(".so") || lower.ends_with(".dylib")
-}
+pub use crabfarm_protocol::paths::is_proc_macro_lib;
 
 /// Sibling `.rlib` path for an `.rmeta` file, or `None` for any other path.
 fn sibling_rlib(p: &ClientPath) -> Option<ClientPath> {

@@ -122,12 +122,9 @@ fn codegen_ok(value: &str, link_args: &mut Vec<String>) -> Result<(), String> {
 /// from the same host as the submitter (the arguments are meant for that
 /// linker) and with no path separator anywhere in them, so nothing can name a
 /// file of the submitter's machine or of this one.
-fn link_args_ok(link_args: &[String], proc_macro: bool, same_host: bool) -> Result<(), String> {
+fn link_args_ok(link_args: &[String], proc_macro: bool) -> Result<(), String> {
     if !proc_macro || link_args.is_empty() {
         return Ok(());
-    }
-    if !same_host {
-        return Err("-C link-arg for a proc macro on a different host".into());
     }
     if link_args.iter().any(|a| a.contains(['/', '\\'])) {
         return Err("-C link-arg with a path for a proc macro".into());
@@ -139,7 +136,7 @@ fn link_args_ok(link_args: &[String], proc_macro: bool, same_host: bool) -> Resu
 /// structured path (mapped on this peer) or a safe relative path.
 ///
 /// `same_host` is true when this peer's toolchain has the host triple of the
-/// submitter's (see `link_args_ok`).
+/// submitter's. A proc macro must use that host even without linker options.
 pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
     let mut v: Vec<String> = Vec::with_capacity(args.len());
     let mut structured = Vec::with_capacity(args.len());
@@ -328,10 +325,10 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
     if !(same_host && crate::msvc_linking::eligible_args(args)) {
         crate::rustc_args::output_types_ok(&crate_types, test, metadata_only)?;
     }
-    link_args_ok(
-        &link_args,
-        crate_types.iter().any(|t| t == "proc-macro"),
-        same_host,
-    )?;
+    let proc_macro = crate_types.iter().any(|t| t == "proc-macro");
+    if proc_macro && !same_host {
+        return Err("proc-macro compilation requires a matching host".into());
+    }
+    link_args_ok(&link_args, proc_macro)?;
     Ok(())
 }

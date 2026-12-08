@@ -115,7 +115,7 @@ impl Dashboard {
         if !snapshot.peers.is_empty() {
             note(
                 b,
-                "Test a tiny Rust compile in either direction below. Tests use an available serving slot, require a shared installed compiler and target, and may take up to 90 seconds.",
+                "Test a tiny Rust compile in either direction below. Tests use an available serving slot, require the destination to have the source's Rust compiler build and host target installed, and may take up to 90 seconds.",
             );
         }
         for (info, status) in &snapshot.peers {
@@ -151,6 +151,8 @@ impl Dashboard {
                 );
                 let supported = snapshot.supports_machine_tests();
                 let reverse_supported = snapshot.peer_farm_host(info.node_id).is_some();
+                let reverse_compatible =
+                    local.is_some_and(|l| status.compiler_for_host_target_on(l).is_some());
                 let expanded = self.expanded.contains(&info.node_id);
                 buttons(
                     b,
@@ -169,7 +171,7 @@ impl Dashboard {
                             !s.busy
                                 && supported
                                 && reverse_supported
-                                && peer.diagnostic_host_supported
+                                && reverse_compatible
                                 && local.is_some_and(|l| l.accepting),
                         ),
                         (
@@ -221,10 +223,26 @@ impl Dashboard {
                         b,
                         "Update the UI and both nodes to enable all machine tests.",
                     );
-                } else if !peer.diagnostic_host_supported {
+                }
+                if supported
+                    && !peer.diagnostic_host_supported
+                    && let Some(local) = local
+                {
                     note(
                         b,
-                        "This machine test requires matching Windows host triples.",
+                        format!(
+                            "This machine → {}: needs a matching Rust compiler with {} installed on the destination.",
+                            info.node_name, local.host_triple
+                        ),
+                    );
+                }
+                if supported && reverse_supported && !reverse_compatible {
+                    note(
+                        b,
+                        format!(
+                            "{} → this machine: needs a matching Rust compiler with {} installed here.",
+                            info.node_name, status.host_triple
+                        ),
                     );
                 }
             } else {
@@ -271,9 +289,11 @@ impl Dashboard {
                 let result = match outcome {
                     Outcome::Passed => "Passed · remote compile and returned metadata verified",
                     Outcome::Offline => "Unavailable · source cannot see the destination online",
-                    Outcome::Incompatible => "Unavailable · requires matching Windows host triples",
+                    Outcome::Incompatible => {
+                        "Unavailable · update the nodes to test different hosts"
+                    }
                     Outcome::NoToolchain => {
-                        "Unavailable · install the same Rust compiler and host target on both machines"
+                        "Unavailable · install the same Rust compiler build and the source host target on the destination"
                     }
                     Outcome::NotAccepting => "Unavailable · destination is not accepting work",
                     Outcome::BusyOrUnreachable => {

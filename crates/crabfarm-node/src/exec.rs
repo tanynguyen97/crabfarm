@@ -114,6 +114,7 @@ fn blocking_io<T>(work: impl FnOnce() -> T) -> T {
 
 mod command;
 mod outputs;
+mod portable;
 mod process;
 mod sandbox;
 
@@ -130,8 +131,10 @@ use crate::{
 use command::{dylib_install_name_args, is_build_var, render_job_args};
 #[cfg(test)]
 use outputs::{Line, contains_bytes, sandbox_needles, scan_exempt, spawn_reader};
+#[cfg(all(test, windows))]
+use sandbox::retry_remove;
 #[cfg(test)]
-use sandbox::{job_hex, retry_remove, sandbox_case_insensitive, validate_paths};
+use sandbox::{job_hex, sandbox_case_insensitive, validate_paths};
 #[cfg(test)]
 use std::{path::Path, process::Stdio};
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Presentation tokens shared by every page, control and dialog.
 use crate::model::AccentChoice;
 use iced::{
-    Border, Color, Font, Theme, Vector,
+    Border, Color, Font, Theme,
     widget::{button, container, overlay::menu, pick_list, scrollable, text_editor, text_input},
 };
 
@@ -184,11 +184,6 @@ pub(super) fn card(theme: &Theme) -> container::Style {
 
 pub(super) fn modal(theme: &Theme) -> container::Style {
     container::Style {
-        shadow: iced::Shadow {
-            color: Color::from_rgba(0., 0., 0., 0.18),
-            offset: Vector::new(0., 12.),
-            blur_radius: 32.,
-        },
         border: border(colors(theme).line, 16.),
         ..card(theme)
     }
