@@ -13,6 +13,7 @@ pub(super) struct Gate {
     pub deadline: Arc<Mutex<Option<Instant>>>,
     pub worker: Arc<AtomicBool>,
     pub tray: Arc<AtomicBool>,
+    pub instance: Option<Arc<crabfarm::ui::Instance>>,
 }
 
 impl Hash for Gate {
@@ -23,7 +24,8 @@ impl Hash for Gate {
 
 impl Gate {
     pub fn due(&self, now: Instant) -> bool {
-        self.worker.load(Ordering::Acquire)
+        self.instance.as_ref().is_some_and(|i| i.open_requested())
+            || self.worker.load(Ordering::Acquire)
             || self.tray.load(Ordering::Acquire)
             || self
                 .deadline

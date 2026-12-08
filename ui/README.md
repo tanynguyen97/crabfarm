@@ -89,6 +89,13 @@ fixture in Activity as `crabfarm_machine_test`.
 
 ## Run
 
+Run `crabfarm ui` with the companion installed beside the CLI to open a detached
+UI and return immediately to your terminal. Repeating the command restores the
+existing window, including one hidden in the Windows tray. Direct `crabfarm-ui`
+launches use the same singleton guard. Each executable/data-home pair has one
+instance; separate worktree builds or explicit `CRABFARM_HOME` values stay
+independent. Opening the UI does not start a node or change startup settings.
+
 ### Crash diagnostics
 
 Every UI process writes a bounded (256 KiB) `logs/ui-<pid>.log` under the

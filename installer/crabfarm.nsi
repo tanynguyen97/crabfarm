@@ -52,7 +52,7 @@ BrandingText "crabfarm ${VERSION}"
 
 VIProductVersion "${VI_VERSION}"
 VIAddVersionKey "ProductName" "crabfarm"
-VIAddVersionKey "CompanyName" "renner.dev"
+VIAddVersionKey "CompanyName" "tanynguyen97"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "crabfarm ${VERSION} setup"
@@ -64,7 +64,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !define MUI_FINISHPAGE_TITLE "crabfarm is installed"
 !define MUI_FINISHPAGE_TEXT "Open a new terminal, then follow the guide: create a farm on one machine, join the others, and run `crabfarm enable` in a Rust project.$\r$\n$\r$\nThe first time the node runs, Windows Firewall asks once: allow it on private networks."
 !define MUI_FINISHPAGE_LINK "Read the getting-started guide"
-!define MUI_FINISHPAGE_LINK_LOCATION "https://crabfarm.renner.dev/guide.html"
+!define MUI_FINISHPAGE_LINK_LOCATION "https://tanynguyen97.github.io/crabfarm/guide.html"
 
 !insertmacro MUI_PAGE_LICENSE "${SRC}\LICENSE.txt"
 !insertmacro MUI_PAGE_COMPONENTS
@@ -75,7 +75,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 UninstPage custom un.DataPageCreate un.DataPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "crabfarm is removed"
-!define MUI_FINISHPAGE_TEXT "Projects where you ran `crabfarm enable` keep a rustc-wrapper entry in their .cargo\config.toml, and cargo fails there until it is removed. Remove it with `crabfarm disable` in each such project (install crabfarm again first if it is already gone), or delete that entry by hand.$\r$\n$\r$\nA global entry (`crabfarm enable --global`) pointing at this install was removed by the uninstaller."
+!define MUI_FINISHPAGE_TEXT "If Cargo routing is still installed, reinstall crabfarm and run `crabfarm route uninstall`, or use Settings > Cargo routing > Advanced controls to remove the dispatcher. Separately built companion binaries remain; quit them before removing their files.$\r$\n$\r$\nProjects where you ran `crabfarm enable` keep a rustc-wrapper entry in their .cargo\config.toml. Run `crabfarm disable` in each project after reinstalling crabfarm, or remove that entry by hand. A global entry pointing at this install was removed by the uninstaller."
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "English"
 
@@ -222,8 +222,8 @@ Section "crabfarm (required)" SecCore
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "crabfarm"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "renner.dev"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://crabfarm.renner.dev"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "tanynguyen97"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://tanynguyen97.github.io/crabfarm"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\crabfarm.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -301,9 +301,9 @@ Function un.DataPageCreate
   ; Silent uninstalls decide with /DELETEDATA instead.
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 60u "crabfarm will be removed. Before you continue: run `crabfarm disable` in every project where you ran `crabfarm enable`, or those projects keep a rustc-wrapper entry that no longer works. Your farm identity (the keys that make this machine a member of your farm) and the cache stay on this machine unless you tick the box below; keeping them lets a reinstall rejoin the same farm."
+  ${NSD_CreateLabel} 0 0 100% 85u "Before continuing, quit the companion UI and remove Cargo routing: run `crabfarm route uninstall`, or use Settings > Cargo routing > Advanced controls. Run `crabfarm disable` in every project where you used `crabfarm enable`.$\r$\n$\r$\nYour farm identity and cache stay unless you tick the box below; keeping them lets a reinstall rejoin the same farm."
   Pop $0
-  ${NSD_CreateCheckbox} 0 70u 100% 12u "Also delete my farm identity and cache"
+  ${NSD_CreateCheckbox} 0 95u 100% 12u "Also delete my farm identity and cache"
   Pop $DeleteDataBox
   ${If} $DeleteData == 1
     ${NSD_Check} $DeleteDataBox
@@ -378,7 +378,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ${If} $DeleteData == 1
     ; The folder `directories` uses for the node's data: keys, peers, cache.
-    RMDir /r "$APPDATA\renner\crabfarm"
-    RMDir "$APPDATA\renner"
+    RMDir /r "$APPDATA\tanynguyen97\crabfarm"
+    RMDir "$APPDATA\tanynguyen97"
   ${EndIf}
 SectionEnd

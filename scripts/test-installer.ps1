@@ -19,7 +19,7 @@ $daemon = Join-Path $dir 'crabfarmd.exe'
 $cargoSub = Join-Path $dir 'cargo-crabfarm.exe'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\crabfarm'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$data = Join-Path $env:APPDATA 'renner\crabfarm'
+$data = Join-Path $env:APPDATA 'tanynguyen97\crabfarm'
 if ((Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $key)) {
     throw "crabfarm is already installed here ($dir or the uninstall key exists); refusing to touch it."
 }
@@ -77,7 +77,7 @@ function Assert-Installed([bool]$path, [bool]$autostart) {
     }
     $entry = Get-ItemProperty -LiteralPath $key
     if ($entry.DisplayVersion -ne $Version) { throw "DisplayVersion is '$($entry.DisplayVersion)', expected $Version" }
-    if ($entry.Publisher -ne 'renner.dev') { throw "Publisher is '$($entry.Publisher)'" }
+    if ($entry.Publisher -ne 'tanynguyen97') { throw "Publisher is '$($entry.Publisher)'" }
     if ((Test-OnPath) -ne $path) { throw "PATH entry expected=$path" }
     if ((Test-Autostart) -ne $autostart) { throw "Run key expected=$autostart" }
     if ($autostart) {

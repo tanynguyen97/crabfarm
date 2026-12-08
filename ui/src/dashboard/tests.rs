@@ -1728,3 +1728,31 @@ fn invite_choices_respect_modal_and_busy_guards_and_empty_detection() {
     )));
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+fn repeated_launch_wakes_and_restores_an_inactive_window_without_losing_dialog() {
+    let home =
+        std::env::temp_dir().join(format!("crabfarm-ui-singleton-test-{}", std::process::id()));
+    let exe = std::env::current_exe().unwrap();
+    let owner = crabfarm::ui::Instance::acquire_or_notify(&home, &exe)
+        .unwrap()
+        .unwrap();
+    let (mut ui, _) = fixture();
+    ui.wake.instance = Some(std::sync::Arc::new(owner));
+    ui.active = false;
+    ui.state.dialog = Some(Dialog::JoinFarm);
+    *ui.wake.deadline.lock().unwrap() = None;
+    assert!(!ui.wake.due(std::time::Instant::now()));
+    assert!(
+        crabfarm::ui::Instance::acquire_or_notify(&home, &exe)
+            .unwrap()
+            .is_none()
+    );
+    assert!(ui.wake.due(std::time::Instant::now()));
+    let _restore = ui.update(Message::Tick);
+    assert!(ui.active);
+    assert!(matches!(ui.state.dialog, Some(Dialog::JoinFarm)));
+    assert!(!ui.wake.instance.as_ref().unwrap().open_requested());
+    drop(ui);
+    std::fs::remove_dir_all(home).unwrap();
+}

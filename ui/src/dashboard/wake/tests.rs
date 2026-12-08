@@ -7,6 +7,7 @@ fn unchanged_timer_checks_do_not_emit_ui_messages() {
         deadline: Arc::new(Mutex::new(Some(now + std::time::Duration::from_secs(3)))),
         worker: Arc::new(AtomicBool::new(false)),
         tray: Arc::new(AtomicBool::new(false)),
+        instance: None,
     };
     for tick in 0..30 {
         assert!(!gate.due(now + std::time::Duration::from_millis(tick * 100)));

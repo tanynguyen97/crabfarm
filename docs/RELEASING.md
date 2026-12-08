@@ -21,7 +21,7 @@ From a clean checkout of `main` that matches `origin/main`:
 Set the public commit identity in the environment first (`GIT_AUTHOR_*` and `GIT_COMMITTER_*`; the script never writes Git config and refuses anything but a GitHub noreply address).
 
 The script:
-1. refuses a dirty tree, a branch other than `main`, a `main` that differs from `origin/main`, an existing tag, a version that does not go up, an empty `## Unreleased` section in `CHANGELOG.md`, an `origin` that is not `https://github.com/rennerdo30/crabfarm`, and an author or committer identity (`git var GIT_AUTHOR_IDENT`, `GIT_COMMITTER_IDENT`) that is not a GitHub noreply address;
+1. refuses a dirty tree, a branch other than `main`, a `main` that differs from `origin/main`, an existing tag, a version that does not go up, an empty `## Unreleased` section in `CHANGELOG.md`, an `origin` that is not `https://github.com/tanynguyen97/crabfarm`, and an author or committer identity (`git var GIT_AUTHOR_IDENT`, `GIT_COMMITTER_IDENT`) that is not a GitHub noreply address;
 2. sets all nine manifest versions and exact internal dependency requirements, then regenerates the root `Cargo.lock` offline using Cargo metadata (without upgrading registry dependencies);
 3. moves the Unreleased notes into a `## X.Y.Z` section;
 4. runs `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` (`-SkipTests` skips the last; CI runs it again), and restores the edited files if a check fails;
@@ -35,7 +35,7 @@ The first release is 1.0.0, the version already in `Cargo.toml`, or a prerelease
 Run the whole pipeline once with a release candidate tag, so the first public release is not also the first run of `release.yml`:
 
 1. Add a line to `## Unreleased` in `CHANGELOG.md` if it is empty, then `./scripts/release.ps1 -Version 1.0.0-rc.1`. The tag has a `-`, so CI builds all six packages and creates a **draft prerelease** only; nothing is published.
-2. Check the draft: six archives, `SHA256SUMS.txt`, the notes, and `gh attestation verify <archive> --repo rennerdo30/crabfarm`. Unpack one and run `crabfarm --version` and `cargo-crabfarm crabfarm --version`.
+2. Check the draft: six archives, `SHA256SUMS.txt`, the notes, and `gh attestation verify <archive> --repo tanynguyen97/crabfarm`. Unpack one and run `crabfarm --version` and `cargo-crabfarm crabfarm --version`.
 3. Delete the draft (GitHub, Releases) and the tag (`git push origin :refs/tags/v1.0.0-rc.1`, then `git tag -d v1.0.0-rc.1`; the owner's yes, since it removes a remote ref). The `Release 1.0.0-rc.1` commit stays on `main`.
 4. Put the fixes the candidate showed into `## Unreleased` and cut `1.0.0` as usual.
 
@@ -70,7 +70,7 @@ On the tag push:
   the corresponding runtime libraries and fonts; folder picking uses the XDG
   desktop portal.
 - The `installer` job (`windows-latest`) builds `crabfarm-<version>-setup.exe` with `scripts/package.ps1` (NSIS 3.13, fetched and hash-checked by `scripts/fetch-nsis.ps1`), runs the full lifecycle (`scripts/test-installer.ps1`: silent install, reinstall over a running node, uninstall with the node running, an upgrade while another process holds `crabfarm.exe` open, uninstall with and without `/DELETEDATA`, and the user PATH value and type identical before and after) and uploads the setup and `scripts/install.sh`. Both are attested and listed in `SHA256SUMS.txt`. The same lifecycle runs on every pull request (`ci.yml`, job `windows installer lifecycle`); it refuses to run anywhere but a GitHub-hosted runner (`GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`) and when crabfarm is already installed there.
-- It attaches signed build provenance to every archive (GitHub artifact attestations, `actions/attest-build-provenance`; the `id-token` and `attestations` permissions exist only in that job). Verify a download with `gh attestation verify <archive> --repo rennerdo30/crabfarm`.
+- It attaches signed build provenance to every archive (GitHub artifact attestations, `actions/attest-build-provenance`; the `id-token` and `attestations` permissions exist only in that job). Verify a download with `gh attestation verify <archive> --repo tanynguyen97/crabfarm`.
 - It writes one `SHA256SUMS.txt` over all archives and creates a **draft** release with the changelog section as notes.
 - Before the draft is created the tag is resolved again and compared with the verified commit; a tag that moved in between stops the release.
 - Rerunning it (Actions, release, Run workflow, with the tag) refreshes a draft and never touches a published release.
@@ -164,15 +164,15 @@ The workflow checks out `refs/tags/<tag>`, runs `cargo package --workspace --exc
 
 All published workspace packages use the same version. Publish in dependency order: `crabfarm-protocol`, `crabfarm-platform`, `crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node`, `crabfarm-management`, then `crabfarm`. The UI is unpublished and non-default. This preserves `cargo install crabfarm`; versioned path dependencies become registry dependencies in the archives. Cargo's multi-package packaging stages the selected dependencies locally for verification before they exist on crates.io. To resume a partially completed publication, rerun the workflow with the same tag and set `start_at` to the first package not yet published. Before exposing the token, the workflow checks that every skipped package has that exact version on crates.io. Missing versions or registry errors stop the run. Already published versions cannot be overwritten.
 
-**Switching to Trusted Publishing after the first release.** crates.io can issue a short-lived token over OIDC so no long-lived secret is stored, but each crate must already exist. Publish the first release with the token above, then configure the GitHub repository `rennerdo30/crabfarm`, workflow `publish-crate.yml`, environment `crates-io` in **each of the eight crates'** Settings, Trusted Publishing. Follow the current crates.io authentication action's multi-crate instructions before replacing the stored token: the old single-crate setup is not sufficient. Give only the authentication/publish job `permissions: id-token: write`, pin the authentication action, and keep compilation and recovery validation token-free. Delete the stored secret and API token only after verifying authorization for every crate. Source: https://crates.io/docs/trusted-publishing.
+**Switching to Trusted Publishing after the first release.** crates.io can issue a short-lived token over OIDC so no long-lived secret is stored, but each crate must already exist. Publish the first release with the token above, then configure the GitHub repository `tanynguyen97/crabfarm`, workflow `publish-crate.yml`, environment `crates-io` in **each of the eight crates'** Settings, Trusted Publishing. Follow the current crates.io authentication action's multi-crate instructions before replacing the stored token: the old single-crate setup is not sufficient. Give only the authentication/publish job `permissions: id-token: write`, pin the authentication action, and keep compilation and recovery validation token-free. Delete the stored secret and API token only after verifying authorization for every crate. Source: https://crates.io/docs/trusted-publishing.
 
 A crates.io version can never be overwritten, only yanked. `cargo package --list` shows what ships (`include` in `Cargo.toml`: `src`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `CHANGELOG.md`, `docs/DESIGN.md`).
 
 ## Website
 
-`website/` deploys to GitHub Pages as https://crabfarm.renner.dev ([`pages.yml`](../.github/workflows/pages.yml)) when it changes on `main`, or by hand. One-time setup by the owner:
-1. Settings, Pages, Source: **GitHub Actions**; custom domain `crabfarm.renner.dev` (the `CNAME` file in `website/` carries it); enforce HTTPS once the certificate is issued.
-2. DNS: `CNAME crabfarm -> rennerdo30.github.io`.
+`website/` deploys to GitHub Pages as https://tanynguyen97.github.io/crabfarm ([`pages.yml`](../.github/workflows/pages.yml)) when it changes on `main`, or by hand. One-time setup by the owner:
+1. Settings, Pages, Source: **GitHub Actions**.
+2. Use the default project URL, `https://tanynguyen97.github.io/crabfarm/`, with no custom domain or `CNAME` file.
 
 ## What protects a download
 

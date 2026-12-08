@@ -212,15 +212,19 @@ impl Config {
 }
 
 /// Data directory: `CRABFARM_HOME` if set (tests, multiple nodes on one
-/// machine), else the platform data dir (`%APPDATA%\renner\crabfarm\data`,
-/// `~/Library/Application Support/dev.renner.crabfarm`, `~/.local/share/crabfarm`).
+/// machine), else the platform data dir (`%APPDATA%\tanynguyen97\crabfarm\data`,
+/// `~/Library/Application Support/dev.tanynguyen97.crabfarm`, `~/.local/share/crabfarm`).
 pub fn data_dir() -> anyhow::Result<PathBuf> {
     if let Some(p) = std::env::var_os("CRABFARM_HOME") {
         return Ok(PathBuf::from(p));
     }
-    let dirs = directories::ProjectDirs::from("dev", "renner", "crabfarm")
-        .ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+    let dirs = default_project_dirs()?;
     Ok(dirs.data_dir().to_path_buf())
+}
+
+fn default_project_dirs() -> anyhow::Result<directories::ProjectDirs> {
+    directories::ProjectDirs::from("dev", "tanynguyen97", "crabfarm")
+        .ok_or_else(|| anyhow::anyhow!("no home directory"))
 }
 
 fn hostname() -> String {

@@ -28,10 +28,11 @@ pub use release::{
     verify,
 };
 
-pub const REPO: &str = "rennerdo30/crabfarm";
-const API_RELEASES: &str = "https://api.github.com/repos/rennerdo30/crabfarm/releases?per_page=30";
-const DOWNLOAD_PREFIX: &str = "https://github.com/rennerdo30/crabfarm/releases/download/";
-const RELEASES_PAGE: &str = "https://github.com/rennerdo30/crabfarm/releases";
+pub const REPO: &str = "tanynguyen97/crabfarm";
+const API_RELEASES: &str =
+    "https://api.github.com/repos/tanynguyen97/crabfarm/releases?per_page=30";
+const DOWNLOAD_PREFIX: &str = "https://github.com/tanynguyen97/crabfarm/releases/download/";
+const RELEASES_PAGE: &str = "https://github.com/tanynguyen97/crabfarm/releases";
 const MAX_JSON: u64 = 8 << 20;
 const MAX_SUMS: u64 = 1 << 20;
 const MAX_ASSET: u64 = 256 << 20;

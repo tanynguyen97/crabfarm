@@ -8,7 +8,7 @@
       1. refuses a dirty tree, a branch other than main, a main that differs
          from origin/main, an existing tag, a version that does not go up, an
          empty "Unreleased" changelog section, an origin that is not
-         https://github.com/rennerdo30/crabfarm, and an author or committer
+         https://github.com/tanynguyen97/crabfarm, and an author or committer
          identity that is not a GitHub noreply address;
        2. synchronizes all workspace versions and dependencies, then regenerates Cargo.lock;
       3. moves the "Unreleased" notes of CHANGELOG.md into a "## X.Y.Z" section;
@@ -62,8 +62,8 @@ function Invoke-GitCommand {
 # --- Preconditions -----------------------------------------------------------
 # Check the remote before the first network call and before anything is pushed.
 $originUrl = (Invoke-GitCommand remote get-url origin).Trim()
-if ($originUrl -notmatch '^https://github\.com/rennerdo30/crabfarm(\.git)?$') {
-    Stop-Release "origin is '$originUrl', not https://github.com/rennerdo30/crabfarm (a release is pushed only to the public repository)."
+if ($originUrl -notmatch '^https://github\.com/tanynguyen97/crabfarm(\.git)?$') {
+    Stop-Release "origin is '$originUrl', not https://github.com/tanynguyen97/crabfarm (a release is pushed only to the public repository)."
 }
 Invoke-GitCommand fetch origin --quiet | Out-Null
 

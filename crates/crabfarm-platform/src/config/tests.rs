@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn default_data_directory_uses_the_fork_namespace() {
+    let dirs = default_project_dirs().unwrap();
+    #[cfg(windows)]
+    assert!(dirs.data_dir().ends_with(r"tanynguyen97\crabfarm\data"));
+    #[cfg(target_os = "macos")]
+    assert!(dirs.data_dir().ends_with("dev.tanynguyen97.crabfarm"));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    assert!(dirs.data_dir().ends_with("crabfarm"));
+}
+
+#[test]
 fn adaptive_mode_is_opt_in() {
     let cfg: Config = toml::from_str("build_mode = 'adaptive'").unwrap();
     assert_eq!(cfg.build_mode(), BuildMode::Adaptive);

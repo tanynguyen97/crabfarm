@@ -180,6 +180,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - run: rustup show active-toolchain
       - name: Fetch the pinned NSIS
@@ -277,7 +278,7 @@ jobs:
           awk -v v="$version" '$0 ~ "^## "v"[[:space:]]*$" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md || true
           {
             echo
-            echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH); or run \`cargo install crabfarm\`. Guide: https://crabfarm.renner.dev/guide.html"
+            echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH); or run \`cargo install crabfarm\`. Guide: https://tanynguyen97.github.io/crabfarm/guide.html"
             echo "Check every download against SHA256SUMS.txt, or verify its provenance with \`gh attestation verify <archive> --repo $GH_REPO\`."
           } >> notes.md
           flags=(--draft --verify-tag --title "crabfarm $RELEASE_TAG" --notes-file notes.md)

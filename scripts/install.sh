@@ -14,7 +14,7 @@
 #   CRABFARM_BASE_URL       download base (tests); default is the GitHub release
 set -eu
 
-REPO="rennerdo30/crabfarm"
+REPO="tanynguyen97/crabfarm"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -142,5 +142,5 @@ say "  crabfarm farm create          on the first machine (or: crabfarm farm joi
 say "  crabfarm service install      start the node at login (no sudo)"
 say "  crabfarm enable               in a Rust project, so plain cargo build uses the farm"
 say "  cargo crabfarm build          the same as crabfarm cargo build, without enable"
-say "Guide: https://crabfarm.renner.dev/guide.html"
+say "Guide: https://tanynguyen97.github.io/crabfarm/guide.html"
 say "If a node is already running from an older install, restart it: crabfarm node --stop, then crabfarm service install"

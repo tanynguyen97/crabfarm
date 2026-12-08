@@ -16,6 +16,7 @@ pub mod route;
 pub mod service;
 pub mod settings;
 pub mod status;
+pub mod ui;
 pub mod update;
 
 /// Shared lock, reachability and clock helpers; not the node runtime.
