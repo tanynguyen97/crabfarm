@@ -1395,7 +1395,7 @@ fn a_wrapper_of_another_protocol_version_is_refused_with_an_error() {
 /// Same registry source, separate worktrees/outputs: shared results must match
 /// an independent local compile under the same declared stable path policy.
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
@@ -1604,7 +1604,7 @@ fn retained_inputs_are_counted_without_compile_cache_and_failed_compiles_still_c
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 fn shared_registry_dependency_leaves_cargo_fresh_in_separate_worktrees() {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
@@ -1759,6 +1759,9 @@ incremental = true
             .env("CARGO_NET_OFFLINE", "true")
             // Keep outer build settings from overriding the fixture profiles.
             .env("CARGO_HOME", &cargo_home)
+            // Cargo disables incremental compilation under CI, even for this
+            // explicitly incremental producer. Exercise the fixture profile.
+            .env_remove("CI")
             .env_remove("CARGO_INCREMENTAL")
             .env_remove("CARGO_BUILD_INCREMENTAL")
             .env_remove("CARGO_PROFILE_DEV_INCREMENTAL")
@@ -2145,7 +2148,7 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
     assert!(learned.contains("0 unused remote"), "{learned}");
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
 fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     let _g = serial();

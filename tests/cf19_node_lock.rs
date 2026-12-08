@@ -93,6 +93,8 @@ fn main() {
         crabfarm(&home)
             .arg("node")
             .env("PATH", paths)
+            // macOS discovers rustup under CARGO_HOME before consulting PATH.
+            .env("CARGO_HOME", tmp.path())
             .env("REAL_RUSTUP", real_rustup)
             .env("SCAN_STARTED", &started)
             .env("SCAN_RELEASE", &release)
