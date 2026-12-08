@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.2
+
 - Add Settings > Updates for stable installer-owned desktop builds, with
   background release checks, download progress, verified staging, rollback on
   replacement failure and opt-in installation/restart when the node is stopped.
