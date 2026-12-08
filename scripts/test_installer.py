@@ -64,6 +64,62 @@ SectionEnd''')
                 child.wait(timeout=10)
                 child.stdin.close()
 
+    def test_desktop_staging_extracts_payload_to_path_with_spaces(self):
+        # Exercise the real staging branch and option parser in a fixture that
+        # has no normal install section or registry-writing code.
+        temporary = pathlib.Path(os.environ['LOCALAPPDATA']) / 'Temp/opencode'
+        temporary.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='nsis stage ', dir=temporary) as directory:
+            directory = pathlib.Path(directory)
+            payload = directory / 'payload'
+            payload.mkdir()
+            names = ('crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe',
+                     'crabfarm-ui.exe', 'crabfarm.ico', 'LICENSE.txt', 'GETTING-STARTED.md')
+            for name in names:
+                (payload / name).write_bytes(name.encode())
+            source = (ROOT / 'installer/crabfarm.nsi').read_text()
+            stage = source[source.index('  ; Desktop update only extracts'):
+                           source.index('  Call StopNode', source.index('  ; Desktop update only extracts'))]
+            parser = source[source.index('Function .onInit'):
+                            source.index('FunctionEnd', source.index('Function .onInit')) + len('FunctionEnd')]
+            fail = source[source.index('!macro FAIL code msg'):
+                          source.index('!macroend', source.index('!macro FAIL code msg')) + len('!macroend')]
+            destination = directory / 'staged files'
+            probe = self.compile(directory, 'stage', f'''!include LogicLib.nsh
+!include FileFunc.nsh
+!include Sections.nsh
+!define SRC "{payload}"
+!define UNINSTALL_KEY "Software\\crabfarm-test-nonexistent"
+InstallDir "{directory / 'unused'}"
+Var DesktopUpdate
+{fail}
+Section "Core"
+  ${{If}} $DesktopUpdate != 1
+    SetErrorLevel 3
+    Abort
+  ${{EndIf}}
+{stage}
+  SetErrorLevel 3
+  Abort
+  core_done:
+SectionEnd
+Section /o "PATH fixture" SecPath
+  SetErrorLevel 3
+SectionEnd
+Section /o "Startup fixture" SecAutostart
+  SetErrorLevel 3
+SectionEnd
+Section "Uninstall"
+SectionEnd
+{parser}
+''')
+            result = subprocess.run(f'"{probe}" /S /STAGEDESKTOP /NOPATH /NOAUTOSTART /D={destination}',
+                                    timeout=15)
+            self.assertEqual(result.returncode, 0)
+            for name in names:
+                self.assertEqual((destination / name).read_bytes(), name.encode())
+            self.assertTrue((destination / 'uninstall.exe').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

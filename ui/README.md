@@ -277,6 +277,15 @@ requires a clean Git checkout at a matching `v<version>` tag with no prerelease
 suffix. All other builds show `dev`, even with `--release`; missing Git metadata
 also defaults to `dev`. The channel is captured at build time.
 
+**Settings → Updates** checks stable releases automatically on installer-owned
+builds. Finish all builds and stop the node before installing an available
+update. You can install explicitly or opt in to automatic installation and UI
+restart when the node is stopped during the current session. Updates verify the
+download, stage and replace the complete installation, and attempt to restore
+the previous files on failure. Development builds, portable archives and
+independent data homes are not updated. Windows desktop updates currently use
+the x86-64 setup; ARM64 portable archives remain manual.
+
 - Overview: readiness, available remote capacity, one attention indicator, and a
   live three-minute stacked chart of local, delegated and serving-peer jobs on
   this node. Uses three-second focused status polling, stores at most 60 samples

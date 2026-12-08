@@ -787,6 +787,27 @@ them. Once the original path is free, failure to schedule deletion of the rename
 leftover at reboot does not fail the update; the next install or uninstall retries
 cleanup without terminating the process that still uses that executable.
 
+Desktop updates reuse the management release client. Only stable, installer-owned
+builds using the sign-in data home can update; Windows setup currently supports
+x86-64 only. Release selection requires a desktop capability marker, checksums
+and the host installer/archive. The UI checks at startup and every six hours
+on an independent worker, with download/verification progress and explicit
+installation or session-only opt-in installation when the node is stopped.
+The updater never shuts down a running node for desktop updates: shutdown
+cancels jobs, so an idle snapshot is not a sufficient drain guarantee. A
+per-installation file lock serializes CLI and UI updates. The desktop verifies
+downloads, stages the installer payload in a private update directory (NSIS
+`/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI
+version, acquires the data home's node lock, backs up all managed files and
+replaces them. A failed replacement attempts rollback and retains recovery
+copies; it is not a crash-atomic filesystem transaction. PATH, sign-in startup
+and farm configuration are unchanged. The UI offers a restart to load the new
+code and automatically restarts after an opted-in automatic installation; no
+new service or protocol change is required. Portable archives, Cargo
+installs, prereleases and dev/worktree UI builds are never modified by this
+desktop updater. SHA256 checksums are obtained from the same HTTPS release,
+not a separate cryptographic signature trust root.
+
 Authenticated shutdown tolerates startup ownership before IPC publication: it
 retries connection failures within the same 20-second shutdown deadline, then
 waits for the lock to be released within the remaining budget. A startup that

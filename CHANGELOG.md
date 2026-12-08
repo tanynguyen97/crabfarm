@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add Settings > Updates for stable installer-owned desktop builds, with
+  background release checks, download progress, verified staging, rollback on
+  replacement failure and opt-in installation/restart when the node is stopped.
+  Include the desktop UI in the Windows setup.
+
 - Include the desktop UI in all Windows, macOS and Linux release archives and
   install it with `install.sh` when present. Preserve release tags for the UI
   build-channel label.

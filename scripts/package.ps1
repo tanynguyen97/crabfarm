@@ -74,10 +74,11 @@ function Invoke-BoundedCommand([string]$File, [string[]]$Arguments, [int]$Second
 $cargo = (Get-Command cargo -ErrorAction Stop).Source
 if (!$BinDir) {
     Invoke-BoundedCommand $cargo @('build', '--release', '--locked', '-j', "$Jobs") 3600 | Out-Null
+    Invoke-BoundedCommand $cargo @('build', '--release', '--locked', '-p', 'crabfarm-ui', '--bin', 'crabfarm-ui', '-j', "$Jobs") 3600 | Out-Null
     $meta = Invoke-BoundedCommand $cargo @('metadata', '--format-version', '1', '--no-deps') 120 | ConvertFrom-Json
     $BinDir = Join-Path $meta.target_directory 'release'
 }
-foreach ($exe in 'crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe') {
+foreach ($exe in 'crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm-ui.exe') {
     if (!(Test-Path -LiteralPath (Join-Path $BinDir $exe) -PathType Leaf)) { throw "Missing $exe in $BinDir" }
 }
 
@@ -89,6 +90,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $BinDir 'crabfarm.exe') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $BinDir 'crabfarmd.exe') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $BinDir 'cargo-crabfarm.exe') -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $BinDir 'crabfarm-ui.exe') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $root 'docs/GETTING-STARTED.md') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $root 'assets/crabfarm.ico') -Destination $stage

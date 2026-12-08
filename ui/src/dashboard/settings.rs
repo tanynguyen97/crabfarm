@@ -139,7 +139,55 @@ impl Dashboard {
             SettingsSection::CargoRouting => self.compose_projects(b),
             SettingsSection::Cache => self.compose_cache(b),
             SettingsSection::Startup => self.compose_startup(b),
+            SettingsSection::Updates => self.compose_updates(b),
         }
+    }
+
+    fn compose_updates(&self, b: &mut Vec<Block>) {
+        heading(b, "Software updates");
+        note(
+            b,
+            format!("Installed version: {}", env!("CARGO_PKG_VERSION")),
+        );
+        if !self.updates.enabled() {
+            note(
+                b,
+                "Updates are available only for stable, installer-owned builds using the sign-in data home. Portable and development builds are not modified.",
+            );
+            return;
+        }
+        note(b, self.updates.message());
+        note(
+            b,
+            "Stable releases are checked automatically. Finish all builds and stop the node before installing. Update all farm machines when protocol versions change.",
+        );
+        b.push(Block::Checkbox {
+            label: "Automatically install when the node is stopped (this session)",
+            checked: self.updates.auto_install(),
+            action: Action::AutoInstallUpdate(!self.updates.auto_install()),
+            enabled: !self.updates.installing() && !self.updates.restart(),
+        });
+        let idle = self.state.snapshot.as_ref().is_some_and(|s| !s.running);
+        buttons(
+            b,
+            vec![
+                (
+                    "Check for updates",
+                    Action::CheckUpdate,
+                    !self.updates.busy() && !self.updates.restart(),
+                ),
+                (
+                    "Install update",
+                    Action::InstallUpdate,
+                    idle && self.updates.can_install(),
+                ),
+                (
+                    "Restart UI",
+                    Action::RestartUpdatedUi,
+                    self.updates.restart(),
+                ),
+            ],
+        );
     }
 
     fn compose_appearance(&self, b: &mut Vec<Block>) {

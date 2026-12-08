@@ -1,0 +1,185 @@
+//! Independent update transport: release requests never block farm polling.
+use crabfarm::update::{self, Release, UpdateOutcome, UpdateProgress};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+enum Event {
+    Checked(anyhow::Result<Option<Release>>),
+    Progress(UpdateProgress),
+    Installed(anyhow::Result<UpdateOutcome>),
+}
+
+pub(super) struct Updates {
+    receiver: Option<Receiver<Event>>,
+    release: Option<Release>,
+    next_check: Instant,
+    message: String,
+    restart: bool,
+    installing: bool,
+    auto_install: bool,
+    auto_restart: bool,
+    supported: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self {
+            receiver: None,
+            release: None,
+            next_check: Instant::now(),
+            message: "Checking for updates…".into(),
+            restart: false,
+            installing: false,
+            auto_install: false,
+            auto_restart: false,
+            supported: Self::supported(),
+        }
+    }
+}
+
+impl Updates {
+    pub(super) fn supported() -> bool {
+        env!("CRABFARM_BUILD_CHANNEL") == "stable" && update::desktop_supported()
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.receiver.is_some()
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.supported
+    }
+
+    pub(super) fn installing(&self) -> bool {
+        self.installing
+    }
+
+    pub(super) fn auto_install(&self) -> bool {
+        self.auto_install
+    }
+
+    pub(super) fn set_auto_install(&mut self, enabled: bool) {
+        self.auto_install = enabled && self.supported;
+    }
+
+    pub(super) fn can_install(&self) -> bool {
+        self.release.is_some() && !self.busy() && !self.restart
+    }
+
+    pub(super) fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub(super) fn restart(&self) -> bool {
+        self.restart
+    }
+
+    pub(super) fn should_auto_restart(&self) -> bool {
+        self.restart && self.auto_restart
+    }
+
+    pub(super) fn check(&mut self) {
+        if !self.supported || self.busy() || self.restart {
+            return;
+        }
+        self.next_check = Instant::now() + Duration::from_secs(6 * 60 * 60);
+        self.message = "Checking for updates…".into();
+        self.release = None;
+        let (sender, receiver) = mpsc::channel();
+        self.receiver = Some(receiver);
+        std::thread::spawn(move || {
+            let _ = sender.send(Event::Checked(update::check_desktop()));
+        });
+    }
+
+    pub(super) fn install(&mut self) {
+        if !self.supported || !self.can_install() {
+            return;
+        }
+        let Some(release) = self.release.take() else {
+            return;
+        };
+        self.message = "Preparing update…".into();
+        self.installing = true;
+        self.auto_restart = self.auto_install;
+        let (sender, receiver) = mpsc::channel();
+        self.receiver = Some(receiver);
+        std::thread::spawn(move || {
+            let result = update::apply_desktop(&release, |p| {
+                let _ = sender.send(Event::Progress(p));
+            });
+            let _ = sender.send(Event::Installed(result));
+        });
+    }
+
+    pub(super) fn tick(&mut self) -> bool {
+        let mut changed = false;
+        while let Some(receiver) = &self.receiver {
+            match receiver.try_recv() {
+                Ok(Event::Checked(result)) => {
+                    self.receiver = None;
+                    self.message = match result {
+                        Ok(Some(release)) => {
+                            let message = format!("Version {} is available.", release.version);
+                            self.release = Some(release);
+                            message
+                        }
+                        Ok(None) => "No newer supported stable release.".into(),
+                        Err(_) => "Could not check for updates. Try again.".into(),
+                    };
+                }
+                Ok(Event::Progress(stage)) => {
+                    self.message = match stage {
+                        UpdateProgress::Downloading {
+                            received,
+                            total: Some(total),
+                        } if total > 0 => format!(
+                            "Downloading… {}%",
+                            (received.saturating_mul(100) / total).min(100)
+                        ),
+                        UpdateProgress::Downloading { received, .. } => {
+                            format!("Downloading… {} KiB", received / 1024)
+                        }
+                        UpdateProgress::Verifying => "Verifying download…".into(),
+                        UpdateProgress::Installing => {
+                            "Installing update. Keep this window open.".into()
+                        }
+                        UpdateProgress::Restarting => "Restarting node…".into(),
+                    };
+                }
+                Ok(Event::Installed(result)) => {
+                    self.receiver = None;
+                    self.installing = false;
+                    self.auto_install = false;
+                    self.message = match result {
+                        Ok(UpdateOutcome::Installed) => {
+                            self.restart = true;
+                            "Update installed. Restart crabfarm to use the new version.".into()
+                        }
+                        Ok(UpdateOutcome::NodeNotReady) => {
+                            self.restart = true;
+                            "Installed, but node startup was not confirmed. Restart and check status.".into()
+                        }
+                        Err(_) => "Update failed. Finish builds, ensure the node is stopped, and retry. Recovery files may be retained in the data folder.".into(),
+                    };
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.receiver = None;
+                    self.installing = false;
+                    self.auto_install = false;
+                    self.message = "Update worker stopped unexpectedly.".into();
+                }
+            }
+            changed = true;
+        }
+        if !self.busy() && !self.restart && Instant::now() >= self.next_check && self.supported {
+            self.check();
+            changed = true;
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests;
