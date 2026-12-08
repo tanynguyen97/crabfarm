@@ -271,9 +271,9 @@ async fn portable_client_library(style: PathStyle, target: &str) {
     let f = fixture();
     assert!(f.tc.targets.iter().any(|t| t == target), "install {target}");
     let (root, separator, arch, os) = if style == PathStyle::Windows {
-        (r"C:\crabfarm-ci", '\\', "x86_64", "windows")
+        (r"C:\crabfarm ci", '\\', "x86_64", "windows")
     } else {
-        ("/crabfarm-ci", '/', "aarch64", "macos")
+        ("/crabfarm ci", '/', "aarch64", "macos")
     };
     let source = format!(
         "#[cfg(not(all(target_arch = \"{arch}\", target_os = \"{os}\")))]\n\
@@ -291,7 +291,7 @@ async fn portable_client_library(style: PathStyle, target: &str) {
     spec.toolchain.host = target.into();
     spec.target = target.into();
     spec.inputs[0].path = input;
-    let child = b"pub fn name() -> &'static str { file!() }";
+    let child = b"// include native APIs, as ring and httparse document.\ninclude!(\"included.rs\");\n#[cfg(feature = \"bindgen\")] include!(concat!(env!(\"OUT_DIR\"), \"/bindings.rs\"));";
     let hash = BlobHash::of(child);
     f.store.put(OWNER, &KEY, &hash, child).unwrap();
     spec.inputs.push(InputFile {
@@ -300,6 +300,31 @@ async fn portable_client_library(style: PathStyle, target: &str) {
         size: child.len() as u64,
         executable: false,
     });
+    let included_name = format!("src{separator}included.rs");
+    let included = b"pub fn name() -> &'static str { file!() }";
+    let hash = BlobHash::of(included);
+    f.store.put(OWNER, &KEY, &hash, included).unwrap();
+    spec.inputs.push(InputFile {
+        path: client_path(&included_name),
+        hash,
+        size: included.len() as u64,
+        executable: false,
+    });
+    // Package collection also ships unused Rust source. This exceeds the old
+    // remap budget and Windows' command-line limit, exercising response files.
+    let unused = b"// include native APIs";
+    let hash = BlobHash::of(unused);
+    f.store.put(OWNER, &KEY, &hash, unused).unwrap();
+    for index in 0..168 {
+        spec.inputs.push(InputFile {
+            path: client_path(&format!(
+                "unused/long_module_name/nested_module/source_{index}.rs"
+            )),
+            hash,
+            size: unused.len() as u64,
+            executable: false,
+        });
+    }
     spec.dirs = vec![spec.out_dir.clone()];
     spec.env.clear();
     spec.args = vec![
@@ -343,7 +368,7 @@ async fn portable_client_library(style: PathStyle, target: &str) {
                 dep_info.contains(&format!("{relative_out}{separator}fixture.d:")),
                 "{dep_info}"
             );
-            for source in [&primary, &child_name] {
+            for source in [&primary, &child_name, &included_name] {
                 assert!(
                     dep_info
                         .lines()
@@ -352,7 +377,7 @@ async fn portable_client_library(style: PathStyle, target: &str) {
                 );
             }
         } else if name.ends_with(".rlib") {
-            for source in [&primary, &child_name] {
+            for source in [&primary, &included_name] {
                 assert!(
                     data.windows(source.len())
                         .any(|bytes| bytes == source.as_bytes()),
@@ -1282,4 +1307,44 @@ async fn executable_profile_mismatch_is_refused_before_running_rustc() {
     });
     let map = SandboxMap::new(f.jobs.join("checked-linker"));
     assert!(super::command::checked_link_args(&spec, &map, &f.tc, &f.jobs).is_err());
+}
+
+#[test]
+fn cross_style_source_remaps_support_registry_sized_packages() {
+    let f = fixture();
+    let mut spec = lib_spec(&f, SRC, true);
+    let style = if crate::paths::host_style() == PathStyle::Windows {
+        PathStyle::Posix
+    } else {
+        PathStyle::Windows
+    };
+    let root = if style == PathStyle::Windows {
+        r"C:\registry\src\index\large-package"
+    } else {
+        "/registry/src/index/large-package"
+    };
+    spec.cwd = ClientPath::parse(style, root).unwrap();
+    spec.inputs = (0..168)
+        .map(|index| InputFile {
+            path: ClientPath::parse(
+                style,
+                &format!("{root}/src/long_module_name/nested_module/source_{index}.rs"),
+            )
+            .unwrap(),
+            hash: BlobHash::of(b""),
+            size: 0,
+            executable: false,
+        })
+        .collect();
+    let map = SandboxMap::new(f.jobs.join("r"));
+    let mut remaps = Vec::new();
+    let mut args = vec![map.render(&spec.inputs[0].path)];
+    super::portable::Portable::prepare(&spec, &map, &mut args, &mut remaps).unwrap();
+    assert!(
+        remaps
+            .iter()
+            .map(|(from, to)| from.len() + to.len() + 25)
+            .sum::<usize>()
+            > 16 * 1024
+    );
 }

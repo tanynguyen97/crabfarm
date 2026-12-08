@@ -522,7 +522,14 @@ impl Node {
                         _staged: staged,
                     }));
                 }
-                Message::Error { .. } => bail!("peer refused the job or reported a failure"),
+                Message::Error { message } => {
+                    // Relay only locally known static reasons. Never log arbitrary
+                    // peer error text, which could contain job data or secrets.
+                    if let Some(reason) = crate::exec::CrossStyleRefusal::from_message(&message) {
+                        bail!("peer refused job: {reason}");
+                    }
+                    bail!("peer refused the job or reported a failure");
+                }
                 _ => bail!("unexpected message from the peer"),
             }
         }

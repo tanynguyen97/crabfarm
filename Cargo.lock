@@ -916,6 +916,7 @@ dependencies = [
  "jobserver",
  "libc",
  "postcard",
+ "proc-macro2",
  "rand 0.10.4",
  "rcgen",
  "serde_json",

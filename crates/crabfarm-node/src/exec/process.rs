@@ -185,9 +185,25 @@ async fn run_in_sandbox(
         client_windows: style == crate::proto::PathStyle::Windows,
     };
 
-    // 3. Environment and process.
+    // 3. Environment and process. Exact cross-style source remaps exceed the
+    // Windows command-line limit for ordinary registry packages. Rustc's
+    // response format is one UTF-8 argument per line, without shell quoting.
     let mut cmd = std::process::Command::new(&toolchain.rustc);
-    cmd.args(&args);
+    if portable.is_some() {
+        anyhow::ensure!(
+            args.iter().all(|arg| !arg.contains(['\r', '\n'])),
+            super::CrossStyleRefusal::Arguments
+        );
+        let response = map
+            .root
+            .parent()
+            .context("missing job root")?
+            .join("rustc.args");
+        std::fs::write(&response, args.join("\n"))?;
+        cmd.arg(format!("@{}", response.display()));
+    } else {
+        cmd.args(&args);
+    }
     cmd.current_dir(sandbox_path(map, &spec.cwd)?);
     cmd.env_clear();
     for (k, v) in std::env::vars_os() {

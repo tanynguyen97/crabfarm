@@ -81,13 +81,13 @@ impl Node {
             return;
         };
         let result = self.serve_reserved(submitter, &mut link, job_id).await;
-        if result.is_err() {
-            tracing::debug!("job connection failed");
-            let _ = link
-                .send(Message::Error {
-                    message: "job refused or execution failed".into(),
-                })
-                .await;
+        if let Err(error) = result {
+            let message = error
+                .downcast_ref::<exec::CrossStyleRefusal>()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "job refused or execution failed".into());
+            tracing::debug!(reason = message, "job connection failed");
+            let _ = link.send(Message::Error { message }).await;
         }
         drop(slot);
         link.close().await;

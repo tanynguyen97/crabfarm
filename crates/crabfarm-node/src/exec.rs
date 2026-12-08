@@ -118,6 +118,7 @@ mod portable;
 mod process;
 mod sandbox;
 
+pub(crate) use portable::CrossStyleRefusal;
 pub use process::run;
 pub use sandbox::{sweep_jobs, sweep_jobs_with_cleanup, validate_spec};
 
