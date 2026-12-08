@@ -17,6 +17,7 @@ fn snapshot(jobs: Vec<JobActivity>) -> Snapshot {
     Snapshot {
         in_farm: true,
         can_invite: false,
+        invite_addresses: vec![],
         running: true,
         autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: Some(Status {

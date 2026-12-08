@@ -19,6 +19,7 @@ fn fixture() -> Dashboard {
     state.snapshot = Some(Box::new(backend::Snapshot {
         in_farm: false,
         can_invite: false,
+        invite_addresses: vec![],
         running: false,
         autostart: Ok(false),
         local: None,
@@ -376,6 +377,10 @@ fn advanced_controls_have_their_own_collapsed_section_and_full_width_header() {
 #[test]
 fn all_pages_and_dialogs_layout_with_software_renderer_at_supported_sizes() {
     let mut ui = fixture();
+    let snapshot = ui.state.snapshot.as_mut().unwrap();
+    snapshot.in_farm = true;
+    snapshot.can_invite = true;
+    snapshot.invite_addresses = vec!["192.168.1.25:49123".into(), "100.64.0.8:49123".into()];
     let renderer = styled_renderer();
     for size in [
         iced::Size::new(640., 520.),
@@ -654,7 +659,16 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             ui.state.tab = tab;
             ui.settings_section = section;
             ui.state.dialog = dialog;
-            let saved_snapshot = if tab == Tab::Machines {
+            let saved_snapshot = if matches!(dialog, Some(Dialog::Invite)) {
+                let mut snapshot = crate::dashboard::tests::snapshot();
+                snapshot.in_farm = true;
+                snapshot.can_invite = true;
+                snapshot.running = true;
+                snapshot.invite_addresses =
+                    vec!["192.168.1.25:49123".into(), "100.64.0.8:49123".into()];
+                ui.address = snapshot.invite_addresses[0].clone();
+                Some(ui.state.snapshot.replace(Box::new(snapshot)))
+            } else if tab == Tab::Machines {
                 let mut snapshot = crate::dashboard::tests::snapshot();
                 snapshot.in_farm = true;
                 snapshot.can_invite = false;

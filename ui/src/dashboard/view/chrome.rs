@@ -365,9 +365,14 @@ impl Dashboard {
                 .spacing(12),
             )
             .padding(24)
-            .width(480)
+            .width(if matches!(dialog, Dialog::Invite) {
+                560
+            } else {
+                480
+            })
             .height(Length::Fill)
             .max_height(match dialog {
+                Dialog::Invite => 640,
                 Dialog::NodeControl | Dialog::Confirm(_) => 260,
                 Dialog::RouteEnable(_) => 340,
                 Dialog::JoinFarmConfirm => 360,

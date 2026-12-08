@@ -4,6 +4,7 @@ fn snapshot() -> Box<Snapshot> {
     Box::new(Snapshot {
         in_farm: true,
         can_invite: true,
+        invite_addresses: vec![],
         running: false,
         autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: None,

@@ -99,6 +99,35 @@ impl Dashboard {
                         editor.into()
                     }
                 }
+                Block::InviteAddresses(addresses) => {
+                    let mut items = widget::Column::new().spacing(6);
+                    for (choice, address) in addresses.iter().enumerate() {
+                        let selected = self.address.trim() == address;
+                        let label = if selected {
+                            format!("Selected · {address}")
+                        } else {
+                            address.clone()
+                        };
+                        let mut control =
+                            button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
+                                .width(Length::Fill)
+                                .padding([8, 12])
+                                .style(move |theme, status| {
+                                    style::control(theme, status, style::Role::Choice(selected))
+                                });
+                        let message = (!self.state.busy && interactive)
+                            .then_some(Message::Act(Action::UseInviteAddress(choice)));
+                        if let Some(message) = &message {
+                            control = control.on_press(message.clone());
+                        }
+                        items = items.push(super::super::keyboard_button::wrap(
+                            control,
+                            format!("invite-choice-{choice}"),
+                            message,
+                        ));
+                    }
+                    items.into()
+                }
                 Block::SettingsNavigation => {
                     let mut tabs = row![].spacing(6);
                     for section in SettingsSection::ALL {

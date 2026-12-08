@@ -19,6 +19,13 @@ impl Dashboard {
                 iced::widget::operation::focus(iced::widget::Id::new("cache-path"))
             }
             Dialog::Invite => {
+                self.address = self
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.invite_addresses.first())
+                    .cloned()
+                    .unwrap_or_default();
                 iced::widget::operation::focus(iced::widget::Id::new("invite-address"))
             }
             _ => iced::widget::operation::focus(iced::widget::Id::unique()),
@@ -278,11 +285,38 @@ impl Dashboard {
                                 "Start this node before the other machine joins. Creating a code does not start it.",
                             );
                         }
-                        b.push(Block::Input(Input::Address, "Reachable host:port"));
+                        note(
+                            &mut b,
+                            "Choose how the other machine will reach this machine. Each detected address already includes the crabfarm port.",
+                        );
+                        if s.invite_addresses.is_empty() {
+                            note(
+                                &mut b,
+                                "No usable address detected. Enter this machine's LAN IP or VPN hostname with its crabfarm port below. Loopback addresses such as localhost only work on this machine.",
+                            );
+                        } else {
+                            note(&mut b, "Detected addresses on this machine");
+                            b.push(Block::InviteAddresses(s.invite_addresses.clone()));
+                        }
+                        note(
+                            &mut b,
+                            "Same Wi-Fi or wired network: choose the LAN address (often 192.168.x.x or 10.x.x.x). Different networks: choose a VPN address and connect both machines to that VPN, such as Tailscale or WireGuard. Detected addresses have not been tested from the other machine.",
+                        );
+                        b.push(Block::Input(
+                            Input::Address,
+                            "This machine's address and port",
+                        ));
+                        note(
+                            &mut b,
+                            format!(
+                                "Or type hostname:port, IPv4:port or [IPv6]:port. The default port is {}; keep the detected port if it differs. This machine's firewall must allow that TCP port on the chosen network.",
+                                crabfarm::proto::DEFAULT_PORT,
+                            ),
+                        );
                         b.push(Block::Buttons(vec![(
                             "Create single-use code",
                             Action::GenerateInvite,
-                            enabled,
+                            enabled && !self.address.trim().is_empty(),
                         )]));
                         if !self.state.invite.is_empty() {
                             b.push(Block::Secret);
@@ -300,7 +334,7 @@ impl Dashboard {
                             ]));
                             note(
                                 &mut b,
-                                "Single use · expires in 10 minutes. Copying places it on the system clipboard.",
+                                "Single use · expires in 10 minutes. Copy code, then open crabfarm on the other machine and paste it into Set up farm (or Join another farm). Keep this node running while it joins. Copying places the code on the system clipboard.",
                             );
                         }
                     }

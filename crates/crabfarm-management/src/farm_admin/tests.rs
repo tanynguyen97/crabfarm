@@ -7,6 +7,73 @@ fn setup_cannot_race_a_running_node() {
     assert!(!farm::has_identity(dir.path()));
 }
 #[test]
+fn invite_addresses_use_bound_port_and_filter_unusable_interfaces() {
+    let addresses = suggested_invite_addresses(
+        Some("0.0.0.0:49123\n"),
+        "0.0.0.0:47070",
+        [
+            "192.168.1.25",
+            "100.64.0.8",
+            "192.168.1.25",
+            "127.0.0.1",
+            "169.254.1.2",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "100.100.100.200",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+        ]
+        .map(|ip| ip.parse().unwrap()),
+    );
+    assert_eq!(addresses, ["100.64.0.8:49123", "192.168.1.25:49123"]);
+    assert_eq!(
+        suggested_invite_addresses(
+            Some("[::]:49123"),
+            "0.0.0.0:47070",
+            ["192.168.1.25", "::1", "fe80::1", "fd00::1"].map(|ip| ip.parse().unwrap()),
+        ),
+        ["[fd00::1]:49123"],
+    );
+}
+
+#[test]
+fn invite_addresses_respect_explicit_bind_and_configured_hostname() {
+    for address in [
+        "192.168.1.25:47123",
+        "[fd00::1]:47123",
+        "buildbox.tailnet:47123",
+    ] {
+        assert_eq!(
+            suggested_invite_addresses(None, address, ["10.0.0.8".parse().unwrap()]),
+            [address],
+        );
+    }
+    assert_eq!(
+        suggested_invite_addresses(Some("10.0.0.8:49123"), "192.168.1.25:47123", []),
+        ["10.0.0.8:49123"],
+    );
+    for address in ["127.0.0.1:47070", "[::1]:47070", "0.0.0.0:0", "invalid"] {
+        assert!(suggested_invite_addresses(None, address, []).is_empty());
+    }
+}
+
+#[test]
+fn invite_addresses_ignore_stale_bound_address_when_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("listen.addr"), "192.168.1.1:49123").unwrap();
+    assert_eq!(
+        invite_addresses(dir.path(), "192.168.1.25:47123", false),
+        ["192.168.1.25:47123"],
+    );
+    assert_eq!(
+        invite_addresses(dir.path(), "192.168.1.25:47123", true),
+        ["192.168.1.1:49123"],
+    );
+}
+
+#[test]
 fn invalid_invitation_does_not_consume_a_token() {
     let dir = tempfile::tempdir().unwrap();
     create(dir.path(), "fixture").unwrap();

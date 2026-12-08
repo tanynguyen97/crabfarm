@@ -37,6 +37,7 @@ impl StartupUnavailable {
 pub struct Snapshot {
     pub in_farm: bool,
     pub can_invite: bool,
+    pub invite_addresses: Vec<String>,
     pub running: bool,
     pub autostart: Result<bool, StartupUnavailable>,
     pub local: Option<proto::Status>,

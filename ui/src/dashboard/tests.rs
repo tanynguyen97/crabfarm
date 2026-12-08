@@ -9,6 +9,7 @@ pub(super) fn snapshot() -> backend::Snapshot {
     backend::Snapshot {
         in_farm: false,
         can_invite: false,
+        invite_addresses: vec![],
         running: false,
         autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: None,
@@ -77,7 +78,7 @@ fn blocked_farm_switch_explains_how_to_reach_stop_control() {
 fn input_hints_restore_examples_without_replacing_visible_labels() {
     assert_eq!(
         Input::Address.placeholder("Reachable host:port"),
-        "desktop.tailnet:47070"
+        "192.168.1.25:47070 or buildbox.tailnet:47070"
     );
     assert_eq!(
         Input::Project.placeholder("Repository directory"),
@@ -338,6 +339,7 @@ fn invitations_never_enter_general_selection_content() {
     ui.state.snapshot = Some(Box::new(backend::Snapshot {
         in_farm: true,
         can_invite: true,
+        invite_addresses: vec![],
         running: true,
         autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: None,
@@ -392,6 +394,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
     state.snapshot = Some(Box::new(backend::Snapshot {
         in_farm: true,
         can_invite: false,
+        invite_addresses: vec![],
         running: true,
         autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: Some(crabfarm::proto::Status {
@@ -474,6 +477,7 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
     ui.state.snapshot = Some(Box::new(backend::Snapshot {
         in_farm: true,
         can_invite: false,
+        invite_addresses: vec![],
         running: true,
         autostart: Err(crate::backend::StartupUnavailable::DataHome),
         local: Some(crabfarm::proto::Status {
@@ -1618,5 +1622,72 @@ fn strict_macro_policy_sends_typed_request_and_respects_busy_state() {
         matches!(requests.try_recv().unwrap(), Request::ProcMacroPolicy(policy) if policy == strict)
     );
     let _ = ui.update(Message::Act(Action::ProcMacroPolicy(strict)));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn invite_detected_choices_allow_selection_and_manual_address_without_refresh_overwrite() {
+    let (mut ui, requests) = fixture();
+    let mut status = snapshot();
+    status.in_farm = true;
+    status.can_invite = true;
+    status.invite_addresses = vec!["100.64.0.8:49123".into(), "192.168.1.25:49123".into()];
+    ui.state.snapshot = Some(Box::new(status));
+    let _ = ui.update(Message::Act(Action::Invite));
+    assert_eq!(ui.address, "100.64.0.8:49123");
+    assert!(ui.dialog_blocks.iter().any(|block| matches!(
+        block, Block::InviteAddresses(addresses) if addresses.len() == 2
+    )));
+    let _ = ui.update(Message::Act(Action::UseInviteAddress(1)));
+    assert_eq!(ui.address, "192.168.1.25:49123");
+    assert!(
+        requests.try_recv().is_err(),
+        "Selecting must not issue a code"
+    );
+    let _ = ui.update(Message::Input(
+        Input::Address,
+        Zeroizing::new(" buildbox.tailnet:49123 ".into()),
+    ));
+    ui.state.snapshot.as_mut().unwrap().invite_addresses = vec!["10.0.0.1:49124".into()];
+    ui.rebuild();
+    assert_eq!(ui.address, " buildbox.tailnet:49123 ");
+    let _ = ui.update(Message::Act(Action::GenerateInvite));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Invite(address)) if address == "buildbox.tailnet:49123")
+    );
+    let _ = ui.update(Message::Act(Action::CloseDialog));
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::Invite));
+    assert_eq!(ui.address, "10.0.0.1:49124");
+}
+
+#[test]
+fn invite_choices_respect_modal_and_busy_guards_and_empty_detection() {
+    let (mut ui, requests) = fixture();
+    let mut status = snapshot();
+    status.in_farm = true;
+    status.can_invite = true;
+    status.invite_addresses = vec!["192.168.1.25:47070".into()];
+    ui.state.snapshot = Some(Box::new(status));
+    let _ = ui.update(Message::Act(Action::UseInviteAddress(0)));
+    assert!(ui.address.is_empty());
+    let _ = ui.update(Message::Act(Action::Invite));
+    ui.state.busy = true;
+    ui.address = "manual.example:47070".into();
+    let _ = ui.update(Message::Act(Action::UseInviteAddress(0)));
+    assert_eq!(ui.address, "manual.example:47070");
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::UseInviteAddress(999)));
+    assert_eq!(ui.address, "manual.example:47070");
+    ui.state.snapshot.as_mut().unwrap().invite_addresses.clear();
+    ui.rebuild();
+    assert!(
+        ui.dialog_blocks
+            .iter()
+            .any(|block| matches!(block, Block::Input(Input::Address, _)))
+    );
+    assert!(ui.dialog_blocks.iter().any(|block| matches!(
+        block, Block::Text { content, .. } if content.text().contains("No usable address detected")
+    )));
     assert!(requests.try_recv().is_err());
 }

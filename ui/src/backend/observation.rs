@@ -30,6 +30,7 @@ pub(super) fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
     Ok(Reply::Snapshot(Box::new(Snapshot {
         in_farm: farm::has_identity(dir),
         can_invite: farm::holds_ca_key(dir),
+        invite_addresses: crabfarm::farm_admin::invite_addresses(dir, &settings.listen, lock_held),
         running: lock_held,
         autostart,
         local,

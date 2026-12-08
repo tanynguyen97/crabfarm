@@ -68,6 +68,7 @@ pub(super) enum Action {
     CloseDialog,
     Submit,
     GenerateInvite,
+    UseInviteAddress(usize),
     RevealInvite,
     CopyInvite,
 }
@@ -89,7 +90,7 @@ pub(super) enum Input {
 impl Input {
     fn placeholder(self, label: &'static str) -> &'static str {
         match self {
-            Self::Address => "desktop.tailnet:47070",
+            Self::Address => "192.168.1.25:47070 or buildbox.tailnet:47070",
             Self::Project => "Absolute path to a repository or worktree",
             Self::CachePath => "Absolute path to an empty cache folder",
             _ => label,
@@ -166,6 +167,7 @@ pub(super) enum Block {
     Badges(Vec<Badge>),
     FarmMap(Vec<view::farm_map::FarmMachine>),
     Buttons(Vec<(&'static str, Action, bool)>),
+    InviteAddresses(Vec<String>),
     SettingsNavigation,
     ActivityFilters,
     CollapsibleHeading {
@@ -694,6 +696,7 @@ impl Dashboard {
                 | Action::Stop
                 | Action::Restart
                 | Action::GenerateInvite
+                | Action::UseInviteAddress(_)
                 | Action::RevealInvite
                 | Action::CopyInvite
                 | Action::BrowseCache
@@ -911,15 +914,28 @@ impl Dashboard {
                     self.state.maintenance_message = "Checking setup…".into();
                 }
             }
+            Action::UseInviteAddress(index) => {
+                if matches!(self.state.dialog, Some(Dialog::Invite))
+                    && let Some(address) = self
+                        .state
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.invite_addresses.get(index))
+                {
+                    self.address = address.clone();
+                }
+            }
             Action::GenerateInvite => {
                 if matches!(self.state.dialog, Some(Dialog::Invite))
+                    && !self.address.trim().is_empty()
                     && self
                         .state
                         .snapshot
                         .as_ref()
                         .is_some_and(|s| s.in_farm && s.can_invite)
                 {
-                    self.state.send(Request::Invite(self.address.clone()));
+                    self.state
+                        .send(Request::Invite(self.address.trim().to_string()));
                 }
             }
             Action::RevealInvite => self.state.reveal = !self.state.reveal,

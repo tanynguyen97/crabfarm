@@ -859,6 +859,7 @@ dependencies = [
  "crabfarm-storage",
  "data-encoding",
  "directories",
+ "if-addrs",
  "libc",
  "rand 0.10.4",
  "serde",

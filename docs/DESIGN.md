@@ -376,9 +376,19 @@ reports a classified retry message; individual repair failures remain in the fre
 report without exposing backend error text. Backend maintenance belongs to
 `crabfarm-management::doctor`, with injectable orchestration tests.
 Repository and invitation address inputs keep visible labels and show concrete
-path/host examples as placeholders. When farm switching is blocked by a running
-node or unknown status, the dialog explains how to cancel and reach Stop/Restart node
-in the sidebar; a known stopped node does not show that blocking guidance.
+path/host examples as placeholders. The invitation dialog offers selectable
+local addresses using the running node's published listen socket (only while its
+lock is held), falling back to the configured socket. Wildcard binds expand to
+usable non-loopback interface addresses of the same IP family, deduplicated and
+sorted; explicit bindings keep only their own usable address. Opening the dialog
+selects the first current suggestion; status refreshes preserve typed input.
+Manual host:port entry supports hostnames, IPv6 and forwarded addresses. Guidance
+explains that this is the inviter's address, how to choose LAN versus VPN,
+which TCP port to allow, and how to use the single-use code on the other machine.
+Detection does not claim that an address is reachable from the joining machine.
+When farm switching is blocked by a running node or unknown status, the dialog
+explains how to cancel and reach Stop/Restart node in the sidebar; a known stopped
+node does not show that blocking guidance.
 Read-only page, dialog and status text supports pointer selection and the
 platform copy shortcut through read-only iced text editors. All edit actions are
 rejected, while pointer selection and keyboard navigation remain enabled. Buttons
