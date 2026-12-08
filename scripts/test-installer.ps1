@@ -72,7 +72,7 @@ function Wait-ForCondition([scriptblock]$Condition, [int]$Seconds, [string]$What
 }
 
 function Assert-Installed([bool]$path, [bool]$autostart) {
-    foreach ($f in 'crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm.ico', 'LICENSE.txt', 'GETTING-STARTED.md', 'uninstall.exe') {
+    foreach ($f in 'crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm-ui.exe', 'crabfarm.ico', 'LICENSE.txt', 'GETTING-STARTED.md', 'uninstall.exe') {
         if (!(Test-Path -LiteralPath (Join-Path $dir $f))) { throw "$f missing" }
     }
     $entry = Get-ItemProperty -LiteralPath $key
@@ -91,7 +91,7 @@ function Assert-Installed([bool]$path, [bool]$autostart) {
 function Assert-Uninstalled {
     Wait-ForCondition { !(Test-Path -LiteralPath $key) } 90 'the uninstall key to disappear'
     Wait-ForCondition { !(Test-Path -LiteralPath $dir) } 30 'the install folder to disappear'
-    foreach ($f in $cli, $daemon, $cargoSub) {
+    foreach ($f in $cli, $daemon, $cargoSub, (Join-Path $dir 'crabfarm-ui.exe')) {
         if (Test-Path -LiteralPath $f) { throw "$f still present after uninstall" }
     }
     if (Test-OnPath) { throw 'PATH entry still present' }
@@ -118,6 +118,25 @@ if ($p.ExitCode) { throw "cargo-crabfarm crabfarm --version failed ($($p.ExitCod
 Invoke-CrabfarmCli @('farm', 'create', '--name', 'ci') | Out-Null
 if (!(Test-Path -LiteralPath $data)) { throw "no data folder at $data after farm create" }
 Wait-ForCondition { Test-NodeRunning } 60 'the node to run after farm create'
+
+Write-Host '1b. Desktop staging does not change the running installation'
+$stage = Join-Path $env:RUNNER_TEMP ('desktop stage ' + [guid]::NewGuid().ToString('N'))
+$files = @('crabfarm.exe', 'crabfarmd.exe', 'cargo-crabfarm.exe', 'crabfarm-ui.exe', 'crabfarm.ico', 'LICENSE.txt', 'GETTING-STARTED.md', 'uninstall.exe')
+$hashes = @{}
+foreach ($f in $files) { $hashes[$f] = (Get-FileHash -LiteralPath (Join-Path $dir $f)).Hash }
+$installedPath = Get-RawUserPath
+try {
+    if ((Invoke-BoundedProcess $Setup @('/S', '/STAGEDESKTOP', '/NOPATH', '/NOAUTOSTART', "/D=$stage") 180)) { throw 'Desktop staging failed' }
+    foreach ($f in $files) {
+        if (!(Test-Path -LiteralPath (Join-Path $stage $f) -PathType Leaf)) { throw "staged $f missing" }
+        if ((Get-FileHash -LiteralPath (Join-Path $dir $f)).Hash -ne $hashes[$f]) { throw "staging changed installed $f" }
+    }
+    Assert-Installed $true $true
+    Assert-PathUntouched $installedPath
+    if (!(Test-NodeRunning)) { throw 'desktop staging stopped the node' }
+} finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+}
 
 Write-Host '2. Silent reinstall over the running node (what an update does)'
 if ((Invoke-BoundedProcess $Setup @('/S') 180)) { throw 'Reinstall failed' }

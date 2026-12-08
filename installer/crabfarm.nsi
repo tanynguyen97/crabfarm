@@ -82,6 +82,7 @@ UninstPage custom un.DataPageCreate un.DataPageLeave
 Var DeleteData
 Var DeleteDataBox
 Var Remaining
+Var DesktopUpdate
 
 ; ------------------------------------------------------------------ helpers
 
@@ -158,6 +159,27 @@ FunctionEnd
 
 Section "crabfarm (required)" SecCore
   SectionIn RO
+  ; Desktop update only extracts to a fresh staging directory. Never stop a
+  ; node or write installation metadata in this mode.
+  ${If} $DesktopUpdate == 1
+    ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+    ${If} $INSTDIR == $0
+      !insertmacro FAIL 3 "Desktop staging cannot target the installed folder."
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\crabfarm.exe"
+      !insertmacro FAIL 3 "Desktop staging needs a fresh folder."
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+    File "${SRC}\crabfarm.exe"
+    File "${SRC}\crabfarmd.exe"
+    File "${SRC}\cargo-crabfarm.exe"
+    File "${SRC}\crabfarm-ui.exe"
+    File "${SRC}\crabfarm.ico"
+    File "${SRC}\LICENSE.txt"
+    File "${SRC}\GETTING-STARTED.md"
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+    Goto core_done
+  ${EndIf}
   Call StopNode
   ${If} ${Errors}
     !insertmacro FAIL 3 "The running crabfarm node did not stop, so crabfarm cannot be updated. Run `crabfarm node --stop` (or end crabfarmd.exe in Task Manager), then run setup again. Nothing was changed."
@@ -167,6 +189,7 @@ Section "crabfarm (required)" SecCore
   Delete "$INSTDIR\crabfarm.exe.old*"
   Delete "$INSTDIR\crabfarmd.exe.old*"
   Delete "$INSTDIR\cargo-crabfarm.exe.old*"
+  Delete "$INSTDIR\crabfarm-ui.exe.old*"
   ; cargo or rust-analyzer may be running crabfarm.exe right now: move the old
   ; file out of the way instead of failing to overwrite it.
   StrCpy $R0 "$INSTDIR\crabfarm.exe"
@@ -184,9 +207,15 @@ Section "crabfarm (required)" SecCore
   ${If} ${Errors}
     !insertmacro FAIL 3 "cargo-crabfarm.exe is in use and cannot be replaced. Close cargo, then run setup again."
   ${EndIf}
+  StrCpy $R0 "$INSTDIR\crabfarm-ui.exe"
+  Call MoveAside
+  ${If} ${Errors}
+    !insertmacro FAIL 3 "crabfarm-ui.exe is in use and cannot be replaced. Quit the UI and retry setup."
+  ${EndIf}
   File "${SRC}\crabfarm.exe"
   File "${SRC}\crabfarmd.exe"
   File "${SRC}\cargo-crabfarm.exe"
+  File "${SRC}\crabfarm-ui.exe"
   File "${SRC}\crabfarm.ico"
   File "${SRC}\LICENSE.txt"
   File "${SRC}\GETTING-STARTED.md"
@@ -204,6 +233,7 @@ Section "crabfarm (required)" SecCore
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" "$0"
+  core_done:
 SectionEnd
 
 Section "Add crabfarm to PATH" SecPath
@@ -226,6 +256,14 @@ SectionEnd
 
 Function .onInit
   ${GetParameters} $0
+  StrCpy $DesktopUpdate 0
+  ClearErrors
+  ${GetOptions} $0 "/STAGEDESKTOP" $1
+  ${IfNot} ${Errors}
+    StrCpy $DesktopUpdate 1
+    !insertmacro UnselectSection ${SecPath}
+    !insertmacro UnselectSection ${SecAutostart}
+  ${EndIf}
   ClearErrors
   ${GetOptions} $0 "/NOPATH" $1
   ${IfNot} ${Errors}
@@ -305,6 +343,8 @@ Section "Uninstall"
   Delete "$INSTDIR\crabfarm.exe.old*"
   Delete "$INSTDIR\crabfarmd.exe.old*"
   Delete "$INSTDIR\cargo-crabfarm.exe.old*"
+  Delete "$INSTDIR\crabfarm-ui.exe.old*"
+  Delete "$INSTDIR\.crabfarm-update.lock"
   Delete "$INSTDIR\crabfarm.ico"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\GETTING-STARTED.md"
@@ -322,6 +362,11 @@ Section "Uninstall"
   Call un.MoveAside
   ${If} ${Errors}
     StrCpy $Remaining "$Remaining crabfarm.exe"
+  ${EndIf}
+  StrCpy $R0 "$INSTDIR\crabfarm-ui.exe"
+  Call un.MoveAside
+  ${If} ${Errors}
+    StrCpy $Remaining "$Remaining crabfarm-ui.exe"
   ${EndIf}
   ; Files are still there: keep the uninstaller and its Installed apps entry
   ; so the user can finish the job, and say so (exit code 4 when silent).

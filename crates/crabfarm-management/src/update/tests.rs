@@ -171,3 +171,77 @@ fn the_install_kind_follows_where_the_executable_lives() {
         InstallKind::Other(_)
     ));
 }
+
+#[test]
+fn desktop_release_requires_a_complete_package_for_this_host() {
+    let mut release = rel("v2.0.0", false, false);
+    let add = |release: &mut ApiRelease, name: &str| {
+        release.assets.push(ApiAsset {
+            name: name.into(),
+            browser_download_url: format!("{DOWNLOAD_PREFIX}{}/{name}", release.tag_name),
+            size: 1,
+        });
+    };
+    add(&mut release, "crabfarm-2.0.0-desktop.txt");
+    assert!(desktop_release(&[release.clone()], &v("1.0.0")).is_none());
+    add(&mut release, "SHA256SUMS.txt");
+    if cfg!(windows) {
+        add(&mut release, "crabfarm-2.0.0-setup.exe");
+    } else if let Some(target) = host_target() {
+        add(&mut release, "install.sh");
+        add(&mut release, &format!("crabfarm-2.0.0-{target}.tar.gz"));
+    } else {
+        return;
+    }
+    assert!(desktop_release(&[release.clone()], &v("1.0.0")).is_some());
+    assert!(desktop_release(&[release.clone()], &v("2.0.0")).is_none());
+    release.prerelease = true;
+    assert!(desktop_release(&[release], &v("1.0.0")).is_none());
+}
+
+#[test]
+fn rollback_restores_all_four_binaries_after_partial_install() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("install");
+    let work = temp.path().join("work");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(&work).unwrap();
+    for name in binary_names() {
+        std::fs::write(dir.join(&name), name.as_bytes()).unwrap();
+    }
+    let names = binary_names();
+    let backup = backup_files(&dir, &work, &names).unwrap();
+    std::fs::write(dir.join(&names[0]), b"new").unwrap();
+    std::fs::remove_file(dir.join(&names[1])).unwrap();
+    for name in &names {
+        replace_file(&dir, &backup, name).unwrap();
+    }
+    for name in names {
+        assert_eq!(std::fs::read(dir.join(&name)).unwrap(), name.as_bytes());
+        assert_eq!(std::fs::read(backup.join(&name)).unwrap(), name.as_bytes());
+    }
+}
+
+#[test]
+fn failed_commit_rolls_back_every_replaced_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("installed");
+    let staged = temp.path().join("staged");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(&staged).unwrap();
+    let names = binary_names();
+    for name in &names {
+        std::fs::write(dir.join(name), b"old").unwrap();
+        std::fs::write(staged.join(name), b"new").unwrap();
+    }
+    let backup = backup_files(&dir, temp.path(), &names).unwrap();
+    assert!(install_files(&dir, &staged, &backup, &names, || bail!("commit failed")).is_err());
+    for name in &names {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"old");
+    }
+    std::fs::remove_file(staged.join(&names[1])).unwrap();
+    assert!(install_files(&dir, &staged, &backup, &names, || Ok(())).is_err());
+    for name in &names {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"old");
+    }
+}

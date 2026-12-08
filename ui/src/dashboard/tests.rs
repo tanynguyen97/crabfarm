@@ -200,6 +200,7 @@ fn every_page_composes_without_farm_operations() {
         "Keep your setup ready",
         "Cache settings",
         "Startup at sign-in",
+        "Software updates",
     ];
     ui.serving_slots = Some("7".into());
     ui.cache_settings.results = Some("3".into());

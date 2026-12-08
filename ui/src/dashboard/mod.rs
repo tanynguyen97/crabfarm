@@ -5,6 +5,7 @@ mod keyboard_button;
 #[cfg(test)]
 mod layout_tests;
 mod settings;
+mod software_updates;
 mod style;
 #[cfg(windows)]
 mod system_theme;
@@ -26,6 +27,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {
+    CheckUpdate,
+    InstallUpdate,
+    RestartUpdatedUi,
+    AutoInstallUpdate(bool),
     Tab(Tab),
     SettingsSection(SettingsSection),
     PeerDetails(crabfarm::proto::NodeId),
@@ -101,6 +106,7 @@ impl Input {
 // Do not derive Debug: input messages may contain a join code.
 #[derive(Clone)]
 pub(crate) enum Message {
+    UpdateTick,
     Tick,
     AnimationFrame(std::time::Instant),
     #[cfg(not(windows))]
@@ -187,6 +193,7 @@ pub(super) enum Block {
 }
 
 pub(crate) struct Dashboard {
+    updates: software_updates::Updates,
     state: State,
     settings_section: SettingsSection,
     window: window::Id,
@@ -227,15 +234,17 @@ pub(super) enum SettingsSection {
     CargoRouting,
     Cache,
     Startup,
+    Updates,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Builds,
         Self::CargoRouting,
         Self::Cache,
         Self::Startup,
+        Self::Updates,
     ];
 
     fn label(self) -> &'static str {
@@ -245,6 +254,7 @@ impl SettingsSection {
             Self::CargoRouting => "Cargo routing",
             Self::Cache => "Cache",
             Self::Startup => "Startup",
+            Self::Updates => "Updates",
         }
     }
 }
@@ -257,6 +267,7 @@ impl Dashboard {
             tray: Default::default(),
         };
         let mut this = Self {
+            updates: Default::default(),
             state,
             settings_section: SettingsSection::default(),
             window,
@@ -368,6 +379,16 @@ impl Dashboard {
             );
         }
         Subscription::batch([
+            if self.updates.enabled() {
+                iced::time::every(std::time::Duration::from_millis(if self.updates.busy() {
+                    250
+                } else {
+                    1000
+                }))
+                .map(|_| Message::UpdateTick)
+            } else {
+                Subscription::none()
+            },
             #[cfg(not(windows))]
             iced::system::theme_changes().map(Message::SystemTheme),
             iced::time::every(std::time::Duration::from_millis(100))
@@ -395,6 +416,24 @@ impl Dashboard {
 
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         let task = match message {
+            Message::UpdateTick => {
+                let changed = self.updates.tick();
+                if self.updates.should_auto_restart() {
+                    return self.restart_updated_ui();
+                }
+                if self.updates.auto_install()
+                    && self.updates.can_install()
+                    && !self.state.busy
+                    && self.state.dialog.is_none()
+                    && self.state.snapshot.as_ref().is_some_and(|s| !s.running)
+                {
+                    self.updates.install();
+                    self.rebuild();
+                } else if changed {
+                    self.rebuild();
+                }
+                return Task::none();
+            }
             #[cfg(not(windows))]
             Message::SystemTheme(mode) => {
                 self.system_dark = mode == iced::theme::Mode::Dark;
@@ -433,6 +472,9 @@ impl Dashboard {
                     }
                     window::Event::Unfocused => self.active = false,
                     window::Event::CloseRequested => {
+                        if self.updates.installing() {
+                            return Task::none();
+                        }
                         #[cfg(windows)]
                         if crate::model::hide_to_tray(self.tray.is_some(), false) {
                             crate::diagnostics::event("hide_to_tray");
@@ -458,6 +500,9 @@ impl Dashboard {
                 while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
                     match action {
                         crate::tray::TrayAction::Quit => {
+                            if self.updates.installing() {
+                                continue;
+                            }
                             crate::diagnostics::event("tray_quit");
                             self.tray = None;
                             return iced::exit();
@@ -689,7 +734,24 @@ impl Dashboard {
         ])
     }
 
+    fn restart_updated_ui(&mut self) -> Task<Message> {
+        crate::RESTART_UPDATED_UI.store(true, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(windows)]
+        {
+            self.tray = None;
+        }
+        iced::exit()
+    }
+
     fn act(&mut self, action: Action) -> Task<Message> {
+        if (self.updates.installing() || self.updates.restart())
+            && !matches!(
+                action,
+                Action::Tab(_) | Action::SettingsSection(_) | Action::RestartUpdatedUi
+            )
+        {
+            return Task::none();
+        }
         let dialog_action = matches!(
             action,
             Action::CloseDialog
@@ -729,11 +791,24 @@ impl Dashboard {
                     | Action::Destination(_)
                     | Action::Status(_)
                     | Action::ClearFilters
+                    | Action::RestartUpdatedUi
             )
         {
             return Task::none();
         }
         match action {
+            Action::CheckUpdate => self.updates.check(),
+            Action::AutoInstallUpdate(enabled) => self.updates.set_auto_install(enabled),
+            Action::InstallUpdate => {
+                if self.state.snapshot.as_ref().is_some_and(|s| !s.running) {
+                    self.updates.install();
+                }
+            }
+            Action::RestartUpdatedUi => {
+                if self.updates.restart() {
+                    return self.restart_updated_ui();
+                }
+            }
             Action::Tab(tab) => self.state.tab = tab,
             Action::SettingsSection(section) => {
                 self.state.tab = Tab::Settings;

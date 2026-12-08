@@ -15,8 +15,9 @@
 
 use anyhow::{Context, bail};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 mod detection;
@@ -76,15 +77,28 @@ fn download(
     sums: &HashMap<String, [u8; 32]>,
     name: &str,
     dir: &Path,
+    progress: &mut impl FnMut(UpdateProgress),
 ) -> anyhow::Result<PathBuf> {
     let a = asset(r, name)?;
-    println!("Downloading {name} ...");
-    let data = get(
-        agent,
-        &a.browser_download_url,
-        "application/octet-stream",
-        MAX_ASSET,
-    )?;
+    let mut response = agent
+        .get(&a.browser_download_url)
+        .header("Accept", "application/octet-stream")
+        .call()?;
+    let mut reader = response.body_mut().with_config().limit(MAX_ASSET).reader();
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..n]);
+        progress(UpdateProgress::Downloading {
+            received: data.len() as u64,
+            total: (a.size != 0).then_some(a.size),
+        });
+    }
+    progress(UpdateProgress::Verifying);
     verify(sums, name, &data)?;
     let path = dir.join(name);
     std::fs::write(&path, &data).with_context(|| format!("write {}", path.display()))?;
@@ -117,6 +131,128 @@ pub struct Options {
     pub check: bool,
     pub pre: bool,
     pub force: bool,
+}
+
+/// Presentation-independent update events, shared by the CLI and desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateProgress {
+    Downloading { received: u64, total: Option<u64> },
+    Verifying,
+    Installing,
+    Restarting,
+}
+
+/// Newer stable release with a desktop-capable installer. Older releases had
+/// desktop archives but a backend-only Windows setup.
+pub fn desktop_release(list: &[ApiRelease], current: &Version) -> Option<Release> {
+    let release = pick_release(list, false)?;
+    if release.version <= *current {
+        return None;
+    }
+    desktop_assets(&release).ok()?;
+    Some(release)
+}
+
+fn desktop_assets(release: &Release) -> anyhow::Result<()> {
+    asset(release, "SHA256SUMS.txt")?;
+    asset(
+        release,
+        &format!("crabfarm-{}-desktop.txt", release.version),
+    )?;
+    if cfg!(windows) {
+        asset(release, &format!("crabfarm-{}-setup.exe", release.version))?;
+    } else {
+        let target = host_target().context("no release archive is built for this platform")?;
+        asset(release, "install.sh")?;
+        asset(
+            release,
+            &format!("crabfarm-{}-{target}.tar.gz", release.version),
+        )?;
+    }
+    Ok(())
+}
+
+pub fn desktop_supported() -> bool {
+    if cfg!(all(windows, not(target_arch = "x86_64"))) {
+        return false;
+    }
+    crate::service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref())
+        && matches!(
+            this_install(),
+            Ok(InstallKind::WindowsSetup(_) | InstallKind::Script(_))
+        )
+}
+
+pub fn check_desktop() -> anyhow::Result<Option<Release>> {
+    if !desktop_supported() {
+        bail!("desktop update requires an installer-owned installation and the sign-in data home");
+    }
+    Ok(desktop_release(
+        &fetch_releases(&agent())?,
+        &current_version(),
+    ))
+}
+
+/// Never silently report a failed daemon restart as a successful UI update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    Installed,
+    NodeNotReady,
+}
+
+pub fn apply_desktop(
+    release: &Release,
+    progress: impl FnMut(UpdateProgress),
+) -> anyhow::Result<UpdateOutcome> {
+    if !desktop_supported()
+        || release.version <= current_version()
+        || release.version.is_prerelease()
+    {
+        bail!("desktop update is not supported");
+    }
+    desktop_assets(release)?;
+    apply_release(release, &this_install()?, true, progress)
+}
+
+fn apply_release(
+    release: &Release,
+    kind: &InstallKind,
+    desktop: bool,
+    mut progress: impl FnMut(UpdateProgress),
+) -> anyhow::Result<UpdateOutcome> {
+    let dir = match kind {
+        InstallKind::WindowsSetup(d) | InstallKind::Script(d) => d,
+        _ => bail!("not an installer-owned installation"),
+    };
+    // One update per installation, even when invoked from different data homes.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(".crabfarm-update.lock"))?;
+    lock.try_lock()
+        .map_err(|_| anyhow::anyhow!("another update is in progress"))?;
+    let data_dir = crate::config::data_dir()?;
+    let work =
+        data_dir
+            .join("updates")
+            .join(format!("{}-{:016x}", release.tag, rand::random::<u64>()));
+    std::fs::create_dir_all(&work)?;
+    let result = install(
+        &agent(),
+        release,
+        kind,
+        dir,
+        &data_dir,
+        &work,
+        desktop,
+        &mut progress,
+    );
+    // Preserve recovery files if installation failed.
+    if result.is_ok() || !work.join("backup").exists() {
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    result
 }
 
 pub fn run(opts: Options) -> anyhow::Result<i32> {
@@ -179,14 +315,16 @@ pub fn run(opts: Options) -> anyhow::Result<i32> {
         dir.display()
     );
 
-    let data_dir = crate::config::data_dir()?;
-    let work = data_dir
-        .join("updates")
-        .join(format!("{}-{:08x}", rel.tag, rand::random::<u32>()));
-    std::fs::create_dir_all(&work).with_context(|| format!("create {}", work.display()))?;
-    let result = install(&agent, &rel, &kind, &dir, &data_dir, &work);
-    let _ = std::fs::remove_dir_all(&work);
-    result?;
+    let outcome = apply_release(&rel, &kind, false, |stage| match stage {
+        UpdateProgress::Installing => println!("Installing update ..."),
+        UpdateProgress::Restarting => println!("Restarting node ..."),
+        _ => {}
+    })?;
+    if outcome == UpdateOutcome::NodeNotReady {
+        println!(
+            "The update completed, but node startup was not confirmed. Check node status or run crabfarm doctor."
+        );
+    }
     println!(
         "crabfarm {} is installed. Update every machine of the farm: nodes that speak another protocol version cannot work together.",
         rel.version
@@ -194,6 +332,7 @@ pub fn run(opts: Options) -> anyhow::Result<i32> {
     Ok(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install(
     agent: &ureq::Agent,
     rel: &Release,
@@ -201,7 +340,9 @@ fn install(
     dir: &Path,
     data_dir: &Path,
     work: &Path,
-) -> anyhow::Result<()> {
+    desktop: bool,
+    progress: &mut impl FnMut(UpdateProgress),
+) -> anyhow::Result<UpdateOutcome> {
     let sums_raw = get(
         agent,
         &asset(rel, "SHA256SUMS.txt")?.browser_download_url,
@@ -210,9 +351,22 @@ fn install(
     )?;
     let sums_text = String::from_utf8(sums_raw).context("SHA256SUMS.txt is not text")?;
     let sums = parse_sums(&sums_text);
-    let was_running = crate::daemon::node_running(data_dir);
     let daemon = dir.join(format!("crabfarmd{}", std::env::consts::EXE_SUFFIX));
-    match kind {
+    let staged = work.join("staged");
+    if desktop {
+        let marker = download(
+            agent,
+            rel,
+            &sums,
+            &format!("crabfarm-{}-desktop.txt", rel.version),
+            work,
+            progress,
+        )?;
+        if std::fs::read(marker)? != b"crabfarm desktop installer v1\n" {
+            bail!("unsupported desktop installer format");
+        }
+    }
+    let cmd = match kind {
         InstallKind::WindowsSetup(_) => {
             let setup = download(
                 agent,
@@ -220,41 +374,44 @@ fn install(
                 &sums,
                 &format!("crabfarm-{}-setup.exe", rel.version),
                 work,
+                progress,
             )?;
             let mut cmd = Command::new(&setup);
             cmd.arg("/S");
-            for flag in setup_flags(dir) {
-                cmd.arg(flag);
+            if desktop {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let mut destination = std::ffi::OsString::from("/D=");
+                    destination.push(&staged);
+                    cmd.args(["/STAGEDESKTOP", "/NOPATH", "/NOAUTOSTART"])
+                        .raw_arg(destination);
+                }
+                #[cfg(not(windows))]
+                bail!("Windows setup is not supported on this platform");
+            } else {
+                cmd.args(setup_flags(dir));
             }
-            println!(
-                "Running the setup (no windows; it stops the node while it replaces the files) ..."
-            );
-            let st = run_bounded(cmd, INSTALL_TIMEOUT)?;
-            if !st.success() {
-                bail!(
-                    "the setup failed ({st}). Usually a crabfarm program was still in use: close cargo and rust-analyzer, then run `crabfarm update` again. \
-                     The setup's details are in its log only when run by hand: {}",
-                    setup.display()
-                );
-            }
+            cmd
         }
         InstallKind::Script(_) => {
             let target = host_target().context("no release archive is built for this platform")?;
-            let script = download(agent, rel, &sums, "install.sh", work)?;
+            let script = download(agent, rel, &sums, "install.sh", work, progress)?;
             let archive = download(
                 agent,
                 rel,
                 &sums,
                 &format!("crabfarm-{}-{target}.tar.gz", rel.version),
                 work,
+                progress,
             )?;
             // install.sh checks the archive again against the sums next to it.
             std::fs::write(work.join("SHA256SUMS.txt"), &sums_text)?;
-            if was_running {
-                crate::daemon::stop_node(data_dir, crate::daemon::STOP_TIMEOUT)?;
-            }
             let mut cmd = Command::new("sh");
-            cmd.arg(&script).arg(&archive).env("CRABFARM_BIN_DIR", dir);
+            cmd.arg(&script).arg(&archive).env(
+                "CRABFARM_BIN_DIR",
+                if desktop { staged.as_path() } else { dir },
+            );
             for v in [
                 "CRABFARM_SKIP_VERIFY",
                 "CRABFARM_BASE_URL",
@@ -263,16 +420,57 @@ fn install(
             ] {
                 cmd.env_remove(v);
             }
-            let st = run_bounded(cmd, INSTALL_TIMEOUT)?;
-            if !st.success() {
-                bail!("install.sh failed ({st})");
-            }
+            cmd
         }
         InstallKind::Cargo | InstallKind::Other(_) => unreachable!("handled by run"),
+    };
+    #[cfg(windows)]
+    let cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd
+    };
+    if desktop {
+        progress(UpdateProgress::Verifying);
+        if !run_bounded(cmd, INSTALL_TIMEOUT)?.success() {
+            bail!("installer could not stage the update");
+        }
+        let names = managed_names(kind);
+        for name in &names {
+            if !staged.join(name).is_file() {
+                bail!("staged update is missing {name}");
+            }
+        }
+        let old = cli_version(dir, work)?;
+        if old != current_version() || rel.version <= old {
+            bail!("the installation changed; restart the UI before updating");
+        }
+        if cli_version(&staged, work)? != rel.version {
+            bail!("staged CLI version does not match the release");
+        }
+        let _idle_guard = crabfarm_platform::node_lock::NodeLock::acquire(data_dir)
+            .context("stop the node after current builds finish before installing the update")?;
+        progress(UpdateProgress::Installing);
+        let backup = backup_files(dir, work, &names)?;
+        install_files(dir, &staged, &backup, &names, || {
+            record_version(kind, &rel.version)
+        })?;
+        return Ok(UpdateOutcome::Installed);
+    }
+    let was_running = crate::daemon::node_running(data_dir);
+    progress(UpdateProgress::Installing);
+    if was_running && matches!(kind, InstallKind::Script(_)) {
+        crate::daemon::stop_node(data_dir, crate::daemon::STOP_TIMEOUT)?;
+    }
+    let st = run_bounded(cmd, INSTALL_TIMEOUT)?;
+    if !st.success() {
+        bail!("installer failed ({st}); close programs using crabfarm and retry");
     }
     // Autostart (when on) starts the new node itself; otherwise start it when
     // it ran before the update.
     if was_running {
+        progress(UpdateProgress::Restarting);
         let deadline = Instant::now() + Duration::from_secs(5);
         while !crate::daemon::node_running(data_dir) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(250));
@@ -280,15 +478,142 @@ fn install(
         if !crate::daemon::node_running(data_dir) {
             crate::daemon::request_start(data_dir, &daemon)?;
         }
-        match crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5)) {
-            crate::daemon::Readiness::Ready => println!("The updated node is ready."),
-            crate::daemon::Readiness::OwnedWithoutStatus => println!(
-                "The node owns its data directory; authenticated status is not available yet."
-            ),
-            crate::daemon::Readiness::Stopped => println!(
-                "The update completed, but node startup was not confirmed. Check node status or run crabfarm doctor."
-            ),
+        if crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5))
+            != crate::daemon::Readiness::Ready
+        {
+            return Ok(UpdateOutcome::NodeNotReady);
         }
+    }
+    Ok(UpdateOutcome::Installed)
+}
+
+fn binary_names() -> [String; 4] {
+    ["crabfarm", "crabfarmd", "cargo-crabfarm", "crabfarm-ui"]
+        .map(|name| format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn managed_names(kind: &InstallKind) -> Vec<String> {
+    let mut names = binary_names().to_vec();
+    if matches!(kind, InstallKind::WindowsSetup(_)) {
+        names.extend(
+            [
+                "crabfarm.ico",
+                "LICENSE.txt",
+                "GETTING-STARTED.md",
+                "uninstall.exe",
+            ]
+            .map(String::from),
+        );
+    }
+    names
+}
+
+fn cli_version(dir: &Path, work: &Path) -> anyhow::Result<Version> {
+    let output = work.join("version.txt");
+    let file = std::fs::File::create(&output)?;
+    let mut cmd = Command::new(dir.join(format!("crabfarm{}", std::env::consts::EXE_SUFFIX)));
+    cmd.arg("--version")
+        .stdout(file)
+        .stderr(Stdio::null())
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    if !run_bounded(cmd, Duration::from_secs(15))?.success() {
+        bail!("cannot read installed CLI version");
+    }
+    let version = std::fs::read_to_string(output)?;
+    version
+        .trim()
+        .strip_prefix("crabfarm ")
+        .and_then(Version::parse)
+        .context("invalid CLI version")
+}
+
+fn record_version(kind: &InstallKind, version: &Version) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if matches!(kind, InstallKind::WindowsSetup(_)) {
+        crate::winreg::write_str(
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\crabfarm",
+            "DisplayVersion",
+            &crate::winreg::StrValue {
+                value: version.to_string(),
+                expand: false,
+            },
+        )?;
+    }
+    #[cfg(not(windows))]
+    let _ = (kind, version);
+    Ok(())
+}
+
+fn backup_files(dir: &Path, work: &Path, names: &[String]) -> anyhow::Result<PathBuf> {
+    let backup = work.join("backup");
+    std::fs::create_dir(&backup)?;
+    for name in names {
+        std::fs::copy(dir.join(name), backup.join(name))
+            .with_context(|| format!("back up {name}"))?;
+    }
+    Ok(backup)
+}
+
+fn replace_file(dir: &Path, source: &Path, name: &str) -> anyhow::Result<()> {
+    // Copy beside the original first; never consume the recovery copy.
+    let target = dir.join(name);
+    let staged = dir.join(format!(".{name}.update-{:016x}", rand::random::<u64>()));
+    let result = (|| {
+        std::fs::copy(source.join(name), &staged)?;
+        #[cfg(windows)]
+        if target.exists() {
+            let aside = dir.join(format!("{name}.old-{:016x}", rand::random::<u64>()));
+            std::fs::rename(&target, &aside)?;
+            if let Err(error) = std::fs::rename(&staged, &target) {
+                std::fs::rename(&aside, &target).context("restore original file")?;
+                return Err(error.into());
+            }
+            let _ = std::fs::remove_file(aside);
+            return Ok(());
+        }
+        std::fs::rename(&staged, &target)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(staged);
+    }
+    result
+}
+
+fn install_files(
+    dir: &Path,
+    staged: &Path,
+    backup: &Path,
+    names: &[String],
+    commit: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut changed = Vec::new();
+    let result = (|| {
+        for name in names {
+            if let Err(error) = replace_file(dir, staged, name) {
+                if !dir.join(name).is_file() {
+                    changed.push(name);
+                }
+                return Err(error);
+            }
+            changed.push(name);
+        }
+        commit()
+    })();
+    if let Err(error) = result {
+        let mut failed = false;
+        for name in changed.into_iter().rev() {
+            failed |= replace_file(dir, backup, name).is_err();
+        }
+        if failed {
+            return Err(error).context("update and rollback failed; recovery copies retained");
+        }
+        return Err(error).context("update failed; previous files restored");
     }
     Ok(())
 }
