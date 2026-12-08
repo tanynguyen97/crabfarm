@@ -297,7 +297,17 @@ The optional `ui/` crate builds `crabfarm-ui`, a Rust-only iced desktop
 companion. Layout, interactions, presentation policy and background operations
 are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
 GUI dependencies to the CLI or node. Release installers do not yet ship it.
-Development UI instances may run independently per worktree. The Windows
+`crabfarm ui` launches the sibling `crabfarm-ui` executable detached from the
+terminal, without inherited Windows handles. A missing companion reports an
+installation hint. Before opening a window, the companion takes an OS-managed
+exclusive file lock under `<home>/ui-instances`, keyed by its canonical executable
+path (case-insensitive on Windows). Repeated/concurrent launches exit successfully
+after leaving a coalesced `.open` file marker for the owner; its filtered transport
+timer consumes the marker and restores/focuses the existing window, including
+from the Windows tray. No network IPC or node/service changes are involved.
+Locks release on exit or crash; lock files remain so competing launches always
+lock the same file object. Updated UI restarts release ownership before relaunch.
+Development UI instances may run independently per worktree or data home. The Windows
 PowerShell lifecycle helper builds each UI and companion daemon in an external
 directory keyed by the canonical worktree path; UI hook checks use that same
 directory. UI compiler commands in the helper and affected gates use two Cargo
@@ -825,6 +835,7 @@ The commands:
 
 | Command | Purpose |
 |---|---|
+| `crabfarm ui` | Open the sibling desktop companion detached; repeated launches restore the existing window for the same executable and data home. |
 | `crabfarm node` | The daemon. Serves jobs to peers (TCP, mTLS) and to local wrappers (loopback IPC). Foreground; background use is `crabfarmd` and `service install`. |
 | `crabfarm node --stop` | Ask the running node over authenticated IPC (`Message::Shutdown`, appended in CF-22, no `PROTO_VERSION` change: peers never act on it) to shut down cleanly, then wait until it has released `node.lock` (20 s; exit code 1 when it did not, which is how the installer notices). No process is killed by name. "Is a node running" is a side-effect-free probe (CF-27): `node.lock` is opened read-only only when it exists and a shared lock is tried; a missing directory or file means no node, and nothing is ever created. |
 | `crabfarm service install\|uninstall\|status` | Explicit opt-in autostart of `crabfarmd`, per user, no admin rights. Windows: HKCU `Software\Microsoft\Windows\CurrentVersion\Run` value `crabfarm` = the quoted path of `crabfarmd.exe` (and the node is started now when it is not running). macOS: `~/Library/LaunchAgents/dev.renner.crabfarm.plist` (`RunAtLoad`, `KeepAlive` only after a crash), `launchctl bootstrap gui/<uid>`. Linux: `~/.config/systemd/user/crabfarm.service` (`Restart=on-failure`), `systemctl --user enable --now`. Every child process has a 20 s timeout. After `farm create`/`join` the Windows node that autostart launched before the farm existed is started again (only when the Run key points at this install). |

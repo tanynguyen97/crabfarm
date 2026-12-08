@@ -74,3 +74,9 @@ fn doctor_dump_cli_flags_parse_and_validate() {
     assert!(Cli::try_parse_from(["crabfarm", "doctor", "--out", "diag.txt"]).is_err());
     assert!(Cli::try_parse_from(["crabfarm", "doctor", "--log-lines", "50"]).is_err());
 }
+
+#[test]
+fn ui_cli_command_is_available_without_flags() {
+    assert!(Cli::try_parse_from(["crabfarm", "ui"]).is_ok());
+    assert!(Cli::try_parse_from(["crabfarm", "ui", "--wait"]).is_err());
+}

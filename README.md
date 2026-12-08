@@ -63,7 +63,9 @@ matching CLI and daemon. Put that folder on your `PATH` to use the commands belo
 
 Use builds from this fork throughout the farm, and update wrappers and nodes
 together when the wire protocol changes. The optional UI is built separately;
-ordinary backend builds do not compile its GUI dependencies. See the
+ordinary backend builds do not compile its GUI dependencies. Run `crabfarm ui`
+to open the installed companion detached; repeated launches reopen its existing
+window. See the
 [companion guide](ui/README.md#run) for native dependencies and development launch
 options. On Windows, use `./scripts/ui-worktree.ps1 Start` for an isolated
 development instance in a linked worktree.
