@@ -1,16 +1,108 @@
-"""Ordering regressions for Windows CI prerequisites."""
+"""Workflow prerequisites and release package regressions."""
+import os
 import pathlib
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+TARGETS = [
+    'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc',
+    'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
+    'x86_64-apple-darwin', 'aarch64-apple-darwin',
+]
+BASH = shutil.which('bash')
+if os.name == 'nt' and shutil.which('git'):
+    git_bash = pathlib.Path(shutil.which('git')).resolve().parents[1] / 'usr/bin/bash.exe'
+    if git_bash.is_file():
+        BASH = str(git_bash)
 
 
-class WindowsWorkflowTests(unittest.TestCase):
+def release_build_job():
+    workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+    return workflow.split('  build:\n', 1)[1].split('\n  installer:\n', 1)[0]
+
+
+def release_step(name):
+    job = release_build_job()
+    marker = f'      - name: {name}\n'
+    if marker not in job:
+        raise AssertionError(f'Release workflow is missing step: {name}')
+    return job.split(marker, 1)[1].split('\n      - ', 1)[0]
+
+
+class WorkflowTests(unittest.TestCase):
     def test_ui_installs_wrapper_before_cargo_probes(self):
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         ui = workflow.split('  ui:\n', 1)[1].split('  installer:\n', 1)[0]
         self.assertLess(ui.index('uses: mozilla-actions/sccache-action@'),
                         ui.index('run: cargo fetch --locked'))
+
+    def test_release_builds_and_tests_ui_explicitly_on_every_platform(self):
+        step = release_step('Release UI build and test')
+        self.assertNotIn('if:', step)
+        self.assertIn('cargo build --release --locked -p crabfarm-ui --bin crabfarm-ui', step)
+        self.assertIn('cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui', step)
+        self.assertLess(release_build_job().index('name: Release UI build and test'),
+                        release_build_job().index('name: Stage package'))
+
+    def test_release_checkout_includes_tags_for_ui_build_channel(self):
+        checkout = release_build_job().split('      - uses: actions/checkout@', 1)[1]
+        checkout = checkout.split('\n      - name:', 1)[0]
+        self.assertIn('ref: ${{ needs.verify.outputs.sha }}', checkout)
+        self.assertIn('fetch-depth: 0', checkout)
+
+
+@unittest.skipUnless(BASH, 'requires Bash to run the release staging step')
+class ReleaseStagingTests(unittest.TestCase):
+    def stage(self, target, *, ui):
+        with tempfile.TemporaryDirectory(prefix='crabfarm release ',
+                                         dir=pathlib.Path(os.environ['LOCALAPPDATA']) / 'Temp/opencode'
+                                         if os.name == 'nt' else None) as temporary:
+            root = pathlib.Path(temporary)
+            binaries = root / 'target/release'
+            binaries.mkdir(parents=True)
+            suffix = '.exe' if 'windows' in target else ''
+            names = ['crabfarm', 'crabfarmd', 'cargo-crabfarm']
+            if ui:
+                names.append('crabfarm-ui')
+            for name in names:
+                (binaries / (name + suffix)).write_text(name)
+            for name in ['LICENSE', 'README.md']:
+                (root / name).write_text(name)
+            script = textwrap.dedent(release_step('Stage package').split('run: |\n', 1)[1])
+            script = script.replace('${{ matrix.target }}', target)
+            env = dict(os.environ, RELEASE_TAG='v1.2.3', GITHUB_ENV=str(root / 'github-env'))
+            if os.name == 'nt':
+                env['PATH'] = str(pathlib.Path(BASH).parent) + os.pathsep + os.environ['PATH']
+            script_path = root / 'stage.sh'
+            script_path.write_text(script, newline='\n')
+            result = subprocess.run([BASH, 'stage.sh'], cwd=root, env=env,
+                                    capture_output=True, text=True, timeout=30)
+            staged = root / f'dist/crabfarm-1.2.3-{target}'
+            files = {path.name: path.read_text(encoding='utf-8') for path in staged.iterdir()} if staged.is_dir() else {}
+            return result, files
+
+    def test_packages_include_all_four_binaries(self):
+        for target in TARGETS:
+            with self.subTest(target=target):
+                result, files = self.stage(target, ui=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                suffix = '.exe' if 'windows' in target else ''
+                expected = {name + suffix: name for name in [
+                    'crabfarm', 'crabfarmd', 'cargo-crabfarm', 'crabfarm-ui',
+                ]}
+                expected.update({'LICENSE': 'LICENSE', 'README.md': 'README.md'})
+                self.assertEqual(files, expected)
+
+    def test_missing_ui_fails_packaging_on_every_platform(self):
+        for target in TARGETS:
+            with self.subTest(target=target):
+                result, _ = self.stage(target, ui=False)
+                self.assertNotEqual(result.returncode, 0, 'must not ship an incomplete archive')
+                self.assertIn('crabfarm-ui', result.stderr)
 
 
 if __name__ == '__main__':

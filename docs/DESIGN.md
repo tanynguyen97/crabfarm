@@ -217,7 +217,15 @@ checks remain at the root. Unit-test modules are external adjacent
 All nine package versions and exact internal dependency
 requirements move together; the UI is never published. The release helper updates
 all manifests and the root lockfile, and publication supports explicit recovery
-after a partial upload (see `docs/RELEASING.md`).
+after a partial upload (see `docs/RELEASING.md`). Release CI explicitly builds
+and unit-tests the non-default UI member on all six native Windows, macOS and
+Linux targets. Every archive includes the companion beside the three backend
+executables (`.exe` on Windows). Linux runners install the native UI development
+dependencies before compilation. The Unix installer copies the companion when
+present and remains compatible with older backend-only archives. The macOS
+companion ships as a standalone executable rather than an app bundle.
+Release checkouts include the version tags used by the UI build-channel
+classification.
 
 Local affected-check gates batch workspace formatting using explicit package
 selections before builds. Compiler commands remain package-scoped to preserve

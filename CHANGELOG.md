@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Include the desktop UI in all Windows, macOS and Linux release archives and
+  install it with `install.sh` when present. Preserve release tags for the UI
+  build-channel label.
+
 - Add opt-in remote linking for dependency-free binaries and test harnesses on
   Rust 1.100.0 Windows x64 MSVC. Both nodes verify compiler, linker, sysroot and
   native library contents; the executor audits effective linker inputs before

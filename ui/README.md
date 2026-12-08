@@ -132,7 +132,9 @@ The worktree helper builds the CLI and daemon beside the UI for setup and mainte
 Put `crabfarm-ui` beside `crabfarm` and `crabfarmd` to use Cargo routing, node-start and sign-in startup
 controls. Both manifests inherit the same machine-local target directory when
 configured, so development binaries are normally already side by side. Release
-installers do not yet include the companion.
+archives include the companion on Windows, macOS and Linux; `install.sh` installs
+it on macOS/Linux. On macOS it ships as a standalone executable, without an `.app`
+bundle. The Windows setup installer does not yet include the companion.
 
 ### Development build location on the owner Windows PC
 

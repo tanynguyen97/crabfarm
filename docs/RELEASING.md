@@ -56,7 +56,19 @@ On the tag push:
   | `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` |
   | `aarch64-apple-darwin` | `macos-latest` | `.tar.gz` |
 
-  Each archive is named `crabfarm-<version>-<target>` and holds `crabfarm`, `crabfarmd`, `cargo-crabfarm`, `LICENSE` and `README.md`.
+  Each archive is named `crabfarm-<version>-<target>` and holds `crabfarm`,
+  `crabfarmd`, `cargo-crabfarm`, `crabfarm-ui`, `LICENSE` and `README.md` (the four
+  Windows executables have an `.exe` suffix). CI explicitly builds and unit-tests
+  the non-default UI member on all six native runners. Linux runners install the
+  X11/Wayland, keyboard and font development dependencies first. Keep all four
+  executables together. Release checkouts include version tags so the UI can
+  identify stable builds; prereleases still report `dev`.
+- On macOS and Linux, `install.sh` installs all four executables from the archive
+  into the selected bin directory, including the UI. Older archives without the
+  UI remain installable. The macOS companion ships as a standalone executable in
+  the tarball, not an `.app` bundle. Linux needs a graphical X11/Wayland session,
+  the corresponding runtime libraries and fonts; folder picking uses the XDG
+  desktop portal.
 - The `installer` job (`windows-latest`) builds `crabfarm-<version>-setup.exe` with `scripts/package.ps1` (NSIS 3.13, fetched and hash-checked by `scripts/fetch-nsis.ps1`), runs the full lifecycle (`scripts/test-installer.ps1`: silent install, reinstall over a running node, uninstall with the node running, an upgrade while another process holds `crabfarm.exe` open, uninstall with and without `/DELETEDATA`, and the user PATH value and type identical before and after) and uploads the setup and `scripts/install.sh`. Both are attested and listed in `SHA256SUMS.txt`. The same lifecycle runs on every pull request (`ci.yml`, job `windows installer lifecycle`); it refuses to run anywhere but a GitHub-hosted runner (`GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`) and when crabfarm is already installed there.
 - It attaches signed build provenance to every archive (GitHub artifact attestations, `actions/attest-build-provenance`; the `id-token` and `attestations` permissions exist only in that job). Verify a download with `gh attestation verify <archive> --repo rennerdo30/crabfarm`.
 - It writes one `SHA256SUMS.txt` over all archives and creates a **draft** release with the changelog section as notes.

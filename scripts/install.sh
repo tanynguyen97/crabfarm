@@ -109,12 +109,20 @@ tar -xzf "$archive" -C "$tmp/x" || die "could not unpack $archive"
 cli=$(find "$tmp/x" -type f -name crabfarm | head -n 1)
 daemon=$(find "$tmp/x" -type f -name crabfarmd | head -n 1)
 sub=$(find "$tmp/x" -type f -name cargo-crabfarm | head -n 1)
+ui=$(find "$tmp/x" -type f -name crabfarm-ui | head -n 1)
 [ -n "$cli" ] || die "the archive has no crabfarm program"
 [ -n "$daemon" ] || die "the archive has no crabfarmd program (a release older than the installer?)"
 [ -n "$sub" ] || die "the archive has no cargo-crabfarm program (a release older than 1.0?)"
 
 mkdir -p "$bin_dir" || die "cannot create $bin_dir"
-for pair in "$cli:crabfarm" "$daemon:crabfarmd" "$sub:cargo-crabfarm"; do
+# Older archives contain only the backend programs.
+set -- "$cli:crabfarm" "$daemon:crabfarmd" "$sub:cargo-crabfarm"
+installed="crabfarm, crabfarmd and cargo-crabfarm"
+if [ -n "$ui" ]; then
+  set -- "$@" "$ui:crabfarm-ui"
+  installed="crabfarm, crabfarmd, cargo-crabfarm and crabfarm-ui"
+fi
+for pair do
   src=${pair%%:*}
   dst="$bin_dir/${pair##*:}"
   # Copy beside, then rename: a running node keeps its old file until it restarts.
@@ -122,7 +130,7 @@ for pair in "$cli:crabfarm" "$daemon:crabfarmd" "$sub:cargo-crabfarm"; do
 done
 
 say ""
-say "Installed crabfarm, crabfarmd and cargo-crabfarm into $bin_dir"
+say "Installed $installed into $bin_dir"
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) say "$bin_dir is not on your PATH yet. Add this line to ~/.profile, ~/.zshrc or ~/.bashrc:"
