@@ -1,5 +1,5 @@
 //! iced controller. Backend work remains in the bounded, injected worker.
-mod activity_animation;
+mod activity_highlights;
 mod dialogs;
 mod keyboard_button;
 #[cfg(test)]
@@ -108,7 +108,6 @@ impl Input {
 pub(crate) enum Message {
     UpdateTick,
     Tick,
-    AnimationFrame(std::time::Instant),
     #[cfg(not(windows))]
     SystemTheme(iced::theme::Mode),
     Opened(window::Id),
@@ -214,8 +213,7 @@ pub(crate) struct Dashboard {
     code: Zeroizing<String>,
     code_generation: usize,
     activity_page: usize,
-    activity_animation: activity_animation::Animations,
-    animation_now: std::time::Instant,
+    activity_highlights: activity_highlights::Highlights,
     filters: JobFilters,
     expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
     blocks: Vec<Block>,
@@ -292,8 +290,7 @@ impl Dashboard {
             code: Zeroizing::new(String::new()),
             code_generation: 0,
             activity_page: 0,
-            activity_animation: Default::default(),
-            animation_now: std::time::Instant::now(),
+            activity_highlights: Default::default(),
             filters: JobFilters::default(),
             expanded: Default::default(),
             blocks: vec![],
@@ -394,11 +391,6 @@ impl Dashboard {
             iced::time::every(std::time::Duration::from_millis(100))
                 .with(self.wake.clone())
                 .filter_map(|(gate, now)| gate.due(now).then_some(Message::Tick)),
-            if self.activity_animation_running() {
-                iced::time::every(std::time::Duration::from_millis(16)).map(Message::AnimationFrame)
-            } else {
-                Subscription::none()
-            },
             window::events().filter_map(|(id, event)| {
                 matches!(
                     event,
@@ -487,11 +479,6 @@ impl Dashboard {
                     _ => {}
                 }
                 Task::none()
-            }
-            Message::AnimationFrame(now) => {
-                self.animation_now = now;
-                self.activity_animation.expire(now);
-                return Task::none();
             }
             Message::Tick => {
                 let mut tasks = Vec::new();

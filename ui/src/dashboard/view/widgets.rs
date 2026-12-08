@@ -509,8 +509,8 @@ impl Dashboard {
                     started_at,
                 } => {
                     let header = id.is_none();
-                    let effect = id.map_or(Default::default(), |id| {
-                        self.activity_animation.effect(id, self.animation_now)
+                    let highlight = id.map_or(Default::default(), |id| {
+                        self.activity_highlights.highlight(id)
                     });
                     let mut cells_row = row![].spacing(4);
                     for (cell, (value, width)) in cells
@@ -530,14 +530,13 @@ impl Dashboard {
                             .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
-                                value: (if failed {
+                                value: if failed {
                                     style::colors(theme).danger
                                 } else if succeeded {
                                     style::colors(theme).success
                                 } else {
                                     style::colors(theme).text
-                                })
-                                .scale_alpha(1. - 0.65 * effect.arrival),
+                                },
                                 ..style::metadata(theme, status)
                             });
                         if interactive {
@@ -561,19 +560,22 @@ impl Dashboard {
                     }
                     let row = container(cells_row).style(move |theme| {
                         let colors = style::colors(theme);
-                        let (tint, strength) = if effect.success > 0. {
-                            (colors.success, effect.success)
-                        } else {
-                            (colors.accent, effect.arrival)
+                        use super::super::activity_highlights::Highlight;
+                        let tint = match highlight {
+                            Highlight::Success => Some(colors.success),
+                            Highlight::Arrival => Some(colors.accent),
+                            Highlight::None => None,
                         };
                         container::Style {
                             background: if header {
                                 Some(colors.sidebar.into())
                             } else {
-                                Some(tint.scale_alpha(0.16 * strength).into())
+                                tint.map(|color| color.scale_alpha(0.16).into())
                             },
                             border: iced::Border {
-                                color: tint.scale_alpha(0.45 * strength),
+                                color: tint.map_or(iced::Color::TRANSPARENT, |color| {
+                                    color.scale_alpha(0.45)
+                                }),
                                 width: if header { 0. } else { 1. },
                                 radius: 4.into(),
                             },

@@ -22,11 +22,10 @@ impl Dashboard {
 
     /// Recompose only the main page. Dialog input does not need to pay this cost.
     pub(in crate::dashboard) fn rebuild_page(&mut self) {
-        self.animation_now = std::time::Instant::now();
-        self.activity_animation.observe(
+        self.activity_highlights.observe(
             self.state.snapshot.as_deref(),
-            self.animation_now,
-            self.activity_animation_visible(),
+            std::time::Instant::now(),
+            self.active && self.state.tab == Tab::Activity && self.state.dialog.is_none(),
         );
         let mut blocks = self.compose_page();
         // Keep cursor/selection while unchanged metadata is refreshed.
