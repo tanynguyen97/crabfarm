@@ -1427,6 +1427,31 @@ on a real Windows/macOS farm. The [2026-12-07 field trial](FIELD-NOTES-MACOS.md)
 passed a directed authenticated metadata compile in 587 ms; the full live
 library/link/freshness check remained incomplete.
 
+A macOS submitter can also request Windows-target Rust libraries or metadata.
+Final Windows executable/DLL linking in that workflow stays on the Mac and needs
+a locally runnable MSVC-compatible linker plus the target CRT/SDK; installing the
+rustup target alone is insufficient. The controlled executable profile in section
+5 requires matching Windows hosts and does not apply to this mixed-OS link.
+Build scripts and test execution also stay on the submitter. The
+[macOS node guide](MACOS.md) documents cargo-xwin setup (including Homebrew's
+separate `lld` formula), checks that need no final Windows link, and Windows
+execution/installer limits. This setup guidance does not extend the live-trial
+acceptance claims above. Existing target/argument cache keys and conservative
+mixed-host eligibility/fallback rules continue to apply.
+
+On macOS, Doctor (also used by the companion's setup checks and diagnostic dump)
+reports worker compiler/target compatibility separately from optional Windows
+cross-link tools. It compares native compiler release/commit and the target on
+that same advertised installation with online Windows x64 peers; unavailable
+node/peer status leaves compatibility unknown. It discovers executable
+`clang-cl`, `lld-link`, `llvm-rc` and `cargo-xwin` files on the process PATH without
+running them. Missing optional tools or Windows worker prerequisites are notes,
+with manual commands and a guide link; they never become automatic repairs.
+Discovery does not attest tool versions, SDK contents or a successful build.
+No Homebrew invocation, rustup install, SDK download or shell-profile edit occurs
+as part of these checks. PATH differences between the companion and terminal
+are reported as a limitation.
+
 ## 16. Compile cache (CF-28)
 
 A built-in cache of rustc results, on this machine and across the farm. It is part of 1.0.0 and on by default (`cache = true`). The idea is sccache's, the place is different: the node already sees every eligible rustc invocation, already hashes all its inputs and already moves results around, so the cache sits there and works for local runs, remote runs and the farm alike, with the same eligibility rules and no extra process.

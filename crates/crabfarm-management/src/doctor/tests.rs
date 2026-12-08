@@ -616,3 +616,141 @@ fn another_cli_install_hint_offers_the_winning_path_add() {
         );
     }
 }
+
+fn mac_with_windows_peer() -> Facts {
+    let mut facts = healthy();
+    facts.macos = Some(MacSetup::default());
+    let node = facts.node.as_mut().unwrap();
+    node.local.host_triple = "aarch64-apple-darwin".into();
+    let compiler = crate::proto::ToolchainId {
+        release: "1.100.0".into(),
+        commit_hash: "a".repeat(40),
+        commit_date: "2026-11-10".into(),
+        host: node.local.host_triple.clone(),
+    };
+    node.local.toolchains = vec![compiler.clone()];
+    node.local.targets = vec![vec!["x86_64-pc-windows-msvc".into()]];
+    let peer = node.peers[0].1.as_mut().unwrap();
+    peer.toolchains = vec![crate::proto::ToolchainId {
+        host: peer.host_triple.clone(),
+        ..compiler
+    }];
+    peer.targets = vec![vec!["x86_64-pc-windows-msvc".into()]];
+    facts
+}
+
+#[test]
+fn macos_worker_does_not_require_optional_windows_link_tools() {
+    let facts = mac_with_windows_peer();
+    let findings = diagnose(&facts);
+    let rendered = render(&findings);
+    assert!(worst(&findings) <= Level::Note, "{rendered}");
+    assert!(
+        rendered.contains("can serve x86_64-pc-windows-msvc"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("LLVM, LLD and cargo-xwin are not required for serving"),
+        "{rendered}"
+    );
+    for tool in ["clang-cl", "lld-link", "llvm-rc", "cargo-xwin"] {
+        assert!(rendered.contains(tool), "{tool}: {rendered}");
+    }
+    assert!(rendered.contains("brew install llvm lld"), "{rendered}");
+    assert!(
+        rendered.contains("cargo install cargo-xwin --locked"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("docs/MACOS.md"), "{rendered}");
+    assert!(findings.iter().all(|finding| finding.fix.is_none()));
+}
+
+#[test]
+fn macos_worker_requires_target_on_the_matching_compiler() {
+    let mut facts = mac_with_windows_peer();
+    let node = facts.node.as_mut().unwrap();
+    let mut other = node.local.toolchains[0].clone();
+    other.commit_hash = "b".repeat(40);
+    node.local.toolchains.push(other);
+    node.local.targets = vec![
+        vec!["aarch64-apple-darwin".into()],
+        vec!["x86_64-pc-windows-msvc".into()],
+    ];
+    let rendered = render(&diagnose(&facts));
+    assert!(
+        !rendered.contains("can serve x86_64-pc-windows-msvc"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "rustup target add --toolchain 1.100.0-aarch64-apple-darwin x86_64-pc-windows-msvc"
+        ),
+        "{rendered}"
+    );
+    facts.node.as_mut().unwrap().local.toolchains[0].commit_hash = "c".repeat(40);
+    let rendered = render(&diagnose(&facts));
+    assert!(
+        rendered.contains("No matching Rust release and commit"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("can serve x86_64-pc-windows-msvc"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn macos_cross_link_discovery_does_not_claim_a_verified_build() {
+    let mut facts = mac_with_windows_peer();
+    let tools = MacSetup::gather(|name| name != "lld-link");
+    facts.macos = Some(tools);
+    let rendered = render(&diagnose(&facts));
+    assert!(
+        rendered.contains("missing from PATH: lld-link."),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("missing from PATH: clang-cl"),
+        "{rendered}"
+    );
+    facts.macos.as_mut().unwrap().lld_link = true;
+    let findings = diagnose(&facts);
+    let rendered = render(&findings);
+    assert!(rendered.contains("found on PATH"), "{rendered}");
+    assert!(
+        rendered.contains("crabfarm cargo xwin build --release --target x86_64-pc-windows-msvc"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Final linking and test execution stay on the submitting machine"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("CRT/SDK"), "{rendered}");
+    assert!(findings.iter().all(|finding| finding.fix.is_none()));
+}
+
+#[test]
+fn macos_worker_without_node_status_reports_unknown_instead_of_missing_target() {
+    let mut facts = mac_with_windows_peer();
+    facts.node = None;
+    let rendered = render(&diagnose(&facts));
+    assert!(
+        rendered.contains("Cannot check advertised Rust compilers and targets"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("rustup target add --toolchain"),
+        "{rendered}"
+    );
+    facts.node = mac_with_windows_peer().node;
+    facts.node.as_mut().unwrap().peers[0].1 = None;
+    let rendered = render(&diagnose(&facts));
+    assert!(
+        rendered.contains("No online Windows x64 peer"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("can serve x86_64-pc-windows-msvc"),
+        "{rendered}"
+    );
+}
