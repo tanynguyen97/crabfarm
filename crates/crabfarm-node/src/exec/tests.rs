@@ -1229,7 +1229,7 @@ fn jobserver_resize_keeps_existing_generation_alive() {
     assert_eq!(old.available().unwrap(), 2);
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[tokio::test]
 async fn executable_profile_mismatch_is_refused_before_running_rustc() {
     let f = fixture();

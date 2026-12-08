@@ -75,7 +75,7 @@ fn link_archive_rejects_unverified_native_inputs_and_foreign_objects() {
     assert!(verify_archive(&profile, &archive, &sandbox).is_err());
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
 fn active_msvc_installation_profile_can_be_discovered() {
     let temp = tempfile::tempdir().unwrap();
@@ -87,7 +87,7 @@ fn active_msvc_installation_profile_can_be_discovered() {
     assert!(!profile.library_dirs.is_empty());
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
 fn relocated_compiler_installation_links_identical_executables_and_detects_tool_changes() {
     use std::time::Duration;
