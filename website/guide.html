@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Getting started · crabfarm</title>
 <meta name="description" content="Install crabfarm, create a farm, join a second machine and use it in a Rust project, step by step.">
-<link rel="canonical" href="https://crabfarm.renner.dev/guide.html">
+<link rel="canonical" href="https://tanynguyen97.github.io/crabfarm/guide.html">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#b8420f">
 <link rel="stylesheet" href="style.css">
@@ -16,7 +16,7 @@
     <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">crabfarm</a>
     <nav aria-label="Main">
       <a href="./#install">Install</a>
-      <a href="https://github.com/rennerdo30/crabfarm">Source</a>
+      <a href="https://github.com/tanynguyen97/crabfarm">Source</a>
     </nav>
   </div>
 </header>
@@ -28,7 +28,7 @@
 
   <h2>1. Install on the desktop</h2>
   <ol>
-    <li>Download <code>crabfarm-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/rennerdo30/crabfarm/releases/latest">Releases page</a> and run it. SmartScreen may say "unknown publisher" because the file is not code-signed: choose <em>More info</em>, then <em>Run anyway</em>.</li>
+    <li>Download <code>crabfarm-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/tanynguyen97/crabfarm/releases/latest">Releases page</a> and run it. SmartScreen may say "unknown publisher" because the file is not code-signed: choose <em>More info</em>, then <em>Run anyway</em>.</li>
     <li>Leave both boxes ticked: <em>Add crabfarm to PATH</em> and <em>Start the crabfarm node when I sign in</em> (a background process without a window).</li>
     <li>Open a new terminal and check it works:</li>
   </ol>
@@ -52,7 +52,7 @@ crabfarm status</pre>
   <p>A notebook that only <em>sends</em> work needs no rule: it connects outward to the desktop. Put <code>accept_remote_jobs = false</code> in its <code>config.toml</code> (step 5 shows where) so it never accepts jobs from others, and add the desktop under <code>peers</code>. To avoid the prompt entirely, also set <code>listen = "127.0.0.1:47070"</code> on the notebook. (Checked in the code; not tried on a managed Windows notebook.)</p>
 
   <h2>5. VPN, Tailscale or another network</h2>
-  <p>On one local network the machines find each other. Across a VPN, list the others in <code>%APPDATA%\renner\crabfarm\data\config.toml</code>:</p>
+  <p>On one local network the machines find each other. Across a VPN, list the others in <code>%APPDATA%\tanynguyen97\crabfarm\data\config.toml</code>:</p>
 <pre>peers = ["desktop.my-tailnet.ts.net:47070"]</pre>
   <p>Create the join code with that address too: <code>crabfarm farm invite --addr desktop.my-tailnet.ts.net:47070</code>. Settings are read at node start; restart with <code>crabfarm node --stop</code> followed by <code>crabfarm service install</code>.</p>
 
@@ -97,7 +97,7 @@ crabfarm cache clear    # delete everything the cache holds on this machine</pre
     <li><strong><code>dial-back</code> in the JOBS column of <code>status</code>:</strong> fine. This machine cannot connect to that peer (a work notebook on a VPN, for example), but the peer can reach this machine and opens the job connections. <code>FAILING</code> means neither direction works: check the firewall on both machines and that one can reach the other.</li>
     <li><strong>The first build is slow:</strong> the desktop may have to install the Rust version your project needs, once.</li>
     <li><strong>Version mismatch</strong> (<code>peer speaks protocol 14, this node speaks 15</code>): install the same crabfarm version on both machines.</li>
-    <li><strong>The log:</strong> <code>%APPDATA%\renner\crabfarm\data\logs\node.log</code> holds crate names, sizes and timings, never your code.</li>
+    <li><strong>The log:</strong> <code>%APPDATA%\tanynguyen97\crabfarm\data\logs\node.log</code> holds crate names, sizes and timings, never your code.</li>
   </ul>
 
   <h2>10. Update</h2>
@@ -107,15 +107,15 @@ crabfarm cache clear    # delete everything the cache holds on this machine</pre
   <p>Run <code>crabfarm disable</code> in every project where you used <code>crabfarm enable</code> first (the uninstaller only removes a global entry that points at this install), then Settings, Apps, crabfarm, Uninstall. It stops the node, turns autostart off and removes crabfarm from PATH. Your farm identity and cache stay unless you tick <em>Also delete my farm identity and cache</em>.</p>
 
   <h2>macOS and Linux</h2>
-<pre>curl -fsSL https://github.com/rennerdo30/crabfarm/releases/latest/download/install.sh | sh</pre>
+<pre>curl -fsSL https://github.com/tanynguyen97/crabfarm/releases/latest/download/install.sh | sh</pre>
   <p>No sudo; programs go to <code>~/.local/bin</code> and the download is checked against <code>SHA256SUMS.txt</code>. Then follow the same steps. <code>crabfarm service install</code> starts the node at login (LaunchAgent on macOS, systemd user service on Linux).</p>
 </main>
 </div>
 
 <footer>
   <div class="wrap">
-    <span>crabfarm, a project by <a href="https://github.com/rennerdo30">rennerdo30</a>.</span>
-    <span><a href="./">Home</a> · <a href="https://github.com/rennerdo30/crabfarm">Source</a> · <a href="privacy.html">Privacy</a></span>
+    <span>crabfarm, a project by <a href="https://github.com/tanynguyen97">tanynguyen97</a>.</span>
+    <span><a href="./">Home</a> · <a href="https://github.com/tanynguyen97/crabfarm">Source</a> · <a href="privacy.html">Privacy</a></span>
   </div>
 </footer>
 </body>

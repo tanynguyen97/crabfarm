@@ -14,7 +14,7 @@ use std::time::Duration;
 
 pub const RUN_VALUE_NAME: &str = "crabfarm";
 pub const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-pub const LAUNCHD_LABEL: &str = "dev.renner.crabfarm";
+pub const LAUNCHD_LABEL: &str = "dev.tanynguyen97.crabfarm";
 pub const SYSTEMD_UNIT: &str = "crabfarm.service";
 /// Every child process (launchctl, systemctl) gets this long.
 pub const CHILD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -360,7 +360,7 @@ fn autostart_homes_match(
     custom_home: Option<&std::ffi::OsStr>,
     login_home: Option<&std::ffi::OsStr>,
 ) -> bool {
-    let Some(dirs) = directories::ProjectDirs::from("dev", "renner", "crabfarm") else {
+    let Some(dirs) = directories::ProjectDirs::from("dev", "tanynguyen97", "crabfarm") else {
         return false;
     };
     let path = |home: Option<&std::ffi::OsStr>| {

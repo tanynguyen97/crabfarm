@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.100"
 description = "Farm identity and authenticated networking for crabfarm"
 license = "MIT"
-repository = "https://github.com/rennerdo30/crabfarm"
+repository = "https://github.com/tanynguyen97/crabfarm"
 
 [dependencies]
 crabfarm-protocol = { version = "=1.1.2", path = "../crabfarm-protocol" }

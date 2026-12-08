@@ -52,7 +52,7 @@ BrandingText "crabfarm ${VERSION}"
 
 VIProductVersion "${VI_VERSION}"
 VIAddVersionKey "ProductName" "crabfarm"
-VIAddVersionKey "CompanyName" "renner.dev"
+VIAddVersionKey "CompanyName" "tanynguyen97"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "crabfarm ${VERSION} setup"
@@ -64,7 +64,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !define MUI_FINISHPAGE_TITLE "crabfarm is installed"
 !define MUI_FINISHPAGE_TEXT "Open a new terminal, then follow the guide: create a farm on one machine, join the others, and run `crabfarm enable` in a Rust project.$\r$\n$\r$\nThe first time the node runs, Windows Firewall asks once: allow it on private networks."
 !define MUI_FINISHPAGE_LINK "Read the getting-started guide"
-!define MUI_FINISHPAGE_LINK_LOCATION "https://crabfarm.renner.dev/guide.html"
+!define MUI_FINISHPAGE_LINK_LOCATION "https://tanynguyen97.github.io/crabfarm/guide.html"
 
 !insertmacro MUI_PAGE_LICENSE "${SRC}\LICENSE.txt"
 !insertmacro MUI_PAGE_COMPONENTS
@@ -222,8 +222,8 @@ Section "crabfarm (required)" SecCore
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "crabfarm"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "renner.dev"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://crabfarm.renner.dev"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "tanynguyen97"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://tanynguyen97.github.io/crabfarm"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\crabfarm.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -378,7 +378,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ${If} $DeleteData == 1
     ; The folder `directories` uses for the node's data: keys, peers, cache.
-    RMDir /r "$APPDATA\renner\crabfarm"
-    RMDir "$APPDATA\renner"
+    RMDir /r "$APPDATA\tanynguyen97\crabfarm"
+    RMDir "$APPDATA\tanynguyen97"
   ${EndIf}
 SectionEnd

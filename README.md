@@ -211,10 +211,13 @@ peers = ["desktop.my-tailnet.ts.net:47070"]
 ```
 
 Configuration lives in `config.toml` under the data home. The existing default
-paths are `%APPDATA%\renner\crabfarm\data` on Windows,
+paths are `%APPDATA%\tanynguyen97\crabfarm\data` on Windows,
 `~/.local/share/crabfarm` on Linux and
-`~/Library/Application Support/dev.renner.crabfarm` on macOS. `CRABFARM_HOME`
-overrides the location. Restart the node after manual configuration edits.
+`~/Library/Application Support/dev.tanynguyen97.crabfarm` on macOS. `CRABFARM_HOME`
+overrides the location. The default storage folder is `ccache/` under that data
+home. Existing upstream data is not moved automatically; set `CRABFARM_HOME`
+to its existing folder to keep using it. Restart the node after manual
+configuration edits.
 
 Use `local_only` path prefixes to keep selected source trees on the submitting
 machine. `sensitive` prefixes permit remote compilation but prevent retained
