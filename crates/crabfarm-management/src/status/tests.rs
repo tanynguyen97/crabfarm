@@ -89,11 +89,29 @@ fn unknown_dependencies_are_split_by_cause() {
         c("unknown_dep.not_recorded", 49),
         c("unknown_dep.changed", 1),
     ];
-    let t = format_status(&st("me", 8, 0), &[], &counters, 1000);
-    assert!(
-        t.contains("49 had a dependency cargo built without crabfarm, 1 one that changed since"),
-        "{t}"
+    let local = st("me", 8, 0);
+    let status = format_status(&local, &[], &counters, 1000);
+    let watch = format_watch_frame(
+        &local,
+        &[],
+        &counters,
+        1000,
+        Duration::from_secs(1),
+        Duration::ZERO,
+        &WatchDelta::default(),
+        None,
+        false,
+        false,
     );
+    for output in [status, watch] {
+        assert!(
+            output.contains("49 had a dependency with no current record, 1 one that changed since"),
+            "{output}"
+        );
+        assert!(output.contains("after eviction"), "{output}");
+        assert!(output.contains("artifact path in node.log"), "{output}");
+        assert!(!output.contains("cargo built without crabfarm"), "{output}");
+    }
     let t = format_status(&st("me", 8, 0), &[], &[c("local.NoPeer", 2)], 1000);
     assert!(!t.contains("UnknownDependency:"), "{t}");
 }
