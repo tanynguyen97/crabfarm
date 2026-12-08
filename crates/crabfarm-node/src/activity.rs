@@ -56,6 +56,14 @@ impl History {
         };
         prune(&mut jobs);
         for job in &mut jobs {
+            // Older cache replays reached success without recording a destination.
+            // Local and remote execution always assigned one before succeeding.
+            if job.destination.is_none()
+                && job.state == crate::proto::JobState::Succeeded
+                && job.local_reason.is_none()
+            {
+                job.destination = Some(crate::proto::JobDestination::Cache);
+            }
             if matches!(
                 job.state,
                 crate::proto::JobState::Queued | crate::proto::JobState::Running

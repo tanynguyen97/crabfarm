@@ -106,3 +106,54 @@ fn recent_jobs_are_bounded_newest_first_and_updated_in_place() {
     assert_eq!(jobs[0].elapsed_ms, 42);
     assert_eq!(jobs.last().unwrap().crate_name, "crate_1");
 }
+
+#[test]
+fn legacy_successful_cache_jobs_get_a_destination_on_restart() {
+    use crate::proto::JobDestination;
+    let dir = tempfile::tempdir().unwrap();
+    let jobs: Vec<_> = [
+        (None, JobState::Succeeded, None),
+        (None, JobState::Queued, None),
+        (None, JobState::Disconnected, None),
+        (None, JobState::Failed, None),
+        (Some(JobDestination::Local), JobState::Succeeded, None),
+        (
+            None,
+            JobState::Succeeded,
+            Some(crate::proto::LocalReason::NoPeer),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (destination, state, local_reason))| JobActivity {
+        job_id: JobId([i as u8; 16]),
+        crate_name: "legacy".into(),
+        started_unix_ms: now_ms(),
+        elapsed_ms: 125,
+        destination,
+        state,
+        local_reason,
+    })
+    .collect();
+    std::fs::write(
+        dir.path().join("activity.json"),
+        serde_json::to_vec(&jobs).unwrap(),
+    )
+    .unwrap();
+    {
+        let history = History::open(dir.path()).unwrap();
+        let restored = history.snapshot();
+        assert_eq!(restored[0].destination, Some(JobDestination::Cache));
+        assert_eq!(restored[0].state, JobState::Succeeded);
+        assert_eq!(restored[0].elapsed_ms, 125);
+        for i in 1..jobs.len() {
+            assert_eq!(restored[i].destination, jobs[i].destination);
+        }
+        assert_eq!(restored[1].state, JobState::Disconnected);
+    }
+    let history = History::open(dir.path()).unwrap();
+    assert_eq!(
+        history.snapshot()[0].destination,
+        Some(JobDestination::Cache)
+    );
+}

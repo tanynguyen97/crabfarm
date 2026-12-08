@@ -500,6 +500,12 @@ eligibility or input size limits. No wire message layout changes are required.
 The primary Activity view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
 relative start time, elapsed time and local fallback reason.
+Both local and farm cache replays show destination `Cache` while running and after
+wrapper acceptance marks them succeeded. A rejected replay followed by a local
+retry shows `Local` and its retry reason; an unusable replay returns to queued
+with no destination while scheduling continues. On history load, older succeeded
+records with no destination or local reason are repaired to `Cache`, since local
+and remote execution already recorded their destinations before completion.
 The `Start time` column shows compact ages such as `30s ago`, `1m23s ago`,
 `1h23m ago` or `1d1h ago`, refreshed with the activity metadata. Ages use whole
 seconds below a minute, minutes and seconds below an hour, hours and minutes

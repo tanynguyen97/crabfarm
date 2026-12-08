@@ -298,6 +298,12 @@ impl Node {
                 }
                 // The executor's heartbeat: the job is alive, nothing to apply.
                 Message::Started => {
+                    if matches!(source, Source::Cache(_)) {
+                        self.note_activity(live, |job| {
+                            job.destination = Some(crate::proto::JobDestination::Cache);
+                            job.state = crate::proto::JobState::Running;
+                        });
+                    }
                     if let Some(inputs) = inputs.take() {
                         compile_started = Some(Instant::now());
                         self.count_many(&inputs.counters());

@@ -568,7 +568,12 @@ impl Node {
             }
             Ok(Ok(Some(Message::ResultAccepted))) if done.code == 0 => {
                 self.finish_dependencies(info, live, true).await;
-                self.note_activity(live, |job| job.state = crate::proto::JobState::Succeeded);
+                self.note_activity(live, |job| {
+                    if hit.is_some() {
+                        job.destination = Some(crate::proto::JobDestination::Cache);
+                    }
+                    job.state = crate::proto::JobState::Succeeded;
+                });
                 if hit.is_none() {
                     self.count("remote_ok", 1);
                     if let Some(elapsed) = done.compile_elapsed {

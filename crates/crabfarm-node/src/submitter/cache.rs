@@ -264,9 +264,19 @@ impl Node {
                     "cache entry not used: {why}"
                 );
                 self.count("cache_error", 1);
+                self.note_activity(live, |job| {
+                    job.destination = None;
+                    job.state = crate::proto::JobState::Queued;
+                });
                 false
             }
-            RemoteEnd::Tainted => false,
+            RemoteEnd::Tainted => {
+                self.note_activity(live, |job| {
+                    job.destination = None;
+                    job.state = crate::proto::JobState::Queued;
+                });
+                false
+            }
         }
     }
 
