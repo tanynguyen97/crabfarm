@@ -50,3 +50,29 @@ fn only_successful_automatic_install_requests_a_restart() {
         assert!(!updates.message().contains("private error"));
     }
 }
+
+#[test]
+fn completed_checks_record_local_time_for_success_and_failure() {
+    for result in [Ok(None), Err(anyhow::anyhow!("private error"))] {
+        let (mut updates, sender) = fixture();
+        assert_eq!(updates.last_checked(), None);
+        let before = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
+        sender.send(Event::Checked(result)).unwrap();
+        assert!(updates.tick());
+        let checked = updates.last_checked().expect("completed check timestamp");
+        let after = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
+        assert!((before..=after).contains(&checked));
+
+        let (state, _requests, _replies) = crate::state::State::for_test();
+        let mut ui = super::super::Dashboard::with_state(state, iced::window::Id::unique());
+        ui.updates = updates;
+        ui.state.tab = super::super::Tab::Settings;
+        ui.settings_section = super::super::SettingsSection::Updates;
+        ui.rebuild();
+        let expected = format!("Last checked: {}", super::super::view::local_time(checked));
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            super::super::Block::Text { content, .. } if content.text() == expected
+        )));
+        assert!(!ui.updates.message().contains("private error"));
+    }
+}

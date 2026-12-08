@@ -232,6 +232,24 @@ fn every_page_composes_without_farm_operations() {
 }
 
 #[test]
+fn software_updates_always_show_check_button_and_last_checked() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::Updates;
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Last checked: Never"));
+    let enabled = ui.blocks.iter().find_map(|block| match block {
+        Block::Buttons(actions) => actions.iter().find_map(|(label, action, enabled)| {
+            (*label == "Check for updates" && matches!(action, Action::CheckUpdate))
+                .then_some(*enabled)
+        }),
+        _ => None,
+    });
+    assert_eq!(enabled, Some(ui.updates.enabled()));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
 fn dialogs_block_background_actions_and_clear_secrets() {
     let (mut ui, requests) = fixture();
     let _ = ui.update(Message::Act(Action::Setup));

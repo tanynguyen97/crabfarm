@@ -791,7 +791,12 @@ Desktop updates reuse the management release client. Only stable, installer-owne
 builds using the sign-in data home can update; Windows setup currently supports
 x86-64 only. Release selection requires a desktop capability marker, checksums
 and the host installer/archive. The UI checks at startup and every six hours
-on an independent worker, with download/verification progress and explicit
+on an independent worker. Software updates always shows a Check for updates
+button, disabled when desktop updates are unsupported or an update operation
+is active. Last checked shows the completion time of the latest automatic or
+manual check in the local time zone (including its UTC offset), including failed
+checks; before the first completion it shows Never. This timestamp is session-only.
+Supported installations show download/verification progress and explicit
 installation or session-only opt-in installation when the node is stopped.
 The updater never shuts down a running node for desktop updates: shutdown
 cancels jobs, so an idle snapshot is not a sufficient drain guarantee. A

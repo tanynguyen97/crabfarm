@@ -1,6 +1,6 @@
 //! Settings sections and cache drafts that survive polling until the node reports their values.
 use super::dialogs::{heading, note};
-use super::view::{buttons, display_path};
+use super::view::{buttons, display_path, local_time};
 use super::{AccentChoice, Action, Block, Dashboard, Input, SettingsSection, ThemeChoice};
 use crate::state::Confirmation;
 use crabfarm::settings::CacheSettings;
@@ -149,6 +149,26 @@ impl Dashboard {
             b,
             format!("Installed version: {}", env!("CARGO_PKG_VERSION")),
         );
+        if self.updates.enabled() {
+            note(b, self.updates.message());
+        }
+        note(
+            b,
+            format!(
+                "Last checked: {}",
+                self.updates
+                    .last_checked()
+                    .map_or_else(|| "Never".into(), local_time),
+            ),
+        );
+        buttons(
+            b,
+            vec![(
+                "Check for updates",
+                Action::CheckUpdate,
+                self.updates.enabled() && !self.updates.busy() && !self.updates.restart(),
+            )],
+        );
         if !self.updates.enabled() {
             note(
                 b,
@@ -156,7 +176,6 @@ impl Dashboard {
             );
             return;
         }
-        note(b, self.updates.message());
         note(
             b,
             "Stable releases are checked automatically. Finish all builds and stop the node before installing. Update all farm machines when protocol versions change.",
@@ -171,11 +190,6 @@ impl Dashboard {
         buttons(
             b,
             vec![
-                (
-                    "Check for updates",
-                    Action::CheckUpdate,
-                    !self.updates.busy() && !self.updates.restart(),
-                ),
                 (
                     "Install update",
                     Action::InstallUpdate,

@@ -13,6 +13,7 @@ pub(super) struct Updates {
     receiver: Option<Receiver<Event>>,
     release: Option<Release>,
     next_check: Instant,
+    last_checked: Option<u64>,
     message: String,
     restart: bool,
     installing: bool,
@@ -27,6 +28,7 @@ impl Default for Updates {
             receiver: None,
             release: None,
             next_check: Instant::now(),
+            last_checked: None,
             message: "Checking for updates…".into(),
             restart: false,
             installing: false,
@@ -68,6 +70,10 @@ impl Updates {
 
     pub(super) fn message(&self) -> &str {
         &self.message
+    }
+
+    pub(super) fn last_checked(&self) -> Option<u64> {
+        self.last_checked
     }
 
     pub(super) fn restart(&self) -> bool {
@@ -118,6 +124,8 @@ impl Updates {
             match receiver.try_recv() {
                 Ok(Event::Checked(result)) => {
                     self.receiver = None;
+                    self.last_checked =
+                        Some(time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64);
                     self.message = match result {
                         Ok(Some(release)) => {
                             let message = format!("Version {} is available.", release.version);

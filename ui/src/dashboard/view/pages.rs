@@ -148,7 +148,7 @@ pub(super) fn utc(seconds: u64) -> String {
         .unwrap_or_else(|_| "Unknown time".into())
 }
 
-pub(super) fn local_time(seconds: u64) -> String {
+pub(in crate::dashboard) fn local_time(seconds: u64) -> String {
     time::OffsetDateTime::from_unix_timestamp(seconds as i64)
         .map(
             |datetime| match time::UtcOffset::local_offset_at(datetime) {
