@@ -12,7 +12,19 @@ fn first_on_path(name: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|d| d.join(&file))
-        .find(|p| p.is_file())
+        .find(|p| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                p.metadata().is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                })
+            }
+            #[cfg(not(unix))]
+            {
+                p.is_file()
+            }
+        })
 }
 
 pub(super) fn cargo_home() -> Option<PathBuf> {
@@ -231,5 +243,7 @@ pub fn gather_for_project(data_dir: &Path, repository: Option<&Path>) -> anyhow:
         listen_port: cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()),
         log_path: Some(data_dir.join("logs").join("node.log")),
         exe,
+        macos: cfg!(target_os = "macos")
+            .then(|| super::MacSetup::gather(|name| first_on_path(name).is_some())),
     })
 }

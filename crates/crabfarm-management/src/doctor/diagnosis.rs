@@ -366,6 +366,9 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
             }
         }
     }
+    if let Some(tools) = &x.macos {
+        out.extend(super::macos::diagnose(x, tools));
+    }
     if out.iter().any(|x| x.level >= Level::Warn) {
         let where_log = x
             .log_path
