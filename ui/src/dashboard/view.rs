@@ -3,7 +3,7 @@ mod activity;
 mod canvas;
 mod chrome;
 pub(super) mod farm_map;
-mod machines;
+pub(super) mod machines;
 mod pages;
 mod projects;
 mod widgets;

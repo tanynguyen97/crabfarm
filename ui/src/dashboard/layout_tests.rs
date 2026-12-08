@@ -654,7 +654,17 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             [(1080, 760), (640, 520)]
                 .map(move |(width, height)| (Tab::Settings, section, Some(dialog), width, height))
         });
-        for (tab, section, dialog, width, height) in pages.chain(compact).chain(dialogs) {
+        // A tall Machines fixture also exposes the remote diagnostic controls for review.
+        let machines_detail = (accent == AccentChoice::Orange).then_some((
+            Tab::Machines,
+            SettingsSection::Appearance,
+            None,
+            1080,
+            1600,
+        ));
+        for (tab, section, dialog, width, height) in
+            pages.chain(compact).chain(dialogs).chain(machines_detail)
+        {
             let size = iced::Size::new(width as f32, height as f32);
             ui.state.tab = tab;
             ui.settings_section = section;
@@ -681,8 +691,13 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                     slots_busy: 1,
                     queue_len: 0,
                     speed: 100,
-                    toolchains: vec![],
-                    targets: vec![],
+                    toolchains: vec![crabfarm::proto::ToolchainId {
+                        release: "1.100.0".into(),
+                        commit_hash: "a".repeat(40),
+                        commit_date: "2026-11-09".into(),
+                        host: "x86_64-pc-windows-msvc".into(),
+                    }],
+                    targets: vec![vec!["x86_64-pc-windows-msvc".into()]],
                     accepting: true,
                 };
                 let mut remote = local.clone();

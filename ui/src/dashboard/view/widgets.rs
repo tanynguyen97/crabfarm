@@ -162,7 +162,7 @@ impl Dashboard {
                                 section_role = Some(*role);
                                 Some(*role)
                             }
-                            Badge::Neutral(_) => None,
+                            Badge::Neutral(_) | Badge::Status(..) => None,
                         };
                         badges = badges.push(
                             container(
@@ -173,10 +173,13 @@ impl Dashboard {
                             .padding([5, 9])
                             .style(move |theme: &Theme| {
                                 let c = style::colors(theme);
-                                let (fill, foreground, outline) = role
+                                let (fill, mut foreground, outline) = role
                                     .map_or((c.surface, c.text, c.line), |role| {
                                         style::machine_colors(theme, role)
                                     });
+                                if let Badge::Status(_, tone) = badge {
+                                    foreground = super::machines::tone_color(theme, *tone);
+                                }
                                 container::Style {
                                     text_color: Some(foreground),
                                     background: Some(fill.into()),
@@ -432,6 +435,8 @@ impl Dashboard {
                     .into()
                 }
                 Block::FarmMap(machines) => super::farm_map::view(machines),
+                Block::MachineMetrics(metrics) => super::machines::metrics(metrics),
+                Block::MachineTest(test) => super::machines::test(test, interactive),
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();

@@ -26,6 +26,12 @@ fn page_text(ui: &Dashboard) -> String {
         .iter()
         .filter_map(|block| match block {
             Block::Text { content, .. } => Some(content.text()),
+            Block::MachineTest(test) => Some(format!(
+                "{}\n{}\n{}",
+                test.title,
+                test.detail,
+                test.result.as_deref().unwrap_or("")
+            )),
             Block::Badges(labels) => Some(
                 labels
                     .iter()
@@ -1457,7 +1463,7 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     ui.rebuild();
     assert!(page_text(&ui).contains("Farm owner"));
     let enabled = |ui: &Dashboard, reverse| {
-        ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::MachineTest(peer, direction) if *peer == id && *direction == reverse) && *enabled)))
+        ui.blocks.iter().any(|b| matches!(b, Block::MachineTest(test) if matches!(test.action, Action::MachineTest(peer, direction) if peer == id && direction == reverse) && test.enabled))
     };
     assert!(enabled(&ui, false));
     assert!(!enabled(&ui, true));
@@ -1497,9 +1503,7 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     ui.rebuild();
     assert!(ui.blocks.iter().all(|b| {
         match b {
-            Block::Buttons(actions) => actions
-                .iter()
-                .all(|(_, a, enabled)| !matches!(a, Action::MachineTest(..)) || !enabled),
+            Block::MachineTest(test) => !test.enabled,
             _ => true,
         }
     }));
@@ -1553,7 +1557,7 @@ fn cache_page_separates_input_and_result_reuse_and_allows_disabling_worktree_sha
 }
 
 #[test]
-fn machines_starts_with_farm_diagram_before_individual_cards() {
+fn machines_can_open_farm_diagram_without_a_backend_request() {
     let (mut ui, requests) = fixture();
     let mut status = snapshot();
     status.in_farm = true;
@@ -1562,12 +1566,12 @@ fn machines_starts_with_farm_diagram_before_individual_cards() {
     ui.state.snapshot = Some(Box::new(status));
     ui.state.tab = Tab::Machines;
     ui.rebuild();
-    let text = page_text(&ui);
-    let diagram = text
-        .find("Farm map")
-        .expect("Machines must start with a farm diagram");
-    let machine = text.find("legion-5-pro").unwrap();
-    assert!(diagram < machine);
+    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
+    let _ = ui.update(Message::Act(Action::FarmMap));
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
+    assert!(page_text(&ui).contains("legion-5-pro"));
+    let _ = ui.update(Message::Act(Action::FarmMap));
+    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
     assert!(requests.try_recv().is_err());
 }
 

@@ -34,6 +34,7 @@ pub(super) enum Action {
     Tab(Tab),
     SettingsSection(SettingsSection),
     PeerDetails(crabfarm::proto::NodeId),
+    FarmMap,
     MachineTest(crabfarm::proto::NodeId, bool),
     ActivityPage(usize),
     Destination(DestinationFilter),
@@ -147,12 +148,13 @@ impl MachineRole {
 pub(super) enum Badge {
     Neutral(&'static str),
     Farm(MachineRole),
+    Status(&'static str, view::machines::Tone),
 }
 
 impl Badge {
     fn label(&self) -> &'static str {
         match self {
-            Self::Neutral(label) => label,
+            Self::Neutral(label) | Self::Status(label, _) => label,
             Self::Farm(role) => role.label(),
         }
     }
@@ -172,6 +174,8 @@ pub(super) enum Block {
     },
     Badges(Vec<Badge>),
     FarmMap(Vec<view::farm_map::FarmMachine>),
+    MachineMetrics(Vec<view::machines::Metric>),
+    MachineTest(view::machines::CompileTest),
     Buttons(Vec<(&'static str, Action, bool)>),
     InviteAddresses(Vec<String>),
     SettingsNavigation,
@@ -216,6 +220,7 @@ pub(crate) struct Dashboard {
     activity_highlights: activity_highlights::Highlights,
     filters: JobFilters,
     expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
+    farm_map: bool,
     blocks: Vec<Block>,
     dialog_blocks: Vec<Block>,
     status: text_editor::Content,
@@ -293,6 +298,7 @@ impl Dashboard {
             activity_highlights: Default::default(),
             filters: JobFilters::default(),
             expanded: Default::default(),
+            farm_map: false,
             blocks: vec![],
             dialog_blocks: vec![],
             status: text_editor::Content::new(),
@@ -780,6 +786,7 @@ impl Dashboard {
                     | Action::DiagnosticDetails
                     | Action::AdvancedSetup
                     | Action::PeerDetails(_)
+                    | Action::FarmMap
                     | Action::ActivityPage(_)
                     | Action::Destination(_)
                     | Action::Status(_)
@@ -807,6 +814,7 @@ impl Dashboard {
                 self.state.tab = Tab::Settings;
                 self.settings_section = section;
             }
+            Action::FarmMap => self.farm_map = !self.farm_map,
             Action::PeerDetails(id) => {
                 if !self.expanded.remove(&id) {
                     self.expanded.insert(id);

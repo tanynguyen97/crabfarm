@@ -237,16 +237,27 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 
 The serial background worker completes requests in the order it accepted them. The UI tracks each request context in that order, so status and cache replies do not clear a queued foreground operation. Invitation replies are accepted only by the dialog generation that requested them.
 
-Machines starts with a responsive farm diagram showing each named machine, its
-role and connection state above a shared peer-to-peer build lane. The diagram
-illustrates farm membership and each peer's connection to this machine; it does
-not infer connections between remote peers. Owner tiles and role badges use the
-selected primary accent; member tiles use secondary colors, and unknown roles
-stay neutral. Machine cards use matching role borders, with a soft primary
-background for the owner. Roles remain labeled so color is not the only cue.
-Machines shows one card per machine: name, badges for this machine/farm owner/node
-and connection state, then host triple, serving capacity, local queue and
-work-admission state. This machine remains visible while stopped. A farm host is
+Machines opens with a farm summary: connected remote peers, compatible remote
+slots available to this machine, jobs this machine is serving and known offline
+peers. Available slots use the same accepting/reachable/compiler-target checks as
+Overview; capacity and serving counts show a dash until local status is available.
+Invitations are offered to the farm owner; members get guidance to ask the owner.
+Create/join, node-start and empty-farm guidance follow the observed farm state.
+**Show farm map** expands a responsive diagram of named machines, roles and their
+connections to this machine above a shared peer-to-peer build lane. It does not
+infer connections between remote peers and is collapsed by default. Toggling it
+is local UI state and remains available during background operations. Owner tiles
+and role badges use the selected accent; members use secondary colors, and unknown
+roles stay neutral. Cards use matching role borders; owner cards have a soft accent
+background. Roles and connection/admission states are labeled as well as colored.
+Each machine has a card with its name, identity/role, connection and work-admission
+badges, host triple and capacity metrics. Serving/local slot counts have utilization
+bars; local queue and delegated work stay separate. Unknown local slot limits show
+a dash. This machine stays visible while stopped, with node and build-settings
+actions. **Connection & toolchains** reveals each remote machine's node ID and
+addresses even while offline, and its job connection and installed compilers and
+targets when online. Offline peers retain their last-seen timestamp.
+A farm host is
 the member holding the invitation CA key; it is also a compilation node, not a
 central scheduler. Remote roles are discovered on a dedicated authenticated
 connection (`QueryMachineInfo` / `MachineInfo`) when a peer connects. While the
@@ -259,8 +270,15 @@ messages stay off control connections so older peers retain their build/status
 behavior. Roles are exposed in status counters as `farm_host.<node-id>` (0 or 1);
 absent means unknown, including older peers and offline members. The local `farm_host` counter also signals diagnostic support.
 
-Each online peer offers **Test this → remote** and **Test remote → this** with
-independent last results retained for the current UI session/identity. Tests run
+Each remote card presents separate **This machine → peer** and **peer → this
+machine** panels with **Run test** / **Test again** actions. A disabled direction
+explains whether the local/remote node must start, nodes need updating, work must
+resume on the destination, or a matching compiler/source host target is missing.
+Busy UI operations disable test actions with a waiting hint; a running test shows
+progress and its 90-second deadline. Independent last outcomes and elapsed times
+remain visible for the current UI session/identity, including after disconnects.
+Passed results use success color; other outcomes use attention color and explicit
+text. The shared test explanation follows the machine inventory. Tests run
 on the background worker. Authenticated local IPC `RunMachineTest` selects one
 peer and direction. Reverse uses a fresh mutually authenticated peer connection
 with `RequestPeerTest`: its destination is always the authenticated requester,

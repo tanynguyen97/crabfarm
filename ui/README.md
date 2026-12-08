@@ -76,12 +76,17 @@ details**, and manual enable/disable/install/remove actions live in a separate
 it with Enter/Space to expand or collapse it. Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous check results.
 
-Machines displays farm-host/node and connection badges above capacity details,
-including this machine when its node is stopped. Expand a peer for its address,
-node ID and toolchains. **Test this → remote** and **Test remote → this** run a
-tiny actual remote Rust compile and verify returned metadata, with separate last
-results and elapsed times. Use updated nodes on both ends for both directions;
-matching Windows hosts and a shared installed compiler/target are required.
+Machines opens with connected peers, compatible available remote slots, serving
+jobs and offline peers. **Show farm map** reveals the optional topology view.
+Machine cards show role, connection and work-admission badges plus capacity metrics
+and slot utilization bars. This machine remains visible while stopped, with node
+and build-settings shortcuts. **Connection & toolchains** reveals peer addresses
+and node IDs even while offline, plus installed toolchains when online. The two
+direction panels explain why a test is ready or blocked and retain separate last
+outcomes and elapsed times after a disconnect. **Run test** / **Test again** runs a
+tiny actual remote Rust compile and verifies returned metadata. Use updated nodes
+on both ends; each destination needs the source's Rust compiler build and host
+target installed. Invitations appear for farm owners; members see how to request one.
 Tests use normal serving slots, stop after 90 seconds, and report busy, offline,
 paused, unsupported or failed states without a local fallback. They do not touch
 project files or retain fixture inputs/results. The destination records the
