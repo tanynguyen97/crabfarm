@@ -265,6 +265,7 @@ impl Dashboard {
             deadline: std::sync::Arc::new(std::sync::Mutex::new(None)),
             worker: state.wake_signal(),
             tray: Default::default(),
+            instance: None,
         };
         let mut this = Self {
             updates: Default::default(),
@@ -339,7 +340,7 @@ impl Dashboard {
         style::settings()
     }
 
-    pub(crate) fn boot() -> (Self, Task<Message>) {
+    pub(crate) fn boot(instance: std::sync::Arc<crabfarm::ui::Instance>) -> (Self, Task<Message>) {
         let (id, open) = window::open(window::Settings {
             size: iced::Size::new(1080., 760.),
             min_size: Some(iced::Size::new(640., 520.)),
@@ -352,10 +353,9 @@ impl Dashboard {
         let open = open.map(Message::Opened);
         #[cfg(not(windows))]
         let open = Task::batch([open, iced::system::theme().map(Message::SystemTheme)]);
-        (
-            Self::with_state(State::new(Worker::spawn(backend::execute)), id),
-            open,
-        )
+        let mut dashboard = Self::with_state(State::new(Worker::spawn(backend::execute)), id);
+        dashboard.wake.instance = Some(instance);
+        (dashboard, open)
     }
 
     pub(crate) fn title(&self, _: window::Id) -> String {
@@ -494,8 +494,15 @@ impl Dashboard {
                 return Task::none();
             }
             Message::Tick => {
-                #[allow(unused_mut)] // Only the Windows tray adds window tasks.
                 let mut tasks = Vec::new();
+                if self
+                    .wake
+                    .instance
+                    .as_ref()
+                    .is_some_and(|i| i.take_open_request())
+                {
+                    tasks.push(self.restore());
+                }
                 #[cfg(windows)]
                 while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
                     match action {
@@ -723,7 +730,6 @@ impl Dashboard {
         .map(|_| Message::Noop)
     }
 
-    #[cfg(windows)]
     fn restore(&mut self) -> Task<Message> {
         crate::diagnostics::event("restore_from_tray");
         self.active = true;

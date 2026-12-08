@@ -15,6 +15,8 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Cmd {
+    /// Open the desktop companion in a detached process (one instance per install/home).
+    Ui,
     /// Route plain Cargo for opted-in Git repositories and all their worktrees.
     Route {
         #[command(subcommand)]

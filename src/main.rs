@@ -78,6 +78,10 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 fn real_main() -> anyhow::Result<i32> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Ui => {
+            crabfarm_management::ui::launch(&std::env::current_exe()?)?;
+            Ok(0)
+        }
         Cmd::Route { cmd } => {
             let home = config::data_dir()?;
             let cwd = std::env::current_dir()?;

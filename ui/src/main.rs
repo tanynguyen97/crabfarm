@@ -20,12 +20,33 @@ pub(crate) static RESTART_UPDATED_UI: std::sync::atomic::AtomicBool =
 fn main() -> std::process::ExitCode {
     let original_exe = std::env::current_exe();
     diagnostics::init();
-    let result = iced::daemon(Dashboard::boot, Dashboard::update, Dashboard::view)
-        .settings(Dashboard::settings())
-        .title(Dashboard::title)
-        .theme(Dashboard::theme)
-        .subscription(Dashboard::subscription)
-        .run();
+    let instance = match original_exe.as_ref().ok().and_then(|exe| {
+        crabfarm::config::data_dir()
+            .and_then(|home| crabfarm::ui::Instance::acquire_or_notify(&home, exe))
+            .ok()
+    }) {
+        Some(Some(instance)) => std::sync::Arc::new(instance),
+        Some(None) => {
+            diagnostics::event("existing_ui_open_requested");
+            diagnostics::event("clean_exit exit_code=0");
+            return std::process::ExitCode::SUCCESS;
+        }
+        None => {
+            diagnostics::event("ui_instance_start_failed");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let boot_instance = instance.clone();
+    let result = iced::daemon(
+        move || Dashboard::boot(boot_instance.clone()),
+        Dashboard::update,
+        Dashboard::view,
+    )
+    .settings(Dashboard::settings())
+    .title(Dashboard::title)
+    .theme(Dashboard::theme)
+    .subscription(Dashboard::subscription)
+    .run();
     let event = match &result {
         Ok(()) => "clean_exit exit_code=0",
         Err(iced::Error::ExecutorCreationFailed(_)) => "runtime_error kind=executor exit_code=1",
@@ -33,12 +54,15 @@ fn main() -> std::process::ExitCode {
         Err(iced::Error::GraphicsCreationFailed(_)) => "runtime_error kind=graphics exit_code=1",
     };
     diagnostics::event(event);
+    // Release ownership before spawning the updated UI. Otherwise its launch
+    // would notify this exiting process instead of opening a replacement.
+    drop(instance);
     if result.is_ok() && RESTART_UPDATED_UI.load(std::sync::atomic::Ordering::Relaxed) {
         // Windows setup can rename a running executable aside. Resolve the
         // original installed name rather than relaunching the renamed image.
         let restart = original_exe.and_then(|exe| {
             let path = exe.with_file_name(format!("crabfarm-ui{}", std::env::consts::EXE_SUFFIX));
-            std::process::Command::new(path).spawn()
+            crabfarm::ui::launch(&path).map_err(std::io::Error::other)
         });
         if restart.is_err() {
             diagnostics::event("updated_ui_restart_failed");
