@@ -7,6 +7,9 @@
   package metadata and website links at the tanynguyen97 fork. Existing data is
   not migrated automatically; `CRABFARM_HOME` can select an existing data home.
 
+- Update Windows uninstall guidance to cover Cargo routing, quitting the companion
+  UI and recovery for routing or project-local wrapper entries left behind.
+
 ## 1.1.2
 
 - Add Settings > Updates for stable installer-owned desktop builds, with
