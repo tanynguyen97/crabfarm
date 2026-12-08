@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add read-only macOS setup diagnostics to Doctor and companion checks. Separate
+  advertised Windows worker compiler/target compatibility from optional local
+  cross-link tools, with manual installation guidance and no automatic installs.
+
+- Document macOS worker and submitter workflows, Windows-target check/clippy,
+  local MSVC linking with cargo-xwin and Homebrew's separate `lld` formula,
+  plus native-tool, Rust flag, test execution and cache limits.
+
 - Use the tanynguyen97 namespace for default Windows/macOS data and storage
   paths and the macOS startup label. Point updates, installers, release tooling,
   package metadata and website links at the tanynguyen97 fork. Existing data is

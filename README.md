@@ -15,8 +15,10 @@ The CLI and daemon build on Windows, macOS and Linux. **Distributed compilation
 currently targets Windows-to-Windows farms with matching Rust compilers.**
 Mixed-OS library delegation is experimental; see the
 [Mac worker trial](docs/GETTING-STARTED.md#try-a-mac-as-a-worker-for-a-windows-build)
-and [observed results](docs/FIELD-NOTES-MACOS.md). Linking, build scripts, test execution and
-other ineligible work stay on the submitting machine.
+and [observed results](docs/FIELD-NOTES-MACOS.md). In mixed-OS builds, final linking,
+build scripts, test execution and other ineligible work stay on the submitting
+machine. For Windows-target checks and local MSVC linking from a Mac, see the
+[macOS node guide](docs/MACOS.md), including the separate Homebrew `lld` dependency.
 
 ## What you get
 

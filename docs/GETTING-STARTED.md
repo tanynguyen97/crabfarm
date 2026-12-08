@@ -226,6 +226,7 @@ Run Doctor inside the affected project to include project checks.
 - **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
 - **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.
 - **Version mismatch**: an error like `peer speaks protocol 14, this node speaks 15` means the machines run incompatible protocols. Install matching crabfarm versions on all machines and restart their nodes.
+- **`link.exe` not found on macOS**: the final Windows-target link runs on the Mac that submitted the build. Follow the [cargo-xwin setup](MACOS.md#link-windows-msvc-output-on-apple-silicon), including both Homebrew `llvm` and `lld`, or submit the build on Windows.
 - **The log**: `%APPDATA%\tanynguyen97\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
 
 Stop or restart a node with **Stop/Restart node** in the sidebar. This does not
@@ -246,6 +247,10 @@ Release updates do not include the separately built companion. Rebuild it from
 the matching source version and keep its backend binaries together.
 
 ### Try a Mac as a worker for a Windows build
+
+This trial starts the build on Windows and uses the Mac for eligible compilation.
+For builds started on the Mac, see [macOS nodes and Windows-target builds](MACOS.md)
+for check/clippy commands, local MSVC linking with cargo-xwin and execution limits.
 
 Start with an x86-64 Windows MSVC submitter and a Mac worker. Install the
 same Crabfarm revision and protocol on both machines, then join the Mac to the
@@ -411,6 +416,7 @@ the CLI reference above. Optional `crabfarm service install` starts the node at
 login through a LaunchAgent on macOS or a systemd user service on Linux.
 
 For experimental mixed-OS delegation, see the [Mac worker trial](#try-a-mac-as-a-worker-for-a-windows-build).
+For submitting Windows-target builds from macOS, see the [macOS node guide](MACOS.md).
 Config paths are
 `~/.local/share/crabfarm/config.toml` on Linux and
 `~/Library/Application Support/dev.tanynguyen97.crabfarm/config.toml` on macOS.

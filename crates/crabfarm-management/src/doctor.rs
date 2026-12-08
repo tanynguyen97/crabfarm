@@ -104,6 +104,8 @@ pub struct Facts {
     /// warnings exist (CF-45).
     pub log_path: Option<PathBuf>,
     pub routing: Option<crate::route::Status>,
+    /// Optional Windows cross-link tool discovery, collected only on macOS.
+    pub macos: Option<MacSetup>,
 }
 
 // ------------------------------------------------------------------ command
@@ -201,6 +203,8 @@ pub fn run(fix: bool) -> anyhow::Result<i32> {
 
 use diagnosis::counter;
 use gather::cargo_home;
+mod macos;
+pub use macos::MacSetup;
 mod diagnosis;
 mod gather;
 pub use diagnosis::diagnose;
