@@ -134,7 +134,9 @@ fn unknown_libraries_in_the_project_point_at_a_clean_build() {
         r.contains("123 of 300 libraries")
             && r.contains("lack a current crabfarm dependency record")
             && r.contains("changed since being recorded (3 of them)")
-            && r.contains("cargo clean"),
+            && r.contains("fresh Cargo outputs")
+            && r.contains("eviction")
+            && r.contains("artifact path in node.log"),
         "{r}"
     );
     assert_eq!(worst(&f), Level::Warn, "{r}");

@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A pending entry older than this is treated as unknown (its producer died).
 const PENDING_TTL_SECS: u64 = 30 * 60;
-/// Bound for the persisted map so a long-lived node cannot grow it forever.
+/// Nominal bound; live producers and their dependency closures are protected.
 const MAX_ENTRIES: usize = 200_000;
 // This is a local cache format, not a wire protocol change.
 const FORMAT_HEADER: &[u8] = b"crabfarm-depgraph-v2\0";
@@ -58,7 +58,7 @@ struct LegacyDepGraph {
 /// Why a closure could not be computed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unknown {
-    /// Not produced through a wrapper (built before crabfarm was used).
+    /// No current record describes how this artifact was produced.
     NotRecorded(ClientPath),
     /// Produced by us, but the file changed on disk since.
     Changed(ClientPath),
@@ -68,7 +68,7 @@ impl std::fmt::Display for Unknown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unknown::NotRecorded(p) => {
-                write!(f, "dependency {} was not built through crabfarm", p.path)
+                write!(f, "dependency {} has no current dependency record", p.path)
             }
             Unknown::Changed(p) => write!(f, "dependency {} changed since it was recorded", p.path),
         }
@@ -408,9 +408,28 @@ impl DepGraph {
     }
 
     fn begin_at(&mut self, produces: &[ClientPath], externs: &[ClientPath], now: u64) {
-        if self.entries.len() > MAX_ENTRIES {
-            self.entries.clear();
-            self.changed();
+        self.begin_at_with_capacity(produces, externs, now, MAX_ENTRIES);
+    }
+
+    fn begin_at_with_capacity(
+        &mut self,
+        produces: &[ClientPath],
+        externs: &[ClientPath],
+        now: u64,
+        max_entries: usize,
+    ) {
+        let new_entries = produces
+            .iter()
+            .filter(|path| !self.entries.contains_key(*path))
+            .count();
+        let keep = max_entries.saturating_sub(new_entries);
+        if self.entries.len() > keep {
+            self.prune_for_begin(
+                produces,
+                externs,
+                now,
+                keep.saturating_sub((max_entries / 10).max(1)),
+            );
         }
         for p in produces {
             let previous = self.entries.insert(
@@ -428,6 +447,70 @@ impl DepGraph {
             if previous.is_some_and(|entry| entry.pending_since.is_none()) {
                 self.changed();
             }
+        }
+    }
+
+    /// Evict the oldest records that cannot affect a live submission. Pending
+    /// producers and the closures they may need are retained even when that
+    /// temporarily leaves the graph above its nominal bound.
+    fn prune_for_begin(
+        &mut self,
+        produces: &[ClientPath],
+        externs: &[ClientPath],
+        now: u64,
+        keep: usize,
+    ) {
+        let mut protected = HashSet::new();
+        let mut stack: Vec<ClientPath> = produces.iter().chain(externs).cloned().collect();
+        for (path, entry) in &self.entries {
+            if entry
+                .pending_since
+                .is_some_and(|started| now.saturating_sub(started) <= PENDING_TTL_SECS)
+            {
+                stack.push(path.clone());
+            }
+        }
+        while let Some(path) = stack.pop() {
+            if !protected.insert(path.clone()) {
+                continue;
+            }
+            if let Some(entry) = self.entries.get(&path) {
+                stack.extend(entry.externs.iter().cloned());
+            }
+            if let Some(rlib) = sibling_rlib(&path)
+                && self.entries.contains_key(&rlib)
+            {
+                stack.push(rlib);
+            }
+        }
+
+        let remove = self.entries.len().saturating_sub(keep);
+        let mut candidates: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(path, _)| !protected.contains(*path))
+            .map(|(path, entry)| {
+                (
+                    path.clone(),
+                    (
+                        entry.pending_since.is_none(),
+                        entry.generation,
+                        entry.mtime_ns,
+                    ),
+                )
+            })
+            .collect();
+        // Expired producers go first. Generation orders this run's completed
+        // records; mtime orders restored records, whose generations are zero.
+        candidates.sort_unstable_by(|(a_path, a_age), (b_path, b_age)| {
+            a_age.cmp(b_age).then_with(|| a_path.cmp(b_path))
+        });
+        let mut removed = false;
+        for (path, _) in candidates.into_iter().take(remove) {
+            removed |= self.entries.remove(&path).is_some();
+        }
+        if removed {
+            self.changed();
         }
     }
 

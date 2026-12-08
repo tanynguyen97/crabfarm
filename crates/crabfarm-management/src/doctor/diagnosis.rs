@@ -263,12 +263,12 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
                 .unwrap_or(0);
             if l.total > 0 && unknown > 0 {
                 let hint = if unknown_jobs > 0 || l.changed > 0 {
-                    "Clippy and other unsupported invocations can produce unrecorded libraries. If dependencies \
-                     were built before enabling crabfarm, run `cargo clean` and rebuild once through crabfarm. \
+                    "Missing records can follow eviction, Clippy or other unsupported invocations, or builds that bypassed the node. \
+                     Check the artifact path in node.log and rebuild the affected dependencies through crabfarm using fresh Cargo outputs. \
                      If an artifact changed, check what rewrote it before rebuilding."
                 } else {
                     "No job fell back for `UnknownDependency` in this node session. These artifacts may come from \
-                     a build that bypassed the node or from an unsupported invocation such as Clippy."
+                     evicted dependency history, a build that bypassed the node, or an unsupported invocation such as Clippy."
                 };
                 out.push(
                     f(

@@ -38,9 +38,11 @@ impl Node {
     pub(super) fn note_unknown_dep(&self, crate_name: &str, u: crate::depgraph::Unknown) {
         tracing::debug!(crate_name, "{u}");
         let (counter, kind, path) = match &u {
-            crate::depgraph::Unknown::NotRecorded(p) => {
-                ("unknown_dep.not_recorded", "not built through crabfarm", p)
-            }
+            crate::depgraph::Unknown::NotRecorded(p) => (
+                "unknown_dep.not_recorded",
+                "has no current dependency record",
+                p,
+            ),
             crate::depgraph::Unknown::Changed(p) => {
                 ("unknown_dep.changed", "changed since it was recorded", p)
             }
@@ -51,11 +53,10 @@ impl Node {
             logged.len() < 64 && logged.insert(path.clone())
         };
         if first_seen {
-            let file = path.path.rsplit(['\\', '/']).next().unwrap_or(&path.path);
             tracing::info!(
                 crate_name,
-                dep = file,
-                "running locally: dependency was {kind}"
+                dep = path.path.as_str(),
+                "running locally: dependency {kind}"
             );
         }
     }

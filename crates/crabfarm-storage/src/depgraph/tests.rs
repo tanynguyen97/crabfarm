@@ -378,3 +378,158 @@ fn announced_local_outputs_survive_success_only_and_never_learn_missing_files() 
     graph.save(&persisted).unwrap();
     assert_eq!(DepGraph::load(&persisted).closure(output).unwrap(), output);
 }
+
+#[test]
+fn capacity_pruning_keeps_active_producer_and_its_dependency_closure() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = make(dir.path(), "libbase.rmeta", "base");
+    let active = make(dir.path(), "libactive.rmeta", "active");
+    let old = make(dir.path(), "libold.rmeta", "old");
+    let recent = make(dir.path(), "librecent.rmeta", "recent");
+    let expired = make(dir.path(), "libexpired.rmeta", "expired");
+    let incoming = make(dir.path(), "libincoming.rmeta", "incoming");
+    let mut graph = DepGraph::default();
+    let now = now_secs();
+    graph.begin_at_with_capacity(std::slice::from_ref(&base), &[], now, 10);
+    graph.finish(std::slice::from_ref(&base), true);
+    graph.begin_at_with_capacity(
+        std::slice::from_ref(&active),
+        std::slice::from_ref(&base),
+        now,
+        10,
+    );
+    graph.begin_at_with_capacity(std::slice::from_ref(&old), &[], now, 10);
+    graph.finish(std::slice::from_ref(&old), true);
+    graph.begin_at_with_capacity(std::slice::from_ref(&recent), &[], now, 10);
+    graph.finish(std::slice::from_ref(&recent), true);
+    graph.begin_at_with_capacity(
+        std::slice::from_ref(&expired),
+        &[],
+        now - PENDING_TTL_SECS - 1,
+        10,
+    );
+
+    graph.begin_at_with_capacity(std::slice::from_ref(&incoming), &[], now, 4);
+
+    assert!(graph.entries.contains_key(&active));
+    assert!(graph.entries.contains_key(&base));
+    assert!(graph.entries.contains_key(&incoming));
+    assert!(!graph.entries.contains_key(&old));
+    assert!(!graph.entries.contains_key(&recent));
+    assert!(!graph.entries.contains_key(&expired));
+    assert_eq!(
+        graph.closure(std::slice::from_ref(&active)),
+        Ok(vec![active, base])
+    );
+}
+
+#[test]
+fn capacity_pruning_does_not_evict_live_pending_producers_when_over_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = make(dir.path(), "libfirst.rmeta", "first");
+    let second = make(dir.path(), "libsecond.rmeta", "second");
+    let third = make(dir.path(), "libthird.rmeta", "third");
+    let incoming = make(dir.path(), "libincoming.rmeta", "incoming");
+    let mut graph = DepGraph::default();
+    graph.begin_at_with_capacity(std::slice::from_ref(&first), &[], 1_000, 2);
+    graph.begin_at_with_capacity(std::slice::from_ref(&second), &[], 1_000, 2);
+    graph.begin_at_with_capacity(std::slice::from_ref(&third), &[], 1_000, 2);
+
+    graph.begin_at_with_capacity(std::slice::from_ref(&incoming), &[], 1_000, 2);
+
+    for path in [&first, &second, &third, &incoming] {
+        assert!(
+            graph.entries.contains_key(path),
+            "evicted live producer {path:?}"
+        );
+    }
+}
+
+#[test]
+fn missing_record_diagnostic_does_not_infer_how_the_artifact_was_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = make(dir.path(), "libunknown.rmeta", "metadata");
+    assert_eq!(
+        Unknown::NotRecorded(artifact.clone()).to_string(),
+        format!(
+            "dependency {} has no current dependency record",
+            artifact.path
+        )
+    );
+}
+
+#[test]
+fn capacity_pruning_evicts_oldest_restored_records_in_batches_and_persists_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut graph = DepGraph::default();
+    let mut paths = Vec::new();
+    for index in 0..20 {
+        let path = make(dir.path(), &format!("lib{index}.rmeta"), "metadata");
+        let time = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + index);
+        std::fs::File::options()
+            .write(true)
+            .open(path.to_local())
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(time))
+            .unwrap();
+        graph.record(std::slice::from_ref(&path), &[]);
+        paths.push(path);
+    }
+    let persisted = dir.path().join("depgraph.bin");
+    graph.save(&persisted).unwrap();
+    let mut graph = DepGraph::load(&persisted);
+    let incoming = make(dir.path(), "libincoming.rmeta", "incoming");
+
+    graph.begin_at_with_capacity(std::slice::from_ref(&incoming), &[], now_secs(), 20);
+
+    assert_eq!(graph.len(), 18, "one new output plus 10% headroom");
+    assert!(graph.persistence_snapshot().is_some());
+    graph.save(&persisted).unwrap();
+    let restored = DepGraph::load(&persisted);
+    assert_eq!(restored.len(), 17, "pending outputs are not persisted");
+    for (index, path) in paths.iter().enumerate() {
+        if index < 3 {
+            assert_eq!(restored.state_of(path), None);
+        } else {
+            assert_eq!(restored.state_of(path), Some(true));
+        }
+    }
+}
+
+#[test]
+fn capacity_pruning_preserves_incoming_transitive_dependencies_and_linking_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = make(dir.path(), "libbase.rmeta", "base metadata");
+    let base_rlib = make(dir.path(), "libbase.rlib", "base code");
+    let middle = make(dir.path(), "libmiddle.rmeta", "middle metadata");
+    let middle_rlib = make(dir.path(), "libmiddle.rlib", "middle code");
+    let old = make(dir.path(), "libold.rmeta", "unused");
+    let incoming = make(dir.path(), "libincoming.rlib", "incoming");
+    let mut graph = DepGraph::default();
+    graph.record(&[base.clone(), base_rlib.clone()], &[]);
+    graph.record(
+        &[middle.clone(), middle_rlib.clone()],
+        std::slice::from_ref(&base),
+    );
+    graph.record(std::slice::from_ref(&old), &[]);
+
+    graph.begin_at_with_capacity(
+        std::slice::from_ref(&incoming),
+        std::slice::from_ref(&middle),
+        now_secs(),
+        4,
+    );
+
+    assert!(!graph.entries.contains_key(&old));
+    assert_eq!(graph.len(), 5, "protected closure can exceed the bound");
+    assert_eq!(
+        graph.closure_for(std::slice::from_ref(&incoming), true),
+        Ok(vec![incoming.clone(), middle_rlib, base_rlib])
+    );
+    // Eviction does not adopt replacement artifact contents as a trusted baseline.
+    std::fs::write(base.to_local(), "different metadata").unwrap();
+    assert_eq!(
+        graph.closure(std::slice::from_ref(&incoming)),
+        Err(Unknown::Changed(base))
+    );
+}
