@@ -861,6 +861,10 @@ other entries; Unix prints a PATH line without editing profiles. Windows system
 PATH can still take precedence. Rerun install after updating Crabfarm to refresh
 the dispatcher copy. Uninstall removes only its files and exact Windows PATH
 entry; registrations remain. Run route uninstall before uninstalling Crabfarm.
+The Windows uninstaller asks users to remove Cargo routing and quit the companion
+UI before continuing; routing removal remains an explicit step so another
+installation's dispatcher is not removed. The completion page explains recovery
+if routing or project-local wrapper entries remain.
 
 `enable`/`disable` use a bounded, read-only `git rev-parse --path-format=absolute
 --git-common-dir` (ignoring Git environment redirects). The canonical common
