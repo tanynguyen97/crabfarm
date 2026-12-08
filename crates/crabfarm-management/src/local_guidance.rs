@@ -89,8 +89,8 @@ pub fn for_reason(reason: LocalReason) -> Guidance {
         ),
         UnknownDependency => (
             Blocked,
-            "A dependency artifact has no current wrapper record or changed after recording.",
-            "Run crabfarm doctor inside the project. If dependencies predate enabling the wrapper, clean that project's Cargo outputs and rebuild through crabfarm. Unsupported invocations and builds that bypass the node can leave unrecorded artifacts; never adopt a changed artifact as a trusted baseline.",
+            "A dependency artifact has no current dependency record or changed after recording.",
+            "Run crabfarm doctor inside the project and check the artifact path in node.log. Records may be absent after eviction, unsupported invocations such as Clippy, or builds that bypassed the node. Rebuild the affected dependencies through crabfarm using fresh Cargo outputs; never adopt a changed artifact as a trusted baseline.",
         ),
         TooLarge => (
             Blocked,

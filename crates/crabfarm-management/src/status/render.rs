@@ -366,7 +366,7 @@ pub fn format_watch_frame(
     );
     if unrecorded + changed > 0 {
         out.push_str(&format!(
-            "  UnknownDependency: {unrecorded} had a dependency cargo built without crabfarm, {changed} one that changed since; \
+            "  UnknownDependency: {unrecorded} had a dependency with no current record, {changed} one that changed since; \
              run `crabfarm doctor` in the project\n"
         ));
     }

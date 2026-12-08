@@ -103,3 +103,58 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
 fn posix(s: &str) -> ClientPath {
     ClientPath::parse(PathStyle::Posix, s).unwrap()
 }
+
+#[test]
+fn unknown_dependency_logs_full_path_without_inferring_bypass_and_deduplicates() {
+    use std::io::Write;
+
+    #[derive(Clone)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("node");
+    let id = crate::farm::create(&dir, "sub").unwrap();
+    let node = crate::node::tests::make_test_node(&dir, id, 4);
+    let buffer = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let capture = Capture(buffer.clone());
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(move || capture.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let dep = posix("/project/target/debug/deps/libmissing-1.rmeta");
+        for _ in 0..2 {
+            node.note_unknown_dep(
+                "consumer",
+                crate::depgraph::Unknown::NotRecorded(dep.clone()),
+            );
+        }
+    });
+    let output = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    assert!(
+        output.contains("/project/target/debug/deps/libmissing-1.rmeta"),
+        "{output}"
+    );
+    assert!(
+        output.contains("has no current dependency record"),
+        "{output}"
+    );
+    assert!(!output.contains("not built through crabfarm"), "{output}");
+    assert_eq!(output.lines().count(), 1, "{output}");
+    assert!(
+        node.counters_snapshot()
+            .contains(&("unknown_dep.not_recorded".into(), 2))
+    );
+}
