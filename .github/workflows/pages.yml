@@ -1,6 +1,6 @@
 name: Website Pages
 
-# Deploys website/ to GitHub Pages (https://crabfarm.renner.dev).
+# Deploys website/ to GitHub Pages (https://tanynguyen97.github.io/crabfarm).
 # Runs when website/ changes on main, and by hand from the Actions tab.
 # Needs Settings -> Pages -> Source: GitHub Actions (docs/RELEASING.md).
 on:
@@ -34,7 +34,6 @@ jobs:
         run: |
           mkdir _site
           rsync -a website/ _site/ --exclude=README.md
-          test -f _site/CNAME
           test -f _site/.nojekyll
           test -f _site/index.html
           test -f _site/privacy.html

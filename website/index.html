@@ -6,10 +6,10 @@
 <title>crabfarm: distributed rustc over your own machines</title>
 <meta name="description" content="crabfarm spreads rustc work over a peer-to-peer farm of your own Windows, macOS and Linux machines. Run crabfarm cargo build; your notebook builds with your desktop's cores.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="canonical" href="https://crabfarm.renner.dev/">
+<link rel="canonical" href="https://tanynguyen97.github.io/crabfarm/">
 <meta property="og:title" content="crabfarm">
 <meta property="og:description" content="Distributed rustc over a peer-to-peer farm of your own machines.">
-<meta property="og:url" content="https://crabfarm.renner.dev/">
+<meta property="og:url" content="https://tanynguyen97.github.io/crabfarm/">
 <meta name="theme-color" content="#b8420f">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -24,7 +24,7 @@
       <a class="hide-sm" href="#platforms">Platforms</a>
       <a href="#install">Install</a>
       <a href="guide.html">Getting started</a>
-      <a href="https://github.com/rennerdo30/crabfarm">Source</a>
+      <a href="https://github.com/tanynguyen97/crabfarm">Source</a>
     </nav>
   </div>
 </header>
@@ -39,7 +39,7 @@
       <p class="lede">crabfarm turns the computers you own into one build farm. Type <code>crabfarm cargo build</code> on the weak one, and the library crates compile on whichever machine has free capacity.</p>
       <div class="cta">
         <a class="btn primary" href="#install">Install</a>
-        <a class="btn" href="https://github.com/rennerdo30/crabfarm">View the source</a>
+        <a class="btn" href="https://github.com/tanynguyen97/crabfarm">View the source</a>
       </div>
       <p class="status"><strong>crabfarm 1.0</strong> distributes builds between Windows machines. Mixed-OS farms (without proc macros) and proc macros on other systems are planned; see <a href="#platforms">Platforms</a>.</p>
     </div>
@@ -202,7 +202,7 @@
     <div class="install">
       <div>
         <h3>Windows: the setup</h3>
-<pre><span class="c"># github.com/rennerdo30/crabfarm/releases/latest</span>
+<pre><span class="c"># github.com/tanynguyen97/crabfarm/releases/latest</span>
 <span class="c"># Run crabfarm-&lt;version&gt;-setup.exe: per user, no admin rights,</span>
 <span class="c"># optional PATH entry and start at sign-in.</span>
 <span class="p">&gt;</span> crabfarm --version</pre>
@@ -210,7 +210,7 @@
       </div>
       <div>
         <h3>macOS and Linux</h3>
-<pre><span class="p">$</span> curl -fsSL https://github.com/rennerdo30/crabfarm/releases/latest/download/install.sh | sh
+<pre><span class="p">$</span> curl -fsSL https://github.com/tanynguyen97/crabfarm/releases/latest/download/install.sh | sh
 <span class="p">$</span> crabfarm --version</pre>
         <p>No sudo: it checks the download against <code>SHA256SUMS.txt</code> and installs into <code>~/.local/bin</code>.</p>
       </div>
@@ -244,8 +244,8 @@
 
 <footer>
   <div class="wrap">
-    <span>crabfarm, a project by <a href="https://github.com/rennerdo30">rennerdo30</a>. MIT licensed.</span>
-    <span><a href="https://github.com/rennerdo30/crabfarm">Source</a> · <a href="https://github.com/rennerdo30/crabfarm/issues">Issues</a> · <a href="privacy.html">Privacy</a></span>
+    <span>crabfarm, a project by <a href="https://github.com/tanynguyen97">tanynguyen97</a>. MIT licensed.</span>
+    <span><a href="https://github.com/tanynguyen97/crabfarm">Source</a> · <a href="https://github.com/tanynguyen97/crabfarm/issues">Issues</a> · <a href="privacy.html">Privacy</a></span>
   </div>
 </footer>
 

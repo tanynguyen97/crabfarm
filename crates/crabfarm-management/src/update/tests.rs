@@ -74,15 +74,15 @@ fn only_this_repositorys_download_url_is_accepted() {
             size: 10,
         }],
     };
-    let good =
-        "https://github.com/rennerdo30/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe";
+    let good = "https://github.com/tanynguyen97/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe";
     assert!(asset(&mk(good), "crabfarm-1.0.0-setup.exe").is_ok());
     for bad in [
-        "http://github.com/rennerdo30/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe",
+        "http://github.com/tanynguyen97/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe",
         "https://github.com/someone/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe",
-        "https://github.com.evil.example/rennerdo30/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe",
-        "https://github.com/rennerdo30/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe?x=1",
-        "https://github.com/rennerdo30/crabfarm/releases/download/v0.9.0/crabfarm-1.0.0-setup.exe",
+        "https://github.com/rennerdo30/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe", // Old upstream must be rejected.
+        "https://github.com.evil.example/tanynguyen97/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe",
+        "https://github.com/tanynguyen97/crabfarm/releases/download/v1.0.0/crabfarm-1.0.0-setup.exe?x=1",
+        "https://github.com/tanynguyen97/crabfarm/releases/download/v0.9.0/crabfarm-1.0.0-setup.exe",
     ] {
         assert!(
             asset(&mk(bad), "crabfarm-1.0.0-setup.exe").is_err(),

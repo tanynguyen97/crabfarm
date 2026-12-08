@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.100"
 description = "Wire protocol and portable paths for crabfarm"
 license = "MIT"
-repository = "https://github.com/rennerdo30/crabfarm"
+repository = "https://github.com/tanynguyen97/crabfarm"
 
 [dependencies]
 blake3.workspace = true

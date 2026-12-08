@@ -138,7 +138,7 @@ fn a_process_only_data_directory_has_no_autostart() {
 #[test]
 fn macos_plist_runs_at_load_and_restarts_only_after_a_crash() {
     let p = plist(Path::new("/Users/me/.local/bin/crabfarmd"), Path::new("/d"));
-    assert!(p.contains("<key>Label</key>\n    <string>dev.renner.crabfarm</string>"));
+    assert!(p.contains("<key>Label</key>\n    <string>dev.tanynguyen97.crabfarm</string>"));
     assert!(p.contains("<string>/Users/me/.local/bin/crabfarmd</string>"));
     assert!(p.contains("<key>RunAtLoad</key>\n    <true/>"));
     assert!(p.contains("<key>SuccessfulExit</key>\n        <false/>"));
@@ -152,12 +152,12 @@ fn macos_install_bootstraps_into_the_gui_domain() {
     let t = target(Os::MacOs);
     let mut h = Fake::default();
     install(&mut h, &t).unwrap();
-    let plist_path = "/home/u/Library/LaunchAgents/dev.renner.crabfarm.plist";
+    let plist_path = "/home/u/Library/LaunchAgents/dev.tanynguyen97.crabfarm.plist";
     assert!(h.files.contains_key(Path::new(plist_path)));
     assert_eq!(
         h.commands,
         vec![
-            "launchctl bootout gui/501/dev.renner.crabfarm".to_string(),
+            "launchctl bootout gui/501/dev.tanynguyen97.crabfarm".to_string(),
             format!("launchctl bootstrap gui/501 {}", t.plist_path().display()),
         ]
     );
@@ -165,7 +165,7 @@ fn macos_install_bootstraps_into_the_gui_domain() {
     uninstall(&mut h, &t).unwrap();
     assert_eq!(
         h.commands,
-        vec!["launchctl bootout gui/501/dev.renner.crabfarm"]
+        vec!["launchctl bootout gui/501/dev.tanynguyen97.crabfarm"]
     );
     assert!(h.files.is_empty());
 }
@@ -273,7 +273,7 @@ fn persistent_windows_data_home_is_covered_by_sign_in_startup() {
 #[test]
 fn startup_home_comparison_accepts_default_and_equivalent_absolute_paths() {
     use std::ffi::OsStr;
-    let default = directories::ProjectDirs::from("dev", "renner", "crabfarm").unwrap();
+    let default = directories::ProjectDirs::from("dev", "tanynguyen97", "crabfarm").unwrap();
     assert!(autostart_homes_match(None, None));
     assert!(autostart_homes_match(Some(OsStr::new("")), None));
     assert!(autostart_homes_match(

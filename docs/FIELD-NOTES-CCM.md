@@ -127,7 +127,7 @@ explicit owner-run service command.
 ```
 
 `crabfarmd` reads its data directory *solely* from `CRABFARM_HOME`
-(`config::data_dir`), falling back to `%APPDATA%\renner\crabfarm\data`. Using the
+(`config::data_dir`), falling back to `%APPDATA%\tanynguyen97\crabfarm\data`. Using the
 custom data directory `O:\CodingCache\crabfarm` without persisting that variable
 therefore starts a **second, empty node** in `%APPDATA%` on every sign-in, not the
 farm. This was confirmed the hard way: launching the bare Run command with no

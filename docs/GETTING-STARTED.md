@@ -13,7 +13,7 @@ rights (step 4).
 
 ## 1. Install on the desktop
 
-1. Download `crabfarm-<version>-setup.exe` from the [Releases page](https://github.com/rennerdo30/crabfarm/releases) (or use the file you were given).
+1. Download `crabfarm-<version>-setup.exe` from the [Releases page](https://github.com/tanynguyen97/crabfarm/releases) (or use the file you were given).
 2. Run it. Windows SmartScreen may say "unknown publisher" because the file is not code-signed: choose **More info**, then **Run anyway**.
 3. Choose the optional setup settings you want:
    - **Add crabfarm to PATH** lets you type `crabfarm` in any new terminal.
@@ -84,7 +84,7 @@ If you also want to avoid the prompt entirely, let the notebook listen on the lo
 
 ## 5. VPN, Tailscale or another network
 
-Machines find each other automatically on the same local network. Across a VPN (or Tailscale), tell each node where the others are. Open `%APPDATA%\renner\crabfarm\data\config.toml` (create it if it does not exist) and add:
+Machines find each other automatically on the same local network. Across a VPN (or Tailscale), tell each node where the others are. Open `%APPDATA%\tanynguyen97\crabfarm\data\config.toml` (create it if it does not exist) and add:
 
 ```toml
 peers = ["desktop.my-tailnet.ts.net:47070"]
@@ -226,7 +226,7 @@ Run Doctor inside the affected project to include project checks.
 - **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
 - **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.
 - **Version mismatch**: an error like `peer speaks protocol 14, this node speaks 15` means the machines run incompatible protocols. Install matching crabfarm versions on all machines and restart their nodes.
-- **The log**: `%APPDATA%\renner\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
+- **The log**: `%APPDATA%\tanynguyen97\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
 
 Stop or restart a node with **Stop/Restart node** in the sidebar. This does not
 change startup at sign-in.
@@ -400,7 +400,7 @@ crabfarm node --stop    # stop without changing startup at sign-in
 Install from a terminal. It never uses sudo and puts the programs in `~/.local/bin`:
 
 ```sh
-curl -fsSL https://github.com/rennerdo30/crabfarm/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/tanynguyen97/crabfarm/releases/latest/download/install.sh | sh
 ```
 
 (Or download `install.sh` and the archive, then run
@@ -413,4 +413,4 @@ login through a LaunchAgent on macOS or a systemd user service on Linux.
 For experimental mixed-OS delegation, see the [Mac worker trial](#try-a-mac-as-a-worker-for-a-windows-build).
 Config paths are
 `~/.local/share/crabfarm/config.toml` on Linux and
-`~/Library/Application Support/dev.renner.crabfarm/config.toml` on macOS.
+`~/Library/Application Support/dev.tanynguyen97.crabfarm/config.toml` on macOS.

@@ -23,7 +23,7 @@ def publication_plan(start_at, exists):
 def published(package, version):
     request = urllib.request.Request(
         f"https://crates.io/api/v1/crates/{package}/{version}",
-        headers={"User-Agent": "crabfarm-release (github.com/rennerdo30/crabfarm)"},
+        headers={"User-Agent": "crabfarm-release (github.com/tanynguyen97/crabfarm)"},
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
