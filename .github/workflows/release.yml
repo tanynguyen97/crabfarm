@@ -107,6 +107,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify.outputs.sha }}
+          # The UI classifies stable builds from the matching version tag.
+          fetch-depth: 0
           persist-credentials: false
       - name: Tag matches the crate version
         run: |
@@ -123,6 +125,18 @@ jobs:
         run: |
           cargo build --release --locked
           cargo test --release --locked
+      - name: Install Linux UI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev
+      # UI is a non-default workspace member; build it explicitly on every target.
+      - name: Release UI build and test
+        run: |
+          cargo build --release --locked -p crabfarm-ui --bin crabfarm-ui
+          cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
       - name: Stage package
         run: |
           set -euo pipefail
@@ -136,6 +150,7 @@ jobs:
           cp "target/release/${exe/crabfarm/crabfarmd}" "dist/$dir/"
           # `cargo crabfarm <args>` = `crabfarm cargo <args>`.
           cp "target/release/${exe/crabfarm/cargo-crabfarm}" "dist/$dir/"
+          cp "target/release/${exe/crabfarm/crabfarm-ui}" "dist/$dir/"
           cp LICENSE README.md "dist/$dir/"
           echo "PKG_DIR=$dir" >> "$GITHUB_ENV"
       - name: Archive (tar.gz)
@@ -261,7 +276,7 @@ jobs:
           awk -v v="$version" '$0 ~ "^## "v"[[:space:]]*$" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md || true
           {
             echo
-            echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\` and \`cargo-crabfarm\` on your PATH); or run \`cargo install crabfarm\`. Guide: https://crabfarm.renner.dev/guide.html"
+            echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH); or run \`cargo install crabfarm\`. Guide: https://crabfarm.renner.dev/guide.html"
             echo "Check every download against SHA256SUMS.txt, or verify its provenance with \`gh attestation verify <archive> --repo $GH_REPO\`."
           } >> notes.md
           flags=(--draft --verify-tag --title "crabfarm $RELEASE_TAG" --notes-file notes.md)

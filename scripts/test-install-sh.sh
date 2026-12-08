@@ -18,6 +18,7 @@ mkdir -p "$tmp/rel/$name"
 printf '#!/bin/sh\necho crabfarm 9.9.9\n' > "$tmp/rel/$name/crabfarm"
 printf '#!/bin/sh\necho crabfarmd\n' > "$tmp/rel/$name/crabfarmd"
 printf '#!/bin/sh\necho cargo-crabfarm\n' > "$tmp/rel/$name/cargo-crabfarm"
+printf '#!/bin/sh\necho crabfarm-ui\n' > "$tmp/rel/$name/crabfarm-ui"
 tar -C "$tmp/rel" -czf "$tmp/rel/$name.tar.gz" "$name"
 rm -rf "$tmp/rel/$name"
 printf '%s  %s\n' "$(sha "$tmp/rel/$name.tar.gz")" "$name.tar.gz" > "$tmp/rel/SHA256SUMS.txt"
@@ -29,6 +30,8 @@ run "$tmp/rel/$name.tar.gz" > "$tmp/out1" 2>&1 || { cat "$tmp/out1"; fail "insta
 [ -x "$tmp/bin/crabfarm" ] && [ -x "$tmp/bin/crabfarmd" ] && [ -x "$tmp/bin/cargo-crabfarm" ] || fail "programs not installed"
 [ "$("$tmp/bin/crabfarm")" = "crabfarm 9.9.9" ] || fail "wrong program installed"
 grep -q "not on your PATH" "$tmp/out1" || fail "no PATH hint"
+[ -x "$tmp/bin/crabfarm-ui" ] || fail "UI not installed"
+[ "$("$tmp/bin/crabfarm-ui")" = "crabfarm-ui" ] || fail "wrong UI installed"
 
 echo "2. download through a base URL"
 rm -rf "$tmp/bin"
@@ -36,7 +39,7 @@ rm -rf "$tmp/bin"
 up=$(cygpath -m "$tmp/rel" 2>/dev/null || echo "$tmp/rel")
 case "$up" in /*) url="file://$up" ;; *) url="file:///$up" ;; esac
 CRABFARM_BASE_URL="$url" run > "$tmp/out2" 2>&1 || { cat "$tmp/out2"; fail "download install failed"; }
-[ -x "$tmp/bin/crabfarmd" ] || fail "download: not installed"
+[ -x "$tmp/bin/crabfarmd" ] && [ -x "$tmp/bin/crabfarm-ui" ] || fail "download: programs not installed"
 
 echo "3. a wrong checksum installs nothing"
 rm -rf "$tmp/bin"
@@ -52,5 +55,15 @@ if run "$tmp/rel/$name.tar.gz" > "$tmp/out4" 2>&1; then fail "installed without 
 
 echo "5. no profile file was written"
 [ -z "$(ls -A "$HOME")" ] || fail "install.sh wrote into HOME: $(ls -A "$HOME")"
+
+echo "6. an older archive without the UI still installs"
+mkdir -p "$tmp/legacy"
+tar -xzf "$tmp/rel/$name.tar.gz" -C "$tmp/legacy"
+rm "$tmp/legacy/$name/crabfarm-ui"
+tar -C "$tmp/legacy" -czf "$tmp/rel/$name.tar.gz" "$name"
+printf '%s  %s\n' "$(sha "$tmp/rel/$name.tar.gz")" "$name.tar.gz" > "$tmp/rel/SHA256SUMS.txt"
+run "$tmp/rel/$name.tar.gz" > "$tmp/out6" 2>&1 || { cat "$tmp/out6"; fail "legacy install failed"; }
+[ -x "$tmp/bin/crabfarm" ] && [ -x "$tmp/bin/crabfarmd" ] && [ -x "$tmp/bin/cargo-crabfarm" ] || fail "legacy programs not installed"
+[ ! -e "$tmp/bin/crabfarm-ui" ] || fail "unexpected legacy UI"
 
 echo "install.sh tests passed."
