@@ -17,7 +17,7 @@ pub(crate) enum CrossStyleRefusal {
     SourceInclusion,
     #[error("cannot tokenize cross-style Rust source or cfg")]
     Tokens,
-    #[error("cross-style arguments cannot contain line breaks")]
+    #[error("compiler response-file arguments cannot contain line breaks")]
     Arguments,
 }
 

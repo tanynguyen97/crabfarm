@@ -150,6 +150,42 @@ async fn collect(
 
 const SRC: &str = "pub fn answer() -> u32 {\n    let unused = 1;\n    42\n}\n";
 
+/// Sandbox paths can push a large workspace invocation beyond CreateProcessW's
+/// 32,767 UTF-16 code-unit limit even when Cargo's original command fits.
+#[cfg(windows)]
+#[tokio::test]
+async fn builds_lib_with_long_windows_command_line() {
+    let f = fixture();
+    let src = r#"#[cfg(not(cf_check = "spaces Ω \"quoted\" \\ tail"))]
+compile_error!("cfg argument changed");
+pub fn answer() -> u32 { 42 }
+"#;
+    let mut spec = lib_spec(&f, src, false);
+    spec.args.push(Arg::Plain(
+        r#"--cfg=cf_check="spaces Ω \"quoted\" \\ tail""#.into(),
+    ));
+    let padding: Vec<_> = (0..500)
+        .map(|i| format!("--cfg=cf_padding=\"{i}_{}\"", "x".repeat(64)))
+        .collect();
+    // Even without quoting, paths or remaps, these exceed the OS limit.
+    assert!(
+        padding
+            .iter()
+            .map(|arg| arg.encode_utf16().count())
+            .sum::<usize>()
+            > 32_767
+    );
+    spec.args.extend(padding.into_iter().map(Arg::Plain));
+    let c = ctx(&f, Duration::from_secs(120));
+    let (res, evs) = collect(&c, &spec, &f.tc, CancellationToken::new()).await;
+    res.unwrap();
+    assert!(matches!(evs.last(), Some(ExecEvent::Exit(0))), "{evs:?}");
+    assert!(evs.iter().any(|event| matches!(
+        event, ExecEvent::Output { path, .. } if path.path.ends_with(".rlib")
+    )));
+    assert!(std::fs::read_dir(&f.jobs).unwrap().next().is_none());
+}
+
 #[tokio::test]
 async fn builds_lib_end_to_end() {
     let f = fixture();
