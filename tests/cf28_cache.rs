@@ -2192,7 +2192,9 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
             .env("CRABFARM_LOG", "debug");
         cmd
     };
-    let baseline = run(command(&local_home, "build"), 120);
+    // Give the cold MSVC Cargo build on release runners enough time to finish
+    // this deliberate local baseline before starting nodes to test delegation.
+    let baseline = run(command(&local_home, "build"), 300);
     assert!(baseline.ok, "{}", baseline.stderr);
     let executable = target.join("debug/link_fixture.exe");
     let local_bytes = std::fs::read(&executable).unwrap();
