@@ -90,6 +90,9 @@ installs the ARM Rust target, and cross-compiles all four executables and their
 test harnesses. Those ARM tests are compiled with `--no-run`; they are not executed
 on Intel. The separate Intel macOS job still executes its tests. This recovery
 mode does not claim native ARM runtime validation and is off by default.
+Routine macOS CI uses `macos-15-intel` so reviews can run backend and UI tests
+without consuming the scarce ARM runner pool; normal release builds still test
+both macOS architectures natively.
 
 The owner reviews the draft and publishes it.
 
