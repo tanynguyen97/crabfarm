@@ -133,11 +133,11 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin
           echo 'CARGO_BUILD_TARGET=aarch64-apple-darwin' >> "$GITHUB_ENV"
-          echo 'CROSS_COMPILE=true' >> "$GITHUB_ENV"
+          echo 'CRABFARM_RELEASE_CROSS=true' >> "$GITHUB_ENV"
       - name: Release build and test
         run: |
           cargo build --release --locked
-          if [ "${CROSS_COMPILE:-false}" = true ]; then
+          if [ "${CRABFARM_RELEASE_CROSS:-false}" = true ]; then
             cargo test --release --locked --no-run
           else
             cargo test --release --locked
@@ -153,7 +153,7 @@ jobs:
       - name: Release UI build and test
         run: |
           cargo build --release --locked -p crabfarm-ui --bin crabfarm-ui
-          if [ "${CROSS_COMPILE:-false}" = true ]; then
+          if [ "${CRABFARM_RELEASE_CROSS:-false}" = true ]; then
             cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui --no-run
           else
             cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
