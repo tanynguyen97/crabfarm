@@ -149,9 +149,7 @@ impl Dashboard {
             b,
             format!("Installed version: {}", env!("CARGO_PKG_VERSION")),
         );
-        if self.updates.enabled() {
-            note(b, self.updates.message());
-        }
+        note(b, self.updates.message());
         note(
             b,
             format!(
@@ -166,13 +164,13 @@ impl Dashboard {
             vec![(
                 "Check for updates",
                 Action::CheckUpdate,
-                self.updates.enabled() && !self.updates.busy() && !self.updates.restart(),
+                !self.updates.busy() && !self.updates.restart(),
             )],
         );
         if !self.updates.enabled() {
             note(
                 b,
-                "Updates are available only for stable, installer-owned builds using the sign-in data home. Portable and development builds are not modified.",
+                "All builds can check for updates. Installing updates requires a stable, installer-owned build using the sign-in data home. Install updates manually for portable, experimental and development builds.",
             );
             return;
         }

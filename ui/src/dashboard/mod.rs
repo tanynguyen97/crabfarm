@@ -382,7 +382,7 @@ impl Dashboard {
             );
         }
         Subscription::batch([
-            if self.updates.enabled() {
+            if self.updates.enabled() || self.updates.busy() {
                 iced::time::every(std::time::Duration::from_millis(if self.updates.busy() {
                     250
                 } else {

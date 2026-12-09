@@ -73,6 +73,41 @@ fn completed_checks_record_local_time_for_success_and_failure() {
         assert!(ui.blocks.iter().any(|block| matches!(block,
             super::super::Block::Text { content, .. } if content.text() == expected
         )));
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            super::super::Block::Text { content, .. } if content.text() == ui.updates.message()
+        )));
         assert!(!ui.updates.message().contains("private error"));
     }
+}
+
+#[test]
+fn discovering_a_release_does_not_allow_installing_a_portable_build() {
+    let (mut updates, sender) = fixture();
+    sender
+        .send(Event::Checked(Ok(Some(Release {
+            version: update::Version::parse("99.0.0").unwrap(),
+            tag: "v99.0.0".into(),
+            assets: vec![],
+        }))))
+        .unwrap();
+    assert!(updates.tick());
+    assert!(updates.message().contains("99.0.0"));
+    assert!(!updates.can_install());
+    updates.set_auto_install(true);
+    assert!(!updates.auto_install());
+}
+
+#[test]
+fn manual_checks_poll_only_while_the_worker_is_active() {
+    let (state, _requests, _replies) = crate::state::State::for_test();
+    let mut ui = super::super::Dashboard::with_state(state, iced::window::Id::unique());
+    let idle_subscriptions = ui.subscription().units();
+    let (updates, sender) = fixture();
+    ui.updates = updates;
+    assert_eq!(ui.subscription().units(), idle_subscriptions + 1);
+    sender.send(Event::Checked(Ok(None))).unwrap();
+    let _ = ui.update(super::super::Message::UpdateTick);
+    assert_eq!(ui.subscription().units(), idle_subscriptions);
+    assert!(ui.updates.last_checked().is_some());
+    assert_eq!(ui.updates.message(), "No newer supported stable release.");
 }

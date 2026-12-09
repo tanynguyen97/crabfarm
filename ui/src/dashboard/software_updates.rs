@@ -29,7 +29,7 @@ impl Default for Updates {
             release: None,
             next_check: Instant::now(),
             last_checked: None,
-            message: "Checking for updates…".into(),
+            message: "Updates have not been checked.".into(),
             restart: false,
             installing: false,
             auto_install: false,
@@ -65,7 +65,7 @@ impl Updates {
     }
 
     pub(super) fn can_install(&self) -> bool {
-        self.release.is_some() && !self.busy() && !self.restart
+        self.supported && self.release.is_some() && !self.busy() && !self.restart
     }
 
     pub(super) fn message(&self) -> &str {
@@ -85,7 +85,7 @@ impl Updates {
     }
 
     pub(super) fn check(&mut self) {
-        if !self.supported || self.busy() || self.restart {
+        if self.busy() || self.restart {
             return;
         }
         self.next_check = Instant::now() + Duration::from_secs(6 * 60 * 60);

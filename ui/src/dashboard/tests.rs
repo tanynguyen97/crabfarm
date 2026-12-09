@@ -238,7 +238,7 @@ fn every_page_composes_without_farm_operations() {
 }
 
 #[test]
-fn software_updates_always_show_check_button_and_last_checked() {
+fn software_updates_allow_manual_checks_without_installation_support() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Settings;
     ui.settings_section = SettingsSection::Updates;
@@ -251,7 +251,8 @@ fn software_updates_always_show_check_button_and_last_checked() {
         }),
         _ => None,
     });
-    assert_eq!(enabled, Some(ui.updates.enabled()));
+    assert!(!ui.updates.enabled(), "fixture must not be installer-owned");
+    assert_eq!(enabled, Some(true));
     assert!(requests.try_recv().is_err());
 }
 

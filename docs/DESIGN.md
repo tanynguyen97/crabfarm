@@ -832,13 +832,17 @@ cleanup without terminating the process that still uses that executable.
 
 CLI and desktop updates fetch releases only from `tanynguyen97/crabfarm` on GitHub; upstream release assets are refused.
 
-Desktop updates reuse the management release client. Only stable, installer-owned
-builds using the sign-in data home can update; Windows setup currently supports
+Desktop updates reuse the management release client. All channels, including
+experimental and development builds, can manually check for newer supported
+stable releases. Only stable, installer-owned builds using the sign-in data home
+can install updates; Windows setup currently supports
 x86-64 only. Release selection requires a desktop capability marker, checksums
 and the host installer/archive. The UI checks at startup and every six hours
 on an independent worker. Software updates always shows a Check for updates
-button, disabled when desktop updates are unsupported or an update operation
-is active. Last checked shows the completion time of the latest automatic or
+button, disabled while an update operation is active or a UI restart is pending.
+Manual checks do not require installer ownership or the sign-in data home and
+never modify the installation. Automatic checks remain limited to supported
+installations. Last checked shows the completion time of the latest automatic or
 manual check in the local time zone (including its UTC offset), including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit

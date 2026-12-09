@@ -184,10 +184,9 @@ pub fn desktop_supported() -> bool {
         )
 }
 
+/// Read-only release discovery, available to every build and installation kind.
+/// Installation eligibility is checked separately by `apply_desktop`.
 pub fn check_desktop() -> anyhow::Result<Option<Release>> {
-    if !desktop_supported() {
-        bail!("desktop update requires an installer-owned installation and the sign-in data home");
-    }
     Ok(desktop_release(
         &fetch_releases(&agent())?,
         &current_version(),
