@@ -77,7 +77,9 @@ it with Enter/Space to expand or collapse it. Startup has its own Settings subta
 changing the selected folder clears previous check results.
 
 Machines opens with connected peers, compatible available remote slots, serving
-jobs and offline peers. **Show farm map** reveals the optional topology view.
+jobs and offline peers, followed by the farm map by default. **Hide farm map**
+collapses the map. Its node tiles have equal heights; the owner has a soft accent
+background and border. Hover a node name to see its full text.
 Machine cards show role, connection and work-admission badges plus capacity metrics
 and slot utilization bars. This machine remains visible while stopped, with node
 and build-settings shortcuts. **Connection & toolchains** reveals peer addresses

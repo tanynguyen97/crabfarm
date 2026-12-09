@@ -298,7 +298,7 @@ impl Dashboard {
             activity_highlights: Default::default(),
             filters: JobFilters::default(),
             expanded: Default::default(),
-            farm_map: false,
+            farm_map: true,
             blocks: vec![],
             dialog_blocks: vec![],
             status: text_editor::Content::new(),

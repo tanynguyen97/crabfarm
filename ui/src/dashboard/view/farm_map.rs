@@ -1,8 +1,8 @@
-//! Responsive diagram of farm membership, using the same role colors as cards.
+//! Responsive farm diagram with uniform tiles and subtle owner emphasis.
 use super::super::{MachineRole, Message, style};
 use iced::{
     Element, Length, Point, Theme,
-    widget::{self, column, container, row, text},
+    widget::{self, column, container, row, text, tooltip},
 };
 
 pub(crate) struct FarmMachine {
@@ -16,30 +16,56 @@ pub(super) fn view(machines: &[FarmMachine]) -> Element<'_, Message> {
     let mut peers = row![].spacing(12).align_y(iced::Alignment::End);
     for machine in machines {
         let role = machine.role;
+        let name = if machine.name.is_empty() {
+            "This machine"
+        } else {
+            &machine.name
+        };
         let node = container(
             column![
-                text(if machine.name.is_empty() {
-                    "This machine"
-                } else {
-                    &machine.name
-                })
-                .font(style::HEADING)
-                .size(style::BODY_SIZE)
-                .wrapping(widget::text::Wrapping::WordOrGlyph),
-                text(role.label()).size(style::CAPTION_SIZE),
+                tooltip(
+                    container(
+                        text(name)
+                            .font(style::HEADING)
+                            .size(style::BODY_SIZE)
+                            .line_height(iced::Pixels(18.))
+                            .wrapping(widget::text::Wrapping::WordOrGlyph),
+                    )
+                    .width(Length::Fill)
+                    .height(36)
+                    .clip(true),
+                    text(name).size(style::BODY_SIZE),
+                    tooltip::Position::Bottom,
+                )
+                .padding(8)
+                .style(style::card),
+                text(role.label())
+                    .size(style::CAPTION_SIZE)
+                    .line_height(iced::Pixels(16.))
+                    .width(Length::Fill)
+                    .height(32),
                 text(if machine.local {
                     format!("This machine · {}", machine.connection)
                 } else {
                     machine.connection.into()
                 })
-                .size(style::CAPTION_SIZE),
+                .size(style::CAPTION_SIZE)
+                .line_height(iced::Pixels(16.))
+                .width(Length::Fill)
+                .height(32),
             ]
             .spacing(5),
         )
+        // Two lines for each field keep every tile and connector aligned.
         .padding(12)
         .width(166)
         .style(move |theme| {
-            let (fill, foreground, outline) = style::machine_colors(theme, role);
+            let (fill, foreground, outline) = if role == MachineRole::Owner {
+                let c = style::colors(theme);
+                (c.accent_soft, c.text, c.accent)
+            } else {
+                style::machine_colors(theme, role)
+            };
             container::Style {
                 text_color: Some(foreground),
                 background: Some(fill.into()),

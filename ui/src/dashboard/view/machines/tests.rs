@@ -37,10 +37,10 @@ fn text(ui: &Dashboard) -> String {
 }
 
 #[test]
-fn summary_leads_with_capacity_and_keeps_the_map_optional() {
+fn summary_leads_with_capacity_and_shows_the_map_by_default() {
     let ui = fixture();
     assert!(text(&ui).contains("Farm at a glance"));
-    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
     assert!(text(&ui).contains("Garden PC"));
     assert!(text(&ui).contains("Offline desktop"));
     let metrics = ui

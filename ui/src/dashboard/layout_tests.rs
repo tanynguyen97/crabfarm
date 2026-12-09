@@ -1184,3 +1184,62 @@ fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
         }
     }
 }
+
+#[test]
+fn farm_map_tiles_have_equal_heights_across_wrapped_rows() {
+    use view::farm_map::FarmMachine;
+    let machines = vec![
+        FarmMachine {
+            name: "PC".into(),
+            role: MachineRole::Owner,
+            local: true,
+            connection: "Connected",
+        },
+        FarmMachine {
+            name: "Office build workstation".into(),
+            role: MachineRole::Member,
+            local: false,
+            connection: "Job connections failing",
+        },
+        FarmMachine {
+            name: "W".repeat(64),
+            role: MachineRole::Unknown,
+            local: false,
+            connection: "Offline",
+        },
+        FarmMachine {
+            name: String::new(),
+            role: MachineRole::NoFarm,
+            local: true,
+            connection: "Node status unavailable",
+        },
+    ];
+    let blocks = [Block::FarmMap(machines)];
+    let ui = fixture();
+    let renderer = styled_renderer();
+    for width in [344., 700.] {
+        let mut element = ui.render_blocks(&blocks, false);
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 1000.)),
+        );
+        let peers = node.children()[0].children()[0].children();
+        assert_eq!(peers.len(), 4);
+        let first = peers[0].children()[0].size();
+        for peer in peers {
+            assert_eq!(
+                peer.children()[0].size(),
+                first,
+                "all node tiles must match at width {width}"
+            );
+            assert_eq!(
+                peer.children()[1].size().height,
+                24.,
+                "connectors keep their height"
+            );
+        }
+        assert_eq!(peers[0].bounds().y == peers[2].bounds().y, width == 700.);
+    }
+}

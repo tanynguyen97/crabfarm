@@ -1557,7 +1557,7 @@ fn cache_page_separates_input_and_result_reuse_and_allows_disabling_worktree_sha
 }
 
 #[test]
-fn machines_can_open_farm_diagram_without_a_backend_request() {
+fn machines_can_hide_and_restore_default_farm_diagram_without_a_backend_request() {
     let (mut ui, requests) = fixture();
     let mut status = snapshot();
     status.in_farm = true;
@@ -1566,12 +1566,12 @@ fn machines_can_open_farm_diagram_without_a_backend_request() {
     ui.state.snapshot = Some(Box::new(status));
     ui.state.tab = Tab::Machines;
     ui.rebuild();
-    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
-    let _ = ui.update(Message::Act(Action::FarmMap));
     assert!(ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
+    let _ = ui.update(Message::Act(Action::FarmMap));
+    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
     assert!(page_text(&ui).contains("legion-5-pro"));
     let _ = ui.update(Message::Act(Action::FarmMap));
-    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))));
     assert!(requests.try_recv().is_err());
 }
 

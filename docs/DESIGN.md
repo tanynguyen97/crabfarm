@@ -243,13 +243,16 @@ peers. Available slots use the same accepting/reachable/compiler-target checks a
 Overview; capacity and serving counts show a dash until local status is available.
 Invitations are offered to the farm owner; members get guidance to ask the owner.
 Create/join, node-start and empty-farm guidance follow the observed farm state.
-**Show farm map** expands a responsive diagram of named machines, roles and their
-connections to this machine above a shared peer-to-peer build lane. It does not
-infer connections between remote peers and is collapsed by default. Toggling it
-is local UI state and remains available during background operations. Owner tiles
-and role badges use the selected accent; members use secondary colors, and unknown
-roles stay neutral. Cards use matching role borders; owner cards have a soft accent
-background. Roles and connection/admission states are labeled as well as colored.
+**Farm at a glance** shows a responsive farm map by default, with named machines,
+roles and their connections to this machine above a shared peer-to-peer build lane.
+It does not infer connections between remote peers. **Hide farm map** collapses it;
+toggling it is local UI state and remains available during background operations.
+Map tiles have equal heights, reserving two lines each for names, roles and
+connection labels. Hovering a name shows it in full. Owner tiles use a soft accent
+background and accent border for modest emphasis; owner role badges use the
+selected accent. Members use secondary colors, and unknown roles stay neutral.
+Cards use matching role borders; owner cards have a soft accent background.
+Roles and connection/admission states are labeled as well as colored.
 Each machine has a card with its name, identity/role, connection and work-admission
 badges, host triple and capacity metrics. Serving/local slot counts have utilization
 bars; local queue and delegated work stay separate. Unknown local slot limits show
