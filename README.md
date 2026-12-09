@@ -8,8 +8,15 @@ Put your other machines to work on your Rust builds. Crabfarm wraps `rustc`,
 sends eligible compilation jobs to available peers, and restores their outputs
 for Cargo. Each machine can submit work, compile for others, or do both.
 
+![Crabfarm sharing Rust compilation across connected machines, with remote capacity and an active worker](assets/screenshots/machines-light.png)
+
+**Turn spare CPU capacity into a shared Rust build farm.** See connected workers,
+available remote slots and compilation activity in the desktop app.
+The screenshot uses sample data rendered by the actual UI;
+[screenshot sources](assets/screenshots/README.md) explain how to regenerate it.
+
 This is the independently maintained [tanynguyen97/crabfarm](https://github.com/tanynguyen97/crabfarm)
-fork. Build and setup instructions below apply to this repository.
+fork. Setup instructions below apply to this repository.
 
 The CLI and daemon build on Windows, macOS and Linux. **Distributed compilation
 currently targets Windows-to-Windows farms with matching Rust compilers.**
@@ -38,40 +45,6 @@ machine. For Windows-target checks and local MSVC linking from a Mac, see the
 - **Build visibility.** Live status, persistent job activity, aggregate Cargo
   build reports and diagnostics show where work runs and why it falls back.
 
-## Build this fork
-
-Install [Rust through rustup](https://rustup.rs/) and your platform's native
-linker/build tools. The repository pins Rust 1.100.0 in
-[rust-toolchain.toml](rust-toolchain.toml). Windows MSVC builds need Visual Studio
-Build Tools with the C++ toolchain and Windows SDK.
-
-```sh
-git clone https://github.com/tanynguyen97/crabfarm.git
-cd crabfarm
-cargo build -p crabfarm --release --locked
-```
-
-This builds `crabfarm`, `crabfarmd` and `cargo-crabfarm`. Add the desktop companion
-with:
-
-```sh
-cargo build -p crabfarm-ui --release --locked
-```
-
-Cargo normally writes executables to `target/release/` (`.exe` on Windows); a
-machine-local Cargo configuration may select another target directory. Copy the
-executables to a stable folder on each machine, keeping the UI beside the
-matching CLI and daemon. Put that folder on your `PATH` to use the commands below.
-
-Use builds from this fork throughout the farm, and update wrappers and nodes
-together when the wire protocol changes. The optional UI is built separately;
-ordinary backend builds do not compile its GUI dependencies. Run `crabfarm ui`
-to open the installed companion detached; repeated launches reopen its existing
-window. See the
-[companion guide](ui/README.md#run) for native dependencies and development launch
-options. On Windows, use `./scripts/ui-worktree.ps1 Start` for an isolated
-development instance in a linked worktree.
-
 ## Connect your machines
 
 Use machines you own and trust, with compatible Rust toolchains installed and a
@@ -97,11 +70,6 @@ You can now run ordinary `cargo build --release` in that repository. **Overview*
 shows current capacity and activity; **Activity** shows individual jobs, cache
 reuse and local fallback reasons. Setup does not enable startup at sign-in;
 that is a separate option under **Settings → Startup**.
-
-![Machines page in the light theme, showing local and remote worker capacity](assets/screenshots/machines-light.png)
-
-The screenshot uses sample data rendered by the actual UI. See
-[screenshot sources](assets/screenshots/README.md) for regeneration instructions.
 
 ### Headless setup
 
@@ -175,6 +143,10 @@ remote uses an eligible free peer first; Prefer local uses local slots first.
 Adaptive prefers peers and queues local compiler starts across builds sharing
 the same data home until CPU and RAM headroom are available. Adaptive admission
 is an estimate, so it does not impose a hard memory limit on the build.
+
+![Build settings showing local and serving capacity and the Automatic, Prefer remote, Prefer local and Adaptive scheduling modes](assets/screenshots/builds-light.png)
+
+The native UI shows sample settings; see [screenshot sources](assets/screenshots/README.md).
 
 Release builds are a useful first test: incremental workspace compilation stays
 local by default. Linking, build-script execution, test harnesses and
@@ -255,6 +227,30 @@ libraries under `crates/`, and the optional `ui/` companion. Protocol, platform,
 compiler, storage, networking, node runtime and management have separate owners.
 The UI depends on management rather than the node engine. All packages share the
 root lockfile.
+
+Arrows point from a crate to its dependencies. The root application, node and
+management each depend on all five shared libraries below; library names in the
+lower block use the `crabfarm-` prefix.
+
+```text
+crabfarm-ui (ui/)
+    |
+    v
+crabfarm-management <--- crabfarm (root) ---> crabfarm-node
+    |                        |                  |
+    +------------------------+------------------+
+                             |
+                             v
+             Shared libraries (crates/)
+             compiler ---> platform, protocol
+             net --------> platform, protocol
+             storage ----> protocol
+             platform ---> protocol
+             protocol      (wire messages; base layer)
+```
+
+Management controls the node through authenticated IPC and the daemon executable.
+Node and management do not depend on each other.
 
 Read [CONTRIBUTING.md](docs/CONTRIBUTING.md) for package-aware checks, self-hosted
 build configuration and Windows worktree isolation. Before handing off changes,
