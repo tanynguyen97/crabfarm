@@ -13,6 +13,11 @@ on:
         description: 'Existing version tag to build (vX.Y.Z or vX.Y.Z-pre.N)'
         required: true
         type: string
+      macos_arm_cross_compile:
+        description: 'Build macOS ARM on Intel when native ARM runners are unavailable (tests compile only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -78,8 +83,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every target builds natively on a GitHub-hosted runner; nothing is
-        # cross-compiled. Labels checked 2026-12-09 against GitHub's
+        # Native builds by default; dispatch can cross-compile macOS ARM on
+        # Intel during ARM runner shortages. Labels checked 2026-12-09 against GitHub's
         # "GitHub-hosted runners" reference (docs.github.com, Standard
         # runners; all free on public repositories): windows-latest,
         # windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel,
@@ -93,7 +98,9 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, ext: tar.gz }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, ext: tar.gz }
           - { target: x86_64-apple-darwin, os: macos-15-intel, ext: tar.gz }
-          - { target: aarch64-apple-darwin, os: macos-15, ext: tar.gz }
+          - target: aarch64-apple-darwin
+            os: ${{ inputs.macos_arm_cross_compile && 'macos-15-intel' || 'macos-15' }}
+            ext: tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -121,10 +128,20 @@ jobs:
       # rust-toolchain.toml pins the toolchain; this installs it. No sccache
       # here: tag builds are rare and must not depend on a cache service.
       - run: rustup show active-toolchain
+      - name: Prepare optional macOS ARM cross build
+        if: matrix.target == 'aarch64-apple-darwin' && runner.arch == 'X64'
+        run: |
+          rustup target add aarch64-apple-darwin
+          echo 'CARGO_BUILD_TARGET=aarch64-apple-darwin' >> "$GITHUB_ENV"
+          echo 'CROSS_COMPILE=true' >> "$GITHUB_ENV"
       - name: Release build and test
         run: |
           cargo build --release --locked
-          cargo test --release --locked
+          if [ "${CROSS_COMPILE:-false}" = true ]; then
+            cargo test --release --locked --no-run
+          else
+            cargo test --release --locked
+          fi
       - name: Install Linux UI build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -136,7 +153,11 @@ jobs:
       - name: Release UI build and test
         run: |
           cargo build --release --locked -p crabfarm-ui --bin crabfarm-ui
-          cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
+          if [ "${CROSS_COMPILE:-false}" = true ]; then
+            cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui --no-run
+          else
+            cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
+          fi
       - name: Stage package
         run: |
           set -euo pipefail
@@ -145,12 +166,13 @@ jobs:
           exe=crabfarm
           case "${{ matrix.target }}" in *windows*) exe=crabfarm.exe ;; esac
           mkdir -p "dist/$dir"
-          cp "target/release/$exe" "dist/$dir/"
+          release_dir="target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}/release"
+          cp "$release_dir/$exe" "dist/$dir/"
           # The node without a console window (autostart and the installer start it).
-          cp "target/release/${exe/crabfarm/crabfarmd}" "dist/$dir/"
+          cp "$release_dir/${exe/crabfarm/crabfarmd}" "dist/$dir/"
           # `cargo crabfarm <args>` = `crabfarm cargo <args>`.
-          cp "target/release/${exe/crabfarm/cargo-crabfarm}" "dist/$dir/"
-          cp "target/release/${exe/crabfarm/crabfarm-ui}" "dist/$dir/"
+          cp "$release_dir/${exe/crabfarm/cargo-crabfarm}" "dist/$dir/"
+          cp "$release_dir/${exe/crabfarm/crabfarm-ui}" "dist/$dir/"
           cp LICENSE README.md "dist/$dir/"
           echo "PKG_DIR=$dir" >> "$GITHUB_ENV"
       - name: Archive (tar.gz)

@@ -45,7 +45,7 @@ Never run the crates.io workflow for a candidate.
 
 On the tag push:
 - It checks that the tagged commit is on `main` (`git merge-base --is-ancestor`) and that the tag matches the `Cargo.toml` version.
-- It builds, tests and packages, each natively on a GitHub-hosted runner:
+- By default it builds, tests and packages natively on GitHub-hosted runners:
 
   | Target | Runner | Archive |
   |---|---|---|
@@ -84,6 +84,12 @@ run `release.yml` from `main` with the existing tag as its `tag` input. The jobs
 still check out and package the verified tagged commit; the workflow changes do
 not require moving the release tag. macOS ARM builds use the explicit `macos-15`
 image to avoid relying on the moving `macos-latest` image during runner outages.
+If native ARM runners still cannot acquire jobs, dispatch with
+`macos_arm_cross_compile=true`: only the macOS ARM job uses `macos-15-intel`,
+installs the ARM Rust target, and cross-compiles all four executables and their
+test harnesses. Those ARM tests are compiled with `--no-run`; they are not executed
+on Intel. The separate Intel macOS job still executes its tests. This recovery
+mode does not claim native ARM runtime validation and is off by default.
 
 The owner reviews the draft and publishes it.
 
