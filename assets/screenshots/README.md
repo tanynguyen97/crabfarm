@@ -9,6 +9,7 @@ synthetic test data; the test does not connect to a farm or open a window.
 | README image | Renderer export |
 | --- | --- |
 | `machines-light.png` | `Machines-1080x760-light-orange.rgba` |
+| `builds-light.png` | `Settings-Builds-1080x760-light-orange.rgba` |
 | `appearance-dark.png` | `Settings-Appearance-1080x760-dark-orange.rgba` |
 
 To regenerate on Windows, ensure this worktree's UI is stopped, create a
@@ -22,7 +23,7 @@ New-Item -ItemType Directory -Force -Path $env:CRABFARM_UI_PREVIEW_DIR
 
 The helper inherits the existing Cargo crabfarm wrapper configuration. Run
 this Python snippet with Pillow installed, from the repository root and the
-same session, to convert only the two exports above to PNG:
+same session, to convert the exports above to PNG:
 
 ```python
 import os
@@ -32,6 +33,7 @@ from PIL import Image
 source = Path(os.environ["CRABFARM_UI_PREVIEW_DIR"])
 images = {
     "Machines-1080x760-light-orange.rgba": "machines-light.png",
+    "Settings-Builds-1080x760-light-orange.rgba": "builds-light.png",
     "Settings-Appearance-1080x760-dark-orange.rgba": "appearance-dark.png",
 }
 for raw, png in images.items():
