@@ -2,6 +2,7 @@ use super::*;
 use tray_icon::{MouseButton, MouseButtonState, Rect, TrayIconEvent, TrayIconId};
 
 #[test]
+#[cfg(windows)] // AppKit menu construction requires the main event thread.
 fn menu_contains_open_every_page_refresh_and_quit() {
     let (menu, actions) = create_menu().unwrap();
     assert_eq!(menu.items().len(), Tab::ALL.len() + 6);

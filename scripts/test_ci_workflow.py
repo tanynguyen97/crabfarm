@@ -55,6 +55,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(ui.index('uses: mozilla-actions/sccache-action@'),
                         ui.index('run: cargo fetch --locked'))
 
+    def test_linux_ui_checks_compile_and_run_status_notifier_tests(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertIn('  ui-linux:\n', workflow)
+        job = workflow.split('  ui-linux:\n', 1)[1].split('\n  #', 1)[0]
+        self.assertIn('runs-on: ubuntu-24.04', job)
+        self.assertIn('cargo clippy -p crabfarm-ui --all-targets --locked -- -D warnings', job)
+        self.assertIn('cargo test -p crabfarm-ui --locked', job)
+        self.assertIn('cargo build -p crabfarm -p crabfarm-ui --bins --locked', job)
+
     def test_release_builds_and_tests_ui_explicitly_on_every_platform(self):
         step = release_step('Release UI build and test')
         self.assertNotIn('if:', step)

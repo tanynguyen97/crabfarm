@@ -177,7 +177,6 @@ fn activity_search_remains_available_during_background_work() {
 }
 
 #[test]
-#[cfg(windows)]
 fn tray_page_shortcuts_preserve_open_dialog_and_inputs() {
     let (mut ui, requests) = fixture();
     let _ = ui.update(Message::Act(Action::Setup));
@@ -1760,4 +1759,40 @@ fn repeated_launch_wakes_and_restores_an_inactive_window_without_losing_dialog()
     assert!(!ui.wake.instance.as_ref().unwrap().open_requested());
     drop(ui);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn tray_restore_retains_dialog_inputs_and_does_not_control_the_node() {
+    let (mut ui, requests) = fixture();
+    ui.state.dialog = Some(Dialog::Setup);
+    ui.code = Zeroizing::new("retained input".into());
+    ui.state.tab = Tab::Machines;
+    ui.hidden = true;
+    ui.active = false;
+    let previous_window = ui.window;
+    let task = ui.restore();
+    assert!(!ui.hidden);
+    assert!(ui.active);
+    assert!(matches!(ui.state.dialog, Some(Dialog::Setup)));
+    assert_eq!(ui.code.as_str(), "retained input");
+    assert!(ui.state.tab == Tab::Machines);
+    assert!(task.units() > 0);
+    #[cfg(target_os = "linux")]
+    assert_ne!(
+        ui.window, previous_window,
+        "Wayland restores with a new presentation window"
+    );
+    #[cfg(not(target_os = "linux"))]
+    assert_eq!(ui.window, previous_window);
+    assert!(requests.try_recv().is_err());
+}
+#[test]
+fn tick_retains_tray_notifications_until_the_adapter_can_be_drained() {
+    use std::sync::atomic::Ordering;
+    let (mut ui, _) = fixture();
+    // Linux can deliver an action while registration is completing, before
+    // TrayReady transfers its receiver to the dashboard.
+    ui.wake.tray.store(true, Ordering::Release);
+    let _ = ui.update(Message::Tick);
+    assert!(ui.wake.tray.load(Ordering::Acquire));
 }

@@ -112,6 +112,8 @@ pub(crate) enum Message {
     #[cfg(not(windows))]
     SystemTheme(iced::theme::Mode),
     Opened(window::Id),
+    #[cfg(target_os = "linux")]
+    TrayReady(Option<crate::tray::Tray>),
     Window(window::Id, window::Event),
     Act(Action),
     Input(Input, Zeroizing<String>),
@@ -201,6 +203,7 @@ pub(crate) struct Dashboard {
     settings_section: SettingsSection,
     window: window::Id,
     active: bool,
+    hidden: bool,
     system_dark: bool,
     cache_settings: settings::CacheDraft,
     serving_slots: Option<String>,
@@ -225,7 +228,6 @@ pub(crate) struct Dashboard {
     dialog_blocks: Vec<Block>,
     status: text_editor::Content,
     wake: wake::Gate,
-    #[cfg(windows)]
     tray: Option<crate::tray::Tray>,
 }
 
@@ -276,6 +278,7 @@ impl Dashboard {
             settings_section: SettingsSection::default(),
             window,
             active: true,
+            hidden: false,
             #[cfg(windows)]
             system_dark: system_theme::is_dark(),
             #[cfg(not(windows))]
@@ -303,7 +306,6 @@ impl Dashboard {
             dialog_blocks: vec![],
             status: text_editor::Content::new(),
             wake,
-            #[cfg(windows)]
             tray: None,
         };
         this.rebuild();
@@ -343,8 +345,8 @@ impl Dashboard {
         style::settings()
     }
 
-    pub(crate) fn boot(instance: std::sync::Arc<crabfarm::ui::Instance>) -> (Self, Task<Message>) {
-        let (id, open) = window::open(window::Settings {
+    fn window_settings() -> window::Settings {
+        window::Settings {
             size: iced::Size::new(1080., 760.),
             min_size: Some(iced::Size::new(640., 520.)),
             position: window::Position::Centered,
@@ -352,7 +354,11 @@ impl Dashboard {
             icon: window::icon::from_rgba(include_bytes!("../../icons/tray.rgba").to_vec(), 32, 32)
                 .ok(),
             ..Default::default()
-        });
+        }
+    }
+
+    pub(crate) fn boot(instance: std::sync::Arc<crabfarm::ui::Instance>) -> (Self, Task<Message>) {
+        let (id, open) = window::open(Self::window_settings());
         let open = open.map(Message::Opened);
         #[cfg(not(windows))]
         let open = Task::batch([open, iced::system::theme().map(Message::SystemTheme)]);
@@ -445,7 +451,10 @@ impl Dashboard {
             Message::Opened(id) => {
                 crate::diagnostics::event("window_opened");
                 self.window = id;
-                #[cfg(windows)]
+                if self.tray.is_some() {
+                    return Task::none();
+                }
+                #[cfg(any(windows, target_os = "macos"))]
                 {
                     self.tray = crate::tray::Tray::new(self.wake.tray.clone());
                     crate::diagnostics::event(if self.tray.is_some() {
@@ -453,10 +462,36 @@ impl Dashboard {
                     } else {
                         "tray_unavailable"
                     });
+                    #[cfg(windows)]
                     if self.tray.is_some() {
                         return self.sync_minimize_to_tray();
                     }
                 }
+                #[cfg(target_os = "linux")]
+                {
+                    Task::perform(
+                        crate::tray::Tray::new(self.wake.tray.clone()),
+                        Message::TrayReady,
+                    )
+                }
+                #[cfg(not(target_os = "linux"))]
+                Task::none()
+            }
+            #[cfg(target_os = "linux")]
+            Message::TrayReady(tray) => {
+                if tray.is_none() {
+                    // Failed startup may publish a final service notification.
+                    // A successful adapter must retain any queued wake signal.
+                    self.wake
+                        .tray
+                        .store(false, std::sync::atomic::Ordering::Release);
+                }
+                self.tray = tray;
+                crate::diagnostics::event(if self.tray.is_some() {
+                    "tray_ready"
+                } else {
+                    "tray_unavailable"
+                });
                 Task::none()
             }
             Message::Window(id, event) if id == self.window => {
@@ -473,10 +508,18 @@ impl Dashboard {
                         if self.updates.installing() {
                             return Task::none();
                         }
-                        #[cfg(windows)]
-                        if crate::model::hide_to_tray(self.tray.is_some(), false) {
+                        if crate::model::hide_to_tray(
+                            self.tray.as_ref().is_some_and(|tray| tray.available()),
+                            false,
+                        ) {
                             crate::diagnostics::event("hide_to_tray");
                             self.active = false;
+                            self.hidden = true;
+                            // Wayland cannot hide a winit window. Keep the daemon and
+                            // dashboard alive and recreate only its presentation window.
+                            #[cfg(target_os = "linux")]
+                            return window::close(id);
+                            #[cfg(not(target_os = "linux"))]
                             return window::set_mode(id, window::Mode::Hidden);
                         }
                         crate::diagnostics::event("close_without_tray");
@@ -496,7 +539,6 @@ impl Dashboard {
                 {
                     tasks.push(self.restore());
                 }
-                #[cfg(windows)]
                 while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
                     match action {
                         crate::tray::TrayAction::Quit => {
@@ -513,6 +555,12 @@ impl Dashboard {
                             tasks.push(self.restore());
                         }
                         crate::tray::TrayAction::Open => tasks.push(self.restore()),
+                        #[cfg(any(target_os = "linux", test))]
+                        crate::tray::TrayAction::Availability(false) if self.hidden => {
+                            tasks.push(self.restore())
+                        }
+                        #[cfg(any(target_os = "linux", test))]
+                        crate::tray::TrayAction::Availability(_) => {}
                     }
                 }
                 #[cfg(windows)]
@@ -705,7 +753,6 @@ impl Dashboard {
         task
     }
 
-    #[cfg(windows)]
     fn tray_page(&mut self, tab: Tab) {
         // A tray shortcut changes only the underlying page, never dialog state.
         self.state.tab = tab;
@@ -726,6 +773,14 @@ impl Dashboard {
     fn restore(&mut self) -> Task<Message> {
         crate::diagnostics::event("restore_from_tray");
         self.active = true;
+        #[cfg(target_os = "linux")]
+        if self.hidden {
+            self.hidden = false;
+            let (id, open) = window::open(Self::window_settings());
+            self.window = id;
+            return open.map(Message::Opened);
+        }
+        self.hidden = false;
         Task::batch([
             window::set_mode(self.window, window::Mode::Windowed),
             window::minimize(self.window, false),
@@ -735,10 +790,7 @@ impl Dashboard {
 
     fn restart_updated_ui(&mut self) -> Task<Message> {
         crate::RESTART_UPDATED_UI.store(true, std::sync::atomic::Ordering::Relaxed);
-        #[cfg(windows)]
-        {
-            self.tray = None;
-        }
+        self.tray = None;
         iced::exit()
     }
 

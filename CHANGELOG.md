@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add macOS and Linux tray support with close-to-tray, Open/page shortcuts,
+  Refresh and Quit actions that keep the node running. Linux uses the desktop's
+  StatusNotifier host and restores the window if that host disappears.
+
 - Retain CI and GitHub release automation; remove unused Pages and crates.io
   workflows. Add Linux UI and Windows executable checks, skip compilation for
   known documentation-only PRs, and require successful CI for the exact tagged
