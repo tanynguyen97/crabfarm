@@ -48,6 +48,14 @@ class PlanTests(unittest.TestCase):
                     ["cargo", "test", "--locked"],
                 ])
 
+    def test_ci_changes_select_gate_regressions(self):
+        for path in ('.github/workflows/ci.yml', '.github/workflows/release.yml',
+                     'scripts/ci_plan.py', 'scripts/check_release_ci.py',
+                     'scripts/test_ci_gates.py', 'scripts/test_ci_workflow.py'):
+            with self.subTest(path=path):
+                self.assertIn(['python', '-B', '-m', 'unittest', 'discover',
+                               '-s', 'scripts', '-p', 'test_ci*.py'], self.plan(path))
+
     def test_docs_only_do_not_run_code_checks(self):
         self.assertEqual(self.plan("README.md", "docs/RELEASING.md"), [])
 

@@ -19,7 +19,10 @@ GLOBAL = {"Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain",
           "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml",
           ".cargo/config.example.toml"}
 DOC_TEST = {"docs/GETTING-STARTED.md", "website/guide.html"}
-TOOLING = {"scripts/test_affected.py", "scripts/test_test_affected.py",
+CI_TOOLING = {'.github/workflows/ci.yml', '.github/workflows/release.yml',
+              'scripts/ci_plan.py', 'scripts/check_release_ci.py',
+              'scripts/test_ci_gates.py', 'scripts/test_ci_workflow.py'}
+TOOLING = CI_TOOLING | {"scripts/test_affected.py", "scripts/test_test_affected.py",
             "scripts/test-affected.sh", "scripts/verify.sh",
              "scripts/install-git-hooks.sh", "scripts/ui-worktree.ps1", "scripts/test-ui-worktree.ps1",
              "scripts/release.ps1", "scripts/release-versions.ps1", "scripts/test-release-versions.ps1",
@@ -79,6 +82,9 @@ def build_plan(root, files, *, verify=False, metadata=None):
     if files & TOOLING or any(p.startswith(".githooks/") for p in files):
         commands.append(["python", "-B", "-m", "unittest", "discover",
                          "-s", "scripts", "-p", "test_test_affected.py"])
+    if files & CI_TOOLING:
+        commands.append(['python', '-B', '-m', 'unittest', 'discover',
+                         '-s', 'scripts', '-p', 'test_ci*.py'])
     if os.name == "nt" and files & {"scripts/ui-worktree.ps1", "scripts/test-ui-worktree.ps1"}:
         commands.append(["pwsh", "-NoProfile", "-File", "scripts/test-ui-worktree.ps1"])
     if files & {"scripts/publish_plan.py", "scripts/test_publish_plan.py"}:

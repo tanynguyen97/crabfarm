@@ -142,5 +142,5 @@ say "  crabfarm farm create          on the first machine (or: crabfarm farm joi
 say "  crabfarm service install      start the node at login (no sudo)"
 say "  crabfarm enable               in a Rust project, so plain cargo build uses the farm"
 say "  cargo crabfarm build          the same as crabfarm cargo build, without enable"
-say "Guide: https://tanynguyen97.github.io/crabfarm/guide.html"
+say "Guide: https://github.com/tanynguyen97/crabfarm/blob/main/docs/GETTING-STARTED.md"
 say "If a node is already running from an older install, restart it: crabfarm node --stop, then crabfarm service install"

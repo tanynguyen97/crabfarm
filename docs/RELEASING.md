@@ -1,6 +1,6 @@
 # Releasing crabfarm
 
-Every release needs the owner's yes. The script prepares and tags the commit, CI builds the packages and prepares a **draft** GitHub release, and publishing that draft is the owner's yes. The crates.io upload is a separate manual step. Nothing publishes on its own.
+Every release needs the owner's yes. The script prepares and tags the commit, CI builds the packages and prepares a **draft** GitHub release, and publishing that draft is the owner's yes. This fork distributes GitHub release artifacts; it has no crates.io publishing workflow. Nothing publishes on its own.
 
 ## Versions
 
@@ -39,12 +39,15 @@ Run the whole pipeline once with a release candidate tag, so the first public re
 3. Delete the draft (GitHub, Releases) and the tag (`git push origin :refs/tags/v1.0.0-rc.1`, then `git tag -d v1.0.0-rc.1`; the owner's yes, since it removes a remote ref). The `Release 1.0.0-rc.1` commit stays on `main`.
 4. Put the fixes the candidate showed into `## Unreleased` and cut `1.0.0` as usual.
 
-Never run the crates.io workflow for a candidate.
-
 ## What CI does ([`release.yml`](../.github/workflows/release.yml))
 
 On the tag push:
 - It checks that the tagged commit is on `main` (`git merge-base --is-ancestor`) and that the tag matches the `Cargo.toml` version.
+- Before any build, it waits up to 30 minutes for the latest `ci.yml` push run on
+  `main` for the exact resolved tag SHA. Failed, cancelled, or skipped CI blocks
+  the release. If CI has not finished by the deadline, rerun the release workflow
+  once CI succeeds. Main-push CI runs are retained rather than cancelled by a
+  newer push.
 - It builds, tests and packages, each natively on a GitHub-hosted runner:
 
   | Target | Runner | Archive |
@@ -60,7 +63,8 @@ On the tag push:
   `crabfarmd`, `cargo-crabfarm`, `crabfarm-ui`, `LICENSE` and `README.md` (the four
   Windows executables have an `.exe` suffix). CI explicitly builds and unit-tests
   the non-default UI member on all six native runners. Linux runners install the
-  X11/Wayland, keyboard and font development dependencies first. Keep all four
+  X11/Wayland, keyboard and font development dependencies first. Windows releases
+  also run the UI executable subsystem integration test. Keep all four
   executables together. Release checkouts include version tags so the UI can
   identify stable builds; prereleases still report `dev`.
 - On macOS and Linux, `install.sh` installs all four executables from the archive
@@ -73,7 +77,7 @@ On the tag push:
 - It attaches signed build provenance to every archive (GitHub artifact attestations, `actions/attest-build-provenance`; the `id-token` and `attestations` permissions exist only in that job). Verify a download with `gh attestation verify <archive> --repo tanynguyen97/crabfarm`.
 - It writes one `SHA256SUMS.txt` over all archives and creates a **draft** release with the changelog section as notes.
 - Before the draft is created the tag is resolved again and compared with the verified commit; a tag that moved in between stops the release.
-- Rerunning it (Actions, release, Run workflow, with the tag) refreshes a draft and never touches a published release.
+- Rerunning it (Actions, release, Run workflow, with the tag) refreshes draft assets, title and notes and never touches a published release.
 
 `macos-15-intel` is the last Intel Mac runner label GitHub offers on the free tier. When it is retired, build `x86_64-apple-darwin` on `macos-latest` after `rustup target add x86_64-apple-darwin`.
 
@@ -151,30 +155,21 @@ configured compiler wrapper.
 
 `./scripts/package.ps1 -Version 1.0.0-rc.1` compiles and runs `makensis` only (it needs `-MakeNsis <makensis.exe>` or the environment variable `CRABFARM_MAKENSIS`; without either it fetches the pinned NSIS into the git-ignored `artifacts/tools` cache); it installs nothing and changes no PATH, registry or autostart. `-Version` names the packages and the version the installer shows; `Cargo.toml` is untouched and the binaries keep reporting its version. Output: `artifacts/installer/` (git-ignored): the setup, the zip and `SHA256SUMS.txt`. Installing it is the tester's decision on the tester's machine.
 
-## crates.io
+## Distribution and website
 
-[`publish-crate.yml`](../.github/workflows/publish-crate.yml) is manual (Actions, publish-crate, Run workflow, with the tag). Run it after the GitHub release is published.
+Only `ci.yml` and `release.yml` are maintained as GitHub Actions workflows.
+There is no crates.io publishing or GitHub Pages deployment workflow. The
+`website/` sources remain in the repository; publishing them is a separate
+owner decision. Release notes link to the tagged getting-started guide in GitHub,
+so they do not depend on a deployed site or registry package.
 
-One-time setup by the owner (the agents never create secrets):
-1. Create a crates.io API token authorized for all eight publishable packages listed below (crates.io, Account Settings, API Tokens), not just `crabfarm`. First publication also requires permission to create the seven new library crates; a token limited to updating existing crates is insufficient. Have the owner check name availability and initial-publication permissions before running the workflow. Use the narrowest permissions crates.io supports and rotate the initial creation token to a package-scoped update token afterward.
-2. In the repository: Settings, Environments, New environment `crates-io`; add **Required reviewers** (the owner) so each upload needs an approval.
-3. Add the token as an **environment secret** named `CARGO_REGISTRY_TOKEN` in `crates-io` (not a repository secret; a repository secret would be readable by every workflow).
-
-The workflow checks out `refs/tags/<tag>`, runs `cargo package --workspace --exclude crabfarm-ui --locked` (which builds the packaged crates to verify them) in a step **without** the token, and only then publishes with `--locked --no-verify` and the token in that one step's environment. No compiled code (build scripts, proc macros) ever runs next to the token.
-
-All published workspace packages use the same version. Publish in dependency order: `crabfarm-protocol`, `crabfarm-platform`, `crabfarm-compiler`, `crabfarm-storage`, `crabfarm-net`, `crabfarm-node`, `crabfarm-management`, then `crabfarm`. The UI is unpublished and non-default. This preserves `cargo install crabfarm`; versioned path dependencies become registry dependencies in the archives. Cargo's multi-package packaging stages the selected dependencies locally for verification before they exist on crates.io. To resume a partially completed publication, rerun the workflow with the same tag and set `start_at` to the first package not yet published. Before exposing the token, the workflow checks that every skipped package has that exact version on crates.io. Missing versions or registry errors stop the run. Already published versions cannot be overwritten.
-
-**Switching to Trusted Publishing after the first release.** crates.io can issue a short-lived token over OIDC so no long-lived secret is stored, but each crate must already exist. Publish the first release with the token above, then configure the GitHub repository `tanynguyen97/crabfarm`, workflow `publish-crate.yml`, environment `crates-io` in **each of the eight crates'** Settings, Trusted Publishing. Follow the current crates.io authentication action's multi-crate instructions before replacing the stored token: the old single-crate setup is not sufficient. Give only the authentication/publish job `permissions: id-token: write`, pin the authentication action, and keep compilation and recovery validation token-free. Delete the stored secret and API token only after verifying authorization for every crate. Source: https://crates.io/docs/trusted-publishing.
-
-A crates.io version can never be overwritten, only yanked. `cargo package --list` shows what ships (`include` in `Cargo.toml`: `src`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, `README.md`, `CHANGELOG.md`, `docs/DESIGN.md`).
-
-## Website
-
-`website/` deploys to GitHub Pages as https://tanynguyen97.github.io/crabfarm ([`pages.yml`](../.github/workflows/pages.yml)) when it changes on `main`, or by hand. One-time setup by the owner:
-1. Settings, Pages, Source: **GitHub Actions**.
-2. Use the default project URL, `https://tanynguyen97.github.io/crabfarm/`, with no custom domain or `CNAME` file.
+The manifests retain synchronized package names and exact internal dependency
+requirements. Any future crates.io publication needs separate authorization,
+name/ownership checks and dependency-ordered verification for all eight backend
+packages; the UI remains unpublished. `scripts/publish_plan.py` remains available
+as a recovery-planning utility, but does not publish anything itself.
 
 ## What protects a download
 
 - **The checksum protects integrity, not authenticity.** It comes from the same release as the archive.
-- **The binaries are not code-signed.** Windows SmartScreen and macOS Gatekeeper may warn on the first run of a downloaded copy; `cargo install crabfarm` builds on your machine and has no such prompt. Signing is a separate owner decision.
+- **The binaries are not code-signed.** Windows SmartScreen and macOS Gatekeeper may warn on the first run of a downloaded copy. Building from source avoids downloading an unsigned executable. Signing is a separate owner decision.

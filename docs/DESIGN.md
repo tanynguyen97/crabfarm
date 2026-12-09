@@ -216,16 +216,20 @@ checks remain at the root. Unit-test modules are external adjacent
 `src/<module>/tests.rs` files, retaining private access through `mod tests`.
 All nine package versions and exact internal dependency
 requirements move together; the UI is never published. The release helper updates
-all manifests and the root lockfile, and publication supports explicit recovery
-after a partial upload (see `docs/RELEASING.md`). Release CI explicitly builds
-and unit-tests the non-default UI member on all six native Windows, macOS and
+all manifests and the root lockfile (see `docs/RELEASING.md`). This fork
+distributes GitHub artifacts without crates.io or Pages workflows. Release CI
+requires successful main-push CI for the exact tagged commit before building,
+and explicitly builds and unit-tests the non-default UI member on all six native Windows, macOS and
 Linux targets. Every archive includes the companion beside the three backend
 executables (`.exe` on Windows). Linux runners install the native UI development
 dependencies before compilation. The Unix installer copies the companion when
 present and remains compatible with older backend-only archives. The macOS
 companion ships as a standalone executable rather than an app bundle.
 Release checkouts include the version tags used by the UI build-channel
-classification.
+classification. Windows CI and releases execute the UI subsystem integration
+test; PR CI also builds/tests Linux and macOS UI. Known documentation-only PRs
+skip compilation except for documents with tested examples; every main push
+runs the full suite. The `CI required` aggregate validates all selected jobs.
 
 Local affected-check gates batch workspace formatting using explicit package
 selections before builds. Compiler commands remain package-scoped to preserve

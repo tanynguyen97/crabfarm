@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Retain CI and GitHub release automation; remove unused Pages and crates.io
+  workflows. Add Linux UI and Windows executable checks, skip compilation for
+  known documentation-only PRs, and require successful CI for the exact tagged
+  commit before building a release. Refresh draft notes on reruns and link
+  installation guidance directly to the repository.
+
 ## 1.1.3
 
 - Add read-only macOS setup diagnostics to Doctor and companion checks. Separate

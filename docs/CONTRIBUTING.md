@@ -185,7 +185,20 @@ UI compiler commands in both the gate and lifecycle helper use `--jobs 2` to
 leave memory headroom for UI dependencies and concurrent worktrees instead
 of inheriting high machine-wide backend parallelism. This is per invocation;
 it changes no persistent configuration, wrapper routing or test selection.
-CI remains the exhaustive cross-platform gate. No load tests or benchmarks are
+CI remains the exhaustive cross-platform gate for code changes and every push
+on `main`. PRs containing only known prose/static-site files skip compilation;
+`docs/GETTING-STARTED.md` and `website/guide.html` still select code checks because
+their examples have regression tests. Unknown paths conservatively select the
+full suite. Formatting runs once and dependency auditing runs on every change.
+Windows UI checks execute the subsystem integration test; Linux and macOS UI
+checks compile and test their native companion builds.
+
+Use the stable **CI required** check for branch protection. Its aggregate fails
+on any failed/cancelled selected job and accepts skipped compilation only for a
+successful documentation-only selection. Configure required PRs/checks in GitHub
+repository settings; workflow files do not enable branch protection themselves.
+Workflow and CI helper changes select the Python workflow/gate regressions in
+local hooks and verification. No load tests or benchmarks are
 selected by these scripts.
 
 CI audits licenses, advisories and sources for the whole workspace, including UI.
