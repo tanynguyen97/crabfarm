@@ -109,7 +109,6 @@ pub struct Appearance {
 }
 
 /// A tray is optional; explicit Quit must never be intercepted as hide-to-tray.
-#[cfg(any(windows, test))]
 pub fn hide_to_tray(tray_available: bool, quitting: bool) -> bool {
     tray_available && !quitting
 }

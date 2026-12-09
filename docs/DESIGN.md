@@ -329,7 +329,7 @@ exclusive file lock under `<home>/ui-instances`, keyed by its canonical executab
 path (case-insensitive on Windows). Repeated/concurrent launches exit successfully
 after leaving a coalesced `.open` file marker for the owner; its filtered transport
 timer consumes the marker and restores/focuses the existing window, including
-from the Windows tray. No network IPC or node/service changes are involved.
+from the desktop tray. No network IPC or node/service changes are involved.
 Locks release on exit or crash; lock files remain so competing launches always
 lock the same file object. Updated UI restarts release ownership before relaunch.
 Development UI instances may run independently per worktree or data home. The Windows
@@ -694,20 +694,32 @@ inherited PATH, not terminal aliases or absolute IDE Cargo paths. On Unix, insta
 the dispatcher leaves shell profiles unchanged; details explain how to obtain the
 required PATH line. Settings > Cargo routing contains this flow, and Overview surfaces it when a
 job connection needs attention.
-On Windows, closing the window hides it to the tray if available. Minimizing
+On Windows, macOS and Linux, closing hides the window when a tray is available.
+Minimizing on macOS/Linux retains normal OS behavior. On Windows, minimizing
 uses normal OS behavior by default. Settings provides a **Minimize to tray**
 checkbox, off by default; when enabled and a tray is available, both the system
 Minimize command and direct native minimization hide the window to the tray.
 The preference applies immediately and is saved alongside theme/accent in the
 current data home's `ui-appearance.conf` by the background worker. Existing
 preference files without this setting default to normal minimization.
-Left-clicking the tray icon restores and activates the UI. Only right-click
+On Windows/macOS, left-clicking restores and activates the UI. Only right-click
 opens its menu, which offers Open, shortcuts to all pages, Refresh status,
 and Quit app (keep node running). Page shortcuts restore the window without
 dismissing an open dialog; Refresh status uses the existing worker queue.
-Without a tray, close exits and minimize behaves normally. On macOS/Linux,
-closing exits normally (tray support is not implemented there yet). Exiting
-does not stop the independent node.
+Linux uses a StatusNotifierItem service over the session D-Bus, with the same
+menu and activation actions; the desktop host controls menu presentation.
+Tray registration is asynchronous and bounded to five seconds. It requires a
+StatusNotifier host, such as KDE Plasma or GNOME's AppIndicator extension;
+no host or extension is installed automatically. Tray availability gates hiding:
+without a usable tray, close exits and minimize behaves normally. Losing the
+Linux host restores the window and disables hiding until the host returns.
+Windows/macOS create and retain their native tray on iced's event thread after
+the window opens. All adapters send actions to the foreground timer, including
+while hidden. On Linux, hiding closes only the presentation window; restore
+creates a new window with the retained dashboard/dialog state, because Wayland
+does not support hiding an existing winit window. The tray is retained across
+window recreation. Explicit Quit removes the tray and exits; exiting never stops the
+independent node.
 The Windows executable embeds the same crab artwork as the tray/window icon
 and uses the Windows GUI subsystem in both debug and release builds, so opening
 it does not create a console window.

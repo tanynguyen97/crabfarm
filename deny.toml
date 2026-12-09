@@ -27,6 +27,8 @@ allow = [
 # licence, allowed for that crate only.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
+    # Linux StatusNotifier implementation uses the public-domain Unlicense.
+    { allow = ["Unlicense"], crate = "ksni" },
     # Iced's Windows clipboard adapter uses the permissive Boost license.
     { allow = ["BSL-1.0"], crate = "clipboard-win" },
     { allow = ["BSL-1.0"], crate = "error-code" },

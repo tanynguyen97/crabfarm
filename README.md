@@ -33,7 +33,7 @@ machine. For Windows-target checks and local MSVC linking from a Mac, see the
   the LAN or connect through configured addresses on a VPN.
 - **An optional desktop companion.** Create and join farms, inspect machines,
   follow job activity, manage caches and adjust build settings from a native
-  Rust UI with light/dark themes and a Windows tray.
+  Rust UI with light/dark themes and a Windows, macOS and Linux tray.
 - **Ordinary Cargo commands.** Opt a Git repository and its linked worktrees
   into routing, or use `crabfarm cargo` for individual builds. Existing compiler
   cache wrappers remain available for local compilation.

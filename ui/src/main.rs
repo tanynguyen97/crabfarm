@@ -9,7 +9,6 @@ mod diagnostics;
 mod minimize_to_tray;
 mod model;
 mod state;
-#[cfg(windows)]
 mod tray;
 mod worker;
 

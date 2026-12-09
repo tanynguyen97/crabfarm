@@ -98,7 +98,7 @@ fixture in Activity as `crabfarm_machine_test`.
 
 Run `crabfarm ui` with the companion installed beside the CLI to open a detached
 UI and return immediately to your terminal. Repeating the command restores the
-existing window, including one hidden in the Windows tray. Direct `crabfarm-ui`
+existing window, including one hidden in the desktop tray. Direct `crabfarm-ui`
 launches use the same singleton guard. Each executable/data-home pair has one
 instance; separate worktree builds or explicit `CRABFARM_HOME` values stay
 independent. Opening the UI does not start a node or change startup settings.
@@ -377,15 +377,19 @@ the x86-64 setup; ARM64 portable archives remain manual.
   opens a modal with **Stop**, **Restart**, and **Cancel**. Restart waits for
   authenticated shutdown to finish before requesting a start. Cancel leaves the
   node running, and these controls do not change startup settings.
-- Windows: closing hides the app to a tray icon. Minimizing uses normal window
-  behavior by default. Settings has a **Minimize to tray** checkbox, off by default;
-  checking it makes minimizing hide the app to the tray. The choice applies
-  immediately and is saved for next time alongside theme and color. Left-click opens
-  the UI; only right-click shows the menu. The menu includes Open, shortcuts to
-  Overview, Machines, Activity and Settings, Refresh status,
-  and Quit app (keep node running). Page shortcuts preserve any open dialog.
-  If the tray cannot be created, both buttons behave normally.
-  On macOS/Linux closing exits normally; tray support there is not implemented.
+- Windows, macOS and Linux: closing hides the app when a tray is available.
+  The tray menu offers Open, shortcuts to Overview, Machines, Activity and
+  Settings, Refresh status, and Quit app (keep node running). Page shortcuts
+  preserve any open dialog. On Windows/macOS, left-click opens the UI and
+  right-click shows the menu. Linux uses the desktop's StatusNotifier tray:
+  activation opens the UI, and the desktop controls how the menu is shown.
+  Linux needs a session D-Bus and a StatusNotifier host (for example KDE Plasma
+  or GNOME with the AppIndicator extension). If no tray host is available,
+  closing exits normally. If the Linux tray host disappears while the app is
+  hidden, the window is restored. No extension is installed automatically.
+  Minimizing uses normal window behavior on macOS/Linux. Windows Settings has
+  a **Minimize to tray** checkbox, off by default; it applies immediately and
+  is saved alongside theme and color. Without a tray, minimizing stays native.
   Exiting never stops the independent node.
 
 Identity setup does not start a node or install startup entries automatically.

@@ -17,12 +17,19 @@ time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
-tray-icon = "0.21"
 windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.21"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = "0.3.8"
 
 [build-dependencies]
 winresource = "0.1"
 
 [dev-dependencies]
+# Exercise the Linux adapter and its callbacks on every desktop test host.
+ksni = "0.3.8"
 # Exercise partial software-renderer redraws against the existing pixel buffer.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
