@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -98,7 +98,7 @@ jobs:
       - run: cargo test -p crabfarm-ui --bin crabfarm-ui --locked
   ui-macos:
     name: native UI (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       RUSTC_WRAPPER: sccache

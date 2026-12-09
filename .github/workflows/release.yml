@@ -79,11 +79,11 @@ jobs:
       fail-fast: false
       matrix:
         # Every target builds natively on a GitHub-hosted runner; nothing is
-        # cross-compiled. Labels checked 2026-11-19 against GitHub's
+        # cross-compiled. Labels checked 2026-12-09 against GitHub's
         # "GitHub-hosted runners" reference (docs.github.com, Standard
         # runners; all free on public repositories): windows-latest,
         # windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel,
-        # macos-latest. Recheck before each release (docs/RELEASING.md).
+        # macos-15. Recheck before each release (docs/RELEASING.md).
         # macos-15-intel is the last Intel Mac label GitHub
         # offers for free; when it goes (announced for 2027), build
         # x86_64-apple-darwin on macos-latest with `rustup target add`.
@@ -93,7 +93,7 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, ext: tar.gz }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, ext: tar.gz }
           - { target: x86_64-apple-darwin, os: macos-15-intel, ext: tar.gz }
-          - { target: aarch64-apple-darwin, os: macos-latest, ext: tar.gz }
+          - { target: aarch64-apple-darwin, os: macos-15, ext: tar.gz }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
