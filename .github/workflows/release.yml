@@ -292,6 +292,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MACOS_ARM_CROSS_COMPILE: ${{ inputs.macos_arm_cross_compile || false }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
@@ -303,6 +304,9 @@ jobs:
             echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH); or run \`cargo install crabfarm\`. Guide: https://tanynguyen97.github.io/crabfarm/guide.html"
             echo "Check every download against SHA256SUMS.txt, or verify its provenance with \`gh attestation verify <archive> --repo $GH_REPO\`."
           } >> notes.md
+          if [ "$MACOS_ARM_CROSS_COMPILE" = true ]; then
+            printf '\n**macOS ARM validation:** cross-compiled on Intel macOS because native ARM runners were unavailable. ARM test harnesses compiled successfully but were not executed; Intel macOS tests ran normally.\n' >> notes.md
+          fi
           flags=(--draft --verify-tag --title "crabfarm $RELEASE_TAG" --notes-file notes.md)
           case "$RELEASE_TAG" in *-*) flags+=(--prerelease) ;; esac
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
