@@ -1,6 +1,6 @@
 [package]
 name = "crabfarm-node"
-version = "1.1.2"
+version = "1.1.3"
 edition = "2024"
 rust-version = "1.100"
 description = "Distributed compilation node runtime for crabfarm"
@@ -8,11 +8,11 @@ license = "MIT"
 repository = "https://github.com/tanynguyen97/crabfarm"
 
 [dependencies]
-crabfarm-protocol = { version = "=1.1.2", path = "../crabfarm-protocol" }
-crabfarm-platform = { version = "=1.1.2", path = "../crabfarm-platform" }
-crabfarm-compiler = { version = "=1.1.2", path = "../crabfarm-compiler" }
-crabfarm-storage = { version = "=1.1.2", path = "../crabfarm-storage" }
-crabfarm-net = { version = "=1.1.2", path = "../crabfarm-net" }
+crabfarm-protocol = { version = "=1.1.3", path = "../crabfarm-protocol" }
+crabfarm-platform = { version = "=1.1.3", path = "../crabfarm-platform" }
+crabfarm-compiler = { version = "=1.1.3", path = "../crabfarm-compiler" }
+crabfarm-storage = { version = "=1.1.3", path = "../crabfarm-storage" }
+crabfarm-net = { version = "=1.1.3", path = "../crabfarm-net" }
 anyhow.workspace = true
 blake3.workspace = true
 data-encoding.workspace = true

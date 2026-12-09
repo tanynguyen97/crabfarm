@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.3
+
 - Add read-only macOS setup diagnostics to Doctor and companion checks. Separate
   advertised Windows worker compiler/target compatibility from optional local
   cross-link tools, with manual installation guidance and no automatic installs.
