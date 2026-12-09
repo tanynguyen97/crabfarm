@@ -45,7 +45,7 @@ Never run the crates.io workflow for a candidate.
 
 On the tag push:
 - It checks that the tagged commit is on `main` (`git merge-base --is-ancestor`) and that the tag matches the `Cargo.toml` version.
-- It builds, tests and packages, each natively on a GitHub-hosted runner:
+- By default it builds, tests and packages natively on GitHub-hosted runners:
 
   | Target | Runner | Archive |
   |---|---|---|
@@ -54,7 +54,7 @@ On the tag push:
   | `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `.tar.gz` |
   | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `.tar.gz` |
   | `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` |
-  | `aarch64-apple-darwin` | `macos-latest` | `.tar.gz` |
+  | `aarch64-apple-darwin` | `macos-15` | `.tar.gz` |
 
   Each archive is named `crabfarm-<version>-<target>` and holds `crabfarm`,
   `crabfarmd`, `cargo-crabfarm`, `crabfarm-ui`, `LICENSE` and `README.md` (the four
@@ -77,7 +77,22 @@ On the tag push:
 
 `macos-15-intel` is the last Intel Mac runner label GitHub offers on the free tier. When it is retired, build `x86_64-apple-darwin` on `macos-latest` after `rustup target add x86_64-apple-darwin`.
 
-Runner labels were checked on 2026-11-19 against GitHub's "GitHub-hosted runners" reference (docs.github.com, Standard runners, free on public repositories). Recheck them before each release; the check date is also in a comment in `release.yml`.
+Runner labels were checked on 2026-12-09 against GitHub's "GitHub-hosted runners" reference (docs.github.com, Standard runners, free on public repositories). Recheck them before each release; the check date is also in a comment in `release.yml`.
+
+For a runner or workflow failure, fix the workflow through review on `main`, then
+run `release.yml` from `main` with the existing tag as its `tag` input. The jobs
+still check out and package the verified tagged commit; the workflow changes do
+not require moving the release tag. macOS ARM builds use the explicit `macos-15`
+image to avoid relying on the moving `macos-latest` image during runner outages.
+If native ARM runners still cannot acquire jobs, dispatch with
+`macos_arm_cross_compile=true`: only the macOS ARM job uses `macos-15-intel`,
+installs the ARM Rust target, and cross-compiles all four executables and their
+test harnesses. Those ARM tests are compiled with `--no-run`; they are not executed
+on Intel. The separate Intel macOS job still executes its tests. This recovery
+mode does not claim native ARM runtime validation and is off by default.
+Routine macOS CI uses `macos-15-intel` so reviews can run backend and UI tests
+without consuming the scarce ARM runner pool; normal release builds still test
+both macOS architectures natively.
 
 The owner reviews the draft and publishes it.
 
