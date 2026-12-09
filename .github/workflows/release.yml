@@ -3,7 +3,7 @@ name: release
 # A version tag builds every package and attaches them to a DRAFT GitHub
 # release. Publishing the draft is the owner's yes (docs/RELEASING.md);
 # nothing here publishes. A tag with "-" (0.2.0-beta.1) becomes a prerelease.
-# The crates.io upload is a separate manual workflow (publish-crate.yml).
+# This fork distributes GitHub release artifacts; it does not publish to crates.io.
 on:
   push:
     tags: ['v*']
@@ -27,9 +27,12 @@ env:
 jobs:
   # A release is built only from a commit that is on main.
   verify:
-    name: tag is on main
+    name: verify release commit and CI
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     # The tag is resolved to a commit ONCE, here. Every later job checks out
     # this SHA, so a tag moved after this check (or between jobs) cannot make a
     # job build or release a commit that was never verified (CF-25).
@@ -71,6 +74,12 @@ jobs:
             echo "Tag $RELEASE_TAG (${SHA:0:7}) is not on main; refusing to build a release from it." >&2
             exit 1
           fi
+      - name: CI passed for the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERIFIED_SHA: ${{ steps.resolve.outputs.sha }}
+        run: python3 scripts/check_release_ci.py --repo "$GH_REPO" --sha "$VERIFIED_SHA"
 
   build:
     name: build (${{ matrix.target }})
@@ -123,8 +132,8 @@ jobs:
       - run: rustup show active-toolchain
       - name: Release build and test
         run: |
-          cargo build --release --locked
-          cargo test --release --locked
+          cargo build --workspace --exclude crabfarm-ui --release --locked
+          cargo test --workspace --exclude crabfarm-ui --release --locked
       - name: Install Linux UI build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -137,6 +146,9 @@ jobs:
         run: |
           cargo build --release --locked -p crabfarm-ui --bin crabfarm-ui
           cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
+      - name: Windows UI executable subsystem
+        if: runner.os == 'Windows'
+        run: cargo test --release --locked -p crabfarm-ui --test windows_subsystem
       - name: Stage package
         run: |
           set -euo pipefail
@@ -278,7 +290,7 @@ jobs:
           awk -v v="$version" '$0 ~ "^## "v"[[:space:]]*$" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md || true
           {
             echo
-            echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH); or run \`cargo install crabfarm\`. Guide: https://tanynguyen97.github.io/crabfarm/guide.html"
+            echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH). Guide: https://github.com/$GH_REPO/blob/$RELEASE_TAG/docs/GETTING-STARTED.md"
             echo "Check every download against SHA256SUMS.txt, or verify its provenance with \`gh attestation verify <archive> --repo $GH_REPO\`."
           } >> notes.md
           flags=(--draft --verify-tag --title "crabfarm $RELEASE_TAG" --notes-file notes.md)
@@ -290,6 +302,7 @@ jobs:
               exit 1
             fi
             gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" --title "crabfarm $RELEASE_TAG" --notes-file notes.md
           else
             gh release create "$RELEASE_TAG" dist/* "${flags[@]}"
           fi

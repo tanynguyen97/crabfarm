@@ -10,11 +10,42 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # Preserve main runs: release tags wait for CI on that exact commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: select checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.select.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select compilation checks
+        id: select
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: python3 scripts/ci_plan.py --base "$BASE_SHA"
+
+  format:
+    name: formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - run: cargo fmt --all --check
+
   test:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -33,10 +64,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Hosted runners bootstrap without an installed crabfarm wrapper.
       # rust-toolchain.toml pins the toolchain; this installs it.
       - run: rustup show active-toolchain
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude crabfarm-ui --all-targets --locked -- -D warnings
       - run: cargo test --workspace --exclude crabfarm-ui --locked
       - name: Compile a Windows Rust library on a Unix worker
@@ -50,6 +81,8 @@ jobs:
           rustup target add aarch64-apple-darwin
           cargo test -p crabfarm-node --lib --locked executor_compiles_macos_client_library -- --ignored
   macos-intel:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     name: mixed compiler (Intel macOS)
     runs-on: macos-15-intel
     timeout-minutes: 25
@@ -73,6 +106,8 @@ jobs:
           arguments: --workspace --all-features --locked
           command: check licenses advisories sources
   ui:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     name: native UI (Windows)
     runs-on: windows-latest
     timeout-minutes: 30
@@ -95,8 +130,11 @@ jobs:
       - run: pwsh -NoProfile -File scripts/test-release-versions.ps1
       - run: pwsh -NoProfile -File scripts/test-ui-worktree.ps1
       - run: cargo clippy -p crabfarm-ui --all-targets --locked -- -D warnings
-      - run: cargo test -p crabfarm-ui --bin crabfarm-ui --locked
+      # Run the executable-subsystem integration test as well as unit tests.
+      - run: cargo test -p crabfarm-ui --locked
   ui-macos:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     name: native UI (macOS)
     runs-on: macos-latest
     timeout-minutes: 30
@@ -113,6 +151,32 @@ jobs:
       - run: cargo clippy -p crabfarm-ui --all-targets --locked -- -D warnings
       - run: cargo test -p crabfarm-ui --bin crabfarm-ui --locked
       - run: cargo build -p crabfarm -p crabfarm-ui --bins --locked
+  ui-linux:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    name: native UI (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Install Linux UI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends pkg-config \
+            libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig1-dev
+      - run: cargo clippy -p crabfarm-ui --all-targets --locked -- -D warnings
+      - run: cargo test -p crabfarm-ui --locked
+      - run: cargo build -p crabfarm -p crabfarm-ui --bins --locked
+
   # The Windows installer lifecycle on a disposable runner: silent install,
   # reinstall over a running node, uninstall with the node running (keeps the
   # farm data), upgrade while a process holds crabfarm.exe open (the installer
@@ -120,6 +184,8 @@ jobs:
   # after. scripts/test-installer.ps1 refuses to run on anything but a
   # GitHub-hosted runner.
   installer:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     name: windows installer lifecycle
     runs-on: windows-latest
     timeout-minutes: 40
@@ -147,6 +213,8 @@ jobs:
           ./scripts/test-installer.ps1 -Setup "artifacts/installer/crabfarm-$v-setup.exe" -Version $v
   # install.sh against a fake archive: checksums, no profile edits, no sudo.
   install-script:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
     name: install.sh
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -156,3 +224,24 @@ jobs:
           persist-credentials: false
       - run: sh -n scripts/install.sh
       - run: sh scripts/test-install-sh.sh
+
+  required:
+    name: CI required
+    if: always()
+    needs: [plan, format, test, macos-intel, deny, ui, ui-macos, ui-linux, installer, install-script]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all selected checks
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ['RESULTS'])
+          code = jobs['plan']['outputs'].get('code')
+          assert code in ('true', 'false'), 'CI selection failed'
+          for name, job in jobs.items():
+              expected = 'success' if name in ('plan', 'format', 'deny') or code == 'true' else 'skipped'
+              assert job['result'] == expected, f"{name}: {job['result']} (expected {expected})"
+          PY

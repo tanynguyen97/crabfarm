@@ -34,6 +34,21 @@ def release_step(name):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_ci_runs_windows_executable_integration_test(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertIn('cargo test -p crabfarm-ui --locked', workflow)
+
+    def test_ci_checks_linux_ui_before_release(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertIn('  ui-linux:', workflow)
+
+    def test_release_requires_ci_for_resolved_tag_commit(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        verify = workflow.split('  verify:\n', 1)[1].split('\n  build:\n', 1)[0]
+        self.assertIn('python3 scripts/check_release_ci.py', verify)
+        self.assertIn('VERIFIED_SHA: ${{ steps.resolve.outputs.sha }}', verify)
+        self.assertIn('actions: read', verify)
+
     def test_ui_installs_wrapper_before_cargo_probes(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         ui = workflow.split('  ui:\n', 1)[1].split('  installer:\n', 1)[0]
