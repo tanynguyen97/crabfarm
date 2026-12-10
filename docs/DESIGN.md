@@ -551,9 +551,11 @@ in owner-only `activity.json` in the node data directory, retaining the last sev
 days capped at 10,000 jobs. A dedicated writer coalesces updates and atomically
 replaces the file off the job-handling thread. Unfinished jobs are marked
 disconnected on restart. Retention is applied on load, updates and reads;
-the UI presents compact, column-aligned rows with one shared horizontal scroller
-for the header and all rows in narrow windows. Headers are distinguished from
-data, and failed/disconnected states use the danger color as well as explicit text.
+the UI presents compact, column-aligned rows that share the card width without
+a horizontal table scroller. The local reason column gets the most space and a
+smaller text size so the longest reason fits at the default window size; all
+cells truncate in narrow windows. Headers are distinguished from data, and
+failed/disconnected states use the danger color as well as explicit text.
 New jobs receive a static accent highlight; jobs becoming succeeded receive a
 static green highlight, with success-colored status text retained afterward.
 Highlights last at least two seconds and clear on the next normal page refresh;

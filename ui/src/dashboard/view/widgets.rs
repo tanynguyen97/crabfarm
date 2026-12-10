@@ -6,12 +6,15 @@ use super::chrome::page_description;
 use crate::state::Confirmation;
 use iced::{
     Element, Length, Theme,
-    widget::{
-        self, Space, button, column, container, row, scrollable, text, text_editor, text_input,
-        tooltip,
-    },
+    widget::{self, Space, button, column, container, row, text, text_editor, text_input, tooltip},
 };
 use zeroize::Zeroizing;
+
+// Columns share one table width instead of forcing a horizontal scroller. The local
+// reason column gets the most space and a smaller size so the longest reason fits.
+const ACTIVITY_COLUMN_PORTIONS: [u16; 6] = [150, 145, 105, 120, 52, 280];
+const ACTIVITY_REASON_COLUMN: usize = 5;
+pub(in crate::dashboard) const ACTIVITY_REASON_SIZE: f32 = 10.;
 
 impl Dashboard {
     pub(in crate::dashboard) fn render_blocks<'a>(
@@ -39,7 +42,7 @@ impl Dashboard {
             if !matches!(block, Block::JobRow { .. })
                 && let Some(rows) = table.take()
             {
-                section = section.push(activity_scroller(rows));
+                section = section.push(rows);
             }
             let heading = matches!(block, Block::Text { size, .. } if *size == 20.);
             if !dialog
@@ -517,11 +520,9 @@ impl Dashboard {
                     let highlight = id.map_or(Default::default(), |id| {
                         self.activity_highlights.highlight(id)
                     });
-                    let mut cells_row = row![].spacing(4);
-                    for (cell, (value, width)) in cells
-                        .iter()
-                        .zip([180., 150., 110., 120., 72., 200.])
-                        .enumerate()
+                    let mut cells_row = row![].spacing(4).width(Length::Fill);
+                    for (cell, (value, portion)) in
+                        cells.iter().zip(ACTIVITY_COLUMN_PORTIONS).enumerate()
                     {
                         // iced mutably borrows Content while drawing the editor.
                         // Style callbacks must capture metadata, never read Content.
@@ -529,10 +530,14 @@ impl Dashboard {
                         let failed = !header
                             && cell == 2
                             && matches!(value.text().as_str(), "Failed" | "Disconnected");
+                        let size = if cell == ACTIVITY_REASON_COLUMN && !header {
+                            ACTIVITY_REASON_SIZE
+                        } else {
+                            style::CAPTION_SIZE
+                        };
                         let mut editor = text_editor(value)
-                            .size(style::CAPTION_SIZE)
+                            .size(size)
                             .font(if header { style::HEADING } else { style::BODY })
-                            .width(width)
                             .height(32)
                             .style(move |theme, status| text_editor::Style {
                                 value: if failed {
@@ -547,11 +552,13 @@ impl Dashboard {
                         if interactive {
                             editor = editor.on_action(move |a| Message::Cell(index, cell, a));
                         }
-                        let editor: Element<'a, Message> = if cell == 3
+                        let cell_element: Element<'a, Message> =
+                            container(editor).width(Length::FillPortion(portion)).into();
+                        let cell_element: Element<'a, Message> = if cell == 3
                             && let Some(timestamp) = started_at
                         {
                             tooltip(
-                                editor,
+                                cell_element,
                                 text(timestamp).size(style::CAPTION_SIZE).font(style::BODY),
                                 tooltip::Position::Bottom,
                             )
@@ -559,38 +566,42 @@ impl Dashboard {
                             .style(style::card)
                             .into()
                         } else {
-                            editor.into()
+                            cell_element
                         };
-                        cells_row = cells_row.push(editor);
+                        cells_row = cells_row.push(cell_element);
                     }
-                    let row = container(cells_row).style(move |theme| {
-                        let colors = style::colors(theme);
-                        use super::super::activity_highlights::Highlight;
-                        let tint = match highlight {
-                            Highlight::Success => Some(colors.success),
-                            Highlight::Arrival => Some(colors.accent),
-                            Highlight::None => None,
-                        };
-                        container::Style {
-                            background: if header {
-                                Some(colors.sidebar.into())
-                            } else {
-                                tint.map(|color| color.scale_alpha(0.16).into())
-                            },
-                            border: iced::Border {
-                                color: tint.map_or(iced::Color::TRANSPARENT, |color| {
-                                    color.scale_alpha(0.45)
-                                }),
-                                width: if header { 0. } else { 1. },
-                                radius: 4.into(),
-                            },
-                            ..Default::default()
-                        }
-                    });
+                    let row = container(cells_row)
+                        .width(Length::Fill)
+                        .style(move |theme| {
+                            let colors = style::colors(theme);
+                            use super::super::activity_highlights::Highlight;
+                            let tint = match highlight {
+                                Highlight::Success => Some(colors.success),
+                                Highlight::Arrival => Some(colors.accent),
+                                Highlight::None => None,
+                            };
+                            container::Style {
+                                background: if header {
+                                    Some(colors.sidebar.into())
+                                } else {
+                                    tint.map(|color| color.scale_alpha(0.16).into())
+                                },
+                                border: iced::Border {
+                                    color: tint.map_or(iced::Color::TRANSPARENT, |color| {
+                                        color.scale_alpha(0.45)
+                                    }),
+                                    width: if header { 0. } else { 1. },
+                                    radius: 4.into(),
+                                },
+                                ..Default::default()
+                            }
+                        });
                     table = Some(
                         table
                             .take()
-                            .unwrap_or_else(|| widget::keyed::Column::new().spacing(4))
+                            .unwrap_or_else(|| {
+                                widget::keyed::Column::new().spacing(4).width(Length::Fill)
+                            })
                             .push(*id, row),
                     );
                     section_len += 1;
@@ -616,7 +627,7 @@ impl Dashboard {
             }
         }
         if let Some(rows) = table {
-            section = section.push(activity_scroller(rows));
+            section = section.push(rows);
         }
         if section_len > 0 {
             let section: Element<'a, Message> = if dialog {
@@ -632,16 +643,4 @@ impl Dashboard {
         }
         content.into()
     }
-}
-
-fn activity_scroller<'a>(
-    rows: widget::keyed::Column<'a, Option<crabfarm::proto::JobId>, Message>,
-) -> Element<'a, Message> {
-    scrollable(rows)
-        .width(Length::Fill)
-        .style(style::scroll)
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new().width(6).scroller_width(6),
-        ))
-        .into()
 }
