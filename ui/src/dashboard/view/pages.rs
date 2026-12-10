@@ -2,6 +2,7 @@
 
 use super::super::dialogs::{heading, note};
 use super::super::{Action, Block, Dashboard, SettingsSection, Tab};
+use super::machines::Metric;
 use iced::widget::text_editor;
 
 pub(in crate::dashboard) fn buttons(
@@ -87,6 +88,37 @@ impl Dashboard {
                 }
                 buttons(&mut b, actions);
                 b.push(Block::Chart);
+                heading(&mut b, "Since this node started");
+                if live {
+                    let metric = |label, value: u64, detail: &str| Metric {
+                        label,
+                        value: value.to_string(),
+                        detail: detail.into(),
+                        usage: None,
+                    };
+                    b.push(Block::MachineMetrics(vec![
+                        metric(
+                            "Remote jobs",
+                            s.counter("remote_ok"),
+                            "completed successfully",
+                        ),
+                        metric(
+                            "Remote failures",
+                            s.counter("remote_failed")
+                                .saturating_add(s.counter("remote_exit_nonzero")),
+                            "failed attempts",
+                        ),
+                        metric("Jobs served", s.counter("served"), "for other machines"),
+                        metric(
+                            "Cache hits",
+                            s.counter("cache_hit_local")
+                                .saturating_add(s.counter("cache_hit_farm")),
+                            "local and farm",
+                        ),
+                    ]));
+                } else {
+                    note(&mut b, "Metrics are available when the node is connected.");
+                }
                 if overview.attention {
                     buttons(
                         &mut b,
