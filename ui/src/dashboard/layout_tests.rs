@@ -32,6 +32,20 @@ fn fixture() -> Dashboard {
     Dashboard::with_state(state, window::Id::unique())
 }
 
+fn find_job_row(
+    node: &layout::Node,
+    offset: iced::Vector,
+) -> Option<(&layout::Node, iced::Vector)> {
+    let bounds = node.bounds();
+    let origin = offset + iced::Vector::new(bounds.x, bounds.y);
+    if node.children().len() == 6 && node.children().iter().all(|c| c.size().height == 32.) {
+        return Some((node, origin));
+    }
+    node.children()
+        .iter()
+        .find_map(|child| find_job_row(child, origin))
+}
+
 fn page_destinations() -> impl Iterator<Item = (Tab, SettingsSection)> {
     Tab::ALL.into_iter().flat_map(|tab| {
         SettingsSection::ALL
@@ -311,7 +325,7 @@ fn node_control_modal_keeps_stop_restart_and_cancel_keyboard_accessible() {
 }
 
 #[test]
-fn activity_rows_share_one_horizontal_scroll_region() {
+fn activity_rows_fit_the_card_without_a_horizontal_scroller() {
     let ui = fixture();
     let mut blocks = vec![];
     dialogs::heading(&mut blocks, "Activity");
@@ -324,19 +338,99 @@ fn activity_rows_share_one_horizontal_scroll_region() {
         });
     }
     let renderer = styled_renderer();
-    let mut element = ui.render_blocks(&blocks, false);
+    for width in [392., 1080.] {
+        let mut element = ui.render_blocks(&blocks, false);
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 1000.)),
+        );
+        let card = node.children().last().unwrap();
+        let section = &card.children()[0];
+        let mut rows = 0;
+        fn assert_rows_fit(node: &layout::Node, available: f32, rows: &mut usize) {
+            if node.children().len() == 6 && node.children().iter().all(|c| c.size().height == 32.)
+            {
+                *rows += 1;
+                assert!(
+                    node.size().width <= available + 0.01,
+                    "row width {} must not exceed the {available}-wide card",
+                    node.size().width
+                );
+            }
+            for child in node.children() {
+                assert_rows_fit(child, available, rows);
+            }
+        }
+        assert_rows_fit(section, section.size().width, &mut rows);
+        assert_eq!(
+            rows, 3,
+            "every activity row must be laid out at width {width}"
+        );
+    }
+}
+
+#[test]
+fn longest_local_reason_fits_its_column() {
+    use iced::advanced::text::{LineHeight, Paragraph as _, Shaping, Text, Wrapping};
+
+    let mut ui = fixture();
+    ui.state.tab = Tab::Activity;
+    let mut snapshot = crate::dashboard::tests::snapshot();
+    snapshot.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    snapshot.jobs = Some(vec![crabfarm::proto::JobActivity {
+        job_id: crabfarm::proto::JobId([7; 16]),
+        crate_name: "fixture".into(),
+        started_unix_ms: 1,
+        elapsed_ms: 1,
+        destination: Some(crabfarm::proto::JobDestination::Local),
+        state: crabfarm::proto::JobState::Succeeded,
+        local_reason: Some(crabfarm::proto::LocalReason::UnsupportedInvocation),
+    }]);
+    ui.state.snapshot = Some(Box::new(snapshot));
+    ui.rebuild();
+    let renderer = styled_renderer();
+    let mut element = ui.view(ui.window);
     let mut tree = Tree::new(element.as_widget());
-    let node = element.as_widget_mut().layout(
-        &mut tree,
-        &renderer,
-        &layout::Limits::new(iced::Size::ZERO, iced::Size::new(392., 1000.)),
-    );
-    let card = node.children().last().unwrap();
-    let section = &card.children()[0];
-    assert_eq!(
-        section.children().len(),
-        1,
-        "all table rows must be inside one shared scroller"
+    let size = iced::Size::new(1080., 760.);
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+    let (row, _) = find_job_row(&node, iced::Vector::ZERO).expect("job row");
+    // The desktop text editor draws its value with 5 pixels of padding on each side.
+    let available = row.children()[5].size().width - 10.;
+    let reason =
+        crabfarm::local_guidance::for_reason(crabfarm::proto::LocalReason::UnsupportedInvocation);
+    let reason = format!("UnsupportedInvocation · {}", reason.kind.label());
+    type RenderParagraph = <iced::Renderer as iced::advanced::text::Renderer>::Paragraph;
+    let paragraph = <RenderParagraph as iced::advanced::text::Paragraph>::with_text(Text {
+        content: &reason,
+        bounds: iced::Size::new(f32::INFINITY, f32::INFINITY),
+        size: iced::Pixels(view::ACTIVITY_REASON_SIZE),
+        line_height: LineHeight::default(),
+        font: style::BODY,
+        align_x: iced::advanced::text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::default(),
+        wrapping: Wrapping::default(),
+    });
+    assert!(
+        paragraph.min_width() <= available,
+        "longest local reason needs {} pixels but its cell only has {available}",
+        paragraph.min_width()
     );
 }
 
@@ -1142,16 +1236,8 @@ fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
         "exact timestamp must be hidden before hovering"
     );
 
-    fn start_cell(node: &layout::Node, offset: iced::Vector) -> Option<Point> {
-        let bounds = node.bounds();
-        if bounds.width == 120. && bounds.height == 32. {
-            return Some(bounds.center() + offset);
-        }
-        node.children()
-            .iter()
-            .find_map(|child| start_cell(child, offset + iced::Vector::new(bounds.x, bounds.y)))
-    }
-    let point = start_cell(&node, iced::Vector::ZERO).expect("start-time cell");
+    let (row, origin) = find_job_row(&node, iced::Vector::ZERO).expect("job row");
+    let point = row.children()[3].bounds().center() + origin;
     let mut messages = Vec::new();
     for position in [point, Point::new(1., 1.)] {
         element.as_widget_mut().update(

@@ -42,7 +42,8 @@ and opaque dialog surfaces in both themes. Partial-redraw regression tests cover
 every dialog variant so repeated cursor/hover updates cannot darken the\nbackground. No live farm data is included.
 
 The feature-parity audit against the final GPUI implementation (`ee69576^`)
-restores a shared horizontal Activity table scroller (not one per row), contextual
+restores aligned Activity rows that share the card width without a horizontal table
+scroller, contextual
 Overview setup guidance and an invitation above the chart, diagnostic attention
 counts and human-readable severity labels, search while background work is busy,
 and tray page shortcuts that preserve an open dialog and its inputs. Activity
@@ -312,7 +313,8 @@ the x86-64 setup; ARM64 portable archives remain manual.
   show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
    `activity.json` in the node data directory; the UI shows 25 jobs per page in
-   a compact, column-aligned table (scroll horizontally in narrow windows).
+   a compact, column-aligned table that fits the card without horizontal scrolling
+   (narrow cells truncate and long local reasons use a smaller size).
    Crate-name search, destination/status dropdowns and Clear filters share one
    row (scroll horizontally in narrow windows). Search is case-insensitive; filters apply
    to all retained jobs before pagination. Changing filters returns to the newest
