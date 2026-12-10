@@ -187,8 +187,19 @@ fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
                 }
             })
         });
-        let applied = apply_cache(dir.path(), expected);
-        assert_eq!(applied.is_ok(), reports_cache_settings);
+        let applied = update_cache(dir.path(), expected).unwrap();
+        assert_eq!(
+            matches!(applied, SettingsTransactionOutcome::Applied),
+            reports_cache_settings
+        );
+        assert_eq!(
+            matches!(applied, SettingsTransactionOutcome::SavedButUnconfirmed(_)),
+            !reports_cache_settings
+        );
+        assert_eq!(
+            CacheSettings::from(&Config::load(dir.path()).unwrap()),
+            expected
+        );
         server.join().unwrap();
     }
 }
@@ -245,8 +256,15 @@ fn proc_macro_apply_requires_matching_active_policy_even_when_reload_is_acknowle
                 }
             })
         });
-        let applied = apply_proc_macro_policy(dir.path(), expected);
-        assert_eq!(applied.is_ok(), reported == Some(1));
+        let applied = update_proc_macro_policy(dir.path(), expected).unwrap();
+        assert_eq!(
+            matches!(applied, SettingsTransactionOutcome::Applied),
+            reported == Some(1)
+        );
+        assert_eq!(
+            matches!(applied, SettingsTransactionOutcome::SavedButUnconfirmed(_)),
+            reported != Some(1)
+        );
         server.join().unwrap();
     }
 }
@@ -346,4 +364,116 @@ fn administrative_lock_blocks_another_process_but_not_manual_edits() {
     .wait()
     .unwrap();
     assert!(path.join("child-entered").exists());
+}
+
+#[test]
+fn settings_transaction_distinguishes_saved_but_unconfirmed_from_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "proc_macro_policy = 'sandbox'\n").unwrap();
+
+    let saved =
+        update_proc_macro_policy(dir.path(), crate::config::ProcMacroPolicy::Strict).unwrap();
+    assert!(matches!(
+        saved,
+        SettingsTransactionOutcome::SavedForNextStart
+    ));
+    assert_eq!(
+        crate::config::Config::load(dir.path())
+            .unwrap()
+            .proc_macro_policy,
+        crate::config::ProcMacroPolicy::Strict
+    );
+
+    std::fs::write(&path, "proc_macro_policy = 'invalid'\n").unwrap();
+    let not_saved = update_proc_macro_policy(dir.path(), crate::config::ProcMacroPolicy::Strict);
+    assert!(not_saved.is_err());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "proc_macro_policy = 'invalid'\n"
+    );
+}
+
+#[test]
+fn transaction_keeps_apply_failure_as_a_saved_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = transaction(
+        dir.path(),
+        || set_capacity(dir.path(), 3, 2, false),
+        || anyhow::bail!("reload fixture"),
+    )
+    .unwrap();
+    let SettingsTransactionOutcome::SavedButUnconfirmed(error) = result else {
+        panic!("reload failure lost its saved state");
+    };
+    assert_eq!(error.to_string(), "reload fixture");
+    assert_eq!(Config::load(dir.path()).unwrap().local_slots, 2);
+
+    let result = transaction(
+        dir.path(),
+        || anyhow::bail!("save fixture"),
+        || panic!("must not reload after a failed save"),
+    );
+    assert_eq!(result.unwrap_err().to_string(), "save fixture");
+}
+
+#[test]
+fn transaction_holds_administrative_lock_during_save_and_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let assert_locked = || {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.path().join("settings-operation.lock"))
+            .unwrap();
+        assert!(
+            file.try_lock().is_err(),
+            "transaction released its lock early"
+        );
+    };
+    let outcome = transaction(
+        dir.path(),
+        || {
+            assert_locked();
+            set_capacity(dir.path(), 3, 2, false)
+        },
+        || {
+            assert_locked();
+            Ok(ApplyOutcome::Applied)
+        },
+    )
+    .unwrap();
+    assert!(matches!(outcome, SettingsTransactionOutcome::Applied));
+}
+
+#[test]
+fn all_transaction_entrypoints_save_for_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mode = crate::config::BuildMode::Adaptive;
+    assert!(matches!(
+        update_build_mode(dir.path(), mode).unwrap(),
+        SettingsTransactionOutcome::SavedForNextStart
+    ));
+    assert_eq!(Config::load(dir.path()).unwrap().build_mode(), mode);
+    assert!(matches!(
+        update_capacity(dir.path(), 3, 2, false).unwrap(),
+        SettingsTransactionOutcome::SavedForNextStart
+    ));
+    let config = Config::load(dir.path()).unwrap();
+    assert_eq!(
+        (config.slots, config.local_slots, config.accept_remote_jobs),
+        (3, 2, false)
+    );
+    let settings = CacheSettings {
+        cache: false,
+        ..CacheSettings::from(&config)
+    };
+    assert!(matches!(
+        update_cache(dir.path(), settings).unwrap(),
+        SettingsTransactionOutcome::SavedForNextStart
+    ));
+    assert_eq!(
+        CacheSettings::from(&Config::load(dir.path()).unwrap()),
+        settings
+    );
 }

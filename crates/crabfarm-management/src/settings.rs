@@ -19,6 +19,97 @@ pub fn set_prefer_remote(dir: &Path, enabled: bool) -> anyhow::Result<()> {
     set_build_mode(dir, enabled.into())
 }
 
+/// The result of a save, live reload, and active-value confirmation transaction.
+///
+/// An `Err` from a transaction means that persistence did not complete. Once the
+/// configuration is saved, reload or confirmation failures are represented by
+/// `SavedButUnconfirmed` so callers cannot report an unapplied change as an
+/// ordinary operation failure.
+#[derive(Debug)]
+#[must_use = "present whether settings were applied or only saved"]
+pub enum SettingsTransactionOutcome {
+    Applied,
+    SavedForNextStart,
+    SavedButUnconfirmed(anyhow::Error),
+}
+
+impl From<ApplyOutcome> for SettingsTransactionOutcome {
+    fn from(outcome: ApplyOutcome) -> Self {
+        match outcome {
+            ApplyOutcome::Applied => Self::Applied,
+            ApplyOutcome::SavedForNextStart => Self::SavedForNextStart,
+        }
+    }
+}
+
+fn transaction(
+    dir: &Path,
+    save: impl FnOnce() -> anyhow::Result<()>,
+    apply: impl FnOnce() -> anyhow::Result<ApplyOutcome>,
+) -> anyhow::Result<SettingsTransactionOutcome> {
+    administrative_operation(dir, || {
+        save()?;
+        Ok(match apply() {
+            Ok(outcome) => outcome.into(),
+            Err(error) => SettingsTransactionOutcome::SavedButUnconfirmed(error),
+        })
+    })?
+}
+
+/// Save and apply a build mode while holding the administrative lock through
+/// the reload and active-value confirmation.
+pub fn update_build_mode(
+    dir: &Path,
+    mode: crate::config::BuildMode,
+) -> anyhow::Result<SettingsTransactionOutcome> {
+    transaction(
+        dir,
+        || set_build_mode(dir, mode),
+        || apply_build_mode(dir, mode),
+    )
+}
+
+/// Save and apply the proc-macro policy while holding the administrative lock
+/// through the reload and active-value confirmation.
+pub fn update_proc_macro_policy(
+    dir: &Path,
+    policy: crate::config::ProcMacroPolicy,
+) -> anyhow::Result<SettingsTransactionOutcome> {
+    transaction(
+        dir,
+        || set_proc_macro_policy(dir, policy),
+        || apply_proc_macro_policy(dir, policy),
+    )
+}
+
+/// Save and apply cache settings while holding the administrative lock through
+/// the reload and active-value confirmation.
+pub fn update_cache(
+    dir: &Path,
+    settings: CacheSettings,
+) -> anyhow::Result<SettingsTransactionOutcome> {
+    transaction(
+        dir,
+        || set_cache(dir, settings),
+        || apply_cache(dir, settings),
+    )
+}
+
+/// Save and apply capacity while holding the administrative lock through the
+/// reload and active-value confirmation.
+pub fn update_capacity(
+    dir: &Path,
+    slots: u32,
+    local_slots: u32,
+    accepting: bool,
+) -> anyhow::Result<SettingsTransactionOutcome> {
+    transaction(
+        dir,
+        || set_capacity(dir, slots, local_slots, accepting),
+        || apply_capacity(dir, slots, local_slots, accepting),
+    )
+}
+
 /// Save a mode without restarting the node, preserving unrelated TOML and comments.
 /// Synchronize the legacy switch so older binaries retain the closest behavior.
 pub fn set_build_mode(dir: &Path, mode: crate::config::BuildMode) -> anyhow::Result<()> {
