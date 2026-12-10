@@ -151,7 +151,7 @@ impl MachineRole {
 }
 
 pub(super) enum Badge {
-    Neutral(&'static str),
+    Local(&'static str),
     Farm(MachineRole),
     Status(&'static str, view::machines::Tone),
 }
@@ -159,7 +159,7 @@ pub(super) enum Badge {
 impl Badge {
     fn label(&self) -> &'static str {
         match self {
-            Self::Neutral(label) | Self::Status(label, _) => label,
+            Self::Local(label) | Self::Status(label, _) => label,
             Self::Farm(role) => role.label(),
         }
     }

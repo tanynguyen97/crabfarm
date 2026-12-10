@@ -176,7 +176,7 @@ impl Dashboard {
                 name
             },
         );
-        let mut badges = vec![Badge::Neutral("This machine"), Badge::Farm(local_role)];
+        let mut badges = vec![Badge::Local("This machine"), Badge::Farm(local_role)];
         badges.push(Badge::Status(
             local_connection(snapshot),
             if local.is_some() {

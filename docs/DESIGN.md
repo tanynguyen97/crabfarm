@@ -298,6 +298,9 @@ resume on the destination, or a matching compiler/source host target is missing.
 Busy UI operations disable test actions with a waiting hint; a running test shows
 progress and its 90-second deadline. Independent last outcomes and elapsed times
 remain visible for the current UI session/identity, including after disconnects.
+If executing a machine test fails before a result is available, the UI ends its
+running indicator and displays the existing retry message; underlying error
+details are not exposed.
 Passed results use success color; other outcomes use attention color and explicit
 text. The shared test explanation follows the machine inventory. Tests run
 on the background worker. Authenticated local IPC `RunMachineTest` selects one
@@ -1084,6 +1087,16 @@ an explicit opt-in operation using the fork's launchd label on macOS.
 
 - **An existing rustc wrapper (CF-19)**: `crabfarm cargo` looks for the wrapper that cargo would use without it, in cargo's order: the `RUSTC_WRAPPER` variable (set but empty switches a configured wrapper off), `--config build.rustc-wrapper=...` (repeated `--config` options apply in order and the last one that sets the key wins, as in cargo; a `--config <file>` path counts like a setting, CF-25), the `CARGO_BUILD_RUSTC_WRAPPER` variable, then `build.rustc-wrapper` in the `.cargo/config.toml` (or `config`) files from the working directory up to the root (the nearest wins) and in `<CARGO_HOME>/config.toml`; a relative value with a directory part is relative to the folder that holds `.cargo`. (`cargo config get` is nightly-only, so the files are read directly.) It stores the result in `CRABFARM_INNER_WRAPPER` for the cargo it starts, and the wrapper process runs every LOCAL rustc invocation (passthrough, `RunLocal`, `RetryLocal`, fallbacks) as `<inner> <rustc> <args>`, so sccache and the like keep working for what is built on this machine. Remote runs are not affected, and a result that came from a peer is not compiled here at all. crabfarm itself (file stem `crabfarm`, or the running executable) is never used as the inner wrapper.
 
+Management owns typed `update_build_mode`, `update_proc_macro_policy`,
+`update_cache`, and `update_capacity` transactions. Each holds the administrative
+lock from save through reload and active-value confirmation; the UI only presents
+their outcomes. Errors before persistence completes remain operation errors;
+after a successful save, the outcome distinguishes applied, saved-for-next-start,
+and saved-but-unconfirmed (retaining the reload/confirmation error for callers).
+The UI does not expose underlying errors and retains its completion refresh for
+all saved outcomes. Standalone setters and apply functions remain available and
+do not acquire the encompassing administrative lock themselves.
+
 ### Adaptive local admission
 
 `build_mode = "adaptive"` is opt-in and requires a node restart after saving.
@@ -1618,6 +1631,14 @@ The cost is deliberate: a node without any peer, or a crate that always runs loc
 **Hit.** Before anything else the node collects and hashes the inputs (the same work the scheduler needs for a remote job; file hashes are cached by path, size and mtime), builds the key and looks it up, first in its own cache, then in the farm. A hit is replayed through the same code that applies the result of a remote job: every output is checked against the size and BLAKE3 of the entry, staged by the node next to its destination and renamed into place by the wrapper (a temporary file and an atomic rename, so the files have the current modification time, as if rustc had just written them), the printed lines are relayed in order with the artifact notices (a `metadata` notice goes out once its file is in place and dep-info is verified, so pipelining works) and `Exit { 0 }` follows. Because the wrapper judges a hit like a remote result, it also reads the restored `.d` and rejects the hit when it lists an unforwarded variable that is set (above); the node then deletes this node's entry (counter `cache_rejected_removed`), so the same hit is not offered and rejected again. Cargo sees what a real run produces; its fingerprints use the `.d`, which holds client paths, so the crate is fresh.
 
 **Farm lookup.** Only on a local miss. The submitter sends `CacheQuery { key }` over the already authenticated control connection of each online peer (at most 8, chosen by node id; all at once; no new connection per question, so questions cannot take the unauthenticated accept slots that job connections need; at most 2 questions in flight to one peer, further ones wait for a place; at most 16 lookups in flight per node, beyond that the job is a miss). The peer answers `CacheHave { key, bytes }` or `CacheMiss { key }` (answers are matched by key; a question that times out, cannot be sent or whose asker is gone leaves no waiter behind; a peer answers at most 16 questions at once and with `CacheMiss` when its cache is off or `retain_blobs = false`, and a question beyond the 16 is answered at once without any task being started). The first `CacheHave` wins within one deadline of 300 ms; a peer that did not answer in time is not asked again for 30 s. Only then does the submitter open a fresh connection to the holder (at most 4 such downloads start at once, 3 s to connect) whose first frame is `CacheFetch { key, cache_paths }` (requester path bindings), and the holder replays the entry as an executor would (`Started`, `Output` + chunks, the lines, `Exit { 0 }`); before it sends the first frame it has read and authenticated every blob of the entry, so a damaged entry is an `Error` and never half a result. A node serves at most 8 fetches at once and none when its cache is off or it retains nothing (`retain_blobs = false`; `Error`). All of this is over the normal mutually authenticated connections and is open to farm members only. Any failure is a miss: the job then runs normally. The cache messages were introduced in protocol 6; protocol 10 adds the requester path bindings used by shared replay.
+
+The submitter's four-download limit covers connection establishment and the
+entire farm replay, not just its handshake. The private fetch result carries its
+download permit with the authenticated link. Replay releases the permit after
+closing the peer link, before waiting for wrapper acceptance or a local retry;
+connection failure, abandonment and cancellation also release capacity. Waiting
+for capacity and connecting still share the same three-second deadline, and
+failure to obtain capacity is a normal cache miss.
 
 **Encryption.** The farm's `cache_key` (32 random bytes, made once by `farm create`, stored in `cache.key` through `secfile`, and handed to every joiner in `JoinAccepted`; since protocol 6) is hashed with a context string to the storage key (`blake3::derive_key("crabfarm compile cache storage v1")`). Entry files and cache blobs are XChaCha20-Poly1305 under it, with a random nonce per file and the cache key (entry) or blob hash (blob) as associated data, so an entry cannot be moved under another key. Every member can therefore read entries that other members wrote, and a machine outside the farm cannot. This is separate from the submitter's `blob.key`, which still protects source blobs on peers. A farm created before this change gets its `cache.key` the first time its CA node starts; other members of such a farm have no key and run with the cache off (the node logs why) until they join again.
 
