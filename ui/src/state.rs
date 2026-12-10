@@ -395,7 +395,7 @@ impl State {
                     self.set_message("Machine test complete. Results are shown on Machines.", now);
                     self.send(Request::Snapshot);
                 }
-                Ok(Reply::MachineTestUnavailable) => {
+                Ok(Reply::MachineTestUnavailable) | Err(Failure::MachineTest) => {
                     self.testing_machine = None;
                     self.set_error_message(
                         "Could not read the machine test result. Check node status and retry.",
