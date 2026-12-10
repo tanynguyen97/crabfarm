@@ -2,6 +2,7 @@
 mod activity;
 mod canvas;
 mod chrome;
+pub(super) mod compile_chart;
 pub(super) mod farm_map;
 pub(super) mod machines;
 mod pages;

@@ -503,25 +503,39 @@ Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
-restart for summary counters, not a per-build timeline. It compares local and remote
-average seconds per successful job, average source size and sample count within
-size bands split at 64 KiB, 1 MiB, 16 MiB, 256 MiB, 1 GiB, 4 GiB and 16 GiB.
-Each split marks the lower bound of the next band. The UI can also display a
-combined 1 MiB and up band from nodes that report the older counters.
-Size estimates sum regular `.rs` file sizes under Cargo's package directory,
-excluding hidden entries, the root `target` directory and symlinks. This reads
-file metadata only; no source content, generated inputs outside the package or
-compiled dependencies are counted. Measurements stop at 10,000 visited entries
-and use an available preparation permit, after releasing the local slot or
-confirming the wrapper accepted the remote result. Unavailable sizes (including
-admission-only local jobs without a package directory) count separately. Local
-timing runs from `RunLocal` to `LocalDone`; remote timing spans `Started` to
-`Exit`, including returned outputs but excluding preparation, reservation and
-input upload. Size collection itself is outside the timed interval. Failed,
-disconnected, unstarted and cache-replayed runs are excluded. Equal source size
-can still entail different compiler work. Counters reset on node restart and are
-independent of job history and its filters. The bands do not change remote job
-eligibility or input size limits. No wire message layout changes are required.
+restart for summary counters, not a per-build timeline. Grouped horizontal bars
+compare average seconds per successful job for Local (this node's own compiles),
+Remote (its jobs delegated to peers) and Serving (jobs compiled here for peers).
+Every bar uses one shared linear time scale; labels show seconds and job counts,
+and hover details include the average measured source size. Empty bands remain
+visible. Bands split at 64 KiB, 1 MiB, 16 MiB and 256 MiB, ending with **256 MiB+**.
+The last band combines the existing 256 MiB, 1 GiB, 4 GiB and 16 GiB counters by
+summing samples, time and bytes before averaging. Older nodes' combined 1 MiB+
+counters appear separately when present; they are never mixed into newer bands.
+For submitted jobs, size estimates sum regular `.rs` file sizes under Cargo's
+package directory, excluding hidden entries, the root `target` directory and
+symlinks. This reads file metadata only; no source content, generated inputs
+outside the package or compiled dependencies are counted. Measurements stop at
+10,000 visited entries and use an available preparation permit, after releasing
+the local slot or confirming the wrapper accepted the remote result. A serving
+peer instead sums `.rs` sizes in the validated input manifest under the forwarded
+`CARGO_MANIFEST_DIR` (or the rustc source argument's parent when absent), with the
+same hidden-entry and root-target exclusions. It never walks submitter paths on
+its own filesystem. These estimates cover transmitted package inputs; sources
+not sent to the executor cannot contribute. Unavailable sizes count separately
+for all three destinations, including admission-only local jobs without a package
+directory. Local timing runs from `RunLocal` to `LocalDone`; Remote and Serving
+timing each span their observed `Started` to `Exit`, including returned outputs
+but excluding preparation, reservation and input upload. Serving timing ends when
+`Exit` is sent, before cache bookkeeping and sandbox cleanup. A serving sample is
+recorded only after successful execution and delivery, with no observed peer loss.
+It does not assert that the submitting wrapper accepted the result. Size collection
+itself is outside the timed interval. Failed, disconnected, unstarted and
+cache-replayed runs are excluded. Equal source size can still entail different
+compiler work. Counters reset on node restart and are independent of job history
+and its filters; prior served jobs cannot be reconstructed into timing samples.
+The bands do not change remote job eligibility or input size limits. No wire
+message layout changes are required.
 The primary Activity view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
 relative start time, elapsed time and local fallback reason.

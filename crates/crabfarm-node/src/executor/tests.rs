@@ -367,7 +367,7 @@ async fn served_activity_finishes_on_shutdown_and_ignores_invalid_requests() {
 }
 
 #[tokio::test]
-async fn served_activity_retains_compile_results_and_repeated_job_ids() {
+async fn served_activity_and_compile_timing_retain_only_successful_results() {
     let mut fixture = ServingFixture::new();
     let active = crate::toolchain::query(std::path::Path::new("rustc")).unwrap();
     let toolchains = crate::toolchain::Toolchains::scan(&fixture.node.data_dir, false).unwrap();
@@ -436,8 +436,86 @@ async fn served_activity_retains_compile_results_and_repeated_job_ids() {
         assert_eq!(jobs[0].state, expected);
         assert!(jobs[0].elapsed_ms > 0);
     }
+    let counters = fixture.node.counters_snapshot();
+    let count = |key: &str| {
+        counters
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(0, |(_, n)| *n)
+    };
+    assert_eq!(count("compile_serving_samples"), 1);
+    assert_eq!(count("compile_serving_source.small.samples"), 1);
+    assert_eq!(count("compile_serving_source.small.bytes"), 28);
+    assert!(count("compile_serving_ms") > 0);
+    assert_eq!(count("compile_local_samples"), 0);
+    assert_eq!(count("compile_remote_samples"), 0);
     let jobs = lock(&fixture.node.activity).snapshot();
     assert_eq!(jobs.len(), 2);
     assert_ne!(jobs[0].job_id, jobs[1].job_id);
     assert_eq!(jobs[1].state, JobState::Succeeded);
+}
+
+#[tokio::test]
+async fn serving_source_estimates_respect_client_paths_and_package_boundaries() {
+    use crate::proto::{Arg, BlobHash, ClientPath, EnvValue, InputFile, PathStyle};
+    for (style, package, sibling) in [
+        (
+            PathStyle::Windows,
+            "C:/work/package",
+            "C:/work/package-other",
+        ),
+        (PathStyle::Posix, "/work/package", "/work/package-other"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "size", "peer");
+        let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+        let (mut spec, _) = spec_with(b"input");
+        let path = |value: &str| ClientPath::parse(style, value).unwrap();
+        spec.env = vec![("CARGO_MANIFEST_DIR".into(), EnvValue::Path(path(package)))];
+        spec.args = vec![Arg::Path(path(&format!("{package}/src/lib.rs")))];
+        spec.inputs = [
+            (format!("{package}/src/lib.rs"), 64 << 10),
+            (format!("{package}/src/target/module.rs"), 1024),
+            (format!("{package}/target/generated.rs"), 1 << 20),
+            (format!("{package}/.hidden.rs"), 1 << 20),
+            (format!("{package}/src/.hidden/module.rs"), 1 << 20),
+            (format!("{package}/README.md"), 1 << 20),
+            (format!("{sibling}/src/lib.rs"), 1 << 20),
+            (format!("{package}/libdependency.rlib"), 1 << 20),
+        ]
+        .into_iter()
+        .map(|(name, size)| InputFile {
+            path: path(&name),
+            hash: BlobHash([0; 32]),
+            size,
+            executable: false,
+        })
+        .collect();
+        node.record_serving_compile_timing(&spec, std::time::Duration::from_millis(40));
+        let counters = node.counters_snapshot();
+        let count = |key: &str| {
+            counters
+                .iter()
+                .find(|(k, _)| k == key)
+                .map_or(0, |(_, n)| *n)
+        };
+        assert_eq!(count("compile_serving_source.medium.samples"), 1);
+        assert_eq!(
+            count("compile_serving_source.medium.bytes"),
+            (64 << 10) + 1024
+        );
+        // Without the manifest directory only the source argument's parent is known.
+        spec.env.clear();
+        node.record_serving_compile_timing(&spec, std::time::Duration::from_millis(40));
+        let counters = node.counters_snapshot();
+        assert!(counters.contains(&(
+            "compile_serving_source.medium.bytes".into(),
+            (128 << 10) + 1024
+        )));
+        spec.args.clear();
+        node.record_serving_compile_timing(&spec, std::time::Duration::from_millis(10));
+        let counters = node.counters_snapshot();
+        assert!(counters.contains(&("compile_serving_samples".into(), 3)));
+        assert!(counters.contains(&("compile_serving_ms".into(), 90)));
+    }
 }

@@ -440,6 +440,7 @@ impl Dashboard {
                 Block::FarmMap(machines) => super::farm_map::view(machines),
                 Block::MachineMetrics(metrics) => super::machines::metrics(metrics),
                 Block::MachineTest(test) => super::machines::test(test, interactive),
+                Block::CompileChart(chart) => super::compile_chart::view(chart),
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();
