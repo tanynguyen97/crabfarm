@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Allow stable desktop updates from any complete executable bundle, including portable and Cargo locations, by replacing the current folder while preserving unrelated files and separate installer registrations.
+
 - Add macOS and Linux tray support with close-to-tray, Open/page shortcuts,
   Refresh and Quit actions that keep the node running. Linux uses the desktop's
   StatusNotifier host and restores the window if that host disappears.

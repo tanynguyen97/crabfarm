@@ -250,7 +250,10 @@ fn software_updates_allow_manual_checks_without_installation_support() {
         }),
         _ => None,
     });
-    assert!(!ui.updates.enabled(), "fixture must not be installer-owned");
+    assert!(
+        !ui.updates.enabled(),
+        "fixture must not support installing updates"
+    );
     assert_eq!(enabled, Some(true));
     assert!(requests.try_recv().is_err());
 }

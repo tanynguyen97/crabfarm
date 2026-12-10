@@ -170,7 +170,7 @@ impl Dashboard {
         if !self.updates.enabled() {
             note(
                 b,
-                "All builds can check for updates. Installing updates requires a stable, installer-owned build using the sign-in data home. Install updates manually for portable, experimental and development builds.",
+                "All builds can check for updates. Installing updates requires a complete stable build using the sign-in data home on a supported platform. Portable builds update in their current folder. Install updates manually for experimental and development builds.",
             );
             return;
         }

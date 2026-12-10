@@ -10,8 +10,9 @@
 //! - Windows installs made by the setup run the new setup silently, with the
 //!   PATH and autostart choices kept as they are now. macOS and Linux installs
 //!   made by `install.sh` run the release's `install.sh` on the downloaded
-//!   archive, into the same folder. Any other install (cargo install, an
-//!   unpacked zip, a build tree) is told what to do and nothing changes.
+//!   archive, into the same folder. Desktop updates stage the host payload
+//!   and replace a complete bundle in its current folder, including portable
+//!   and Cargo locations, without changing PATH or sign-in startup.
 
 use anyhow::{Context, bail};
 use std::collections::HashMap;
@@ -178,10 +179,7 @@ pub fn desktop_supported() -> bool {
         return false;
     }
     crate::service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref())
-        && matches!(
-            this_install(),
-            Ok(InstallKind::WindowsSetup(_) | InstallKind::Script(_))
-        )
+        && this_update_directory().is_ok()
 }
 
 /// Read-only release discovery, available to every build and installation kind.
@@ -214,16 +212,33 @@ pub fn apply_desktop(
     apply_release(release, &this_install()?, true, progress)
 }
 
+fn this_update_directory() -> anyhow::Result<PathBuf> {
+    let exe = std::env::current_exe().context("cannot find my own executable")?;
+    let dir = exe.parent().context("crabfarm has no parent directory")?;
+    update_directory(dir)
+}
+
+fn update_directory(exe_dir: &Path) -> anyhow::Result<PathBuf> {
+    // The current executable selects the destination, independently of
+    // stale registration for a different installation on this machine.
+    for name in binary_names() {
+        anyhow::ensure!(
+            exe_dir.join(&name).is_file(),
+            "installation is missing {name}"
+        );
+    }
+    // The running executable is the installation being updated. Registration
+    // may describe a different, older copy on the same machine.
+    Ok(exe_dir.to_path_buf())
+}
+
 fn apply_release(
     release: &Release,
     kind: &InstallKind,
     desktop: bool,
     mut progress: impl FnMut(UpdateProgress),
 ) -> anyhow::Result<UpdateOutcome> {
-    let dir = match kind {
-        InstallKind::WindowsSetup(d) | InstallKind::Script(d) => d,
-        _ => bail!("not an installer-owned installation"),
-    };
+    let dir = this_update_directory()?;
     // One update per installation, even when invoked from different data homes.
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -242,7 +257,7 @@ fn apply_release(
         &agent(),
         release,
         kind,
-        dir,
+        &dir,
         &data_dir,
         &work,
         desktop,
@@ -289,33 +304,14 @@ pub fn run(opts: Options) -> anyhow::Result<i32> {
         return Ok(0);
     }
     let kind = this_install()?;
-    let dir = match &kind {
-        InstallKind::WindowsSetup(d) | InstallKind::Script(d) => d.clone(),
-        InstallKind::Cargo => {
-            println!(
-                "This crabfarm was installed with cargo. Update it with:\n  cargo install crabfarm --locked --version {}",
-                rel.version
-            );
-            return Ok(1);
-        }
-        InstallKind::Other(d) => {
-            println!(
-                "{} is not a folder the crabfarm setup or install.sh installed, so `crabfarm update` changes nothing here.\n\
-                 Download crabfarm {} from {RELEASES_PAGE}/tag/{} instead.",
-                d.display(),
-                rel.version,
-                rel.tag
-            );
-            return Ok(1);
-        }
-    };
+    let dir = this_update_directory()?;
     println!(
         "Updating crabfarm {current} -> {} in {}",
         rel.version,
         dir.display()
     );
 
-    let outcome = apply_release(&rel, &kind, false, |stage| match stage {
+    let outcome = apply_release(&rel, &kind, true, |stage| match stage {
         UpdateProgress::Installing => println!("Installing update ..."),
         UpdateProgress::Restarting => println!("Restarting node ..."),
         _ => {}
@@ -326,8 +322,9 @@ pub fn run(opts: Options) -> anyhow::Result<i32> {
         );
     }
     println!(
-        "crabfarm {} is installed. Update every machine of the farm: nodes that speak another protocol version cannot work together.",
-        rel.version
+        "crabfarm {} is installed in {}. Update every machine of the farm: nodes that speak another protocol version cannot work together.",
+        rel.version,
+        dir.display()
     );
     Ok(0)
 }
@@ -366,8 +363,10 @@ fn install(
             bail!("unsupported desktop installer format");
         }
     }
-    let cmd = match kind {
-        InstallKind::WindowsSetup(_) => {
+    // Desktop payload selection follows the host, not installer registration.
+    // Only managed_names/record_version use ownership to update setup metadata.
+    let cmd = match (kind, desktop, cfg!(windows)) {
+        (InstallKind::WindowsSetup(_), _, _) | (_, true, true) => {
             let setup = download(
                 agent,
                 rel,
@@ -394,7 +393,7 @@ fn install(
             }
             cmd
         }
-        InstallKind::Script(_) => {
+        (InstallKind::Script(_), _, _) | (_, true, false) => {
             let target = host_target().context("no release archive is built for this platform")?;
             let script = download(agent, rel, &sums, "install.sh", work, progress)?;
             let archive = download(
@@ -422,7 +421,7 @@ fn install(
             }
             cmd
         }
-        InstallKind::Cargo | InstallKind::Other(_) => unreachable!("handled by run"),
+        _ => unreachable!("non-desktop installs were checked by update_directory"),
     };
     #[cfg(windows)]
     let cmd = {

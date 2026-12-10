@@ -849,8 +849,8 @@ CLI and desktop updates fetch releases only from `tanynguyen97/crabfarm` on GitH
 
 Desktop updates reuse the management release client. All channels, including
 experimental and development builds, can manually check for newer supported
-stable releases. Only stable, installer-owned builds using the sign-in data home
-can install updates; Windows setup currently supports
+stable releases. Complete stable desktop bundles using the sign-in data home can install updates
+in their current executable folder, including portable archives and Cargo locations; Windows setup currently supports
 x86-64 only. Release selection requires a desktop capability marker, checksums
 and the host installer/archive. The UI checks at startup and every six hours
 on an independent worker. Software updates always shows a Check for updates
@@ -868,13 +868,15 @@ per-installation file lock serializes CLI and UI updates. The desktop verifies
 downloads, stages the installer payload in a private update directory (NSIS
 `/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI
 version, acquires the data home's node lock, backs up all managed files and
-replaces them. A failed replacement attempts rollback and retains recovery
+replaces them. Every desktop bundle must contain the CLI, daemon, Cargo subcommand
+and UI. Portable and Cargo locations replace only these four binaries, preserving
+unrelated files and any separately registered installation. Registered Windows
+setup folders also replace their installer files and update their registered version. A failed replacement attempts rollback and retains recovery
 copies; it is not a crash-atomic filesystem transaction. PATH, sign-in startup
 and farm configuration are unchanged. The UI offers a restart to load the new
 code and automatically restarts after an opted-in automatic installation; no
-new service or protocol change is required. Portable archives, Cargo
-installs, prereleases and dev/worktree UI builds are never modified by this
-desktop updater. SHA256 checksums are obtained from the same HTTPS release,
+new service or protocol change is required. Prereleases and dev/worktree UI builds remain ineligible for desktop installation.
+The CLI update command uses the same current-folder target. SHA256 checksums are obtained from the same HTTPS release,
 not a separate cryptographic signature trust root.
 
 Authenticated shutdown tolerates startup ownership before IPC publication: it
