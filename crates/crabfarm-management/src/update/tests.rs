@@ -158,7 +158,7 @@ fn the_install_kind_follows_where_the_executable_lives() {
         ),
         InstallKind::Script(_)
     ));
-    // A build tree has all three programs too, and is never overwritten.
+    // A build tree remains unregistered even when it contains sibling binaries.
     assert!(matches!(
         install_kind(
             Path::new("/home/u/src/crabfarm/target/release"),
@@ -243,5 +243,71 @@ fn failed_commit_rolls_back_every_replaced_file() {
     assert!(install_files(&dir, &staged, &backup, &names, || Ok(())).is_err());
     for name in &names {
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"old");
+    }
+}
+
+#[test]
+fn staged_updates_accept_complete_bundles_in_any_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("custom release folder");
+    std::fs::create_dir(&dir).unwrap();
+    for name in binary_names() {
+        std::fs::write(dir.join(name), b"old executable").unwrap();
+    }
+    for kind in [InstallKind::Other(dir.clone()), InstallKind::Cargo] {
+        assert_eq!(update_directory(&dir).unwrap(), dir);
+        assert_eq!(update_directory(&dir).unwrap(), dir);
+        assert_eq!(managed_names(&kind), binary_names());
+    }
+}
+
+#[test]
+fn staged_updates_require_a_complete_bundle_before_downloading() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for name in binary_names() {
+        assert!(update_directory(dir).is_err());
+        std::fs::write(dir.join(name), b"old executable").unwrap();
+    }
+    assert!(update_directory(dir).is_ok());
+}
+
+#[test]
+fn portable_update_replaces_only_its_own_binaries() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("portable desktop");
+    let registered = temp.path().join("separate registered install");
+    let staged = temp.path().join("staged");
+    for path in [&dir, &registered, &staged] {
+        std::fs::create_dir(path).unwrap();
+    }
+    for name in binary_names() {
+        std::fs::write(dir.join(&name), b"portable old").unwrap();
+        std::fs::write(registered.join(&name), b"registered old").unwrap();
+        std::fs::write(staged.join(&name), b"portable new").unwrap();
+    }
+    // A same-named file in a portable folder is not installer metadata to update.
+    for name in ["uninstall.exe", "LICENSE.txt", "notes.txt"] {
+        std::fs::write(dir.join(name), b"keep").unwrap();
+        std::fs::write(staged.join(name), b"do not copy").unwrap();
+    }
+    let kind = install_kind(&dir, true, Some(&registered), None, &[], true);
+    let destination = update_directory(&dir).unwrap();
+    let names = managed_names(&kind);
+    let backup = backup_files(&destination, temp.path(), &names).unwrap();
+    install_files(&destination, &staged, &backup, &names, || {
+        record_version(&kind, &v("2.0.0"))
+    })
+    .unwrap();
+    for name in names {
+        assert_eq!(std::fs::read(dir.join(&name)).unwrap(), b"portable new");
+        assert_eq!(std::fs::read(backup.join(&name)).unwrap(), b"portable old");
+        assert_eq!(
+            std::fs::read(registered.join(&name)).unwrap(),
+            b"registered old"
+        );
+    }
+    for name in ["uninstall.exe", "LICENSE.txt", "notes.txt"] {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"keep");
     }
 }

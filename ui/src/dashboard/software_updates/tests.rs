@@ -81,7 +81,7 @@ fn completed_checks_record_local_time_for_success_and_failure() {
 }
 
 #[test]
-fn discovering_a_release_does_not_allow_installing_a_portable_build() {
+fn discovering_a_release_does_not_allow_installing_an_unsupported_build() {
     let (mut updates, sender) = fixture();
     sender
         .send(Event::Checked(Ok(Some(Release {
