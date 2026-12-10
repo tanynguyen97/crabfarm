@@ -83,6 +83,7 @@ pub(super) enum Action {
 pub(super) enum Input {
     CacheResultsLimit,
     CacheInputsLimit,
+    CacheMaxAge,
     ServingSlots,
     LocalSlots,
     Project,
@@ -637,13 +638,15 @@ impl Dashboard {
                             self.cache_destination = value.to_string();
                             changed = true;
                         }
-                        Input::CacheResultsLimit | Input::CacheInputsLimit
+                        Input::CacheResultsLimit | Input::CacheInputsLimit | Input::CacheMaxAge
                             if self.state.dialog.is_none() =>
                         {
                             if matches!(input, Input::CacheResultsLimit) {
                                 self.cache_settings.results = Some(value.to_string());
-                            } else {
+                            } else if matches!(input, Input::CacheInputsLimit) {
                                 self.cache_settings.inputs = Some(value.to_string());
+                            } else {
+                                self.cache_settings.age = Some(value.to_string());
                             }
                             changed = true;
                         }
@@ -947,6 +950,7 @@ impl Dashboard {
                     self.cache_settings.worktrees = Some(settings.cache_worktrees);
                     self.cache_settings.results = Some(settings.cache_entries_max_gb.to_string());
                     self.cache_settings.inputs = Some(settings.cache_max_gb.to_string());
+                    self.cache_settings.age = Some(settings.cache_max_age_days.to_string());
                 }
             }
             Action::AcceptRemote(accepting) => self.accepting = Some(accepting),

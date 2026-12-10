@@ -17,6 +17,7 @@ pub(crate) struct RuntimeSettings {
     pub cache_worktrees: bool,
     pub cache_max_gb: u64,
     pub cache_entries_max_gb: u64,
+    pub cache_max_age_days: u64,
 }
 
 impl From<&Config> for RuntimeSettings {
@@ -35,6 +36,7 @@ impl From<&Config> for RuntimeSettings {
             cache_worktrees: config.cache_worktrees,
             cache_max_gb: config.cache_max_gb,
             cache_entries_max_gb: config.cache_entries_max_gb,
+            cache_max_age_days: config.cache_max_age_days,
         }
     }
 }
@@ -67,6 +69,7 @@ impl Node {
         }
         let cache_changed = live.cache_max_gb != saved.cache_max_gb
             || live.cache_entries_max_gb != saved.cache_entries_max_gb
+            || live.cache_max_age_days != saved.cache_max_age_days
             || live.retain_blobs != saved.retain_blobs;
         if let Some(cache) = opened {
             *self.ccache.write().unwrap_or_else(|e| e.into_inner()) = Some(cache);

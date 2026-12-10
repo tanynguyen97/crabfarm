@@ -28,6 +28,7 @@ fn settings_and_capabilities_round_trip_without_metric_interference() {
         cache_worktrees: Some(true),
         cache_max_gb: Some(3),
         cache_entries_max_gb: Some(10),
+        cache_max_age_days: Some(3),
     };
     let capabilities = Capabilities {
         input_reuse: Some(true),

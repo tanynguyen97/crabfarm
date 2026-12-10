@@ -251,11 +251,12 @@ pub fn cache_stats() -> i32 {
     let cfg = config::Config::load(&data_dir).unwrap_or_default();
     let u = crate::ccache::disk_usage(&data_dir);
     println!(
-        "{} entries, {} files, {} on disk (limit {} GB, config `cache = {}`)",
+        "{} entries, {} files, {} on disk (limit {} GB, unused age {} days; 0 disables age cleanup, config `cache = {}`)",
         u.entries,
         u.blobs,
         mib(u.bytes),
         cfg.cache_entries_max_gb,
+        cfg.cache_max_age_days,
         cfg.cache
     );
     match query_status(&data_dir) {

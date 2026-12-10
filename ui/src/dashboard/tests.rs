@@ -1136,6 +1136,10 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
         Input::CacheInputsLimit,
         Zeroizing::new("0".into()),
     ));
+    let _ = ui.update(Message::Input(
+        Input::CacheMaxAge,
+        Zeroizing::new("7".into()),
+    ));
     ui.rebuild();
     assert!(requests.try_recv().is_err());
     let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
@@ -1147,6 +1151,7 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
             cache_worktrees: false,
             cache_entries_max_gb: 5,
             cache_max_gb: 0,
+            cache_max_age_days: 7,
         })
     ));
     ui.state.busy = false;

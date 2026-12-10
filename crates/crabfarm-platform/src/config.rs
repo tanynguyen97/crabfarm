@@ -36,6 +36,8 @@ pub struct Config {
     pub cache_worktrees: bool,
     /// Size limit of the compile cache's own store, in GB (LRU eviction).
     pub cache_entries_max_gb: u64,
+    /// Days of disuse before compile cache cleanup; zero disables age eviction.
+    pub cache_max_age_days: u64,
     pub job_timeout_min: u64,
     pub forward_env: Vec<String>,
     /// Variable names this node accepts from submitters beyond cargo's own
@@ -104,6 +106,7 @@ impl Default for Config {
             cache: true,
             cache_worktrees: true,
             cache_entries_max_gb: 10,
+            cache_max_age_days: 3,
             job_timeout_min: 30,
             forward_env: Vec::new(),
             accept_env: Vec::new(),

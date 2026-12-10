@@ -322,7 +322,17 @@ impl Ccache {
 
     /// Evict using a runtime blob limit, keeping the existing cache and keys.
     pub fn evict_to(&self, max_bytes: u64) -> anyhow::Result<u64> {
-        let freed = self.blobs.evict_to(max_bytes)?;
+        self.evict_to_with_age(max_bytes, None)
+    }
+
+    /// Apply size and optional unused-age limits to compiled results.
+    pub fn evict_to_with_age(
+        &self,
+        max_bytes: u64,
+        max_age: Option<std::time::Duration>,
+    ) -> anyhow::Result<u64> {
+        let freed = self.blobs.evict_to_with_age(max_bytes, max_age)?;
+        let now = SystemTime::now();
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let mut total = 0u64;
         for f in walkdir::WalkDir::new(self.root.join("entries"))
@@ -339,9 +349,19 @@ impl Ccache {
             ));
         }
         files.sort_by_key(|(t, _, _)| *t);
-        for (_, len, path) in files {
-            if total <= MAX_INDEX_BYTES {
-                break;
+        for (mtime, len, path) in files {
+            let expired = max_age.is_some_and(|age| {
+                now.duration_since(mtime)
+                    .is_ok_and(|elapsed| elapsed >= age)
+            });
+            if total <= MAX_INDEX_BYTES && !expired {
+                continue;
+            }
+            if std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .is_ok_and(|current| current != mtime)
+            {
+                continue;
             }
             if std::fs::remove_file(path).is_ok() {
                 total -= len;

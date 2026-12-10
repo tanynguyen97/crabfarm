@@ -224,17 +224,27 @@ impl BlobStore {
 
     /// Apply a runtime limit while preserving this store's active pins.
     pub fn evict_to(&self, max_bytes: u64) -> anyhow::Result<u64> {
-        self.evict_to_before_delete(max_bytes, || {})
+        self.evict_to_before_delete(max_bytes, None, || {})
+    }
+
+    /// Evict old unused blobs as well as those exceeding the size limit.
+    pub fn evict_to_with_age(
+        &self,
+        max_bytes: u64,
+        max_age: Option<Duration>,
+    ) -> anyhow::Result<u64> {
+        self.evict_to_before_delete(max_bytes, max_age, || {})
     }
 
     #[cfg(test)]
     fn evict_before_delete(&self, before_delete: impl FnOnce()) -> anyhow::Result<u64> {
-        self.evict_to_before_delete(self.max_bytes, before_delete)
+        self.evict_to_before_delete(self.max_bytes, None, before_delete)
     }
 
     fn evict_to_before_delete(
         &self,
         max_bytes: u64,
+        max_age: Option<Duration>,
         before_delete: impl FnOnce(),
     ) -> anyhow::Result<u64> {
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
@@ -270,12 +280,22 @@ impl BlobStore {
         files.sort_by_key(|(mtime, _, _)| *mtime);
         before_delete();
         let mut freed = 0u64;
-        for (_, len, path) in files {
-            if total <= max_bytes {
-                break;
+        for (mtime, len, path) in files {
+            let expired = max_age.is_some_and(|age| {
+                now.duration_since(mtime)
+                    .is_ok_and(|elapsed| elapsed >= age)
+            });
+            if total <= max_bytes && !expired {
+                continue;
             }
             let pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());
             if pins.contains_key(&path) {
+                continue;
+            }
+            if fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .is_ok_and(|current| current != mtime)
+            {
                 continue;
             }
             if fs::remove_file(&path).is_ok() {
