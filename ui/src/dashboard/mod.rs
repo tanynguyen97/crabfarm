@@ -49,6 +49,7 @@ pub(super) enum Action {
     Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
+    EnableRepositoryRouting,
     Maintenance,
     DiagnosticDetails,
     AdvancedSetup,
@@ -657,8 +658,8 @@ impl Dashboard {
                         }
                         Input::Project if self.state.dialog.is_none() => {
                             if self.project != value.as_str() {
-                                self.state.reset_checks();
                                 self.project = value.to_string();
+                                self.state.select_repository(self.selected_repository());
                                 changed = true;
                             }
                         }
@@ -698,8 +699,8 @@ impl Dashboard {
                     && !self.state.busy
                     && let Some(path) = path
                 {
-                    self.state.reset_checks();
                     self.project = path;
+                    self.state.select_repository(self.selected_repository());
                 }
                 Task::none()
             }
@@ -989,6 +990,23 @@ impl Dashboard {
             Action::NodeControl => return self.open_dialog(Dialog::NodeControl),
             Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
             Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
+            Action::EnableRepositoryRouting => {
+                if self.selected_repository().is_some()
+                    && let Some(path) = self
+                        .state
+                        .routing
+                        .as_ref()
+                        .filter(|status| !status.registered)
+                        .and_then(|status| status.common_dir.clone())
+                    && self.state.try_send(Request::RouteEnable {
+                        path,
+                        enabled: true,
+                    })
+                {
+                    self.state
+                        .set_progress_message("Enabling repository routing...");
+                }
+            }
             Action::CloseDialog => self.close_dialog(),
             Action::Submit => {
                 self.submit_dialog();

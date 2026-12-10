@@ -70,3 +70,29 @@ fn cache_location_errors_are_classified_without_private_error_text() {
         .unwrap();
     assert!(matches!(reply, Err(Failure::CacheLocation)));
 }
+
+#[test]
+fn repository_routing_errors_never_expose_raw_diagnostics() {
+    let worker = Worker::spawn(|_| anyhow::bail!("private path, environment, key or token"));
+    let path = std::path::absolute("fixture-repository").unwrap();
+    for (request, enabling) in [
+        (Request::RouteStatus(path.clone()), false),
+        (
+            Request::RouteEnable {
+                path,
+                enabled: true,
+            },
+            true,
+        ),
+    ] {
+        assert!(worker.try_send(request).is_ok());
+        let result = worker
+            .receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(matches!(
+            (result, enabling),
+            (Err(Failure::RoutingStatus), false) | (Err(Failure::RouteEnable), true)
+        ));
+    }
+}

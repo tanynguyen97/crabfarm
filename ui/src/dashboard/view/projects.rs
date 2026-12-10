@@ -7,6 +7,7 @@ use crate::state::Confirmation;
 
 impl Dashboard {
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
+        self.compose_repository_routing_notice(b);
         let s = &self.state;
         let enabled = !s.busy;
         let issues = s

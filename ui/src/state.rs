@@ -42,10 +42,16 @@ enum RequestContext {
     Status,
     Cache,
     AppearanceSave,
+    RoutingStatus(u64),
 }
 
 pub struct State {
     pub routing: Option<crabfarm::route::Status>,
+    pub enabling_routing: bool,
+    routing_repository: Option<std::path::PathBuf>,
+    routing_generation: u64,
+    routing_pending: bool,
+    routing_poll: bool,
     pub tab: Tab,
     pub theme: ThemeChoice,
     pub accent: AccentChoice,
@@ -101,6 +107,17 @@ impl State {
             && self.pending_appearance.is_some()
             && !self.busy
             && !self.background_poll
+            && !self.routing_poll
+            && !self.cache_poll
+            && !self.appearance_save
+        {
+            deadline = Some(Instant::now());
+        }
+        if self.routing_pending
+            && self.worker_available
+            && !self.busy
+            && !self.background_poll
+            && !self.routing_poll
             && !self.cache_poll
             && !self.appearance_save
         {
@@ -110,6 +127,7 @@ impl State {
             && self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.routing_poll
             && !self.appearance_save
         {
             let poll = self.last_poll + Duration::from_secs(3);
@@ -133,6 +151,11 @@ impl State {
     fn with_worker(worker: Worker) -> Self {
         Self {
             routing: None,
+            enabling_routing: false,
+            routing_repository: None,
+            routing_generation: 0,
+            routing_pending: false,
+            routing_poll: false,
             tab: Tab::Overview,
             theme: ThemeChoice::System,
             accent: AccentChoice::default(),
@@ -188,6 +211,17 @@ impl State {
         });
     }
 
+    pub fn routing_loading(&self) -> bool {
+        self.routing_pending || self.routing_poll
+    }
+
+    pub fn select_repository(&mut self, path: Option<std::path::PathBuf>) {
+        self.reset_checks();
+        self.routing_repository = path;
+        self.routing_generation = self.routing_generation.wrapping_add(1);
+        self.routing_pending = self.worker_available && self.routing_repository.is_some();
+    }
+
     pub fn reset_checks(&mut self) {
         self.checked = false;
         self.routing = None;
@@ -224,6 +258,7 @@ impl State {
         if self.cache_poll && matches!(request, Request::Cache) {
             return true;
         }
+        let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
         let appearance_save = matches!(request, Request::SaveAppearance(_));
         match self.worker.try_send(request) {
@@ -233,6 +268,7 @@ impl State {
                     RequestContext::AppearanceSave
                 } else {
                     self.busy = true;
+                    self.enabling_routing = enabling_routing;
                     RequestContext::Foreground {
                         invite_generation: invite.then_some(self.dialog_generation),
                     }
@@ -255,8 +291,12 @@ impl State {
         self.testing_machine = None;
         self.machine_tests.clear();
         self.worker_available = false;
+        self.routing_pending = false;
+        self.routing = None;
         self.busy = false;
         self.background_poll = false;
+        self.routing_poll = false;
+        self.enabling_routing = false;
         self.cache_poll = false;
         self.requests.clear();
         self.appearance_save = false;
@@ -282,7 +322,11 @@ impl State {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.busy || self.background_poll || self.cache_poll || self.appearance_save
+                    if self.busy
+                        || self.background_poll
+                        || self.routing_poll
+                        || self.cache_poll
+                        || self.appearance_save
                     {
                         self.worker_disconnected(now);
                         changed = true;
@@ -297,6 +341,11 @@ impl State {
                 .unwrap_or(RequestContext::Foreground {
                     invite_generation: None,
                 });
+            let routing_poll = matches!(context, RequestContext::RoutingStatus(_));
+            if routing_poll {
+                self.routing_poll = false;
+            }
+            let current_routing = matches!(context, RequestContext::RoutingStatus(generation) if generation == self.routing_generation);
             let background = matches!(context, RequestContext::Status);
             let cache_poll = matches!(context, RequestContext::Cache);
             if background {
@@ -309,7 +358,7 @@ impl State {
             if appearance_save {
                 self.appearance_save = false;
             }
-            if !background && !cache_poll && !appearance_save {
+            if !background && !cache_poll && !appearance_save && !routing_poll {
                 self.busy = false;
                 if self.status_progress {
                     // Every foreground reply ends the progress notice, even if
@@ -317,7 +366,7 @@ impl State {
                     self.set_message(self.message.clone(), now);
                 }
             }
-            if !cache_poll && !appearance_save {
+            if !cache_poll && !appearance_save && !routing_poll {
                 // Cache scans and preference saves must not delay the next status poll.
                 self.last_poll = now;
             }
@@ -352,7 +401,13 @@ impl State {
                         now,
                     );
                 }
+                Ok(Reply::RoutingStatus(status)) => {
+                    if current_routing {
+                        self.routing = Some(status);
+                    }
+                }
                 Ok(Reply::Route(status)) => {
+                    self.enabling_routing = false;
                     self.reset_checks();
                     self.set_message(status.summary(), now);
                     self.routing = Some(status);
@@ -363,6 +418,7 @@ impl State {
                     self.routing = None;
                 }
                 Ok(Reply::Snapshot(s)) => {
+                    self.routing_pending = self.routing_repository.is_some();
                     if s.readiness() == crabfarm::daemon::Readiness::Ready
                         && let Some(restart) = self.node_starting
                     {
@@ -469,6 +525,18 @@ impl State {
                         now,
                     );
                 }
+                Err(Failure::RoutingStatus) => {
+                    if current_routing {
+                        self.routing = None;
+                    }
+                }
+                Err(Failure::RouteEnable) => {
+                    self.enabling_routing = false;
+                    self.set_error_message(
+                        "Could not update repository routing. Check that the repository is available and Crabfarm's data folder is writable, then retry.",
+                        now,
+                    );
+                }
                 Err(failure) => {
                     if cache_poll {
                         // A silent background scan must not replace the status
@@ -509,6 +577,7 @@ impl State {
         if self.appearance_loaded
             && !self.busy
             && !self.background_poll
+            && !self.routing_poll
             && !self.cache_poll
             && !self.appearance_save
             && let Some(value) = self.pending_appearance
@@ -535,6 +604,7 @@ impl State {
         if self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.routing_poll
             && !self.appearance_save
             && (active || self.node_starting.is_some())
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
@@ -550,6 +620,22 @@ impl State {
         if self.worker_available
             && !self.busy
             && !self.background_poll
+            && !self.routing_poll
+            && !self.cache_poll
+            && !self.appearance_save
+            && self.routing_pending
+            && let Some(path) = self.routing_repository.clone()
+            && self.worker.try_send(Request::RouteStatus(path)).is_ok()
+        {
+            self.routing_pending = false;
+            self.routing_poll = true;
+            self.requests
+                .push_back(RequestContext::RoutingStatus(self.routing_generation));
+        }
+        if self.worker_available
+            && !self.busy
+            && !self.background_poll
+            && !self.routing_poll
             && !self.cache_poll
             && !self.appearance_save
             && active

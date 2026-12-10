@@ -975,6 +975,24 @@ aliases/functions or absolute IDE/agent Cargo paths. Readiness is not a promise
 that jobs will run remotely; node availability and per-job safety still decide.
 No peer messages, transport rules or protocol version change.
 
+The companion's Overview, Activity and Cargo routing settings show a non-blocking
+warning when the selected repository has a known Git common directory but is not
+registered. Selecting a repository queries management off the render thread;
+normal status refreshes recheck coverage, and replies for a previous selection
+are discarded. **Enable repository routing** calls the same management operation
+as `route enable`, using the discovered canonical Git common directory. It covers
+all existing and future worktrees without changing project files, installing the
+dispatcher or editing PATH. The action is disabled with progress while pending;
+its management reply re-reads status, clearing the warning on registration. A
+failed enable keeps the warning and provides a fixed, path-free retry message.
+Missing Git identity or unavailable status never claims missing registration or
+offers an enable action. A routing bypass is explained separately and remains in
+effect after registration; dispatcher installation/PATH issues still require setup.
+This is coverage of the explicitly selected repository, not inferred job coverage:
+authenticated activity remains metadata-only, without repository paths. Absolute
+Cargo executables, shell aliases, ambiguous Cargo targets and other dispatcher
+bypasses retain the limitations above.
+
 ## 3. Farm identity and security
 
 - **Farm CA**: `farm create` generates an Ed25519 CA key and self-signed CA certificate (rcgen). CA key file stays on the creating node (`ca.key`, file permissions owner-only). The farm id is the SHA-256 of the CA certificate DER; its first 16 bytes in lowercase hex are the *short farm id*.

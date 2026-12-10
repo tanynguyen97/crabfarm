@@ -727,3 +727,80 @@ fn cache_reply_does_not_discard_a_queued_invitation() {
     state.tick_at(false, false, now);
     assert_eq!(state.invite.as_str(), "dummy");
 }
+
+#[test]
+fn routing_queries_are_nonblocking_and_discard_stale_repository_replies() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    let first = std::path::absolute("first-repository").unwrap();
+    let second = std::path::absolute("second-repository").unwrap();
+    state.select_repository(Some(first.clone()));
+    assert!(state.next_wake(false, false).is_some());
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::RouteStatus(path)) if path == first));
+    assert!(!state.busy);
+    assert!(state.next_wake(false, false).is_none());
+    state.select_repository(Some(second.clone()));
+    replies
+        .send(Ok(Reply::RoutingStatus(crabfarm::route::Status {
+            registered: true,
+            ..Default::default()
+        })))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert!(
+        state.routing.is_none(),
+        "old repository must not look covered"
+    );
+    assert!(matches!(requests.try_recv(), Ok(Request::RouteStatus(path)) if path == second));
+    replies
+        .send(Ok(Reply::RoutingStatus(Default::default())))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert!(!state.routing.as_ref().unwrap().registered);
+    state.select_repository(None);
+    assert!(state.routing.is_none());
+    state.tick_at(false, false, now);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn routing_status_failure_is_unknown_and_polling_retries_without_replacing_notices() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    let path = std::path::absolute("fixture-repository").unwrap();
+    state.select_repository(Some(path.clone()));
+    state.set_message("Existing notice", now);
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::RouteStatus(_))));
+    replies.send(Err(Failure::RoutingStatus)).unwrap();
+    state.tick_at(false, false, now);
+    assert!(state.routing.is_none());
+    assert_eq!(state.message, "Existing notice");
+    state.tick_at(true, false, now + Duration::from_secs(3));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(true, false, now + Duration::from_secs(3));
+    assert!(matches!(requests.try_recv(), Ok(Request::RouteStatus(selected)) if selected == path));
+}
+
+#[test]
+fn routing_worker_disconnect_clears_coverage_and_stops_immediate_wakes() {
+    let (mut state, requests, replies) = State::for_test();
+    state.select_repository(Some(std::path::absolute("fixture-repository").unwrap()));
+    let now = state.last_poll;
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::RouteStatus(_))));
+    state.routing = Some(Default::default());
+    drop(replies);
+    state.tick_at(false, false, now);
+    assert!(state.routing.is_none());
+    assert!(!state.routing_loading());
+    assert!(!state.busy && !state.enabling_routing);
+    assert!(
+        state.next_wake(true, false).is_some(),
+        "error notice must expire"
+    );
+    state.tick_at(false, false, now + Duration::from_secs(15));
+    assert!(state.next_wake(true, false).is_none());
+}
