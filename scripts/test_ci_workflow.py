@@ -81,12 +81,15 @@ class WorkflowTests(unittest.TestCase):
 
 @unittest.skipUnless(BASH, 'requires Bash to run the release staging step')
 class ReleaseStagingTests(unittest.TestCase):
-    def stage(self, target, *, ui):
+    def stage(self, target, *, ui, cross_target=None):
         with tempfile.TemporaryDirectory(prefix='crabfarm release ',
                                          dir=pathlib.Path(os.environ['LOCALAPPDATA']) / 'Temp/opencode'
                                          if os.name == 'nt' else None) as temporary:
             root = pathlib.Path(temporary)
-            binaries = root / 'target/release'
+            binaries = root / 'target'
+            if cross_target:
+                binaries /= cross_target
+            binaries /= 'release'
             binaries.mkdir(parents=True)
             suffix = '.exe' if 'windows' in target else ''
             names = ['crabfarm', 'crabfarmd', 'cargo-crabfarm']
@@ -99,6 +102,9 @@ class ReleaseStagingTests(unittest.TestCase):
             script = textwrap.dedent(release_step('Stage package').split('run: |\n', 1)[1])
             script = script.replace('${{ matrix.target }}', target)
             env = dict(os.environ, RELEASE_TAG='v1.2.3', GITHUB_ENV=str(root / 'github-env'))
+            env.pop('CARGO_BUILD_TARGET', None)
+            if cross_target:
+                env['CARGO_BUILD_TARGET'] = cross_target
             if os.name == 'nt':
                 env['PATH'] = str(pathlib.Path(BASH).parent) + os.pathsep + os.environ['PATH']
             script_path = root / 'stage.sh'
@@ -120,6 +126,15 @@ class ReleaseStagingTests(unittest.TestCase):
                 ]}
                 expected.update({'LICENSE': 'LICENSE', 'README.md': 'README.md'})
                 self.assertEqual(files, expected)
+
+    def test_cross_compiled_arm_package_uses_the_target_output(self):
+        target = 'aarch64-apple-darwin'
+        result, files = self.stage(target, ui=True, cross_target=target)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(set(files), {
+            'crabfarm', 'crabfarmd', 'cargo-crabfarm', 'crabfarm-ui',
+            'LICENSE', 'README.md',
+        })
 
     def test_missing_ui_fails_packaging_on_every_platform(self):
         for target in TARGETS:

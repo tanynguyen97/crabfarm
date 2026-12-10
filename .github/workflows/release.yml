@@ -13,6 +13,11 @@ on:
         description: 'Existing version tag to build (vX.Y.Z or vX.Y.Z-pre.N)'
         required: true
         type: string
+      macos_arm_cross_compile:
+        description: 'Build macOS ARM on Intel when native ARM runners are unavailable (tests compile only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -87,12 +92,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every target builds natively on a GitHub-hosted runner; nothing is
-        # cross-compiled. Labels checked 2026-11-19 against GitHub's
+        # Native builds by default; dispatch can cross-compile macOS ARM on
+        # Intel during ARM runner shortages. Labels checked 2026-12-09 against GitHub's
         # "GitHub-hosted runners" reference (docs.github.com, Standard
         # runners; all free on public repositories): windows-latest,
         # windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel,
-        # macos-latest. Recheck before each release (docs/RELEASING.md).
+        # macos-15. Recheck before each release (docs/RELEASING.md).
         # macos-15-intel is the last Intel Mac label GitHub
         # offers for free; when it goes (announced for 2027), build
         # x86_64-apple-darwin on macos-latest with `rustup target add`.
@@ -102,7 +107,9 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, ext: tar.gz }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, ext: tar.gz }
           - { target: x86_64-apple-darwin, os: macos-15-intel, ext: tar.gz }
-          - { target: aarch64-apple-darwin, os: macos-latest, ext: tar.gz }
+          - target: aarch64-apple-darwin
+            os: ${{ inputs.macos_arm_cross_compile && 'macos-15-intel' || 'macos-15' }}
+            ext: tar.gz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -130,10 +137,20 @@ jobs:
       # rust-toolchain.toml pins the toolchain; this installs it. No sccache
       # here: tag builds are rare and must not depend on a cache service.
       - run: rustup show active-toolchain
+      - name: Prepare optional macOS ARM cross build
+        if: matrix.target == 'aarch64-apple-darwin' && runner.arch == 'X64'
+        run: |
+          rustup target add aarch64-apple-darwin
+          echo 'CARGO_BUILD_TARGET=aarch64-apple-darwin' >> "$GITHUB_ENV"
+          echo 'CRABFARM_RELEASE_CROSS=true' >> "$GITHUB_ENV"
       - name: Release build and test
         run: |
           cargo build --workspace --exclude crabfarm-ui --release --locked
-          cargo test --workspace --exclude crabfarm-ui --release --locked
+          if [ "${CRABFARM_RELEASE_CROSS:-false}" = true ]; then
+            cargo test --workspace --exclude crabfarm-ui --release --locked --no-run
+          else
+            cargo test --workspace --exclude crabfarm-ui --release --locked
+          fi
       - name: Install Linux UI build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -145,7 +162,11 @@ jobs:
       - name: Release UI build and test
         run: |
           cargo build --release --locked -p crabfarm-ui --bin crabfarm-ui
-          cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
+          if [ "${CRABFARM_RELEASE_CROSS:-false}" = true ]; then
+            cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui --no-run
+          else
+            cargo test --release --locked -p crabfarm-ui --bin crabfarm-ui
+          fi
       - name: Windows UI executable subsystem
         if: runner.os == 'Windows'
         run: cargo test --release --locked -p crabfarm-ui --test windows_subsystem
@@ -157,12 +178,13 @@ jobs:
           exe=crabfarm
           case "${{ matrix.target }}" in *windows*) exe=crabfarm.exe ;; esac
           mkdir -p "dist/$dir"
-          cp "target/release/$exe" "dist/$dir/"
+          release_dir="target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}/release"
+          cp "$release_dir/$exe" "dist/$dir/"
           # The node without a console window (autostart and the installer start it).
-          cp "target/release/${exe/crabfarm/crabfarmd}" "dist/$dir/"
+          cp "$release_dir/${exe/crabfarm/crabfarmd}" "dist/$dir/"
           # `cargo crabfarm <args>` = `crabfarm cargo <args>`.
-          cp "target/release/${exe/crabfarm/cargo-crabfarm}" "dist/$dir/"
-          cp "target/release/${exe/crabfarm/crabfarm-ui}" "dist/$dir/"
+          cp "$release_dir/${exe/crabfarm/cargo-crabfarm}" "dist/$dir/"
+          cp "$release_dir/${exe/crabfarm/crabfarm-ui}" "dist/$dir/"
           cp LICENSE README.md "dist/$dir/"
           echo "PKG_DIR=$dir" >> "$GITHUB_ENV"
       - name: Archive (tar.gz)
@@ -282,6 +304,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MACOS_ARM_CROSS_COMPILE: ${{ inputs.macos_arm_cross_compile || false }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
@@ -293,6 +316,9 @@ jobs:
             echo "**Install:** on Windows run the \`-setup.exe\` (per user, no admin rights); on macOS and Linux run \`sh install.sh\` (or unpack the archive for your platform and put \`crabfarm\`, \`crabfarmd\`, \`cargo-crabfarm\` and \`crabfarm-ui\` on your PATH). Guide: https://github.com/$GH_REPO/blob/$RELEASE_TAG/docs/GETTING-STARTED.md"
             echo "Check every download against SHA256SUMS.txt, or verify its provenance with \`gh attestation verify <archive> --repo $GH_REPO\`."
           } >> notes.md
+          if [ "$MACOS_ARM_CROSS_COMPILE" = true ]; then
+            printf '\n**macOS ARM validation:** cross-compiled on Intel macOS because native ARM runners were unavailable. ARM test harnesses compiled successfully but were not executed; Intel macOS tests ran normally.\n' >> notes.md
+          fi
           flags=(--draft --verify-tag --title "crabfarm $RELEASE_TAG" --notes-file notes.md)
           case "$RELEASE_TAG" in *-*) flags+=(--prerelease) ;; esac
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
