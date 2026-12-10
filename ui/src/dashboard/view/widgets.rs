@@ -165,7 +165,7 @@ impl Dashboard {
                                 section_role = Some(*role);
                                 Some(*role)
                             }
-                            Badge::Neutral(_) | Badge::Status(..) => None,
+                            Badge::Local(_) | Badge::Status(..) => None,
                         };
                         badges = badges.push(
                             container(
@@ -180,6 +180,11 @@ impl Dashboard {
                                     .map_or((c.surface, c.text, c.line), |role| {
                                         style::machine_colors(theme, role)
                                     });
+                                let (fill, outline) = if matches!(badge, Badge::Local(_)) {
+                                    (c.accent_soft, c.accent)
+                                } else {
+                                    (fill, outline)
+                                };
                                 if let Badge::Status(_, tone) = badge {
                                     foreground = super::machines::tone_color(theme, *tone);
                                 }
