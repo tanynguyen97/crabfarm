@@ -298,6 +298,9 @@ resume on the destination, or a matching compiler/source host target is missing.
 Busy UI operations disable test actions with a waiting hint; a running test shows
 progress and its 90-second deadline. Independent last outcomes and elapsed times
 remain visible for the current UI session/identity, including after disconnects.
+If executing a machine test fails before a result is available, the UI ends its
+running indicator and displays the existing retry message; underlying error
+details are not exposed.
 Passed results use success color; other outcomes use attention color and explicit
 text. The shared test explanation follows the machine inventory. Tests run
 on the background worker. Authenticated local IPC `RunMachineTest` selects one
@@ -1086,6 +1089,16 @@ an explicit opt-in operation using the fork's launchd label on macOS.
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
 
 - **An existing rustc wrapper (CF-19)**: `crabfarm cargo` looks for the wrapper that cargo would use without it, in cargo's order: the `RUSTC_WRAPPER` variable (set but empty switches a configured wrapper off), `--config build.rustc-wrapper=...` (repeated `--config` options apply in order and the last one that sets the key wins, as in cargo; a `--config <file>` path counts like a setting, CF-25), the `CARGO_BUILD_RUSTC_WRAPPER` variable, then `build.rustc-wrapper` in the `.cargo/config.toml` (or `config`) files from the working directory up to the root (the nearest wins) and in `<CARGO_HOME>/config.toml`; a relative value with a directory part is relative to the folder that holds `.cargo`. (`cargo config get` is nightly-only, so the files are read directly.) It stores the result in `CRABFARM_INNER_WRAPPER` for the cargo it starts, and the wrapper process runs every LOCAL rustc invocation (passthrough, `RunLocal`, `RetryLocal`, fallbacks) as `<inner> <rustc> <args>`, so sccache and the like keep working for what is built on this machine. Remote runs are not affected, and a result that came from a peer is not compiled here at all. crabfarm itself (file stem `crabfarm`, or the running executable) is never used as the inner wrapper.
+
+Management owns typed `update_build_mode`, `update_proc_macro_policy`,
+`update_cache`, and `update_capacity` transactions. Each holds the administrative
+lock from save through reload and active-value confirmation; the UI only presents
+their outcomes. Errors before persistence completes remain operation errors;
+after a successful save, the outcome distinguishes applied, saved-for-next-start,
+and saved-but-unconfirmed (retaining the reload/confirmation error for callers).
+The UI does not expose underlying errors and retains its completion refresh for
+all saved outcomes. Standalone setters and apply functions remain available and
+do not acquire the encompassing administrative lock themselves.
 
 ### Adaptive local admission
 
