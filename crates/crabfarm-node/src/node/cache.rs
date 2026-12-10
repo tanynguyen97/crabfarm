@@ -1,9 +1,8 @@
 //! Bounded cache queries over authenticated control connections.
 
-use super::{Node, PeerState, lock};
+use super::{Node, PeerRegistry};
 use crate::proto::{Message, NodeId};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Cache questions in flight to one peer, at most.
 pub const CACHE_ASKS_PER_PEER: usize = 2;
@@ -12,16 +11,20 @@ pub(super) const CACHE_PROBES: usize = 16;
 
 /// The body of [`Node::cache_ask`], on the peer table alone.
 pub(super) async fn ask_over_control(
-    peers: &Mutex<HashMap<NodeId, PeerState>>,
+    peers: &PeerRegistry,
     peer: NodeId,
     key: [u8; 32],
     deadline: tokio::time::Instant,
 ) -> Option<Option<u64>> {
-    let sem = lock(peers).get(&peer)?.cache_ask.clone();
+    let sem = peers.cache_semaphore(peer)?;
     // Declared before the channel: when this future ends for any reason
     // (answer, timeout, send failure, abort by its caller) the receiver is
     // dropped first and the guard then removes the dead waiter (R5).
-    let _cleanup = WaiterCleanup { peers, peer, key };
+    let _cleanup = WaiterCleanup {
+        peers: peers.clone(),
+        peer,
+        key,
+    };
     // Held until the answer (or the deadline): this is what bounds the
     // questions in flight to one peer.
     let _permit = tokio::time::timeout_at(deadline, sem.acquire_owned())
@@ -29,55 +32,29 @@ pub(super) async fn ask_over_control(
         .ok()?
         .ok()?;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let ctrl = {
-        let mut book = lock(peers);
-        let p = book.get_mut(&peer)?;
-        let ctrl = p.ctrl.first()?.1.clone();
-        let waiting = p.cache_waiters.entry(key).or_default();
-        waiting.retain(|w| !w.is_closed());
-        waiting.push(tx);
-        ctrl
-    };
+    let ctrl = { peers.register_cache_waiter(peer, key, tx)? };
     ctrl.try_send(Message::CacheQuery { key }).ok()?;
     tokio::time::timeout_at(deadline, rx).await.ok()?.ok()
 }
 
 /// Removes the waiters of a question whose asker is gone, and the key's entry
 /// when none is left, so unanswered questions cannot pile up in the peer table.
-struct WaiterCleanup<'a> {
-    peers: &'a Mutex<HashMap<NodeId, PeerState>>,
+struct WaiterCleanup {
+    peers: PeerRegistry,
     peer: NodeId,
     key: [u8; 32],
 }
 
-impl Drop for WaiterCleanup<'_> {
+impl Drop for WaiterCleanup {
     fn drop(&mut self) {
-        if let Some(p) = lock(self.peers).get_mut(&self.peer)
-            && let Some(w) = p.cache_waiters.get_mut(&self.key)
-        {
-            w.retain(|w| !w.is_closed());
-            if w.is_empty() {
-                p.cache_waiters.remove(&self.key);
-            }
-        }
+        self.peers.clean_cache_waiters(self.peer, self.key);
     }
 }
 
 /// Hand a `CacheHave` (`Some`) or `CacheMiss` (`None`) from `peer` to the
 /// questions waiting for `key`.
-pub(super) fn answer_waiters(
-    peers: &Mutex<HashMap<NodeId, PeerState>>,
-    peer: NodeId,
-    key: [u8; 32],
-    have: Option<u64>,
-) {
-    let waiting = lock(peers)
-        .get_mut(&peer)
-        .and_then(|p| p.cache_waiters.remove(&key))
-        .unwrap_or_default();
-    for w in waiting {
-        let _ = w.send(have);
-    }
+pub(super) fn answer_waiters(peers: &PeerRegistry, peer: NodeId, key: [u8; 32], have: Option<u64>) {
+    peers.answer_cache_waiters(peer, key, have);
 }
 
 impl Node {

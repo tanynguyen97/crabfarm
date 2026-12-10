@@ -64,6 +64,11 @@ Daemon implementation is likewise divided under `crabfarm-node/src/node/`:
 `admission` owns connection caps and flood-log suppression, `peers` owns peer
 state and reachability transitions, `cache` owns bounded control-channel cache
 queries, and `status` owns snapshots, counters and serving-slot accounting.
+The shared node owns an opaque peer registry rather than exposing its peer map:
+gossip, status, connection, cache and scheduling code use focused snapshots and
+transitions. Control connections, pending reservations, probes and cache waiters
+retain drop-based cleanup; gossip still acquires the peer book before the peer
+registry, and registry snapshots release their lock before network operations.
 `dialing`, `control` and `listeners` separate outbound connection attempts,
 authenticated gossip sessions and inbound authentication/request dispatch.
 `maintenance` owns persistence and housekeeping, `logging` owns tracing sinks,

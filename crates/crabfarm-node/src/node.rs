@@ -127,7 +127,7 @@ pub struct Node {
     pub cache_probe_sem: Arc<Semaphore>,
     pub jobserver: NodeJobserver,
     pub toolchains: Toolchains,
-    pub peers: Arc<Mutex<HashMap<NodeId, PeerState>>>,
+    pub(crate) peers: PeerRegistry,
     book: Mutex<PeerBook>,
     dialers: Mutex<HashSet<String>>,
     pub depgraph: Arc<Mutex<DepGraph>>,
@@ -171,7 +171,7 @@ pub struct Node {
 
 impl Node {
     pub(crate) fn peer_registry(&self) -> PeerRegistry {
-        PeerRegistry::new(self.peers.clone())
+        self.peers.clone()
     }
 }
 

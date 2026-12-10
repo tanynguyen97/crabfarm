@@ -1,5 +1,5 @@
 //! Fixed, directed compilation diagnostics through the normal job executor.
-use super::{Node, lock};
+use super::Node;
 use crate::cas::{self, Assembler, AssemblyBudget};
 use crate::link::Link;
 use crate::proto::{
@@ -18,19 +18,11 @@ static OUTPUT_BUDGET: AssemblyBudget = AssemblyBudget::new(8, 8 * 1024 * 1024);
 
 impl Node {
     pub(super) fn start_machine_role_discovery(self: &Arc<Self>, peer: NodeId) {
-        let now = Instant::now();
+        if !self
+            .peers
+            .begin_role_query(peer, Instant::now(), ROLE_RETRY)
         {
-            let mut peers = lock(&self.peers);
-            let Some(p) = peers.get_mut(&peer) else {
-                return;
-            };
-            if p.conns == 0
-                || p.farm_host.is_some()
-                || p.farm_role_retry_at.is_some_and(|retry| retry > now)
-            {
-                return;
-            }
-            p.farm_role_retry_at = Some(now + ROLE_RETRY);
+            return;
         }
         let node = self.clone();
         self.tasks.spawn(async move {
@@ -53,11 +45,8 @@ impl Node {
         .await
         .ok()
         .flatten();
-        if let Some(role) = role
-            && let Some(p) = lock(&self.peers).get_mut(&peer)
-            && p.conns > 0
-        {
-            p.farm_host = Some(role);
+        if let Some(role) = role {
+            self.peers.set_role(peer, role);
         }
     }
 
@@ -68,7 +57,7 @@ impl Node {
         peer: NodeId,
         deadline: tokio::time::Instant,
     ) -> Option<Link> {
-        let can_dial_back = !lock(&self.peers).get(&peer)?.ctrl.is_empty();
+        let can_dial_back = self.peers.direct_and_dial_back(peer, Instant::now())?.1;
         let direct_deadline = if can_dial_back {
             let now = tokio::time::Instant::now();
             now + deadline.saturating_duration_since(now) / 2
@@ -134,10 +123,7 @@ impl Node {
     }
 
     async fn test_machine_job(self: &Arc<Self>, peer: NodeId) -> Outcome {
-        let status = lock(&self.peers)
-            .get(&peer)
-            .filter(|p| p.conns > 0)
-            .and_then(|p| p.status.clone());
+        let status = self.peers.online_status(peer);
         let Some(status) = status else {
             return Outcome::Offline;
         };

@@ -14,17 +14,22 @@ async fn status_updates_recover_unknown_owner_role_after_addresses_arrive() {
     worker.peer_connected(peer_id, &owner.id.node_name, &owner.host_triple);
     // Initial discovery happens before gossip has supplied a usable address.
     worker.discover_machine_role(peer_id).await;
-    assert!(lock(&worker.peers)[&peer_id].farm_host.is_none());
-    assert!(lock(&worker.peers)[&peer_id].direct_failed_until.is_none());
+    assert!(worker.peers.test_peer(peer_id).unwrap().farm_host.is_none());
+    assert!(
+        worker
+            .peers
+            .test_peer(peer_id)
+            .unwrap()
+            .direct_failed_until
+            .is_none()
+    );
     // Existing job backoff must not prevent discovery when addresses arrive.
     let job_pause = Instant::now() + Duration::from_secs(300);
-    lock(&worker.peers)
-        .get_mut(&peer_id)
-        .unwrap()
-        .direct_failed_until = Some(job_pause);
+    worker.peers.test_set_direct_pause(peer_id, job_pause);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    lock(&worker.peers).get_mut(&peer_id).unwrap().info.addrs =
-        vec![listener.local_addr().unwrap().to_string()];
+    worker
+        .peers
+        .test_set_addresses(peer_id, vec![listener.local_addr().unwrap().to_string()]);
     let server = owner.clone();
     let inbound = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
@@ -59,7 +64,7 @@ async fn status_updates_recover_unknown_owner_role_after_addresses_arrive() {
         let _ = inbound.await;
     }
     assert_eq!(
-        lock(&worker.peers)[&peer_id].direct_failed_until,
+        worker.peers.test_peer(peer_id).unwrap().direct_failed_until,
         Some(job_pause)
     );
     worker.shutdown.cancel();

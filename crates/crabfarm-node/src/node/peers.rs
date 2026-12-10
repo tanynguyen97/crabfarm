@@ -134,14 +134,8 @@ pub(crate) fn record_connect_failure(reach: Reach, failures: &mut u32) -> bool {
 }
 
 /// Owns volatile peer registration and accounting.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct PeerRegistry(Arc<Mutex<HashMap<NodeId, PeerState>>>);
-impl std::ops::Deref for PeerRegistry {
-    type Target = Arc<Mutex<HashMap<NodeId, PeerState>>>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
 pub(crate) struct PeerView {
     pub(crate) id: NodeId,
     pub(crate) free: u32,
@@ -149,15 +143,331 @@ pub(crate) struct PeerView {
     pub(crate) bandwidth: u64,
 }
 
+#[cfg(test)]
+pub(crate) struct PeerTestSnapshot {
+    pub(crate) farm_host: Option<bool>,
+    pub(crate) direct_failed_until: Option<Instant>,
+    pub(crate) reach: Reach,
+    pub(crate) reach_failures: u32,
+    pub(crate) probing: bool,
+}
+
 impl PeerRegistry {
-    pub(crate) fn new(table: Arc<Mutex<HashMap<NodeId, PeerState>>>) -> Self {
-        Self(table)
+    pub(crate) fn infos(&self) -> Vec<PeerInfo> {
+        lock(&self.0).values().map(|p| p.info.clone()).collect()
+    }
+
+    pub(crate) fn merge_book(&self, book: &[PeerInfo], own: NodeId) -> Vec<NodeId> {
+        let mut peers = lock(&self.0);
+        let mut to_dial = Vec::new();
+        for p in book {
+            if p.node_id == own {
+                continue;
+            }
+            let e = peers
+                .entry(p.node_id)
+                .or_insert_with(|| PeerState::new(p.clone()));
+            if e.info.addrs != p.addrs {
+                e.info.addrs = p.addrs.clone();
+            }
+            if p.last_seen > e.info.last_seen {
+                e.info.last_seen = p.last_seen;
+                e.info.node_name = p.node_name.clone();
+            }
+            if !p.addrs.is_empty() {
+                to_dial.push(p.node_id);
+            }
+        }
+        to_dial
+    }
+
+    pub(crate) fn has_control(&self, id: NodeId) -> bool {
+        lock(&self.0).get(&id).is_some_and(|p| p.conns > 0)
+    }
+
+    pub(crate) fn update_status(&self, id: NodeId, status: Status) {
+        if let Some(p) = lock(&self.0).get_mut(&id) {
+            p.info.last_seen = unix_now();
+            p.status = Some(status);
+        }
+    }
+
+    pub(crate) fn status_infos(&self) -> Vec<(PeerInfo, Option<Status>)> {
+        lock(&self.0)
+            .values()
+            .map(|p| {
+                (
+                    p.info.clone(),
+                    if p.conns > 0 { p.status.clone() } else { None },
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn status_counters(&self) -> Vec<(NodeId, Option<bool>, Reach)> {
+        lock(&self.0)
+            .iter()
+            .map(|(id, p)| (*id, if p.conns > 0 { p.farm_host } else { None }, p.reach))
+            .collect()
+    }
+
+    pub(crate) fn connection_snapshot(
+        &self,
+        peer: NodeId,
+    ) -> Option<(Vec<String>, Option<String>, String)> {
+        let peers = lock(&self.0);
+        let p = peers.get(&peer)?;
+        Some((
+            p.info.addrs.clone(),
+            p.good_addr.clone(),
+            crate::proto::log_safe(&p.info.node_name),
+        ))
+    }
+
+    pub(crate) fn name(&self, peer: NodeId) -> String {
+        lock(&self.0)
+            .get(&peer)
+            .map(|p| crate::proto::log_safe(&p.info.node_name))
+            .unwrap_or_else(|| peer.to_hex())
+    }
+
+    pub(crate) fn direct_and_dial_back(&self, peer: NodeId, now: Instant) -> Option<(bool, bool)> {
+        let peers = lock(&self.0);
+        let p = peers.get(&peer)?;
+        Some((
+            p.direct_failed_until.is_none_or(|t| t <= now),
+            !p.ctrl.is_empty(),
+        ))
+    }
+
+    pub(crate) fn dial_back_target(
+        &self,
+        peer: NodeId,
+    ) -> Option<(tokio::sync::mpsc::Sender<Message>, Arc<Semaphore>, String)> {
+        let peers = lock(&self.0);
+        let p = peers.get(&peer)?;
+        let name = crate::proto::log_safe(&p.info.node_name);
+        let Some((_, ctrl)) = p.ctrl.first() else {
+            tracing::info!(
+                peer = name.as_str(),
+                "dial-back failed: no live control connection"
+            );
+            return None;
+        };
+        Some((ctrl.clone(), p.dial_back_sem.clone(), name))
+    }
+
+    pub(crate) fn note_reach(&self, peer: NodeId, reach: Reach, now: Instant) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            if p.reach != reach {
+                tracing::info!(
+                    peer = crate::proto::log_safe(&p.info.node_name).as_str(),
+                    "job connections: {reach:?}"
+                );
+            }
+            p.set_reach(reach, now);
+        }
+    }
+
+    pub(crate) fn connect_failed(&self, peer: NodeId, now: Instant) -> Option<(bool, String, u32)> {
+        let mut peers = lock(&self.0);
+        let p = peers.get_mut(&peer)?;
+        let fail = p.connect_failed(now);
+        Some((
+            fail,
+            crate::proto::log_safe(&p.info.node_name),
+            p.reach_failures,
+        ))
+    }
+
+    pub(crate) fn good_address(&self, peer: NodeId, addr: String) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            p.good_addr = Some(addr);
+        }
+    }
+
+    pub(crate) fn note_sent(&self, peer: NodeId, inputs: &[crate::proto::InputFile]) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            if p.sent.len() > super::MAX_SENT_HASHES {
+                p.sent.clear();
+            }
+            p.sent.extend(inputs.iter().map(|i| i.hash));
+        }
+    }
+
+    pub(crate) fn note_bandwidth(&self, peer: NodeId, bps: u64) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            let blended = (p.bandwidth_bps as f64 * 0.7 + bps as f64 * 0.3) as u64;
+            p.bandwidth_bps = blended.clamp(1_000_000, 100_000_000_000);
+        }
+    }
+
+    pub(crate) fn cache_candidates(&self, now: Instant, limit: usize) -> Vec<NodeId> {
+        let peers = lock(&self.0);
+        let mut ids: Vec<_> = peers
+            .iter()
+            .filter(|(_, p)| {
+                p.conns > 0
+                    && p.status.is_some()
+                    && !p.ctrl.is_empty()
+                    && p.cache_slow_until.is_none_or(|t| t <= now)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort();
+        ids.truncate(limit);
+        ids
+    }
+
+    pub(crate) fn mark_cache_slow(&self, ids: impl Iterator<Item = NodeId>, until: Instant) {
+        let mut peers = lock(&self.0);
+        for id in ids {
+            if let Some(p) = peers.get_mut(&id) {
+                p.cache_slow_until = Some(until);
+            }
+        }
+    }
+
+    pub(super) fn begin_role_query(&self, peer: NodeId, now: Instant, retry: Duration) -> bool {
+        let mut peers = lock(&self.0);
+        let Some(p) = peers.get_mut(&peer) else {
+            return false;
+        };
+        if p.conns == 0 || p.farm_host.is_some() || p.farm_role_retry_at.is_some_and(|t| t > now) {
+            return false;
+        }
+        p.farm_role_retry_at = Some(now + retry);
+        true
+    }
+
+    pub(super) fn set_role(&self, peer: NodeId, role: bool) {
+        if let Some(p) = lock(&self.0).get_mut(&peer)
+            && p.conns > 0
+        {
+            p.farm_host = Some(role);
+        }
+    }
+
+    pub(super) fn online_status(&self, peer: NodeId) -> Option<Status> {
+        lock(&self.0)
+            .get(&peer)
+            .filter(|p| p.conns > 0)
+            .and_then(|p| p.status.clone())
+    }
+
+    pub(super) fn cache_semaphore(&self, peer: NodeId) -> Option<Arc<Semaphore>> {
+        Some(lock(&self.0).get(&peer)?.cache_ask.clone())
+    }
+
+    pub(super) fn register_cache_waiter(
+        &self,
+        peer: NodeId,
+        key: [u8; 32],
+        tx: tokio::sync::oneshot::Sender<Option<u64>>,
+    ) -> Option<tokio::sync::mpsc::Sender<Message>> {
+        let mut peers = lock(&self.0);
+        let p = peers.get_mut(&peer)?;
+        let ctrl = p.ctrl.first()?.1.clone();
+        let waiting = p.cache_waiters.entry(key).or_default();
+        waiting.retain(|w| !w.is_closed());
+        waiting.push(tx);
+        Some(ctrl)
+    }
+
+    pub(super) fn clean_cache_waiters(&self, peer: NodeId, key: [u8; 32]) {
+        if let Some(p) = lock(&self.0).get_mut(&peer)
+            && let Some(w) = p.cache_waiters.get_mut(&key)
+        {
+            w.retain(|w| !w.is_closed());
+            if w.is_empty() {
+                p.cache_waiters.remove(&key);
+            }
+        }
+    }
+
+    pub(super) fn answer_cache_waiters(&self, peer: NodeId, key: [u8; 32], have: Option<u64>) {
+        let waiting = lock(&self.0)
+            .get_mut(&peer)
+            .and_then(|p| p.cache_waiters.remove(&key))
+            .unwrap_or_default();
+        for w in waiting {
+            let _ = w.send(have);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_peer(&self, peer: PeerState) {
+        lock(&self.0).insert(peer.info.node_id, peer);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_peer(&self, peer: NodeId) -> Option<PeerTestSnapshot> {
+        lock(&self.0).get(&peer).map(|p| PeerTestSnapshot {
+            farm_host: p.farm_host,
+            direct_failed_until: p.direct_failed_until,
+            reach: p.reach,
+            reach_failures: p.reach_failures,
+            probing: p.probing,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_direct_pause(&self, peer: NodeId, until: Instant) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            p.direct_failed_until = Some(until);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_addresses(&self, peer: NodeId, addrs: Vec<String>) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            p.info.addrs = addrs;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_failing(&self, peer: NodeId, until: Instant, failures: u32) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            p.reach = Reach::Failing;
+            p.reach_failures = failures;
+            p.unreachable_until = Some(until);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_probe_control(
+        &self,
+        peer: NodeId,
+        tx: tokio::sync::mpsc::Sender<Message>,
+        now: Instant,
+    ) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            p.reach = Reach::Failing;
+            p.probing = true;
+            p.direct_failed_until = Some(now + Duration::from_secs(300));
+            p.unreachable_until = Some(now - Duration::from_secs(1));
+            p.ctrl.push((1, tx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_clear_controls(&self, peer: NodeId) {
+        if let Some(p) = lock(&self.0).get_mut(&peer) {
+            p.ctrl.clear();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_has_cache_waiters(&self, peer: NodeId) -> bool {
+        lock(&self.0)
+            .get(&peer)
+            .is_some_and(|p| !p.cache_waiters.is_empty())
     }
 
     pub(crate) fn placement(&self, needs: &JobNeeds<'_>, now: Instant) -> (Vec<PeerView>, bool) {
         let mut any = false;
         let mut views = Vec::new();
-        for (id, p) in lock(self).iter() {
+        for (id, p) in lock(&self.0).iter() {
             let Some(status) = &p.status else { continue };
             if p.conns == 0
                 || p.unreachable_until.is_some_and(|until| until > now)
@@ -188,7 +498,7 @@ impl PeerRegistry {
         views: &[PeerView],
         inputs: &[crate::proto::InputFile],
     ) -> Vec<scheduler::Candidate> {
-        let peers = lock(self);
+        let peers = lock(&self.0);
         views
             .iter()
             .map(|view| {
@@ -208,7 +518,7 @@ impl PeerRegistry {
     }
 
     pub(crate) fn probes_due(&self, now: Instant) -> Vec<(NodeId, ProbeGuard)> {
-        lock(self)
+        lock(&self.0)
             .iter_mut()
             .filter_map(|(&id, peer)| peer.begin_probe(now).then(|| (id, self.probe_guard(id))))
             .collect()
@@ -223,13 +533,13 @@ impl PeerRegistry {
 
     pub(crate) fn note_direct_failed(&self, peer: NodeId, now: Instant) {
         const DIRECT_RETRY_AFTER: Duration = Duration::from_secs(300);
-        if let Some(peer) = lock(self).get_mut(&peer) {
+        if let Some(peer) = lock(&self.0).get_mut(&peer) {
             peer.direct_failed_until = Some(now + DIRECT_RETRY_AFTER);
         }
     }
 
     pub(crate) fn reserve(&self, peer: NodeId) -> Option<PendingGuard> {
-        lock(self).get_mut(&peer)?.pending += 1;
+        lock(&self.0).get_mut(&peer)?.pending += 1;
         Some(PendingGuard {
             registry: self.clone(),
             peer,
@@ -259,7 +569,7 @@ impl PeerRegistry {
         host: &str,
         control: Option<(u64, tokio::sync::mpsc::Sender<Message>)>,
     ) {
-        let mut peers = lock(self);
+        let mut peers = lock(&self.0);
         let e = peers.entry(id).or_insert_with(|| {
             PeerState::new(PeerInfo {
                 node_id: id,
@@ -290,7 +600,7 @@ impl PeerRegistry {
     }
 
     pub(super) fn peer_disconnected(&self, id: NodeId, control: Option<u64>) {
-        let mut peers = lock(self);
+        let mut peers = lock(&self.0);
         if let Some(e) = peers.get_mut(&id) {
             if let Some(id) = control {
                 e.ctrl.retain(|(key, _)| *key != id);
@@ -317,7 +627,7 @@ pub(crate) struct PendingGuard {
 }
 impl Drop for PendingGuard {
     fn drop(&mut self) {
-        if let Some(peer) = lock(&self.registry).get_mut(&self.peer) {
+        if let Some(peer) = lock(&self.registry.0).get_mut(&self.peer) {
             peer.pending = peer.pending.saturating_sub(1);
         }
     }
@@ -339,8 +649,11 @@ pub(crate) struct ProbeGuard {
 }
 impl Drop for ProbeGuard {
     fn drop(&mut self) {
-        if let Some(p) = lock(&self.registry).get_mut(&self.peer) {
+        if let Some(p) = lock(&self.registry.0).get_mut(&self.peer) {
             p.probing = false;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

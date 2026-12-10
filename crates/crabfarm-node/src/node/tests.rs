@@ -177,7 +177,7 @@ async fn dial_back_permits_more_than_max_dialbacks_concurrent_sessions() {
         });
         st_b.conns = 1;
         st_b.ctrl.push((1, ctrl_tx));
-        lock(&node_a.peers).insert(b_id, st_b);
+        node_a.peers.insert_test_peer(st_b);
     }
     {
         let st_a = PeerState::new(PeerInfo {
@@ -186,7 +186,7 @@ async fn dial_back_permits_more_than_max_dialbacks_concurrent_sessions() {
             addrs: vec![addr_a],
             last_seen: unix_now(),
         });
-        lock(&node_b.peers).insert(a_id, st_a);
+        node_b.peers.insert_test_peer(st_a);
     }
     let nb = node_b.clone();
     let ctrl_pump = tokio::spawn(async move {
@@ -244,7 +244,6 @@ async fn dial_back_queue_timeout_does_not_starve_other_peer_or_mark_failing() {
     let (tx_x, _rx_x) = tokio::sync::mpsc::channel(16);
     let (tx_y, mut rx_y) = tokio::sync::mpsc::channel(16);
     let held_x_permits: Vec<_> = {
-        let mut peers = lock(&node.peers);
         let mut sx = PeerState::new(PeerInfo {
             node_id: peer_x,
             node_name: "busy-x".into(),
@@ -256,7 +255,7 @@ async fn dial_back_queue_timeout_does_not_starve_other_peer_or_mark_failing() {
         sx.direct_failed_until = Some(Instant::now() + Duration::from_secs(300));
         sx.ctrl.push((1, tx_x));
         let sem_x = sx.dial_back_sem.clone();
-        peers.insert(peer_x, sx);
+        node.peers.insert_test_peer(sx);
 
         let mut sy = PeerState::new(PeerInfo {
             node_id: peer_y,
@@ -267,7 +266,7 @@ async fn dial_back_queue_timeout_does_not_starve_other_peer_or_mark_failing() {
         sy.conns = 1;
         sy.reach = Reach::DialBack;
         sy.ctrl.push((2, tx_y));
-        peers.insert(peer_y, sy);
+        node.peers.insert_test_peer(sy);
 
         // Exhaust all per-peer permits for X, leaving global permits untouched.
         (0..MAX_DIALBACK_INFLIGHT_PER_PEER)
@@ -328,7 +327,7 @@ async fn dial_back_queue_timeout_does_not_starve_other_peer_or_mark_failing() {
             .await;
         assert!(got.is_none());
     }
-    let st_x = &lock(&node.peers)[&peer_x];
+    let st_x = node.peers.test_peer(peer_x).unwrap();
     assert_eq!(
         st_x.reach,
         Reach::DialBack,
@@ -357,43 +356,30 @@ async fn peer_connected_resets_failing_only_on_reconnect_and_probe_peer_recovers
     let a_id = node_a.id.node_id;
     let b_id = node_b.id.node_id;
     node_a.peer_connected(b_id, "worker", "x86_64-pc-windows-msvc");
-    {
-        let mut peers = lock(&node_a.peers);
-        let p = peers.get_mut(&b_id).unwrap();
-        p.reach = Reach::Failing;
-        p.reach_failures = 2;
-        p.unreachable_until = Some(Instant::now() + Duration::from_secs(60));
-    }
+    node_a
+        .peers
+        .test_failing(b_id, Instant::now() + Duration::from_secs(60), 2);
     // Duplicate control connection while already online keeps `Failing`.
     node_a.peer_connected(b_id, "worker", "x86_64-pc-windows-msvc");
-    assert_eq!(lock(&node_a.peers)[&b_id].reach, Reach::Failing);
+    assert_eq!(node_a.peers.test_peer(b_id).unwrap().reach, Reach::Failing);
 
     // Full disconnect (conns -> 0) then reconnect resets `Failing` -> `Untried`.
     node_a.peer_disconnected(b_id);
     node_a.peer_disconnected(b_id);
     node_a.peer_connected(b_id, "worker", "x86_64-pc-windows-msvc");
-    assert_eq!(lock(&node_a.peers)[&b_id].reach, Reach::Untried);
+    assert_eq!(node_a.peers.test_peer(b_id).unwrap().reach, Reach::Untried);
 
     // Mark `Failing` again (with direct failed) and recover via `probe_peer`.
     let (ctrl_tx, mut ctrl_rx) = tokio::sync::mpsc::channel(16);
-    {
-        let mut peers = lock(&node_a.peers);
-        let p = peers.get_mut(&b_id).unwrap();
-        p.reach = Reach::Failing;
-        p.probing = true;
-        p.direct_failed_until = Some(Instant::now() + Duration::from_secs(300));
-        p.unreachable_until = Some(Instant::now() - Duration::from_secs(1));
-        p.ctrl.push((1, ctrl_tx));
-    }
-    lock(&node_b.peers).insert(
-        a_id,
-        PeerState::new(PeerInfo {
-            node_id: a_id,
-            node_name: "submitter".into(),
-            addrs: vec![addr_a],
-            last_seen: unix_now(),
-        }),
-    );
+    node_a
+        .peers
+        .test_probe_control(b_id, ctrl_tx, Instant::now());
+    node_b.peers.insert_test_peer(PeerState::new(PeerInfo {
+        node_id: a_id,
+        node_name: "submitter".into(),
+        addrs: vec![addr_a],
+        last_seen: unix_now(),
+    }));
     let nb = node_b.clone();
     let ctrl_pump = tokio::spawn(async move {
         while let Some(m) = ctrl_rx.recv().await {
@@ -405,7 +391,7 @@ async fn peer_connected_resets_failing_only_on_reconnect_and_probe_peer_recovers
 
     node_a.clone().probe_peer(b_id).await;
     {
-        let p = &lock(&node_a.peers)[&b_id];
+        let p = node_a.peers.test_peer(b_id).unwrap();
         assert_eq!(
             p.reach,
             Reach::DialBack,

@@ -50,9 +50,10 @@ impl Node {
                 }
                 continue;
             }
-            let addrs = lock(&self.peers)
-                .get(&id)
-                .map(|p| p.info.addrs.clone())
+            let addrs = self
+                .peers
+                .connection_snapshot(id)
+                .map(|p| p.0)
                 .unwrap_or_default();
             let mut connected = false;
             for a in addrs {
@@ -188,10 +189,7 @@ impl Node {
     /// on its side. The permit covers only the connect + `Dialed` handshake so
     /// running jobs are bounded by `cfg.slots` instead (CF-40).
     pub(super) fn dial_back(self: &Arc<Self>, peer: NodeId, token: [u8; 16]) {
-        let peer_name = lock(&self.peers)
-            .get(&peer)
-            .map(|p| crate::proto::log_safe(&p.info.node_name))
-            .unwrap_or_else(|| peer.to_hex());
+        let peer_name = self.peers.name(peer);
         let Ok(permit) = self.dialback_sem.clone().try_acquire_owned() else {
             if let Some(suppressed) = self.dialback_refused_log.allow() {
                 tracing::info!(
