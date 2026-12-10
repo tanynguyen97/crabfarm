@@ -90,6 +90,7 @@ fn cache_policy_round_trips_preserves_capacity_and_refuses_invalid_updates() {
         cache_worktrees: false,
         cache_entries_max_gb: 5,
         cache_max_gb: 0,
+        cache_max_age_days: 4,
     };
     set_cache(dir.path(), settings).unwrap();
     let config = Config::load(dir.path()).unwrap();
@@ -130,6 +131,7 @@ fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
             cache_worktrees: true,
             cache_entries_max_gb: 7,
             cache_max_gb: 9,
+            cache_max_age_days: 3,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -174,6 +176,7 @@ fn cache_apply_requires_active_values_even_when_reload_is_acknowledged() {
                                     ("cache_worktrees".into(), 1),
                                     ("cache_entries_max_gb".into(), 7),
                                     ("cache_max_gb".into(), 9),
+                                    ("cache_max_age_days".into(), 3),
                                 ]
                             } else {
                                 vec![("cache_enabled".into(), 1)]

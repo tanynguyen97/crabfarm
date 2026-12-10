@@ -67,6 +67,7 @@ pub struct ReportedSettings {
     pub cache_worktrees: Option<bool>,
     pub cache_max_gb: Option<u64>,
     pub cache_entries_max_gb: Option<u64>,
+    pub cache_max_age_days: Option<u64>,
 }
 
 impl ReportedSettings {
@@ -82,6 +83,7 @@ impl ReportedSettings {
             cache_worktrees: flag(counters, "cache_worktrees"),
             cache_max_gb: unique_value(counters, "cache_max_gb"),
             cache_entries_max_gb: unique_value(counters, "cache_entries_max_gb"),
+            cache_max_age_days: unique_value(counters, "cache_max_age_days"),
         }
     }
 
@@ -118,6 +120,7 @@ impl ReportedSettings {
         append(counters, "retain_blobs", self.retain_blobs.map(u64::from));
         append(counters, "cache_max_gb", self.cache_max_gb);
         append(counters, "cache_entries_max_gb", self.cache_entries_max_gb);
+        append(counters, "cache_max_age_days", self.cache_max_age_days);
     }
 }
 

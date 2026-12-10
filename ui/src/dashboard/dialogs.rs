@@ -41,6 +41,14 @@ impl Dashboard {
         if self.state.busy {
             return false;
         }
+        if matches!(
+            self.state.dialog,
+            Some(Dialog::Confirm(Confirmation::InstallUpdate))
+        ) {
+            self.close_dialog();
+            self.updates.install(true);
+            return true;
+        }
         if matches!(self.state.dialog, Some(Dialog::ChangeCache)) {
             if self.state.snapshot.as_ref().is_none_or(|s| s.running) {
                 return false;

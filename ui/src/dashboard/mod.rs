@@ -29,7 +29,6 @@ use zeroize::{Zeroize, Zeroizing};
 pub(super) enum Action {
     CheckUpdate,
     InstallUpdate,
-    RestartUpdatedUi,
     AutoInstallUpdate(bool),
     Tab(Tab),
     SettingsSection(SettingsSection),
@@ -83,6 +82,7 @@ pub(super) enum Action {
 pub(super) enum Input {
     CacheResultsLimit,
     CacheInputsLimit,
+    CacheMaxAge,
     ServingSlots,
     LocalSlots,
     Project,
@@ -389,7 +389,12 @@ impl Dashboard {
             );
         }
         Subscription::batch([
-            if self.updates.enabled() || self.updates.busy() {
+            if self.updates.enabled()
+                || self.updates.busy()
+                || (self.updates.last_checked().is_some()
+                    && self.state.tab == Tab::Settings
+                    && self.settings_section == SettingsSection::Updates)
+            {
                 iced::time::every(std::time::Duration::from_millis(if self.updates.busy() {
                     250
                 } else {
@@ -432,9 +437,12 @@ impl Dashboard {
                     && self.state.dialog.is_none()
                     && self.state.snapshot.as_ref().is_some_and(|s| !s.running)
                 {
-                    self.updates.install();
+                    self.updates.install(false);
                     self.rebuild();
-                } else if changed {
+                } else if changed
+                    || (self.state.tab == Tab::Settings
+                        && self.settings_section == SettingsSection::Updates)
+                {
                     self.rebuild();
                 }
                 return Task::none();
@@ -638,13 +646,15 @@ impl Dashboard {
                             self.cache_destination = value.to_string();
                             changed = true;
                         }
-                        Input::CacheResultsLimit | Input::CacheInputsLimit
+                        Input::CacheResultsLimit | Input::CacheInputsLimit | Input::CacheMaxAge
                             if self.state.dialog.is_none() =>
                         {
                             if matches!(input, Input::CacheResultsLimit) {
                                 self.cache_settings.results = Some(value.to_string());
-                            } else {
+                            } else if matches!(input, Input::CacheInputsLimit) {
                                 self.cache_settings.inputs = Some(value.to_string());
+                            } else {
+                                self.cache_settings.age = Some(value.to_string());
                             }
                             changed = true;
                         }
@@ -813,10 +823,7 @@ impl Dashboard {
 
     fn act(&mut self, action: Action) -> Task<Message> {
         if (self.updates.installing() || self.updates.restart())
-            && !matches!(
-                action,
-                Action::Tab(_) | Action::SettingsSection(_) | Action::RestartUpdatedUi
-            )
+            && !matches!(action, Action::Tab(_) | Action::SettingsSection(_))
         {
             return Task::none();
         }
@@ -860,7 +867,6 @@ impl Dashboard {
                     | Action::Destination(_)
                     | Action::Status(_)
                     | Action::ClearFilters
-                    | Action::RestartUpdatedUi
             )
         {
             return Task::none();
@@ -869,13 +875,14 @@ impl Dashboard {
             Action::CheckUpdate => self.updates.check(),
             Action::AutoInstallUpdate(enabled) => self.updates.set_auto_install(enabled),
             Action::InstallUpdate => {
-                if self.state.snapshot.as_ref().is_some_and(|s| !s.running) {
-                    self.updates.install();
+                if !self.updates.can_install() {
+                    return Task::none();
                 }
-            }
-            Action::RestartUpdatedUi => {
-                if self.updates.restart() {
-                    return self.restart_updated_ui();
+                if self.state.snapshot.as_ref().is_some_and(|s| s.running) {
+                    return self.open_dialog(Dialog::Confirm(Confirmation::InstallUpdate));
+                }
+                if self.state.snapshot.as_ref().is_some_and(|s| !s.running) {
+                    self.updates.install(false);
                 }
             }
             Action::Tab(tab) => self.state.tab = tab,
@@ -948,6 +955,7 @@ impl Dashboard {
                     self.cache_settings.worktrees = Some(settings.cache_worktrees);
                     self.cache_settings.results = Some(settings.cache_entries_max_gb.to_string());
                     self.cache_settings.inputs = Some(settings.cache_max_gb.to_string());
+                    self.cache_settings.age = Some(settings.cache_max_age_days.to_string());
                 }
             }
             Action::AcceptRemote(accepting) => self.accepting = Some(accepting),

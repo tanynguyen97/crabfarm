@@ -262,7 +262,7 @@ impl Dashboard {
     }
 }
 
-fn relative_start_time(started_unix_ms: u64, now_unix_ms: i128) -> String {
+pub(in crate::dashboard) fn relative_start_time(started_unix_ms: u64, now_unix_ms: i128) -> String {
     let seconds = (now_unix_ms - i128::from(started_unix_ms)).max(0) / 1_000;
     let (major, unit, minor, minor_unit) = match seconds {
         0..60 => return format!("{seconds}s ago"),

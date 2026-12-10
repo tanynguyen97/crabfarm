@@ -33,6 +33,7 @@ impl StatusReply {
             cache_worktrees: reported.cache_worktrees,
             cache_max_gb: reported.cache_max_gb,
             cache_entries_max_gb: reported.cache_entries_max_gb,
+            cache_max_age_days: reported.cache_max_age_days,
         }
     }
 
@@ -58,6 +59,7 @@ pub struct ActiveSettings {
     pub cache_worktrees: Option<bool>,
     pub cache_max_gb: Option<u64>,
     pub cache_entries_max_gb: Option<u64>,
+    pub cache_max_age_days: Option<u64>,
 }
 
 impl ActiveSettings {
@@ -68,6 +70,7 @@ impl ActiveSettings {
             cache_worktrees: self.cache_worktrees?,
             cache_max_gb: self.cache_max_gb?,
             cache_entries_max_gb: self.cache_entries_max_gb?,
+            cache_max_age_days: self.cache_max_age_days?,
         })
     }
 
@@ -85,6 +88,7 @@ impl ActiveSettings {
             cache_entries_max_gb: self
                 .cache_entries_max_gb
                 .unwrap_or(saved.cache_entries_max_gb),
+            cache_max_age_days: self.cache_max_age_days.unwrap_or(saved.cache_max_age_days),
             ..saved.clone()
         }
     }

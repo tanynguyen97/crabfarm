@@ -945,6 +945,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::Confirm(Confirmation::ClearCache)) => "ClearCache".into(),
                         Some(Dialog::Confirm(Confirmation::Startup(enabled))) =>
                             format!("Startup-{enabled}"),
+                        Some(Dialog::Confirm(Confirmation::InstallUpdate)) =>
+                            "InstallUpdate".into(),
                         None if tab == Tab::Settings =>
                             format!("Settings-{}", section.label().replace(' ', "-")),
                         None => tab.title().replace(' ', "-"),
