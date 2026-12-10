@@ -129,7 +129,23 @@ impl Node {
         } else {
             None
         };
-        let destination = destination.name();
+        self.record_measured_compile_timing(destination.name(), source, elapsed);
+    }
+
+    pub(crate) fn record_serving_compile_timing(
+        &self,
+        spec: &crate::proto::JobSpec,
+        elapsed: Duration,
+    ) {
+        self.record_measured_compile_timing("serving", serving_source_bytes(spec), elapsed);
+    }
+
+    fn record_measured_compile_timing(
+        &self,
+        destination: &str,
+        source: Option<u64>,
+        elapsed: Duration,
+    ) {
         let elapsed = elapsed.as_millis() as u64;
         let samples_key = format!("compile_{destination}_samples");
         let time_key = format!("compile_{destination}_ms");
@@ -147,4 +163,53 @@ impl Node {
             self.count_many(&[(&samples_key, 1), (&time_key, elapsed)]);
         }
     }
+}
+
+/// Use the already validated input manifest: a serving peer cannot walk the
+/// submitter's package directory, and must not include generated/dependency inputs.
+fn serving_source_bytes(spec: &crate::proto::JobSpec) -> Option<u64> {
+    use crate::proto::{Arg, ClientPath, EnvValue, PathStyle};
+    let manifest = spec.env.iter().find_map(|(key, value)| match value {
+        EnvValue::Path(path) if key == "CARGO_MANIFEST_DIR" => Some(path.clone()),
+        _ => None,
+    });
+    let root = manifest.or_else(|| {
+        spec.args.iter().find_map(|arg| {
+            let Arg::Path(path) = arg else {
+                return None;
+            };
+            if !path.path.ends_with(".rs") {
+                return None;
+            }
+            let separator = if path.style == PathStyle::Windows {
+                '\\'
+            } else {
+                '/'
+            };
+            let (parent, _) = path.path.rsplit_once(separator)?;
+            // Preserve a bare Unix/drive root.
+            let parent = format!("{parent}{separator}");
+            ClientPath::parse(path.style, &parent)
+        })
+    })?;
+    let mut bytes = 0u64;
+    for input in &spec.inputs {
+        if !input.path.starts_with(&root) {
+            continue;
+        }
+        let relative = input
+            .path
+            .path
+            .get(root.path.len()..)?
+            .trim_start_matches(['/', '\\']);
+        let parts: Vec<_> = relative.split(['/', '\\']).collect();
+        if !relative.ends_with(".rs")
+            || parts.iter().any(|part| part.starts_with('.'))
+            || (parts.len() > 1 && parts[0] == "target")
+        {
+            continue;
+        }
+        bytes = bytes.checked_add(input.size)?;
+    }
+    (bytes > 0).then_some(bytes)
 }

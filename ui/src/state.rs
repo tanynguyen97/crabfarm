@@ -34,6 +34,7 @@ pub enum Confirmation {
     RouteInstall(bool),
     ClearCache,
     Startup(bool),
+    InstallUpdate,
 }
 
 #[derive(Clone, Copy)]
@@ -700,6 +701,7 @@ impl Confirmation {
             Self::ClearCache => "Clear local cache?",
             Self::Startup(true) => "Enable startup?",
             Self::Startup(false) => "Disable startup?",
+            Self::InstallUpdate => "Stop node and install update?",
         }
     }
 
@@ -718,6 +720,9 @@ impl Confirmation {
                 "Install per-user node startup at sign-in? This also starts the node now."
             }
             Self::Startup(false) => "Remove the per-user node startup entry?",
+            Self::InstallUpdate => {
+                "The node will stop now so the update can be installed. Active builds may fall back locally. The node and UI will restart automatically when the update finishes."
+            }
         }
     }
 
@@ -726,6 +731,7 @@ impl Confirmation {
             Self::RouteInstall(enabled) => Request::RouteInstall(enabled),
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),
+            Self::InstallUpdate => Request::Stop,
         }
     }
 }

@@ -260,6 +260,30 @@ fn put(c: &Ccache, s: &JobSpec, files: &[(&str, &[u8])]) -> (CacheKey, Entry) {
 }
 
 #[test]
+fn age_cleanup_expires_old_indices_and_keeps_refreshed_results() {
+    let d = tempfile::tempdir().unwrap();
+    let c = store(d.path());
+    let (old, _) = put(&c, &spec(), &[("foo-1.rlib", b"old")]);
+    let mut other = spec();
+    other.target = "x86_64-unknown-linux-gnu".into();
+    let (fresh, entry) = put(&c, &other, &[("bar-1.rlib", b"fresh")]);
+    let old_time = SystemTime::now() - std::time::Duration::from_secs(4 * 86400);
+    for key in [&old, &fresh] {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(c.entry_path(key))
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+    }
+    assert_eq!(c.lookup(&fresh), Some(entry));
+    c.evict_to_with_age(u64::MAX, Some(std::time::Duration::from_secs(3 * 86400)))
+        .unwrap();
+    assert!(!c.entry_path(&old).exists());
+    assert!(c.entry_path(&fresh).exists());
+}
+
+#[test]
 fn an_entry_round_trips_and_is_found_only_with_the_right_key_and_secret() {
     let d = tempfile::tempdir().unwrap();
     let c = store(d.path());

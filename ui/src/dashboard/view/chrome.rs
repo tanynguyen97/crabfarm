@@ -219,6 +219,8 @@ impl Dashboard {
                     .center_x(Length::Fill),
             )
             .height(Length::Fill)
+            .id("dashboard-page-scroll")
+            .on_scroll(Message::PageScrolled)
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(6).scroller_width(6),
             ))
@@ -232,13 +234,35 @@ impl Dashboard {
                     .center_x(Length::Fill),
             )
             .height(Length::Fill)
+            .id("dashboard-page-scroll")
+            .on_scroll(Message::PageScrolled)
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(6).scroller_width(6),
             ))
             .style(style::scroll)
             .into()
         };
-        let page = container(page_content)
+        let mut page_layers = widget::stack![page_content];
+        if self.show_back_to_top {
+            let action = Message::Act(Action::BackToTop);
+            let control = button(
+                text("↑  Back to top")
+                    .size(style::LABEL_SIZE)
+                    .font(style::LABEL),
+            )
+            .padding([10, 14])
+            .style(|theme, status| style::control(theme, status, style::Role::Primary))
+            .on_press(action.clone());
+            let control =
+                super::super::keyboard_button::wrap(control, "back-to-top".into(), Some(action));
+            page_layers = page_layers.push(
+                container(control)
+                    .padding(20)
+                    .align_right(Length::Fill)
+                    .align_bottom(Length::Fill),
+            );
+        }
+        let page = container(page_layers)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|theme| container::Style {

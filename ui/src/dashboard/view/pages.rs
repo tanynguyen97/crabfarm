@@ -242,6 +242,13 @@ pub(in crate::dashboard) fn local_time(seconds: u64) -> String {
         .unwrap_or_else(|_| "Unknown time".into())
 }
 
+pub(in crate::dashboard) fn relative_time(seconds: u64) -> String {
+    super::activity::relative_start_time(
+        seconds.saturating_mul(1_000),
+        time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000,
+    )
+}
+
 /// Keep Windows canonical paths readable while retaining their absolute location.
 pub(in crate::dashboard) fn display_path(path: &std::path::Path) -> String {
     let text = path.display().to_string();

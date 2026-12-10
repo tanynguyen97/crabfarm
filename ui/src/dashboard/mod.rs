@@ -29,7 +29,6 @@ use zeroize::{Zeroize, Zeroizing};
 pub(super) enum Action {
     CheckUpdate,
     InstallUpdate,
-    RestartUpdatedUi,
     AutoInstallUpdate(bool),
     Tab(Tab),
     SettingsSection(SettingsSection),
@@ -78,12 +77,14 @@ pub(super) enum Action {
     UseInviteAddress(usize),
     RevealInvite,
     CopyInvite,
+    BackToTop,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Input {
     CacheResultsLimit,
     CacheInputsLimit,
+    CacheMaxAge,
     ServingSlots,
     LocalSlots,
     Project,
@@ -117,6 +118,7 @@ pub(crate) enum Message {
     TrayReady(Option<crate::tray::Tray>),
     Window(window::Id, window::Event),
     Act(Action),
+    PageScrolled(iced::widget::scrollable::Viewport),
     Input(Input, Zeroizing<String>),
     Folder(Option<String>),
     CacheFolder(Option<String>),
@@ -190,6 +192,7 @@ pub(super) enum Block {
     },
     Input(Input, &'static str),
     Chart,
+    CompileChart(view::compile_chart::CompileChart),
     Secret,
     JobRow {
         id: Option<crabfarm::proto::JobId>,
@@ -230,6 +233,7 @@ pub(crate) struct Dashboard {
     status: text_editor::Content,
     wake: wake::Gate,
     tray: Option<crate::tray::Tray>,
+    show_back_to_top: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -308,6 +312,7 @@ impl Dashboard {
             status: text_editor::Content::new(),
             wake,
             tray: None,
+            show_back_to_top: false,
         };
         this.rebuild();
         this
@@ -389,7 +394,12 @@ impl Dashboard {
             );
         }
         Subscription::batch([
-            if self.updates.enabled() || self.updates.busy() {
+            if self.updates.enabled()
+                || self.updates.busy()
+                || (self.updates.last_checked().is_some()
+                    && self.state.tab == Tab::Settings
+                    && self.settings_section == SettingsSection::Updates)
+            {
                 iced::time::every(std::time::Duration::from_millis(if self.updates.busy() {
                     250
                 } else {
@@ -432,9 +442,12 @@ impl Dashboard {
                     && self.state.dialog.is_none()
                     && self.state.snapshot.as_ref().is_some_and(|s| !s.running)
                 {
-                    self.updates.install();
+                    self.updates.install(false);
                     self.rebuild();
-                } else if changed {
+                } else if changed
+                    || (self.state.tab == Tab::Settings
+                        && self.settings_section == SettingsSection::Updates)
+                {
                     self.rebuild();
                 }
                 return Task::none();
@@ -553,7 +566,11 @@ impl Dashboard {
                         }
                         crate::tray::TrayAction::Refresh => self.state.send(Request::Snapshot),
                         crate::tray::TrayAction::Page(tab) => {
+                            let changed_page = self.state.tab != tab;
                             self.tray_page(tab);
+                            if changed_page && self.state.dialog.is_none() {
+                                tasks.push(Self::scroll_page_to_top());
+                            }
                             tasks.push(self.restore());
                         }
                         crate::tray::TrayAction::Open => tasks.push(self.restore()),
@@ -609,7 +626,19 @@ impl Dashboard {
                 tasks.push(self.sync_tray_status());
                 return Task::batch(tasks);
             }
-            Message::Act(action) => self.act(action),
+            Message::Act(action) => {
+                let previous = (self.state.tab, self.settings_section);
+                let task = self.act(action);
+                if previous != (self.state.tab, self.settings_section) {
+                    Task::batch([task, Self::scroll_page_to_top()])
+                } else {
+                    task
+                }
+            }
+            Message::PageScrolled(viewport) => {
+                self.show_back_to_top = viewport.absolute_offset().y > 240.;
+                return Task::none();
+            }
             Message::Input(input, value) => {
                 let mut changed = false;
                 if !self.state.busy || matches!(input, Input::Search) {
@@ -638,13 +667,15 @@ impl Dashboard {
                             self.cache_destination = value.to_string();
                             changed = true;
                         }
-                        Input::CacheResultsLimit | Input::CacheInputsLimit
+                        Input::CacheResultsLimit | Input::CacheInputsLimit | Input::CacheMaxAge
                             if self.state.dialog.is_none() =>
                         {
                             if matches!(input, Input::CacheResultsLimit) {
                                 self.cache_settings.results = Some(value.to_string());
-                            } else {
+                            } else if matches!(input, Input::CacheInputsLimit) {
                                 self.cache_settings.inputs = Some(value.to_string());
+                            } else {
+                                self.cache_settings.age = Some(value.to_string());
                             }
                             changed = true;
                         }
@@ -770,8 +801,21 @@ impl Dashboard {
         tray.set_running(running).discard()
     }
 
+    fn scroll_page_to_top() -> Task<Message> {
+        iced::widget::operation::scroll_to(
+            "dashboard-page-scroll",
+            iced::widget::operation::AbsoluteOffset {
+                x: None,
+                y: Some(0.),
+            },
+        )
+    }
+
     fn tray_page(&mut self, tab: Tab) {
         // A tray shortcut changes only the underlying page, never dialog state.
+        if self.state.tab != tab {
+            self.show_back_to_top = false;
+        }
         self.state.tab = tab;
     }
 
@@ -815,7 +859,7 @@ impl Dashboard {
         if (self.updates.installing() || self.updates.restart())
             && !matches!(
                 action,
-                Action::Tab(_) | Action::SettingsSection(_) | Action::RestartUpdatedUi
+                Action::Tab(_) | Action::SettingsSection(_) | Action::BackToTop
             )
         {
             return Task::none();
@@ -860,7 +904,7 @@ impl Dashboard {
                     | Action::Destination(_)
                     | Action::Status(_)
                     | Action::ClearFilters
-                    | Action::RestartUpdatedUi
+                    | Action::BackToTop
             )
         {
             return Task::none();
@@ -869,17 +913,26 @@ impl Dashboard {
             Action::CheckUpdate => self.updates.check(),
             Action::AutoInstallUpdate(enabled) => self.updates.set_auto_install(enabled),
             Action::InstallUpdate => {
+                if !self.updates.can_install() {
+                    return Task::none();
+                }
+                if self.state.snapshot.as_ref().is_some_and(|s| s.running) {
+                    return self.open_dialog(Dialog::Confirm(Confirmation::InstallUpdate));
+                }
                 if self.state.snapshot.as_ref().is_some_and(|s| !s.running) {
-                    self.updates.install();
+                    self.updates.install(false);
                 }
             }
-            Action::RestartUpdatedUi => {
-                if self.updates.restart() {
-                    return self.restart_updated_ui();
+            Action::Tab(tab) => {
+                if self.state.tab != tab {
+                    self.show_back_to_top = false;
                 }
+                self.state.tab = tab;
             }
-            Action::Tab(tab) => self.state.tab = tab,
             Action::SettingsSection(section) => {
+                if self.state.tab != Tab::Settings || self.settings_section != section {
+                    self.show_back_to_top = false;
+                }
                 self.state.tab = Tab::Settings;
                 self.settings_section = section;
             }
@@ -948,6 +1001,7 @@ impl Dashboard {
                     self.cache_settings.worktrees = Some(settings.cache_worktrees);
                     self.cache_settings.results = Some(settings.cache_entries_max_gb.to_string());
                     self.cache_settings.inputs = Some(settings.cache_max_gb.to_string());
+                    self.cache_settings.age = Some(settings.cache_max_age_days.to_string());
                 }
             }
             Action::AcceptRemote(accepting) => self.accepting = Some(accepting),
@@ -1102,6 +1156,10 @@ impl Dashboard {
                 }
             }
             Action::RevealInvite => self.state.reveal = !self.state.reveal,
+            Action::BackToTop => {
+                self.show_back_to_top = false;
+                return Self::scroll_page_to_top();
+            }
             Action::CopyInvite => {
                 if !self.state.invite.is_empty()
                     && matches!(self.state.dialog, Some(Dialog::Invite))

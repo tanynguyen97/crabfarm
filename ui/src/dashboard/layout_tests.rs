@@ -756,8 +756,17 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             1080,
             1600,
         ));
-        for (tab, section, dialog, width, height) in
-            pages.chain(compact).chain(dialogs).chain(machines_detail)
+        for (tab, section, dialog, width, height) in pages
+            .chain(compact)
+            .chain(dialogs)
+            .chain(machines_detail)
+            .chain((accent == AccentChoice::Orange).then_some((
+                Tab::Activity,
+                SettingsSection::Appearance,
+                None,
+                1080,
+                1400,
+            )))
         {
             let size = iced::Size::new(width as f32, height as f32);
             ui.state.tab = tab;
@@ -812,6 +821,32 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                     Some(remote),
                 ));
                 snapshot.local = Some(local);
+                Some(ui.state.snapshot.replace(Box::new(snapshot)))
+            } else if tab == Tab::Activity {
+                let mut snapshot = crate::dashboard::tests::snapshot();
+                snapshot.local = Some(crabfarm::proto::Status {
+                    node_id: crabfarm::proto::NodeId([1; 16]),
+                    node_name: "Chart fixture".into(),
+                    host_triple: "x86_64-pc-windows-msvc".into(),
+                    slots_total: 4,
+                    slots_busy: 0,
+                    queue_len: 0,
+                    speed: 100,
+                    toolchains: vec![],
+                    targets: vec![],
+                    accepting: true,
+                });
+                snapshot.counters = vec![
+                    ("compile_remote_source.small.samples".into(), 4),
+                    ("compile_remote_source.small.ms".into(), 5_000),
+                    ("compile_remote_source.small.bytes".into(), 40_960),
+                    ("compile_local_source.16mib.samples".into(), 2),
+                    ("compile_local_source.16mib.ms".into(), 80_000),
+                    ("compile_local_source.16mib.bytes".into(), 72 << 20),
+                    ("compile_serving_source.256mib.samples".into(), 1),
+                    ("compile_serving_source.256mib.ms".into(), 220_000),
+                    ("compile_serving_source.256mib.bytes".into(), 400 << 20),
+                ];
                 Some(ui.state.snapshot.replace(Box::new(snapshot)))
             } else {
                 None
@@ -910,6 +945,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::Confirm(Confirmation::ClearCache)) => "ClearCache".into(),
                         Some(Dialog::Confirm(Confirmation::Startup(enabled))) =>
                             format!("Startup-{enabled}"),
+                        Some(Dialog::Confirm(Confirmation::InstallUpdate)) =>
+                            "InstallUpdate".into(),
                         None if tab == Tab::Settings =>
                             format!("Settings-{}", section.label().replace(' ', "-")),
                         None => tab.title().replace(' ', "-"),
@@ -1328,4 +1365,109 @@ fn farm_map_tiles_have_equal_heights_across_wrapped_rows() {
         }
         assert_eq!(peers[0].bounds().y == peers[2].bounds().y, width == 700.);
     }
+}
+
+#[test]
+fn back_to_top_appears_after_scrolling_and_can_be_clicked() {
+    use iced::advanced::{
+        Layout, Shell,
+        widget::{Id, Operation, operation::Focusable},
+    };
+    use iced::{Event, Point, Rectangle, mouse};
+
+    #[derive(Default)]
+    struct BackToTop(Option<Rectangle>);
+    impl Operation for BackToTop {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, _: &mut dyn Focusable) {
+            if id == Some(&Id::from("back-to-top")) {
+                self.0 = Some(bounds);
+            }
+        }
+    }
+
+    let mut ui = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::Cache;
+    ui.rebuild();
+    let renderer = styled_renderer();
+    let size = iced::Size::new(640., 520.);
+    let mut tree = Tree::new(ui.view(ui.window).as_widget());
+    let mut element = ui.view(ui.window);
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+    let mut before = BackToTop::default();
+    element
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut before);
+    assert!(before.0.is_none());
+    let mut messages = Vec::new();
+    element.as_widget_mut().update(
+        &mut tree,
+        &Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels { x: 0., y: -500. },
+        }),
+        Layout::new(&node),
+        mouse::Cursor::Available(Point::new(580., 400.)),
+        &renderer,
+        &mut iced::advanced::clipboard::Null,
+        &mut Shell::new(&mut messages),
+        &Rectangle::with_size(size),
+    );
+    drop(element);
+    for message in messages {
+        let _ = ui.update(message);
+    }
+    let mut element = ui.view(ui.window);
+    tree.diff(element.as_widget());
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+    let mut after = BackToTop::default();
+    element
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut after);
+    let bounds = after.0.expect("back-to-top should appear after scrolling");
+    assert!(bounds.x > size.width / 2. && bounds.y > size.height / 2.);
+    let cursor = mouse::Cursor::Available(bounds.center());
+    let mut messages = Vec::new();
+    for event in [
+        mouse::Event::ButtonPressed(mouse::Button::Left),
+        mouse::Event::ButtonReleased(mouse::Button::Left),
+    ] {
+        element.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(event),
+            Layout::new(&node),
+            cursor,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &Rectangle::with_size(size),
+        );
+    }
+    assert!(!messages.is_empty(), "back-to-top must respond to clicks");
+    drop(element);
+    for message in messages {
+        let _ = ui.update(message);
+    }
+    let mut element = ui.view(ui.window);
+    tree.diff(element.as_widget());
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
+    let mut after_click = BackToTop::default();
+    element
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut after_click);
+    assert!(
+        after_click.0.is_none(),
+        "back-to-top should hide after activation"
+    );
 }

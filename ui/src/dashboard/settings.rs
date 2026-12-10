@@ -1,6 +1,6 @@
 //! Settings sections and cache drafts that survive polling until the node reports their values.
 use super::dialogs::{heading, note};
-use super::view::{buttons, display_path, local_time};
+use super::view::{buttons, display_path, relative_time};
 use super::{AccentChoice, Action, Block, Dashboard, Input, SettingsSection, ThemeChoice};
 use crate::state::Confirmation;
 use crabfarm::settings::CacheSettings;
@@ -12,6 +12,7 @@ pub(super) struct CacheDraft {
     pub worktrees: Option<bool>,
     pub results: Option<String>,
     pub inputs: Option<String>,
+    pub age: Option<String>,
 }
 
 impl Dashboard {
@@ -36,6 +37,13 @@ impl Dashboard {
                 .inputs
                 .as_ref()
                 .map_or(Some(saved.cache_max_gb), |value| value.trim().parse().ok())?,
+            cache_max_age_days: self
+                .cache_settings
+                .age
+                .as_ref()
+                .map_or(Some(saved.cache_max_age_days), |value| {
+                    value.trim().parse().ok()
+                })?,
         };
         settings.validate().ok()?;
         Some(settings)
@@ -106,6 +114,10 @@ impl Dashboard {
             Input::CacheInputsLimit,
             "Job inputs limit (GB)",
         ));
+        blocks.push(Block::Input(
+            Input::CacheMaxAge,
+            "Remove unused compiled results after (days)",
+        ));
         blocks.push(Block::Buttons(vec![(
             "Apply",
             Action::ApplyCacheSettings,
@@ -113,7 +125,7 @@ impl Dashboard {
         )]));
         note(
             blocks,
-            "Apply saves and updates the running node. Limits use whole GB (1,073,741,824 bytes); zero removes unused blobs during cleanup. Active builds keep the inputs they need.",
+            "Apply updates the running node. Limits use whole GB; zero removes unused blobs. Age uses whole days; zero disables age cleanup. Cleanup runs about every 10 minutes.",
         );
         note(
             blocks,
@@ -149,14 +161,21 @@ impl Dashboard {
             b,
             format!("Installed version: {}", env!("CARGO_PKG_VERSION")),
         );
-        note(b, self.updates.message());
+        if self.updates.message() == "Congrats, you're up to date!" {
+            b.push(Block::Badges(vec![super::Badge::Status(
+                "Congrats, you're up to date!",
+                super::view::machines::Tone::Success,
+            )]));
+        } else {
+            note(b, self.updates.message());
+        }
         note(
             b,
             format!(
                 "Last checked: {}",
                 self.updates
                     .last_checked()
-                    .map_or_else(|| "Never".into(), local_time),
+                    .map_or_else(|| "Never".into(), relative_time),
             ),
         );
         buttons(
@@ -176,7 +195,7 @@ impl Dashboard {
         }
         note(
             b,
-            "Stable releases are checked automatically. Finish all builds and stop the node before installing. Update all farm machines when protocol versions change.",
+            "Stable releases are checked automatically. Installing an update stops the node after you confirm, then restarts the node and UI when the update finishes. Update all farm machines when protocol versions change.",
         );
         b.push(Block::Checkbox {
             label: "Automatically install when the node is stopped (this session)",
@@ -184,21 +203,13 @@ impl Dashboard {
             action: Action::AutoInstallUpdate(!self.updates.auto_install()),
             enabled: !self.updates.installing() && !self.updates.restart(),
         });
-        let idle = self.state.snapshot.as_ref().is_some_and(|s| !s.running);
         buttons(
             b,
-            vec![
-                (
-                    "Install update",
-                    Action::InstallUpdate,
-                    idle && self.updates.can_install(),
-                ),
-                (
-                    "Restart UI",
-                    Action::RestartUpdatedUi,
-                    self.updates.restart(),
-                ),
-            ],
+            vec![(
+                "Install update",
+                Action::InstallUpdate,
+                self.updates.can_install() && !self.state.busy && self.state.snapshot.is_some(),
+            )],
         );
     }
 

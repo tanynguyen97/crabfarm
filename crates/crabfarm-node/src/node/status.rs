@@ -44,6 +44,7 @@ impl Node {
             cache_worktrees: Some(settings.cache_worktrees),
             cache_max_gb: Some(settings.cache_max_gb),
             cache_entries_max_gb: Some(settings.cache_entries_max_gb),
+            cache_max_age_days: Some(settings.cache_max_age_days),
         }
         .append_counters(&mut v);
         crabfarm_protocol::status::Capabilities {

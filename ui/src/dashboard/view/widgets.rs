@@ -368,6 +368,10 @@ impl Dashboard {
                             self.cache_settings.inputs.as_deref().unwrap_or(""),
                             "cache-inputs-limit".into(),
                         ),
+                        Input::CacheMaxAge => (
+                            self.cache_settings.age.as_deref().unwrap_or(""),
+                            "cache-max-age".into(),
+                        ),
                         Input::ServingSlots => (
                             self.serving_slots.as_deref().unwrap_or(""),
                             "serving-slots".into(),
@@ -393,6 +397,7 @@ impl Dashboard {
                         .map(|s| match input {
                             Input::CacheResultsLimit => s.settings.cache_entries_max_gb.to_string(),
                             Input::CacheInputsLimit => s.settings.cache_max_gb.to_string(),
+                            Input::CacheMaxAge => s.settings.cache_max_age_days.to_string(),
                             Input::ServingSlots => s.settings.slots.to_string(),
                             Input::LocalSlots => s.settings.local_slots.to_string(),
                             _ => String::new(),
@@ -407,6 +412,9 @@ impl Dashboard {
                             default_value.as_str()
                         }
                         Input::CacheInputsLimit if self.cache_settings.inputs.is_none() => {
+                            default_value.as_str()
+                        }
+                        Input::CacheMaxAge if self.cache_settings.age.is_none() => {
                             default_value.as_str()
                         }
                         _ => value,
@@ -440,6 +448,7 @@ impl Dashboard {
                 Block::FarmMap(machines) => super::farm_map::view(machines),
                 Block::MachineMetrics(metrics) => super::machines::metrics(metrics),
                 Block::MachineTest(test) => super::machines::test(test, interactive),
+                Block::CompileChart(chart) => super::compile_chart::view(chart),
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);
                     let current = bins.last().copied().flatten();

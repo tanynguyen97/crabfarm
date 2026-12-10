@@ -245,6 +245,8 @@ impl Node {
         let mut peer_gone = false;
         let mut receiving = true;
         let mut exit_code: Option<i32> = None;
+        let mut compile_started = None;
+        let mut compile_elapsed = None;
         // What this job produced, for the farm's compile cache (DESIGN
         // section 16): never for a job the submitter marked `no_retain` and
         // never when this node keeps nothing (`retain_blobs = false`).
@@ -255,6 +257,7 @@ impl Node {
                     let Some(ev) = ev else { break };
                     let sent = match ev {
                         ExecEvent::Started => {
+                            compile_started = Some(Instant::now());
                             activity.running();
                             link.send(Message::Started).await
                         },
@@ -283,7 +286,9 @@ impl Node {
                         ExecEvent::Tainted(path) => link.send(Message::Tainted { path }).await,
                         ExecEvent::Exit(code) => {
                             exit_code = Some(code);
-                            link.send(Message::Exit { code }).await
+                            let sent = link.send(Message::Exit { code }).await;
+                            compile_elapsed = compile_started.map(|start| start.elapsed());
+                            sent
                         }
                     };
                     if sent.is_err() {
@@ -311,6 +316,13 @@ impl Node {
             .context("job task panicked")?
             .unwrap_or_else(|| Err(anyhow::Error::from(ExecAborted::Cancelled)));
         self.count("served", 1);
+        if outcome.is_ok()
+            && exit_code == Some(0)
+            && !peer_gone
+            && let Some(elapsed) = compile_elapsed
+        {
+            self.record_serving_compile_timing(&spec, elapsed);
+        }
         if let Some(r) = rec
             && outcome.is_ok()
             && exit_code == Some(0)

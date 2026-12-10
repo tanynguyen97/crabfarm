@@ -26,6 +26,25 @@ fn page_text(ui: &Dashboard) -> String {
         .iter()
         .filter_map(|block| match block {
             Block::Text { content, .. } => Some(content.text()),
+            Block::CompileChart(chart) => Some(
+                chart
+                    .bands
+                    .iter()
+                    .map(|band| {
+                        format!(
+                            "{}\n{}",
+                            band.label,
+                            band.samples
+                                .iter()
+                                .zip(view::compile_chart::DESTINATIONS)
+                                .map(|(sample, (name, _))| sample.detail(name))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
             Block::MachineTest(test) => Some(format!(
                 "{}\n{}\n{}",
                 test.title,
@@ -1136,6 +1155,10 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
         Input::CacheInputsLimit,
         Zeroizing::new("0".into()),
     ));
+    let _ = ui.update(Message::Input(
+        Input::CacheMaxAge,
+        Zeroizing::new("7".into()),
+    ));
     ui.rebuild();
     assert!(requests.try_recv().is_err());
     let _ = ui.update(Message::Act(Action::ApplyCacheSettings));
@@ -1147,6 +1170,7 @@ fn cache_policy_is_a_draft_until_apply_and_invalid_limits_cannot_be_sent() {
             cache_worktrees: false,
             cache_entries_max_gb: 5,
             cache_max_gb: 0,
+            cache_max_age_days: 7,
         })
     ));
     ui.state.busy = false;
@@ -1579,7 +1603,7 @@ fn machines_can_hide_and_restore_default_farm_diagram_without_a_backend_request(
 }
 
 #[test]
-fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
+fn activity_compile_chart_compares_all_destinations_and_combines_large_bands() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Activity;
     let mut snapshot = snapshot();
@@ -1600,7 +1624,7 @@ fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
         ("remote_ok".into(), 100),
         ("compile_remote_samples".into(), 2),
         ("compile_remote_ms".into(), 2500),
-        ("compile_local_samples".into(), 4),
+        ("compile_local_samples".into(), 5),
         ("compile_local_ms".into(), 37_500),
         ("compile_remote_source.small.samples".into(), 2),
         ("compile_remote_source.small.ms".into(), 2500),
@@ -1611,6 +1635,13 @@ fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
         ("compile_local_source.1mib.samples".into(), 1),
         ("compile_local_source.1mib.ms".into(), 6000),
         ("compile_local_source.1mib.bytes".into(), 2 << 20),
+        ("compile_serving_samples".into(), 2),
+        ("compile_serving_source.medium.samples".into(), 2),
+        ("compile_serving_source.medium.ms".into(), 800),
+        ("compile_serving_source.medium.bytes".into(), 128 << 10),
+        ("compile_local_source.256mib.samples".into(), 1),
+        ("compile_local_source.256mib.ms".into(), 10_000),
+        ("compile_local_source.256mib.bytes".into(), 1 << 30),
         ("compile_local_source.4gib.samples".into(), 1),
         ("compile_local_source.4gib.ms".into(), 30_000),
         ("compile_local_source.4gib.bytes".into(), 6 << 30),
@@ -1620,12 +1651,14 @@ fn activity_summary_shows_node_wide_remote_and_local_compile_averages() {
     ui.filters.destination = DestinationFilter::Serving;
     ui.rebuild();
     let text = page_text(&ui);
+    assert!(text.contains("Serving: compiled on this machine for peers"));
     assert!(text.contains("Under 64 KiB"));
     assert!(text.contains("Remote: 1.25 s/job · 4.0 KiB average · 2 jobs"));
     assert!(text.contains("Local: 1.50 s/job · 6.0 KiB average · 1 job"));
     assert!(text.contains("1 MiB to under 16 MiB"));
-    assert!(text.contains("4 GiB to under 16 GiB"));
-    assert!(text.contains("Local: 30.00 s/job · 6.0 GiB average · 1 job"));
+    assert!(text.contains("256 MiB+"));
+    assert!(text.contains("Serving: 0.40 s/job · 64.0 KiB average · 2 jobs"));
+    assert!(text.contains("Local: 20.00 s/job · 3.5 GiB average · 2 jobs"));
     assert!(text.contains("Local: 6.00 s/job · 2.0 MiB average · 1 job"));
     assert!(text.contains("Source size unavailable: 1 local job"));
     assert!(!text.contains("3.00 s/job"));

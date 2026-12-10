@@ -363,7 +363,11 @@ dialogs and the status strip share presentation tokens; enabled text/control
 colors meet 4.5:1 contrast, including hovered and pressed actions. Action groups
 wrap within compact cards with consistent spacing between rows.
 Slim, rounded scrollbars use the same theme tokens, leave tracks transparent
-and hide non-overflowing rails. Compact navigation keeps all four main links visible;
+and hide non-overflowing rails. After scrolling a page more than 240 pixels, a
+floating **Back to top** button appears at the lower right of the page; activating
+it returns the page content to the top. Switching pages or Settings sections also
+returns their content to the top; Settings keeps its heading and subtabs fixed.
+Compact navigation keeps all four main links visible;
 the running-jobs chart pairs its series colors with labeled counts (a dash when
 live status is missing).
 Confirmation dialogs use a shorter panel than setup/invitation forms, avoiding
@@ -503,25 +507,39 @@ Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
-restart for summary counters, not a per-build timeline. It compares local and remote
-average seconds per successful job, average source size and sample count within
-size bands split at 64 KiB, 1 MiB, 16 MiB, 256 MiB, 1 GiB, 4 GiB and 16 GiB.
-Each split marks the lower bound of the next band. The UI can also display a
-combined 1 MiB and up band from nodes that report the older counters.
-Size estimates sum regular `.rs` file sizes under Cargo's package directory,
-excluding hidden entries, the root `target` directory and symlinks. This reads
-file metadata only; no source content, generated inputs outside the package or
-compiled dependencies are counted. Measurements stop at 10,000 visited entries
-and use an available preparation permit, after releasing the local slot or
-confirming the wrapper accepted the remote result. Unavailable sizes (including
-admission-only local jobs without a package directory) count separately. Local
-timing runs from `RunLocal` to `LocalDone`; remote timing spans `Started` to
-`Exit`, including returned outputs but excluding preparation, reservation and
-input upload. Size collection itself is outside the timed interval. Failed,
-disconnected, unstarted and cache-replayed runs are excluded. Equal source size
-can still entail different compiler work. Counters reset on node restart and are
-independent of job history and its filters. The bands do not change remote job
-eligibility or input size limits. No wire message layout changes are required.
+restart for summary counters, not a per-build timeline. Grouped horizontal bars
+compare average seconds per successful job for Local (this node's own compiles),
+Remote (its jobs delegated to peers) and Serving (jobs compiled here for peers).
+Every bar uses one shared linear time scale; labels show seconds and job counts,
+and hover details include the average measured source size. Empty bands remain
+visible. Bands split at 64 KiB, 1 MiB, 16 MiB and 256 MiB, ending with **256 MiB+**.
+The last band combines the existing 256 MiB, 1 GiB, 4 GiB and 16 GiB counters by
+summing samples, time and bytes before averaging. Older nodes' combined 1 MiB+
+counters appear separately when present; they are never mixed into newer bands.
+For submitted jobs, size estimates sum regular `.rs` file sizes under Cargo's
+package directory, excluding hidden entries, the root `target` directory and
+symlinks. This reads file metadata only; no source content, generated inputs
+outside the package or compiled dependencies are counted. Measurements stop at
+10,000 visited entries and use an available preparation permit, after releasing
+the local slot or confirming the wrapper accepted the remote result. A serving
+peer instead sums `.rs` sizes in the validated input manifest under the forwarded
+`CARGO_MANIFEST_DIR` (or the rustc source argument's parent when absent), with the
+same hidden-entry and root-target exclusions. It never walks submitter paths on
+its own filesystem. These estimates cover transmitted package inputs; sources
+not sent to the executor cannot contribute. Unavailable sizes count separately
+for all three destinations, including admission-only local jobs without a package
+directory. Local timing runs from `RunLocal` to `LocalDone`; Remote and Serving
+timing each span their observed `Started` to `Exit`, including returned outputs
+but excluding preparation, reservation and input upload. Serving timing ends when
+`Exit` is sent, before cache bookkeeping and sandbox cleanup. A serving sample is
+recorded only after successful execution and delivery, with no observed peer loss.
+It does not assert that the submitting wrapper accepted the result. Size collection
+itself is outside the timed interval. Failed, disconnected, unstarted and
+cache-replayed runs are excluded. Equal source size can still entail different
+compiler work. Counters reset on node restart and are independent of job history
+and its filters; prior served jobs cannot be reconstructed into timing samples.
+The bands do not change remote job eligibility or input size limits. No wire
+message layout changes are required.
 The primary Activity view lists
 submitted and served jobs, newest first, with crate name, local/remote machine (or cache reuse), status,
 relative start time, elapsed time and local fallback reason.
@@ -859,13 +877,13 @@ on an independent worker. Software updates always shows a Check for updates
 button, disabled while an update operation is active or a UI restart is pending.
 Manual checks do not require installer ownership or the sign-in data home and
 never modify the installation. Automatic checks remain limited to supported
-installations. Last checked shows the completion time of the latest automatic or
-manual check in the local time zone (including its UTC offset), including failed
+installations. Last checked shows the relative time since the latest automatic or
+manual check, including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit
 installation or session-only opt-in installation when the node is stopped.
-The updater never shuts down a running node for desktop updates: shutdown
-cancels jobs, so an idle snapshot is not a sufficient drain guarantee. A
+The updater can stop a running node for a confirmed desktop update: shutdown
+cancels jobs, so the confirmation is explicit and an idle snapshot is not a sufficient drain guarantee. A
 per-installation file lock serializes CLI and UI updates. The desktop verifies
 downloads, stages the installer payload in a private update directory (NSIS
 `/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI
@@ -875,8 +893,8 @@ and UI. Portable and Cargo locations replace only these four binaries, preservin
 unrelated files and any separately registered installation. Registered Windows
 setup folders also replace their installer files and update their registered version. A failed replacement attempts rollback and retains recovery
 copies; it is not a crash-atomic filesystem transaction. PATH, sign-in startup
-and farm configuration are unchanged. The UI offers a restart to load the new
-code and automatically restarts after an opted-in automatic installation; no
+and farm configuration are unchanged. The UI automatically restarts to load the new
+code after installation. A node stopped for a confirmed update is restarted after replacement; no
 new service or protocol change is required. Prereleases and dev/worktree UI builds remain ineligible for desktop installation.
 The CLI update command uses the same current-folder target. SHA256 checksums are obtained from the same HTTPS release,
 not a separate cryptographic signature trust root.
@@ -1586,11 +1604,11 @@ The cost is deliberate: a node without any peer, or a crate that always runs loc
 
 **Guards.** A cached result is used only when its entry authenticates, every one of its blobs is present, authenticates and has the hash and size the entry names, every output path lies under the job's out-dir (the same rules as a remote result, section 10) and the sizes are within the output caps. Any error means a normal run, counted (`unusable` in `crabfarm status`); a broken entry is deleted and written again by that normal run. Entries are never used across toolchain commit hashes, hosts or targets (they are in the key).
 
-**Space.** The cache keeps its own store, `<cache-root>/blobs` (limit `cache_entries_max_gb`, default 10, least-recently-used eviction every 10 minutes, a hit refreshes the age) and its index `<cache-root>/entries` (kept below 512 MiB the same way); an entry whose blobs were evicted is found missing and removed on its next lookup. The root defaults to `<data>/ccache` and is replaced by the absolute path in the local `cache-location` setting when present. The companion can change this location while the node is stopped, retaining the original folder (Desktop companion).
+**Space.** The cache keeps its own store, `<cache-root>/blobs` (limit `cache_entries_max_gb`, default 10, least-recently-used eviction every 10 minutes, a hit refreshes the age) and its index `<cache-root>/entries` (kept below 512 MiB the same way). Compiled-result blobs and index entries unused for `cache_max_age_days` (default 3; zero disables age eviction) are also removed during maintenance regardless of size. Last use is recorded using file modification time. Pinned blobs are retained, and missing blobs cause an index entry to be removed on its next lookup. Job-input retention has its own size limit and is not subject to this age policy. The root defaults to `<data>/ccache` and is replaced by the absolute path in the local `cache-location` setting when present. The companion can change this location while the node is stopped, retaining the original folder (Desktop companion).
 
 **Commands and counters.** `crabfarm cache stats` prints the entries, files and bytes on disk and, when the node runs, its hit counters; `crabfarm cache clear` deletes everything the cache holds on this machine (safe while the node runs). `crabfarm status` has a line `compile cache: N hits (L local, F farm), M misses, X of rustc output reused, S stored, V served to peers, U unusable, P local results not cached: they may depend on more than the key covers` (the same line is in `crabfarm cache stats`). Counters (`cache_hit_local`, `cache_hit_farm`, `cache_miss`, `cache_bytes_saved`, `cache_stored`, `cache_served`, `cache_corrupt`, `cache_error`, `cache_rejected`, `cache_farm_asks`, `cache_local_skipped`, `cache_rejected_removed`) are per node start. A miss is counted only for jobs that were eligible and had a key.
 
-**Configuration.** `cache = true` and `cache_entries_max_gb = 10` (section 12). `cache = false` stops starting cache lookups, writes and replays on that node. Cache operations already holding a store snapshot may finish; active compiler jobs are not cancelled. Settings > Cache exposes compile caching, job-input retention, stable worktree paths, compiled-results size and job-input size, with a single Apply button. Whole-GB limits use 1,073,741,824 bytes, may be zero, and must fit into a byte count. Apply validates and persists these five fields while preserving comments/unrelated settings, then uses the authenticated live-reload acknowledgement and checks the active cache-policy counters; a scheduling-only older node cannot falsely report cache settings applied. A stopped node reports saved-for-next-start; a failed cache open retains the previous policy and admission limits. Runtime counters report configured cache state, effective availability, retention and both size limits, so the UI uses active values. Enabling opens a cache lazily when the farm has a cache key; missing keys leave it unavailable, explained in the UI. Disabling the compile cache preserves existing encrypted entries and re-enabling reuses the opened store. Disabling retention also gates compile caching; new submissions carry `no_retain` and served jobs run without retention. It requests cleanup of unused input blobs, preserving active pins. Turning caching off is not Clear cache and does not delete stored results.
+**Configuration.** `cache = true`, `cache_entries_max_gb = 10` and `cache_max_age_days = 3` (section 12). `cache = false` stops starting cache lookups, writes and replays on that node. Cache operations already holding a store snapshot may finish; active compiler jobs are not cancelled. Settings > Cache exposes compile caching, job-input retention, stable worktree paths, compiled-results size, job-input size and compiled-results unused age, with a single Apply button. Whole-GB limits use 1,073,741,824 bytes, may be zero, and must fit into a byte count. Apply validates and persists these fields while preserving comments/unrelated settings, then uses the authenticated live-reload acknowledgement and checks the active cache-policy counters; an older node cannot falsely report cache settings applied. A stopped node reports saved-for-next-start; a failed cache open retains the previous policy and admission limits. Runtime counters report configured cache state, effective availability, retention, age and both size limits, so the UI uses active values. Enabling opens a cache lazily when the farm has a cache key; missing keys leave it unavailable, explained in the UI. Disabling the compile cache preserves existing encrypted entries, subject to maintenance limits, and re-enabling reuses the opened store. Disabling retention also gates compile caching; new submissions carry `no_retain` and served jobs run without retention. It requests cleanup of unused input blobs, preserving active pins. Turning caching off is not Clear cache and does not delete stored results immediately.
 
 Changing a storage limit or retention wakes a single tracked background maintenance task immediately after publishing the policy; Apply does not wait for a disk scan. It applies the current limits through the existing blob stores (never reopening the job-input store or losing its pins). Maintenance otherwise runs every ten minutes. Zero trims unpinned blobs on that pass, and pinned excess is reclaimed after jobs release it on a subsequent pass. Compiled-result indices keep their existing 512 MiB bound; entries with evicted blobs are discarded on lookup. Cache-folder relocation retains its stopped-node review/migration flow and is not part of live reload.
 
