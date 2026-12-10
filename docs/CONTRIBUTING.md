@@ -42,9 +42,9 @@ cache. Build externally with the existing self-host wrapper, then copy all four
 executables together. See [local release builds](RELEASING.md#local-release-builds-on-the-owner-windows-pc)
 for commands and timeout/concurrency guidance.
 
-## Cleaning up an agent worktree
+## Cleaning up a worktree
 
-Removing an agent-owned worktree includes cleaning up its own isolated external
+Removing a worktree includes cleaning up its isolated external
 build output, **once Git has unregistered the worktree**. Git does not delete
 external Cargo target directories automatically. On Windows, a removal command
 can fail after unregistering the worktree and deleting its contents because an
@@ -82,9 +82,12 @@ require retaining the worktree's otherwise safe-to-delete build output.
    broadening the deletion or killing unrelated processes.
 
 Never delete the `crabfarm-ui-worktrees` parent, shared Cargo target directories,
-compiler caches, another worktree's output, farm data, or main's retained build
-output and `O:\CodingRepos\crabfarm\release\` binaries. The main checkout is not a
-disposable agent worktree.
+compiler caches, farm data, or main's retained build output and
+`O:\CodingRepos\crabfarm\release\` binaries, or the isolated output of a worktree
+that is still live, registered, or holding uncommitted/unmerged work. Cleanup is
+not limited to worktrees/build directories created by the current task: stale
+leftovers from finished tasks may be removed using the same checks above. The main
+checkout is not a disposable agent worktree.
 
 ## Hook setup
 
