@@ -399,18 +399,7 @@ impl Node {
             return None;
         }
         let now = Instant::now();
-        let peers: Vec<NodeId> = {
-            let book = lock(&self.peers);
-            let mut ids: Vec<NodeId> = book
-                .iter()
-                .filter(|(_, p)| p.conns > 0 && p.status.is_some() && !p.ctrl.is_empty())
-                .filter(|(_, p)| p.cache_slow_until.is_none_or(|t| t <= now))
-                .map(|(id, _)| *id)
-                .collect();
-            ids.sort();
-            ids.truncate(CACHE_ASK_PEERS);
-            ids
-        };
+        let peers = self.peers.cache_candidates(now, CACHE_ASK_PEERS);
         if peers.is_empty() {
             return None;
         }
@@ -437,12 +426,10 @@ impl Node {
         drop(set);
         drop(permit);
         if holder.is_none() {
-            let mut book = lock(&self.peers);
-            for peer in peers.iter().filter(|p| !answered.contains(p)) {
-                if let Some(p) = book.get_mut(peer) {
-                    p.cache_slow_until = Some(Instant::now() + CACHE_SLOW_PAUSE);
-                }
-            }
+            self.peers.mark_cache_slow(
+                peers.iter().filter(|p| !answered.contains(p)).copied(),
+                Instant::now() + CACHE_SLOW_PAUSE,
+            );
         }
         let holder = holder?;
         // The download needs its own connection. A hit saves a compile, so it

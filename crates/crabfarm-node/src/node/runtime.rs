@@ -116,7 +116,7 @@ pub async fn run(
         )?,
         jobserver: NodeJobserver::new(cfg.slots)?,
         toolchains,
-        peers: Default::default(),
+        peers: super::PeerRegistry::default(),
         book: Mutex::new(PeerBook::load(&data_dir)?),
         dialers: Mutex::new(HashSet::new()),
         depgraph: Arc::new(Mutex::new(depgraph)),

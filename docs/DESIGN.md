@@ -51,6 +51,11 @@ opens authenticated links and tracks reachability, `cache` owns cache policy,
 lookup and storage, `outputs` validates and stages artifacts, and `remote`
 drives the job/replay protocol and bounded transfers. `submitter.rs` retains
 wrapper IPC, submission/local-fallback orchestration and job-lifetime accounting.
+The private IPC session router dispatches each authenticated frame independently:
+short administrative requests can repeat or precede a compiler request, while a
+compiler request owns the connection through its job lifecycle and then closes it.
+A machine test takes ownership of the connection; shutdown, unexpected frames and
+failed replies close it. Authentication remains in the IPC listener.
 The blocking input-preparation worker receives a context containing only its
 input policy, data-home path, dependency graph, hash cache and installed link
 compiler metadata. It cannot access node transport, admission, activity,
@@ -64,6 +69,11 @@ Daemon implementation is likewise divided under `crabfarm-node/src/node/`:
 `admission` owns connection caps and flood-log suppression, `peers` owns peer
 state and reachability transitions, `cache` owns bounded control-channel cache
 queries, and `status` owns snapshots, counters and serving-slot accounting.
+The shared node owns an opaque peer registry rather than exposing its peer map:
+gossip, status, connection, cache and scheduling code use focused snapshots and
+transitions. Control connections, pending reservations, probes and cache waiters
+retain drop-based cleanup; gossip still acquires the peer book before the peer
+registry, and registry snapshots release their lock before network operations.
 `dialing`, `control` and `listeners` separate outbound connection attempts,
 authenticated gossip sessions and inbound authentication/request dispatch.
 `maintenance` owns persistence and housekeeping, `logging` owns tracing sinks,
@@ -87,10 +97,14 @@ bounded read-only collection in `dump/collect.rs` and pure presentation in
 Large implementation modules also delegate along responsibility boundaries:
 
 - The compiler's `rustc_args/parser.rs` owns the shared flag grammar and
-  allow-lists, while `classify.rs` plans remote candidates and outputs.
+  allow-lists. `rustc_args/semantic.rs` interprets individual emit, crate-type,
+  target and codegen values without deciding policy or rewriting their spellings;
+  `classify.rs` plans remote candidates and outputs.
   `guard/arguments.rs`, `guard/environment.rs` and `guard/limits.rs` separately
   validate compiler arguments, forwarded variables and input/collision limits;
-  `guard.rs` composes those checks using the existing peer policy.
+  `guard.rs` composes those checks using the existing peer policy. The peer
+  independently validates untrusted arguments; shared interpretation does not
+  replace its stricter path, incremental and host checks.
 - The node's `exec.rs` retains execution contracts. `exec/sandbox.rs` owns path
   validation, active-job ownership and cleanup; `command.rs` maps compiler and
   linker arguments; `outputs.rs` bounds diagnostics and validates/re-writes
@@ -1029,7 +1043,7 @@ an explicit opt-in operation using the fork's launchd label on macOS.
      `prefer_remote = true` means Prefer remote and false means Automatic.
   3. Score = `free_slots * speed - link_penalty(upload_bytes)`, where `link_penalty` is one reference slot (100 points) per second of upload at the measured peer bandwidth (EWMA over uploads of at least 2 MiB; default 100 Mbit/s until measured). `upload_bytes` counts the inputs not yet sent to that peer (the submitter remembers what it sent; peers keep blobs). `free_slots` of a peer is its reported free slots minus the reservations this node is about to make; a reservation stops counting once the peer confirmed it. Pick the max; ties go local. Peers without a free slot are never chosen. Local has `free local slots * 100` and link cost 0. Config `prefer_remote = true` picks the best peer with a free slot even when local slots are free.
   4. A slot is reserved on the chosen peer with `Reserve` (on the job connection); if the peer refuses (full) or is unreachable, retry the next candidate once, then run locally. The whole open phase (connect, handshake, `Reserve`) of one job has ONE deadline of 12 s over all addresses and both candidates (CF-27): the addresses of a peer are connected at the same time, the first that answers wins and is remembered to go first next time (the others start 300 ms later then), and the wrapper's liveness is touched only when the peer actually answered. Input collection (the expensive step) only happens after a first scoring without upload cost says a peer beats local. With the compile cache on, the inputs are collected first for every eligible job, because the cache key needs their hashes (section 16).
-- **Live capacity and scheduling**: Settings provides editable serving/local slots and remote-job acceptance with Apply. Management validates and atomically saves only those fields, preserving TOML comments and unrelated values, then sends `ReloadSettings` over owner-authenticated local IPC and waits up to 5 seconds for `SettingsReloaded`. A stopped node reports saved-for-next-start; missing acknowledgement reports saved-but-not-applied and permits retry. Mode selection uses the same save/reload path. Runtime reload changes `slots`, `local_slots`, `accept_remote_jobs`, build mode (including legacy `prefer_remote`), adaptive CPU/RAM thresholds, proc-macro input policy (`proc_macro_policy`), and the cache policy (`cache`, `retain_blobs`, `cache_worktrees`, `cache_max_gb`, `cache_entries_max_gb`); all other settings remain startup-only. Invalid configuration retains the active settings. Slot increases wake waiting local admission immediately. Decreases preserve current jobs and block new starts until holders drain below the new limit; serving slots may be 0–128 and local slots 1–128 (the Cargo concurrency limit); zero serving slots disables new serving. Peer status is pushed on reload and UI capacity reflects running-node status rather than assuming disk values are active. Adaptive telemetry runs throughout the node lifetime so entering or leaving Adaptive needs no restart. The reload IPC variants are appended, keeping existing message encodings and the audited read-only observer exceptions for protocols 7, 8 and 9 unchanged; older nodes cannot acknowledge live reload.
+- **Live capacity and scheduling**: Settings provides editable serving/local slots and remote-job acceptance with Apply. Management validates and atomically saves only those fields, preserving TOML comments and unrelated values, then sends `ReloadSettings` over owner-authenticated local IPC and waits up to 5 seconds for `SettingsReloaded`. UI apply operations hold a cross-process administrative lock across save, reload and active-value confirmation, serializing cooperating clients; the separate short-lived editor lock still protects atomic edits. Manual edits and standalone save/reload calls do not participate and can supersede an operation; confirmation observes active values, not file provenance, and cannot guarantee persistence against such edits. A stopped node reports saved-for-next-start; missing acknowledgement reports saved-but-not-applied and permits retry. Mode selection uses the same save/reload path, with canonical TOML spelling and the legacy preference mapping owned by platform configuration. Runtime reload changes `slots`, `local_slots`, `accept_remote_jobs`, build mode (including legacy `prefer_remote`), adaptive CPU/RAM thresholds, proc-macro input policy (`proc_macro_policy`), and the cache policy (`cache`, `retain_blobs`, `cache_worktrees`, `cache_max_gb`, `cache_entries_max_gb`); all other settings remain startup-only. Invalid configuration retains the active settings. Slot increases wake waiting local admission immediately. Decreases preserve current jobs and block new starts until holders drain below the new limit; serving slots may be 0–128 and local slots 1–128 (the Cargo concurrency limit); zero serving slots disables new serving. Peer status is pushed on reload and UI capacity reflects running-node status rather than assuming disk values are active. Adaptive telemetry runs throughout the node lifetime so entering or leaving Adaptive needs no restart. The reload IPC variants are appended, keeping existing message encodings and the audited read-only observer exceptions for protocols 7, 8 and 9 unchanged; older nodes cannot acknowledge live reload.
 - **Backpressure**: a node never queues more remote jobs than `slots_total`; it refuses with `Busy`. `slots` (serving capacity) and `local_slots` (concurrent local rustc runs, default half the logical CPUs, minimum 1) are separate. Its own local wrappers get a `RunLocal` permit when a local slot is free, else they wait in a FIFO.
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
 

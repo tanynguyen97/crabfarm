@@ -11,6 +11,7 @@ mod outputs;
 mod planning;
 mod preparation;
 mod remote;
+mod session;
 
 pub(crate) use cache::{CACHE_ASK_CONCURRENCY, CACHE_FETCH_CONCURRENCY};
 pub(crate) use connection::DialBackOutcome;
@@ -202,134 +203,87 @@ pub fn under_prefix(prefixes: &[String], path: &ClientPath) -> bool {
 }
 
 impl Node {
-    // ------------------------------------------------------------- IPC loop
-
-    /// Serve one authenticated IPC connection.
-    pub async fn handle_ipc(self: Arc<Self>, mut link: Link) {
-        while let Some(m) = link.recv().await {
-            match m {
-                Message::RunMachineTest { peer, reverse } => {
-                    self.respond_machine_test(link, peer, reverse).await;
+    /// Run a compiler request to completion; its connection is no longer available
+    /// for unrelated requests while the wrapper owns the job lifecycle.
+    async fn handle_compiler_session(self: &Arc<Self>, link: &mut Link, request: Message) {
+        match request {
+            Message::QueueLocal {
+                job_id,
+                crate_name,
+                reason,
+            } => {
+                self.handle_local_compiler(link, job_id, crate_name, reason, None)
+                    .await;
+            }
+            Message::TrackLocalLibrary {
+                job_id,
+                crate_name,
+                produces,
+                externs,
+            } => {
+                if !local_library::valid_plan(&produces, &externs) {
                     return;
                 }
-                Message::QueryActivity => {
-                    let jobs = lock(&self.activity).snapshot();
-                    if link.send(Message::RecentActivity { jobs }).await.is_err() {
-                        break;
-                    }
-                }
-                Message::ReloadSettings => {
-                    let node = self.clone();
-                    let result = self.tasks.blocking(move || node.reload_settings()).await;
-                    let reply = if matches!(result, Ok(Ok(()))) {
-                        Message::SettingsReloaded
-                    } else {
-                        Message::Error {
-                            message:
-                                "Settings could not be reloaded; the active settings were retained."
-                                    .into(),
-                        }
-                    };
-                    if link.send(reply).await.is_err() {
-                        break;
-                    }
-                }
-                Message::QueryStatus => {
-                    if link.send(self.farm_status()).await.is_err() {
-                        break;
-                    }
-                }
-                Message::Shutdown => {
-                    // The sender is authenticated by the IPC token, which only
-                    // the owner of the data directory can read.
-                    tracing::info!("stop requested over local IPC");
-                    self.shutdown.cancel();
-                    break;
-                }
-                Message::QueueLocal {
+                self.handle_local_compiler(
+                    link,
                     job_id,
                     crate_name,
-                    reason,
-                } => {
-                    self.handle_local_compiler(&mut link, job_id, crate_name, reason, None)
-                        .await;
-                    break;
-                }
-                Message::TrackLocalLibrary {
-                    job_id,
-                    crate_name,
-                    produces,
-                    externs,
-                } => {
-                    if !local_library::valid_plan(&produces, &externs) {
-                        break;
-                    }
-                    self.handle_local_compiler(
-                        &mut link,
-                        job_id,
-                        crate_name,
-                        LocalReason::Incremental,
-                        Some((produces, externs)),
-                    )
-                    .await;
-                    break;
-                }
-                Message::Submit {
-                    spec,
-                    rustc: _,
+                    LocalReason::Incremental,
+                    Some((produces, externs)),
+                )
+                .await;
+            }
+            Message::Submit {
+                spec,
+                rustc: _,
+                produces,
+                outputs,
+                externs,
+                input,
+                search_dirs,
+                link_libs,
+                force_local,
+            } => {
+                let info = SubmitInfo {
                     produces,
                     outputs,
                     externs,
                     input,
                     search_dirs,
                     link_libs,
-                    force_local,
-                } => {
-                    let info = SubmitInfo {
-                        produces,
-                        outputs,
-                        externs,
-                        input,
-                        search_dirs,
-                        link_libs,
-                    };
-                    // The wrapper tells a busy node from a dead one by these
-                    // (CF-19). Input collection, a wait for a peer or for a local
-                    // slot can all take a while without any other frame.
-                    //
-                    // Not blindly: while a peer runs the job, a keepalive means
-                    // "the job is alive" (a frame came from the peer in the last
-                    // 30 s), so a dead peer reaches the wrapper's own fallback
-                    // instead of being papered over (CF-25).
-                    let live = Liveness::with_package_root(
-                        preparation::env_path(&spec, "CARGO_MANIFEST_DIR").map(|p| p.to_local()),
-                    );
-                    *lock(&live.job) = Some(spec.job_id);
-                    lock(&self.activity).push(crate::proto::JobActivity {
-                        job_id: spec.job_id,
-                        crate_name: crate::proto::log_safe(&spec.crate_name),
-                        started_unix_ms: std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64,
-                        elapsed_ms: 0,
-                        destination: None,
-                        state: crate::proto::JobState::Queued,
-                        local_reason: None,
-                    });
-                    let gate = live.clone();
-                    let _ticker = link
-                        .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || {
-                            gate.keepalive_due()
-                        });
-                    self.handle_submit(&mut link, spec, info, force_local, &live)
-                        .await;
-                    break;
-                }
-                _ => break,
+                };
+                // The wrapper tells a busy node from a dead one by these
+                // (CF-19). Input collection, a wait for a peer or for a local
+                // slot can all take a while without any other frame.
+                //
+                // Not blindly: while a peer runs the job, a keepalive means
+                // "the job is alive" (a frame came from the peer in the last
+                // 30 s), so a dead peer reaches the wrapper's own fallback
+                // instead of being papered over (CF-25).
+                let live = Liveness::with_package_root(
+                    preparation::env_path(&spec, "CARGO_MANIFEST_DIR").map(|p| p.to_local()),
+                );
+                *lock(&live.job) = Some(spec.job_id);
+                lock(&self.activity).push(crate::proto::JobActivity {
+                    job_id: spec.job_id,
+                    crate_name: crate::proto::log_safe(&spec.crate_name),
+                    started_unix_ms: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64,
+                    elapsed_ms: 0,
+                    destination: None,
+                    state: crate::proto::JobState::Queued,
+                    local_reason: None,
+                });
+                let gate = live.clone();
+                let _ticker = link
+                    .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || gate.keepalive_due());
+                self.handle_submit(link, spec, info, force_local, &live)
+                    .await;
             }
+            _ => unreachable!("only compiler requests enter this session"),
         }
-        link.close().await;
     }
 
     // --------------------------------------------------------------- submit

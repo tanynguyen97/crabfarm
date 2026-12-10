@@ -63,13 +63,11 @@ impl Node {
             "running_remote".into(),
             self.running_remote.load(Ordering::Relaxed) as u64,
         ));
-        for (id, p) in lock(&self.peers).iter() {
-            if p.conns > 0
-                && let Some(host) = p.farm_host
-            {
-                crabfarm_protocol::status::append_peer_farm_host(&mut v, *id, host);
+        for (id, host, reach) in self.peers.status_counters() {
+            if let Some(host) = host {
+                crabfarm_protocol::status::append_peer_farm_host(&mut v, id, host);
             }
-            v.push((format!("reach.{}", id.to_hex()), p.reach.code()));
+            v.push((format!("reach.{}", id.to_hex()), reach.code()));
         }
         v
     }
@@ -137,15 +135,7 @@ impl Node {
     }
 
     pub fn peer_infos_for_status(&self) -> Vec<(PeerInfo, Option<Status>)> {
-        let mut v: Vec<(PeerInfo, Option<Status>)> = lock(&self.peers)
-            .values()
-            .map(|p| {
-                (
-                    p.info.clone(),
-                    if p.conns > 0 { p.status.clone() } else { None },
-                )
-            })
-            .collect();
+        let mut v = self.peers.status_infos();
         v.sort_by(|a, b| a.0.node_name.cmp(&b.0.node_name));
         v
     }

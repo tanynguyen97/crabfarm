@@ -12,6 +12,22 @@ fn manifest(relative: &str) -> toml::Value {
 }
 
 #[test]
+fn peer_registry_does_not_expose_its_table() {
+    let root = workspace_root();
+    let peers =
+        std::fs::read_to_string(root.join("crates/crabfarm-node/src/node/peers.rs")).unwrap();
+    let node = std::fs::read_to_string(root.join("crates/crabfarm-node/src/node.rs")).unwrap();
+    assert!(
+        !peers.contains("impl std::ops::Deref for PeerRegistry"),
+        "PeerRegistry must not dereference to its mutable table"
+    );
+    assert!(
+        !node.contains("pub peers: Arc<Mutex<HashMap<NodeId, PeerState>>>"),
+        "Node must not expose the peer table"
+    );
+}
+
+#[test]
 fn architecture_checks_use_the_runtime_checkout() {
     // Reused test binaries must inspect the checkout Cargo runs them in, even
     // when the checkout they were compiled in has since been removed.

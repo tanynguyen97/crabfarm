@@ -102,15 +102,7 @@ impl Node {
         peer: NodeId,
         deadline: tokio::time::Instant,
     ) -> Option<Race<crate::transport::FramedConn<crate::transport::ClientStream>>> {
-        let (mut addrs, good, peer_name) = {
-            let peers = lock(&self.peers);
-            let p = peers.get(&peer)?;
-            (
-                p.info.addrs.clone(),
-                p.good_addr.clone(),
-                crate::proto::log_safe(&p.info.node_name),
-            )
-        };
+        let (mut addrs, good, peer_name) = self.peers.connection_snapshot(peer)?;
         // The address that worked last time starts first; the others join
         // after a short head start, so a healthy peer sees one connection.
         let mut head_start = false;
@@ -160,13 +152,7 @@ impl Node {
     /// Whether a direct connection to `peer` is worth trying now, and whether
     /// a dial-back can follow (a live control connection exists).
     pub(super) fn direct_and_dial_back(&self, peer: NodeId) -> Option<(bool, bool)> {
-        let now = Instant::now();
-        let peers = lock(&self.peers);
-        let p = peers.get(&peer)?;
-        Some((
-            p.direct_failed_until.is_none_or(|t| t <= now),
-            !p.ctrl.is_empty(),
-        ))
+        self.peers.direct_and_dial_back(peer, Instant::now())
     }
 
     /// The deadline for direct attempts: with a dial-back still possible they
@@ -185,18 +171,7 @@ impl Node {
 
     /// Remember how `peer` was (or was not) reached (CF-34, CF-40).
     pub(super) fn note_reach(&self, peer: NodeId, reach: Reach) {
-        let now = Instant::now();
-        let mut peers = lock(&self.peers);
-        let Some(p) = peers.get_mut(&peer) else {
-            return;
-        };
-        if p.reach != reach {
-            tracing::info!(
-                peer = crate::proto::log_safe(&p.info.node_name).as_str(),
-                "job connections: {reach:?}"
-            );
-        }
-        p.set_reach(reach, now);
+        self.peers.note_reach(peer, reach, Instant::now());
     }
 
     /// Record a failed job connection attempt (direct and dial-back both
@@ -205,17 +180,10 @@ impl Node {
     /// the reachability pause, so one transient blip does not disable a busy
     /// farm peer (CF-40).
     pub(super) fn note_job_connect_failed(&self, peer: NodeId) {
-        let (should_fail, peer_name, failures) = {
-            let mut peers = lock(&self.peers);
-            let Some(p) = peers.get_mut(&peer) else {
-                return;
-            };
-            let fail = p.connect_failed(Instant::now());
-            (
-                fail,
-                crate::proto::log_safe(&p.info.node_name),
-                p.reach_failures,
-            )
+        let Some((should_fail, peer_name, failures)) =
+            self.peers.connect_failed(peer, Instant::now())
+        else {
+            return;
         };
         if should_fail {
             tracing::info!(peer = peer_name.as_str(), "job connections: Failing");
@@ -253,20 +221,7 @@ impl Node {
         deadline: tokio::time::Instant,
         count_stat: bool,
     ) -> DialBackOutcome {
-        let Some((ctrl, peer_sem, peer_name)) = ({
-            let peers = lock(&self.peers);
-            peers.get(&peer).and_then(|p| {
-                let name = crate::proto::log_safe(&p.info.node_name);
-                let Some((_, ctrl)) = p.ctrl.first() else {
-                    tracing::info!(
-                        peer = name.as_str(),
-                        "dial-back failed: no live control connection"
-                    );
-                    return None;
-                };
-                Some((ctrl.clone(), p.dial_back_sem.clone(), name))
-            })
-        }) else {
+        let Some((ctrl, peer_sem, peer_name)) = self.peers.dial_back_target(peer) else {
             return DialBackOutcome::Failed;
         };
         // Reserve half the remaining budget (up to DIALBACK_WAIT) for the
@@ -363,10 +318,7 @@ impl Node {
         let Some((direct_ok, can_dial_back)) = self.direct_and_dial_back(peer) else {
             return;
         };
-        let peer_name = lock(&self.peers)
-            .get(&peer)
-            .map(|p| crate::proto::log_safe(&p.info.node_name))
-            .unwrap_or_else(|| peer.to_hex());
+        let peer_name = self.peers.name(peer);
         tracing::info!(
             peer = peer_name.as_str(),
             direct_ok,
@@ -379,9 +331,7 @@ impl Node {
             if let Some(mut race) = self.connect_peer(peer, d).await
                 && let Some((addr, conn)) = race.next().await
             {
-                if let Some(p) = lock(&self.peers).get_mut(&peer) {
-                    p.good_addr = Some(addr);
-                }
+                self.peers.good_address(peer, addr);
                 self.note_reach(peer, Reach::Direct);
                 Link::new(conn).close().await;
                 return;
@@ -479,9 +429,7 @@ impl Node {
                     answered = true;
                     match self.reserve(Link::new(conn), job_id, live, deadline).await {
                         Reservation::Ok(link) => {
-                            if let Some(p) = lock(&self.peers).get_mut(&peer) {
-                                p.good_addr = Some(addr);
-                            }
+                            self.peers.good_address(peer, addr);
                             self.note_reach(peer, Reach::Direct);
                             return Some(link);
                         }

@@ -75,6 +75,15 @@ pub struct ExtraInputs {
 
 pub use crabfarm_protocol::status::{BuildMode, ProcMacroPolicy};
 
+/// Canonical serialized spelling and closest legacy preference for a build mode.
+pub fn build_mode_config_values(mode: BuildMode) -> (String, bool) {
+    let value = toml::Value::try_from(mode).expect("build mode serializes to TOML");
+    (
+        value.as_str().expect("build mode is a string").to_owned(),
+        mode == BuildMode::PreferRemote,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteIncremental {

@@ -1,8 +1,6 @@
 //! Authenticated peer control sessions and gossip.
 
-use super::{
-    CONTROL_SILENCE, Node, PeerState, STATUS_BUSY, STATUS_IDLE, lock, reachable_addrs, unix_now,
-};
+use super::{CONTROL_SILENCE, Node, STATUS_BUSY, STATUS_IDLE, lock, reachable_addrs, unix_now};
 use crate::link::Link;
 use crate::proto::{Message, NodeId, PeerInfo};
 use std::sync::Arc;
@@ -12,7 +10,7 @@ impl Node {
     // -------------------------------------------------------------- peers
 
     fn gossip_list(&self) -> Vec<PeerInfo> {
-        let mut v: Vec<PeerInfo> = lock(&self.peers).values().map(|p| p.info.clone()).collect();
+        let mut v = self.peers.infos();
         v.push(PeerInfo {
             node_id: self.id.node_id,
             node_name: self.id.node_name.clone(),
@@ -35,29 +33,10 @@ impl Node {
                 }
             }
         }
-        let mut to_dial = Vec::new();
-        {
+        let to_dial = {
             let book = lock(&self.book);
-            let mut peers = lock(&self.peers);
-            for p in &book.peers {
-                if p.node_id == self.id.node_id {
-                    continue;
-                }
-                let e = peers
-                    .entry(p.node_id)
-                    .or_insert_with(|| PeerState::new(p.clone()));
-                if e.info.addrs != p.addrs {
-                    e.info.addrs = p.addrs.clone();
-                }
-                if p.last_seen > e.info.last_seen {
-                    e.info.last_seen = p.last_seen;
-                    e.info.node_name = p.node_name.clone();
-                }
-                if !p.addrs.is_empty() {
-                    to_dial.push(p.node_id);
-                }
-            }
-        }
+            self.peers.merge_book(&book.peers, self.id.node_id)
+        };
         let _ = changed;
         for id in to_dial {
             self.ensure_peer_dialer(id);
@@ -65,7 +44,7 @@ impl Node {
     }
 
     pub(super) fn has_control(&self, id: NodeId) -> bool {
-        lock(&self.peers).get(&id).is_some_and(|p| p.conns > 0)
+        self.peers.has_control(id)
     }
 
     #[cfg(test)]
@@ -174,12 +153,7 @@ impl Node {
                     tracing::debug!("status for a different node ignored");
                     return;
                 }
-                let mut peers = lock(&self.peers);
-                if let Some(e) = peers.get_mut(&peer) {
-                    e.info.last_seen = unix_now();
-                    e.status = Some(s);
-                }
-                drop(peers);
+                self.peers.update_status(peer, s);
                 self.start_machine_role_discovery(peer);
             }
             _ => tracing::debug!("unexpected message on a control connection ignored"),

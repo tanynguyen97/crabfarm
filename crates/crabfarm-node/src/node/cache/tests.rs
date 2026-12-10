@@ -1,8 +1,9 @@
 use super::*;
+use crate::node::PeerState;
 use crate::proto::PeerInfo;
 use std::time::Duration;
 
-type Book = Arc<Mutex<HashMap<NodeId, PeerState>>>;
+type Book = PeerRegistry;
 
 fn book_with_control_link() -> (Book, NodeId, tokio::sync::mpsc::Receiver<Message>) {
     let id = NodeId([5; 16]);
@@ -14,7 +15,8 @@ fn book_with_control_link() -> (Book, NodeId, tokio::sync::mpsc::Receiver<Messag
     });
     let (tx, rx) = tokio::sync::mpsc::channel(64);
     st.ctrl.push((1, tx));
-    let book = Arc::new(Mutex::new(HashMap::from([(id, st)])));
+    let book = Book::default();
+    book.insert_test_peer(st);
     (book, id, rx)
 }
 
@@ -75,7 +77,7 @@ async fn a_cache_ask_without_an_answer_ends_at_its_deadline() {
     let soon = tokio::time::Instant::now() + Duration::from_millis(100);
     assert_eq!(ask_over_control(&book, peer, [1; 32], soon).await, None);
     assert!(!waiters(&book, peer), "R5: a timed-out ask left its waiter");
-    lock(&book).get_mut(&peer).unwrap().ctrl.clear();
+    book.test_clear_controls(peer);
     let far = tokio::time::Instant::now() + Duration::from_secs(30);
     assert_eq!(ask_over_control(&book, peer, [2; 32], far).await, None);
     assert_eq!(
@@ -86,7 +88,7 @@ async fn a_cache_ask_without_an_answer_ends_at_its_deadline() {
 }
 
 fn waiters(book: &Book, peer: NodeId) -> bool {
-    !lock(book).get(&peer).unwrap().cache_waiters.is_empty()
+    book.test_has_cache_waiters(peer)
 }
 
 /// R5: a question that could not be sent (the control channel is full) or
@@ -103,7 +105,8 @@ async fn a_failed_or_abandoned_cache_ask_leaves_no_waiter() {
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
     tx.try_send(Message::Keepalive).unwrap(); // full: the next send fails
     st.ctrl.push((1, tx));
-    let book: Book = Arc::new(Mutex::new(HashMap::from([(id, st)])));
+    let book = Book::default();
+    book.insert_test_peer(st);
     let far = tokio::time::Instant::now() + Duration::from_secs(30);
     assert_eq!(ask_over_control(&book, id, [1; 32], far).await, None);
     assert!(!waiters(&book, id), "a send failure left its waiter");

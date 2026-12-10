@@ -78,7 +78,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
             targets: vec![vec!["x86_64-pc-windows-msvc".into()]],
             accepting: true,
         });
-        lock(&node.peers).insert(peer_id, st);
+        node.peers.insert_test_peer(st);
     }
     let r2 = node
         .plan(

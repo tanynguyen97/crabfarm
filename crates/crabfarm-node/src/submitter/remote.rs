@@ -512,13 +512,7 @@ impl Node {
                     if let Source::Job { target, .. } = &source
                         && !spec.no_retain
                     {
-                        let mut peers = lock(&self.peers);
-                        if let Some(p) = peers.get_mut(target) {
-                            if p.sent.len() > crate::node::MAX_SENT_HASHES {
-                                p.sent.clear();
-                            }
-                            p.sent.extend(spec.inputs.iter().map(|i| i.hash));
-                        }
+                        self.peers.note_sent(*target, &spec.inputs);
                     }
                     return Ok(RemoteEnd::Done(DoneInfo {
                         code,
@@ -599,10 +593,7 @@ impl Node {
         if wire >= MIN_MEASURED_UPLOAD {
             let secs = started.elapsed().as_secs_f64().max(0.001);
             let bps = ((wire as f64 * 8.0) / secs) as u64;
-            if let Some(p) = lock(&self.peers).get_mut(&target) {
-                let blended = (p.bandwidth_bps as f64 * 0.7 + bps as f64 * 0.3) as u64;
-                p.bandwidth_bps = blended.clamp(1_000_000, 100_000_000_000);
-            }
+            self.peers.note_bandwidth(target, bps);
         }
         Ok(())
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::node::lock;
 use crate::node::tests::{make_test_node, test_farm_identities};
 use crate::{node::PeerState, proto::PeerInfo};
 
@@ -91,14 +92,20 @@ async fn directed_compiles_and_reverse_request_use_real_authenticated_executor()
         });
         peer.conns = 1;
         peer.status = Some(destination.own_status());
-        lock(&source.peers).insert(destination.id.node_id, peer);
+        source.peers.insert_test_peer(peer);
     }
     let task_a = tokio::spawn(a.clone().peer_listener(listener_a));
     let task_b = tokio::spawn(b.clone().peer_listener(listener_b));
     a.discover_machine_role(b.id.node_id).await;
     b.discover_machine_role(a.id.node_id).await;
-    assert_eq!(lock(&a.peers)[&b.id.node_id].farm_host, Some(false));
-    assert_eq!(lock(&b.peers)[&a.id.node_id].farm_host, Some(true));
+    assert_eq!(
+        a.peers.test_peer(b.id.node_id).unwrap().farm_host,
+        Some(false)
+    );
+    assert_eq!(
+        b.peers.test_peer(a.id.node_id).unwrap().farm_host,
+        Some(true)
+    );
     assert_eq!(
         tokio::time::timeout(TEST_TIMEOUT, a.test_machine_job(b.id.node_id))
             .await
@@ -173,7 +180,7 @@ async fn failed_dedicated_role_query_preserves_known_role() {
     peer.conns = 1;
     peer.farm_host = Some(false);
     let peer_id = id_b.node_id;
-    lock(&node.peers).insert(peer_id, peer);
+    node.peers.insert_test_peer(peer);
     let responder = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
         let crate::transport::Accepted::Peer { mut conn, .. } =
@@ -194,5 +201,8 @@ async fn failed_dedicated_role_query_preserves_known_role() {
     });
     node.discover_machine_role(peer_id).await;
     responder.await.unwrap();
-    assert_eq!(lock(&node.peers)[&peer_id].farm_host, Some(false));
+    assert_eq!(
+        node.peers.test_peer(peer_id).unwrap().farm_host,
+        Some(false)
+    );
 }

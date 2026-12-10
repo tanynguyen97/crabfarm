@@ -2,6 +2,7 @@
 
 use crate::paths::valid_component;
 use crate::proto::{Arg, JobSpec, PathStyle};
+use crate::rustc_args::semantic;
 use crate::rustc_args::{ALLOWED_EMIT, SEARCH_KINDS, looks_absolute, parse_flag};
 
 /// Marker for a mapped path; plain arguments are checked for it first.
@@ -76,7 +77,7 @@ fn codegen_ok(value: &str, link_args: &mut Vec<String>) -> Result<(), String> {
     if value.contains(MARK) && value != format!("linker={MARK}") {
         return Err("-C takes a mapped path".into());
     }
-    let (key, val) = value.split_once('=').unwrap_or((value, ""));
+    let semantic::Codegen { key, value: val } = semantic::codegen(value);
     let abs =
         |v: &str| looks_absolute(PathStyle::Windows, v) || looks_absolute(PathStyle::Posix, v);
     match key {
@@ -198,7 +199,7 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
                     if val.contains(MARK) {
                         return Err("--crate-type".into());
                     }
-                    for t in val.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                    for t in semantic::crate_types(val) {
                         if !crate_types.iter().any(|kind| kind == t) {
                             crate_types.push(t.to_string());
                         }
@@ -210,7 +211,7 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
                     }
                 }
                 "--target" => {
-                    if val.is_empty() || val.ends_with(".json") || val.contains(['/', '\\', MARK]) {
+                    if val.is_empty() || semantic::custom_target(val) || val.contains(MARK) {
                         return Err("--target".into());
                     }
                 }
@@ -249,9 +250,7 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
                     if tok.value.split(',').any(str::is_empty) {
                         return Err("empty --emit kind".into());
                     }
-                    for it in val.split(',').filter(|s| !s.is_empty()) {
-                        let (kind, path) =
-                            it.split_once('=').map_or((it, None), |(k, p)| (k, Some(p)));
+                    for semantic::Emit { kind, path } in semantic::emits(val) {
                         if !ALLOWED_EMIT.contains(&kind) {
                             return Err(format!("--emit {kind}"));
                         }

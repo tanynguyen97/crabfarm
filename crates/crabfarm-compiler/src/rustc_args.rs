@@ -10,6 +10,7 @@ use std::path::Path;
 mod classify;
 mod parser;
 mod portable;
+pub(crate) mod semantic;
 use classify::classify_inner;
 pub(crate) use parser::{
     ALLOWED_EMIT, SEARCH_KINDS, codegen_key_remote_ok, looks_absolute, output_types_ok, parse_flag,
