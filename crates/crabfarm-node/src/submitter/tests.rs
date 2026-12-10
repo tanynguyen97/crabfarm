@@ -386,3 +386,88 @@ async fn compile_timing_local_counts_only_successful_completed_runs() {
         }
     }
 }
+
+#[tokio::test]
+async fn ipc_repeated_admin_then_compiler_takes_over_connection() {
+    use crate::transport::FramedConn;
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "session", "peer");
+    let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+    let (client, server) = tokio::io::duplex(65536);
+    let handler = tokio::spawn(node.clone().handle_ipc(Link::new(FramedConn::new(server))));
+    let mut client = FramedConn::new(client);
+    for request in [
+        Message::QueryStatus,
+        Message::QueryActivity,
+        Message::QueryStatus,
+    ] {
+        let status = matches!(request, Message::QueryStatus);
+        client.send(&request).await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(3), client.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(if status {
+            matches!(reply, Message::FarmStatus { .. })
+        } else {
+            matches!(reply, Message::RecentActivity { .. })
+        });
+    }
+    client
+        .send(&Message::QueueLocal {
+            job_id: crate::proto::JobId([42; 16]),
+            crate_name: "session_job".into(),
+            reason: LocalReason::Linking,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(3), client.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(Message::RunLocal { .. })
+    ));
+    client
+        .send(&Message::LocalDone {
+            code: 0,
+            produces: Vec::new(),
+            capture: None,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), handler)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(client.recv().await.unwrap().is_none());
+    assert_eq!(node.local_sem.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn ipc_shutdown_and_unexpected_messages_close_session() {
+    use crate::transport::FramedConn;
+    for shutdown in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "close", "peer");
+        let node = crate::node::tests::make_test_node(dir.path(), id, 1);
+        let (client, server) = tokio::io::duplex(4096);
+        let handler = tokio::spawn(node.clone().handle_ipc(Link::new(FramedConn::new(server))));
+        let mut client = FramedConn::new(client);
+        client
+            .send(&if shutdown {
+                Message::Shutdown
+            } else {
+                Message::Keepalive
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), handler)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(client.recv().await.unwrap().is_none());
+        assert_eq!(node.shutdown.is_cancelled(), shutdown);
+    }
+}

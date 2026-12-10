@@ -51,6 +51,11 @@ opens authenticated links and tracks reachability, `cache` owns cache policy,
 lookup and storage, `outputs` validates and stages artifacts, and `remote`
 drives the job/replay protocol and bounded transfers. `submitter.rs` retains
 wrapper IPC, submission/local-fallback orchestration and job-lifetime accounting.
+The private IPC session router dispatches each authenticated frame independently:
+short administrative requests can repeat or precede a compiler request, while a
+compiler request owns the connection through its job lifecycle and then closes it.
+A machine test takes ownership of the connection; shutdown, unexpected frames and
+failed replies close it. Authentication remains in the IPC listener.
 The blocking input-preparation worker receives a context containing only its
 input policy, data-home path, dependency graph, hash cache and installed link
 compiler metadata. It cannot access node transport, admission, activity,
