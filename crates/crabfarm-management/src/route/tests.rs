@@ -71,7 +71,14 @@ fn registration_covers_current_and_future_external_worktrees_not_clones() {
             "fixture",
         ],
     );
-    set_enabled(&home, &root, true).unwrap();
+    let existing = temp.path().join("existing");
+    git(
+        &root,
+        &["worktree", "add", "--detach", existing.to_str().unwrap()],
+    );
+    set_enabled(&home, &existing, true).unwrap();
+    assert!(status(&home, &root).registered);
+    assert!(status(&home, &existing).registered);
     let worktree = temp.path().join("external");
     git(
         &root,
@@ -109,4 +116,36 @@ fn routes_only_builtin_compile_commands() {
     for command in ["fmt", "metadata", "crabfarm", "my-build", "--version"] {
         assert!(!supported(&args(&[command])));
     }
+}
+
+#[test]
+fn repository_coverage_is_unknown_outside_git_and_enable_rejects_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let status = status(&home, temp.path());
+    assert!(status.common_dir.is_none());
+    assert!(!status.registered);
+    assert!(set_enabled(&home, temp.path(), true).is_err());
+    assert!(!home.join("cargo-route-repos").exists());
+}
+
+#[test]
+fn enable_accepts_the_discovered_common_directory_without_project_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    let manifest = root.join("Cargo.toml");
+    std::fs::write(&manifest, "[workspace]\n").unwrap();
+    let before = status(&home, &root);
+    assert!(!before.registered);
+    let common = before.common_dir.unwrap();
+    set_enabled(&home, &common, true).unwrap();
+    let after = status(&home, &root);
+    assert!(after.registered);
+    assert_eq!(after.common_dir, Some(common));
+    assert_eq!(std::fs::read_to_string(manifest).unwrap(), "[workspace]\n");
+    assert!(!root.join(".cargo").exists());
+    assert!(!home.join("cargo-route").exists());
 }

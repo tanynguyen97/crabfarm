@@ -45,6 +45,9 @@ impl Dashboard {
         let enabled = !s.busy;
         let mut b = vec![];
         heading(&mut b, s.tab.title());
+        if matches!(s.tab, Tab::Overview | Tab::Activity) {
+            self.compose_repository_routing_notice(&mut b);
+        }
         match s.tab {
             Tab::Overview => {
                 let overview = s.overview();
@@ -100,6 +103,71 @@ impl Dashboard {
             Tab::Activity => self.compose_activity(&mut b),
         }
         b
+    }
+
+    pub(in crate::dashboard) fn compose_repository_routing_notice(&self, b: &mut Vec<Block>) {
+        if self.selected_repository().is_none() {
+            return;
+        }
+        let Some(route) = self.state.routing.as_ref() else {
+            note(
+                b,
+                if self.state.routing_loading() {
+                    "Checking selected repository routing..."
+                } else {
+                    "Repository routing status is unavailable. Check Cargo routing settings to retry."
+                },
+            );
+            return;
+        };
+        if route.common_dir.is_none() {
+            note(
+                b,
+                "Could not identify the Git repository. Choose an available Git repository or worktree in Cargo routing settings.",
+            );
+            return;
+        }
+        if route.bypassed {
+            note(
+                b,
+                "Cargo routing is bypassed for this app. Repository registration does not override a routing bypass.",
+            );
+        }
+        if route.registered {
+            return;
+        }
+        heading(b, "Selected repository routing");
+        note(
+            b,
+            "Warning: This repository is not covered by Crabfarm routing. Builds from this repository may run locally.",
+        );
+        note(
+            b,
+            "Enable only a repository you trust. This covers all its current and future worktrees on this machine. No project files change.",
+        );
+        buttons(
+            b,
+            vec![(
+                if self.state.enabling_routing {
+                    "Enabling repository routing..."
+                } else {
+                    "Enable repository routing"
+                },
+                Action::EnableRepositoryRouting,
+                !self.state.busy,
+            )],
+        );
+        if !route.installed || !route.on_path {
+            note(b, route.summary());
+            buttons(
+                b,
+                vec![(
+                    "Check Cargo routing setup",
+                    Action::SettingsSection(SettingsSection::CargoRouting),
+                    true,
+                )],
+            );
+        }
     }
 }
 

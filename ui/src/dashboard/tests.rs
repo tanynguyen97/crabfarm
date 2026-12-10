@@ -1832,3 +1832,166 @@ fn tick_retains_tray_notifications_until_the_adapter_can_be_drained() {
     let _ = ui.update(Message::Tick);
     assert!(ui.wake.tray.load(Ordering::Acquire));
 }
+
+fn repository_status(registered: bool) -> crabfarm::route::Status {
+    crabfarm::route::Status {
+        installed: true,
+        on_path: true,
+        registered,
+        bypassed: false,
+        common_dir: Some(std::path::absolute("fixture-repository/.git").unwrap()),
+    }
+}
+
+#[test]
+fn repository_routing_warning_follows_repository_coverage_on_status_pages() {
+    for tab in [Tab::Overview, Tab::Activity, Tab::Settings] {
+        let (mut ui, _requests) = fixture();
+        ui.project = "fixture-repository".into();
+        ui.state.tab = tab;
+        ui.settings_section = SettingsSection::CargoRouting;
+        for registered in [true, false] {
+            ui.state.routing = Some(repository_status(registered));
+            ui.rebuild();
+            assert_eq!(
+                page_text(&ui).contains("This repository is not covered by Crabfarm routing"),
+                !registered,
+                "coverage warning must reflect registration"
+            );
+            if tab == Tab::Settings {
+                assert!(
+                    matches!(ui.blocks[1], Block::SettingsNavigation),
+                    "repository notices must follow the pinned settings navigation"
+                );
+            }
+        }
+    }
+}
+
+fn repository_routing_button(ui: &Dashboard) -> Option<(&'static str, Action, bool)> {
+    ui.blocks.iter().find_map(|block| match block {
+        Block::Buttons(actions) => actions
+            .iter()
+            .copied()
+            .find(|(_, action, _)| matches!(action, Action::EnableRepositoryRouting)),
+        _ => None,
+    })
+}
+
+#[test]
+fn repository_routing_action_uses_common_directory_and_refreshed_success_clears_warning() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.project = std::path::absolute("external-worktree")
+        .unwrap()
+        .display()
+        .to_string();
+    let status = repository_status(false);
+    let common = status.common_dir.clone().unwrap();
+    ui.state.routing = Some(status);
+    ui.rebuild();
+    let (label, action, enabled) = repository_routing_button(&ui).unwrap();
+    assert_eq!(label, "Enable repository routing");
+    assert!(enabled);
+    let _ = ui.update(Message::Act(action));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::RouteEnable { path, enabled: true }) if path == common)
+    );
+    assert!(ui.state.busy && ui.state.enabling_routing);
+    let (label, _, enabled) = repository_routing_button(&ui).unwrap();
+    assert!(label.contains("Enabling") && !enabled);
+    assert!(page_text(&ui).contains("This repository is not covered"));
+    let _ = ui.update(Message::Act(action));
+    assert!(
+        requests.try_recv().is_err(),
+        "double click must not queue another mutation"
+    );
+    replies
+        .send(Ok(backend::Reply::Route(repository_status(true))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(!ui.state.busy && !ui.state.enabling_routing);
+    assert!(ui.state.routing.as_ref().unwrap().registered);
+    assert!(!page_text(&ui).contains("This repository is not covered"));
+    assert!(repository_routing_button(&ui).is_none());
+    assert!(ui.state.message.contains("all its worktrees"));
+}
+
+#[test]
+fn failed_repository_enable_keeps_warning_and_offers_retry_with_safe_error() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.project = "selected-repository".into();
+    ui.state.routing = Some(repository_status(false));
+    ui.rebuild();
+    let (_, action, _) = repository_routing_button(&ui).unwrap();
+    let _ = ui.update(Message::Act(action));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RouteEnable { enabled: true, .. })
+    ));
+    replies
+        .send(Err(crate::worker::Failure::RouteEnable))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(page_text(&ui).contains("This repository is not covered"));
+    assert!(
+        ui.state
+            .message
+            .contains("Could not update repository routing")
+    );
+    assert!(ui.state.message.contains("writable"));
+    assert!(!ui.state.message.contains("selected-repository"));
+    assert!(repository_routing_button(&ui).unwrap().2);
+    assert!(!ui.state.busy && !ui.state.enabling_routing);
+}
+
+#[test]
+fn repository_unknown_status_and_bypass_do_not_claim_missing_registration() {
+    let (mut ui, _requests) = fixture();
+    ui.project = "selected-repository".into();
+    for status in [None, Some(Default::default())] {
+        ui.state.routing = status;
+        ui.rebuild();
+        assert!(!page_text(&ui).contains("This repository is not covered"));
+        assert!(repository_routing_button(&ui).is_none());
+        assert!(!page_text(&ui).contains("selected-repository"));
+    }
+    for registered in [true, false] {
+        ui.state.routing = Some(crabfarm::route::Status {
+            bypassed: true,
+            ..repository_status(registered)
+        });
+        ui.rebuild();
+        assert!(page_text(&ui).contains("registration does not override a routing bypass"));
+        assert_eq!(repository_routing_button(&ui).is_some(), !registered);
+    }
+    ui.project.clear();
+    ui.state.routing = Some(repository_status(false));
+    ui.rebuild();
+    assert!(repository_routing_button(&ui).is_none());
+}
+
+#[test]
+fn changing_or_clearing_the_repository_invalidates_coverage_and_queries_management() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let path = std::path::absolute("selected-repository").unwrap();
+    let _ = ui.update(Message::Folder(Some(path.display().to_string())));
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(requests.try_recv(), Ok(Request::RouteStatus(selected)) if selected == path));
+    assert!(!ui.state.busy);
+    replies
+        .send(Ok(backend::Reply::RoutingStatus(repository_status(false))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(page_text(&ui).contains("This repository is not covered"));
+    let _ = ui.update(Message::Input(
+        Input::Project,
+        Zeroizing::new(String::new()),
+    ));
+    assert!(ui.state.routing.is_none());
+    assert!(repository_routing_button(&ui).is_none());
+    let _ = ui.update(Message::Tick);
+    assert!(requests.try_recv().is_err());
+}

@@ -94,6 +94,7 @@ pub enum Request {
         path: std::path::PathBuf,
         enabled: bool,
     },
+    RouteStatus(std::path::PathBuf),
     RouteInstall(bool),
     Snapshot,
     MachineTest {
@@ -145,6 +146,7 @@ pub enum Reply {
     },
     MachineTestUnavailable,
     Route(crabfarm::route::Status),
+    RoutingStatus(crabfarm::route::Status),
     RouteMessage(String),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
@@ -167,6 +169,9 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
         Request::RouteEnable { path, enabled } => routing::enable(&dir, &path, enabled),
+        Request::RouteStatus(path) => {
+            Ok(Reply::RoutingStatus(crabfarm::route::status(&dir, &path)))
+        }
         Request::RouteInstall(enabled) => routing::install(&dir, enabled),
         Request::LoadAppearance => Ok(Reply::Appearance(appearance::load(&dir))),
         Request::SaveAppearance(value) => {

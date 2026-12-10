@@ -11,6 +11,8 @@ pub(crate) enum Failure {
     LoadAppearance,
     SaveAppearance,
     Operation,
+    RoutingStatus,
+    RouteEnable,
     Maintenance,
     Diagnostics,
     JoinFarm,
@@ -52,6 +54,10 @@ impl Worker {
             while let Ok(request) = requests.recv() {
                 let failure = if matches!(request, Request::Snapshot) {
                     Failure::Snapshot
+                } else if matches!(request, Request::RouteStatus(_)) {
+                    Failure::RoutingStatus
+                } else if matches!(request, Request::RouteEnable { .. }) {
+                    Failure::RouteEnable
                 } else if matches!(request, Request::LoadAppearance) {
                     Failure::LoadAppearance
                 } else if matches!(request, Request::SaveAppearance(_)) {
