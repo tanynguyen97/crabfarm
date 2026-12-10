@@ -124,8 +124,7 @@ impl State {
         {
             deadline = Some(Instant::now());
         }
-        if (active || self.node_starting.is_some())
-            && self.worker_available
+        if self.worker_available
             && !self.busy
             && !self.background_poll
             && !self.routing_poll
@@ -309,7 +308,7 @@ impl State {
         );
     }
 
-    /// Returns whether visible state changed; also polls when the window is active.
+    /// Returns whether visible state changed; also polls status in the background.
     /// `cache_visible` is true while the Cache page is shown, which enables the
     /// fixed-cadence cache scan.
     pub fn tick(&mut self, active: bool, cache_visible: bool) -> bool {
@@ -433,14 +432,16 @@ impl State {
                         );
                     }
                     if let Some(local) = &s.local {
-                        self.job_history.record(
-                            now,
-                            crate::activity::Counts {
-                                local: s.counter("running_local"),
-                                remote: s.counter("running_remote"),
-                                serving: u64::from(local.slots_busy),
-                            },
-                        );
+                        if !self.job_history.replace_peaks(now, &s.counters) {
+                            self.job_history.record(
+                                now,
+                                crate::activity::Counts {
+                                    local: s.counter("running_local"),
+                                    remote: s.counter("running_remote"),
+                                    serving: u64::from(local.slots_busy),
+                                },
+                            );
+                        }
                     } else {
                         self.job_history.clear();
                     }
@@ -607,7 +608,6 @@ impl State {
             && !self.background_poll
             && !self.routing_poll
             && !self.appearance_save
-            && (active || self.node_starting.is_some())
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
             if self.try_send(Request::Snapshot) {

@@ -2,8 +2,61 @@
 
 use super::{Node, RuntimeSettings, lock};
 use crate::proto::{LocalReason, Message, PeerInfo, Status};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tokio::time::Instant;
+
+const RUNNING_BUCKET: Duration = Duration::from_secs(3);
+const RUNNING_HISTORY_MAX: usize = 60;
+
+#[derive(Clone, Copy, Default)]
+struct RunningCounts {
+    local: u64,
+    remote: u64,
+    serving: u64,
+}
+
+pub(super) struct RunningHistory {
+    current_start: Instant,
+    buckets: VecDeque<RunningCounts>,
+}
+
+impl RunningHistory {
+    pub(super) fn new() -> Self {
+        let mut buckets = VecDeque::with_capacity(RUNNING_HISTORY_MAX);
+        buckets.push_back(RunningCounts::default());
+        Self {
+            current_start: Instant::now(),
+            buckets,
+        }
+    }
+
+    fn advance(&mut self, live: RunningCounts) {
+        let elapsed = Instant::now()
+            .saturating_duration_since(self.current_start)
+            .as_secs();
+        let completed = elapsed / RUNNING_BUCKET.as_secs();
+        if completed == 0 {
+            return;
+        }
+
+        // Live counts held across every elapsed boundary since the last transition.
+        let new_buckets = completed.min(RUNNING_HISTORY_MAX as u64) as usize;
+        let evicted = (self.buckets.len() + new_buckets).saturating_sub(RUNNING_HISTORY_MAX);
+        self.buckets.drain(..evicted);
+        self.buckets.extend(std::iter::repeat_n(live, new_buckets));
+        self.current_start += Duration::from_secs(completed * RUNNING_BUCKET.as_secs());
+    }
+
+    fn record_peak(&mut self, live: RunningCounts) {
+        let current = self.buckets.back_mut().expect("current running bucket");
+        current.local = current.local.max(live.local);
+        current.remote = current.remote.max(live.remote);
+        current.serving = current.serving.max(live.serving);
+    }
+}
 
 impl Node {
     // ------------------------------------------------------------ counters
@@ -63,6 +116,17 @@ impl Node {
             "running_remote".into(),
             self.running_remote.load(Ordering::Relaxed) as u64,
         ));
+        let buckets = {
+            let mut history = lock(&self.running_history);
+            history.advance(self.running_counts());
+            history.buckets.clone()
+        };
+        v.push(("running_history.count".into(), buckets.len() as u64));
+        for (age, peak) in buckets.iter().rev().enumerate() {
+            v.push((format!("running_history.{age}.local"), peak.local));
+            v.push((format!("running_history.{age}.remote"), peak.remote));
+            v.push((format!("running_history.{age}.serving"), peak.serving));
+        }
         for (id, host, reach) in self.peers.status_counters() {
             if let Some(host) = host {
                 crabfarm_protocol::status::append_peer_farm_host(&mut v, id, host);
@@ -114,24 +178,48 @@ impl Node {
             || self.running_remote.load(Ordering::Relaxed) > 0
     }
 
+    fn running_counts(&self) -> RunningCounts {
+        RunningCounts {
+            local: self.running_local.load(Ordering::Relaxed) as u64,
+            remote: self.running_remote.load(Ordering::Relaxed) as u64,
+            serving: self.serving.load(Ordering::Relaxed) as u64,
+        }
+    }
+
+    pub(crate) fn update_running(&self, remote: bool, started: bool) {
+        let counter = if remote {
+            &self.running_remote
+        } else {
+            &self.running_local
+        };
+        {
+            let mut history = lock(&self.running_history);
+            history.advance(self.running_counts());
+            if started {
+                counter.fetch_add(1, Ordering::Relaxed);
+            } else {
+                counter.fetch_sub(1, Ordering::Relaxed);
+            }
+            history.record_peak(self.running_counts());
+        }
+        self.status_changed();
+    }
+
     /// Take one serving slot, or `None` when full. The guard frees it.
     pub fn reserve_slot(self: &Arc<Self>) -> Option<SlotGuard> {
-        loop {
+        {
             let settings = lock(&self.live_settings);
+            let mut history = lock(&self.running_history);
             let cur = self.serving.load(Ordering::SeqCst);
             if !settings.accept_remote_jobs || cur >= settings.slots {
                 return None;
             }
-            if self
-                .serving
-                .compare_exchange(cur, cur + 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                drop(settings);
-                self.status_changed();
-                return Some(SlotGuard(self.clone()));
-            }
+            history.advance(self.running_counts());
+            self.serving.store(cur + 1, Ordering::SeqCst);
+            history.record_peak(self.running_counts());
         }
+        self.status_changed();
+        Some(SlotGuard(self.clone()))
     }
 
     pub fn peer_infos_for_status(&self) -> Vec<(PeerInfo, Option<Status>)> {
@@ -146,7 +234,11 @@ pub struct SlotGuard(pub(super) Arc<Node>);
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
-        self.0.serving.fetch_sub(1, Ordering::SeqCst);
+        {
+            let mut history = lock(&self.0.running_history);
+            history.advance(self.0.running_counts());
+            self.0.serving.fetch_sub(1, Ordering::SeqCst);
+        }
         self.0.status_changed();
     }
 }

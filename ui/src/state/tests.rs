@@ -77,9 +77,12 @@ fn background_poll_keeps_controls_available_and_preserves_queued_action() {
 }
 
 #[test]
-fn wake_deadlines_stop_when_inactive_or_waiting_and_preserve_invite_expiry() {
+fn wake_deadlines_continue_when_inactive_stop_while_waiting_and_preserve_invite_expiry() {
     let (mut state, requests, _) = State::for_test();
-    assert_eq!(state.next_wake(false, false), None);
+    assert_eq!(
+        state.next_wake(false, false),
+        Some(state.last_poll + Duration::from_secs(3))
+    );
     assert_eq!(
         state.next_wake(true, false),
         Some(state.last_poll + Duration::from_secs(3))
@@ -97,13 +100,11 @@ fn wake_deadlines_stop_when_inactive_or_waiting_and_preserve_invite_expiry() {
 }
 
 #[test]
-fn polling_is_focus_gated_rate_limited_and_serialized() {
+fn polling_continues_when_unfocused_and_is_rate_limited_and_serialized() {
     let (mut state, requests, replies) = State::for_test();
     let now = state.last_poll;
     assert!(!state.tick_at(true, false, now + Duration::from_secs(2)));
     assert!(!state.tick_at(false, false, now + Duration::from_secs(3)));
-    assert!(requests.try_recv().is_err());
-    assert!(!state.tick_at(true, false, now + Duration::from_secs(3)));
     assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     assert!(!state.busy);
     assert!(!state.tick_at(true, false, now + Duration::from_secs(4)));
@@ -134,6 +135,7 @@ fn invite_expiry_clears_secret_and_reveal_even_while_inactive() {
     assert!(state.invite.is_empty());
     assert!(!state.reveal);
     assert!(state.invite_expires.is_none());
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     assert!(requests.try_recv().is_err());
 }
 
@@ -501,9 +503,14 @@ fn status_notices_expire_while_inactive_without_refresh_extending_them() {
     assert!(!state.message.is_empty());
     assert_eq!(
         state.next_wake(false, false),
-        Some(now + Duration::from_secs(8))
+        Some(now + Duration::from_secs(5))
     );
     assert!(!state.tick_at(false, false, now + Duration::from_secs(7)));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    assert_eq!(
+        state.next_wake(false, false),
+        Some(now + Duration::from_secs(8))
+    );
     assert!(state.tick_at(false, false, now + Duration::from_secs(8)));
     assert!(state.message.is_empty());
     assert_eq!(state.next_wake(false, false), None);
@@ -863,4 +870,55 @@ fn machine_test_failure_after_background_reply_clears_only_running_indicator() {
     assert!(state.machine_tests.contains_key(&previous));
     assert!(state.checked);
     assert_eq!(state.maintenance_message, "existing checks");
+}
+
+#[test]
+fn unfocused_status_poll_retains_running_job_samples() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    assert_eq!(
+        state.next_wake(false, false),
+        Some(now + Duration::from_secs(3))
+    );
+    state.tick_at(false, false, now + Duration::from_secs(3));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    let mut live = snapshot();
+    live.running = true;
+    live.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "fixture".into(),
+        host_triple: "x86_64-pc-windows-msvc".into(),
+        slots_total: 4,
+        slots_busy: 2,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    live.counters = vec![
+        ("running_local".into(), 0),
+        ("running_remote".into(), 0),
+        ("running_history.count".into(), 2),
+        ("running_history.0.local".into(), 0),
+        ("running_history.0.remote".into(), 0),
+        ("running_history.0.serving".into(), 0),
+        ("running_history.1.local".into(), 3),
+        ("running_history.1.remote".into(), 1),
+        ("running_history.1.serving".into(), 2),
+    ];
+    replies.send(Ok(Reply::Snapshot(live))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(3));
+    assert_eq!(
+        state.job_history.bins(now + Duration::from_secs(3))[58],
+        Some(crate::activity::Counts {
+            local: 3,
+            remote: 1,
+            serving: 2,
+        })
+    );
+    assert_eq!(
+        state.next_wake(false, false),
+        Some(now + Duration::from_secs(6))
+    );
 }

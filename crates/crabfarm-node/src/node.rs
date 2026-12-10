@@ -141,6 +141,8 @@ pub struct Node {
     pub running_local: AtomicU32,
     pub running_remote: AtomicU32,
     counters: Mutex<BTreeMap<String, u64>>,
+    // All writes to the live running counters and history share this lock.
+    running_history: Mutex<status::RunningHistory>,
     instance: u64,
     pub activity: Mutex<crate::activity::History>,
     invites: Mutex<Invites>,

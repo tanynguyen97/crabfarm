@@ -1,6 +1,125 @@
 use super::*;
 use crate::proto::PathStyle;
 
+fn running_history_test_node(slots: u32) -> (tempfile::TempDir, Arc<Node>) {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = crate::node::tests::test_farm_identities(dir.path(), "running", "peer");
+    let node = crate::node::tests::make_test_node(dir.path(), id, slots);
+    (dir, node)
+}
+
+fn assert_running_history(node: &Node, expected: &[(u64, u64, u64)]) {
+    let Message::FarmStatus { counters, .. } = node.farm_status() else {
+        panic!("expected FarmStatus");
+    };
+    let actual: std::collections::BTreeMap<_, _> = counters
+        .into_iter()
+        .filter(|(key, _)| key.starts_with("running_history."))
+        .collect();
+    let mut fields = std::collections::BTreeMap::from([(
+        "running_history.count".to_owned(),
+        expected.len() as u64,
+    )]);
+    for (age, &(local, remote, serving)) in expected.iter().enumerate() {
+        for (series, peak) in [("local", local), ("remote", remote), ("serving", serving)] {
+            fields.insert(format!("running_history.{age}.{series}"), peak);
+        }
+    }
+    assert_eq!(actual.len(), fields.len(), "number of history counters");
+    for (field, value) in fields {
+        assert_eq!(actual.get(&field), Some(&value), "history counter {field}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_history_keeps_short_jobs_until_rollover() {
+    let (_dir, node) = running_history_test_node(1);
+    tokio::time::advance(Duration::from_millis(250)).await;
+    let local = RunningGuard::new(&node, false);
+    tokio::time::advance(Duration::from_millis(500)).await;
+    drop(local);
+    let local = RunningGuard::new(&node, false);
+    tokio::time::advance(Duration::from_millis(500)).await;
+    drop(local);
+
+    assert_eq!(node.running_local.load(Ordering::Relaxed), 0);
+    assert_running_history(&node, &[(1, 0, 0)]);
+    tokio::time::advance(Duration::from_millis(1750)).await;
+    assert_running_history(&node, &[(0, 0, 0), (1, 0, 0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_history_carries_live_counts_across_unsampled_buckets() {
+    let (_dir, node) = running_history_test_node(2);
+    let local = RunningGuard::new(&node, false);
+    let remote = RunningGuard::new(&node, true);
+    let serving = node.reserve_slot().unwrap();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let second_local = RunningGuard::new(&node, false);
+    let second_serving = node.reserve_slot().unwrap();
+    assert!(node.reserve_slot().is_none());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    drop(second_local);
+    let second_remote = RunningGuard::new(&node, true);
+    tokio::time::advance(Duration::from_millis(500)).await;
+    drop(second_remote);
+
+    tokio::time::advance(Duration::from_millis(4500)).await;
+    drop((remote, second_serving));
+    assert_running_history(&node, &[(1, 1, 2), (1, 1, 2), (2, 2, 2)]);
+    drop((local, serving));
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_running_history(&node, &[(0, 0, 0), (1, 1, 2), (1, 1, 2), (2, 2, 2)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_history_fills_idle_buckets_and_evicts_old_peaks() {
+    let (_dir, node) = running_history_test_node(1);
+    assert_running_history(&node, &[(0, 0, 0)]);
+    let serving = node.reserve_slot().unwrap();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    drop(serving);
+    tokio::time::advance(Duration::from_secs(176)).await;
+    let mut expected = [(0, 0, 0); 60];
+    expected[59] = (0, 0, 1);
+    assert_running_history(&node, &expected);
+
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_running_history(&node, &[(0, 0, 0); 60]);
+    let remote = RunningGuard::new(&node, true);
+    tokio::time::advance(Duration::from_secs(24 * 60 * 60 + 1)).await;
+    drop(remote);
+    assert_running_history(&node, &[(0, 1, 0); 60]);
+    tokio::time::advance(Duration::from_secs(24 * 60 * 60)).await;
+    assert_running_history(&node, &[(0, 0, 0); 60]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_history_records_concurrent_guard_transitions() {
+    const WORKERS: usize = 8;
+    let (_dir, node) = running_history_test_node(WORKERS as u32);
+    let ready = std::sync::Barrier::new(WORKERS);
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                let _runtime = runtime.enter();
+                let _local = RunningGuard::new(&node, false);
+                let _remote = RunningGuard::new(&node, true);
+                let serving = node.reserve_slot();
+                ready.wait();
+                assert!(serving.is_some());
+            });
+        }
+    });
+
+    assert_eq!(node.running_local.load(Ordering::Relaxed), 0);
+    assert_eq!(node.running_remote.load(Ordering::Relaxed), 0);
+    assert_eq!(node.own_status().slots_busy, 0);
+    let peak = WORKERS as u64;
+    assert_running_history(&node, &[(peak, peak, peak)]);
+}
+
 #[tokio::test]
 async fn adaptive_queue_waits_for_memory_and_drops_disconnected_waiters() {
     use crate::transport::FramedConn;

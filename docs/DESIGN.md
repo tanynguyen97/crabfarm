@@ -500,8 +500,8 @@ diagnosis, and forced helper Stop is not a crash.
 The UI filters its 100 ms transport timer before it emits application messages:
 only pending worker/tray notifications or due status/cache/invitation deadlines
 wake iced. This avoids unchanged-tick widget rebuilds/redraws while preserving
-three-second focused status polling, inactive status-message/invitation expiry and prompt tray
-actions/worker replies. Window/key subscriptions forward only handled lifecycle
+three-second status polling regardless of focus, inactive status-message/invitation
+expiry and prompt tray actions/worker replies. Window/key subscriptions forward only handled lifecycle
 events and Tab/Escape shortcuts. Activity pages contain up to 25 data rows to
 bound selectable-editor layout/event work; paging still reaches all retained jobs.
 Disabled buttons are excluded from traversal. While a dialog is open, the entire
@@ -509,17 +509,20 @@ background subtree, including selectable metadata, is excluded from keyboard
 focus and keyboard input; only the dialog's controls and text participate.
 
 Overview contains readiness, available remote capacity and one attention
-indicator, plus a rolling three-minute stacked running-jobs chart. The chart
-samples local compiles, delegated jobs and this node's serving slots from each
-status reply, using the existing three-second focused polling interval. It keeps
-at most 60 samples in memory, coalesces rapid refreshes, and leaves unsampled
-intervals blank rather than inventing zero counts. Missing status clears the
-chart; inactive windows do not collect samples. Hovering a nonempty bar shows
-that sample's Local, Delegated and Serving counts in a theme-aware tooltip,
-omitting zero-count series. Zero-count baselines, missing samples and gaps
-between bars show no tooltip. Counts are instantaneous, so jobs shorter than
-the polling interval can be missed. This is this node's work,
-not farm-wide utilization. Machines, Activity and the Settings subtabs carry detail.
+indicator, plus a rolling three-minute running-jobs chart. The node keeps up to
+60 three-second buckets in memory, recording each category's peak concurrent
+local compiles, delegated jobs, and serving slots as counts change. A serving
+slot includes reservation and preparation as well as execution. The node returns
+these buckets in extensible local status counters, without a wire-format change;
+its restart discards them. Status is refreshed even while the window is unfocused
+or hidden, and the UI displays each category side by side because their peaks can
+occur at different times. Missing status clears the chart; missing or malformed
+buckets remain gaps. A node without bucket support uses explicitly labelled
+instantaneous samples, which can miss short jobs. Hovering a nonempty bar shows
+that interval's Local, Delegated and Serving peaks (or legacy samples), omitting
+zero-count series. Zero-count baselines, missing samples and gaps show no tooltip.
+Counts cover this node's work, not farm-wide utilization. Machines, Activity and
+the Settings subtabs carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
@@ -620,8 +623,8 @@ existing message tags and destination encodings remain unchanged. Protocol 9
 appends `JobDestination::Serving(requester)`; matching protocols are required for
 peer jobs, submissions and controls. Older nodes
 show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
-and capacity. Status is refreshed serially every three seconds while focused;
-Doctor checks run on demand, not in the polling loop. Settings > Cache scans local
+and capacity. Status is refreshed serially every three seconds, including while
+unfocused or hidden; Doctor checks run on demand, not in the polling loop. Settings > Cache scans local
 cache usage silently on a fixed fifteen-second cadence while it is focused and
 visible (and immediately on first show), outside the status polling loop and
 without disabling controls; a queued status poll takes precedence. The page also

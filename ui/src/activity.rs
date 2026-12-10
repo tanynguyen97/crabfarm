@@ -1,4 +1,4 @@
-//! Bounded, in-memory samples of instantaneous node job counts.
+//! Bounded, in-memory history of node job counts.
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -158,6 +158,43 @@ impl History {
         while self.0.len() > SAMPLES {
             self.0.pop_front();
         }
+    }
+
+    /// Replace the chart with the node's newest-first interval peaks. Missing or
+    /// malformed bucket fields remain gaps rather than fabricating idle time.
+    pub fn replace_peaks(&mut self, now: Instant, counters: &[(String, u64)]) -> bool {
+        let Some(count) = crabfarm::status::counter_value(counters, "running_history.count") else {
+            return false;
+        };
+        self.clear();
+        let count = usize::try_from(count)
+            .ok()
+            .filter(|count| *count <= SAMPLES)
+            .unwrap_or(0);
+        for age in (0..count).rev() {
+            let get = |series| {
+                crabfarm::status::counter_value(
+                    counters,
+                    &format!("running_history.{age}.{series}"),
+                )
+            };
+            if let (Some(local), Some(remote), Some(serving), Some(at)) = (
+                get("local"),
+                get("remote"),
+                get("serving"),
+                now.checked_sub(INTERVAL * age as u32),
+            ) {
+                self.0.push_back((
+                    at,
+                    Counts {
+                        local,
+                        remote,
+                        serving,
+                    },
+                ));
+            }
+        }
+        true
     }
 
     pub fn bins(&self, now: Instant) -> [Option<Counts>; SAMPLES] {

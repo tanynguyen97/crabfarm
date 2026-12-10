@@ -72,7 +72,7 @@ impl Chart {
         self.0
             .iter()
             .flatten()
-            .map(|c| c.total())
+            .map(|c| c.local.max(c.remote).max(c.serving))
             .max()
             .unwrap_or(0)
             .max(1) as f32
@@ -89,7 +89,9 @@ impl Chart {
         if counts.total() == 0 {
             return None;
         }
-        let height = (bounds.height - 2.) * counts.total() as f32 / self.peak();
+        let height = (bounds.height - 2.)
+            * counts.local.max(counts.remote).max(counts.serving) as f32
+            / self.peak();
         (position.x < index as f32 * width + (width - 1.).max(1.)
             && position.y >= bounds.height - height)
             .then_some(index)
@@ -150,17 +152,22 @@ impl widget::canvas::Program<Message> for Chart {
         let width = bounds.width / self.0.len() as f32;
         for (i, counts) in self.0.iter().enumerate() {
             if let Some(c) = counts {
-                let mut y = bounds.height;
-                for (count, color) in [
+                let series_width = (width - 1.).max(1.) / 3.;
+                for (series_index, (count, color)) in [
                     (c.local, style::Series::Local.color(palette)),
                     (c.remote, style::Series::Delegated.color(palette)),
                     (c.serving, style::Series::Serving.color(palette)),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let height = (bounds.height - 2.) * count as f32 / peak;
-                    y -= height;
                     frame.fill_rectangle(
-                        iced::Point::new(i as f32 * width, y),
-                        iced::Size::new((width - 1.).max(1.), height),
+                        iced::Point::new(
+                            i as f32 * width + series_index as f32 * series_width,
+                            bounds.height - height,
+                        ),
+                        iced::Size::new(series_width, height),
                         color,
                     );
                 }
@@ -194,7 +201,9 @@ impl widget::canvas::Program<Message> for Chart {
             } else {
                 (bar_x - tooltip_size.width - 8.).max(0.)
             };
-            let bar_y = bounds.height - (bounds.height - 2.) * counts.total() as f32 / peak;
+            let bar_y = bounds.height
+                - (bounds.height - 2.) * counts.local.max(counts.remote).max(counts.serving) as f32
+                    / peak;
             let position = Point::new(x, bar_y.min((bounds.height - tooltip_size.height).max(0.)));
             let background =
                 widget::canvas::Path::rounded_rectangle(position, tooltip_size, 6.into());
