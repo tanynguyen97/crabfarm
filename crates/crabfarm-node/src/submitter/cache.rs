@@ -33,6 +33,13 @@ pub(super) enum Replay {
     Farm,
 }
 
+/// A farm replay owns download capacity from connection through transfer.
+/// Dropping an unused fetch closes its link and releases capacity together.
+pub(crate) struct FarmFetch {
+    link: Link,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
 /// A job whose result may enter the compile cache: its key and the spec the
 /// key was made from (with the inputs).
 pub(super) struct CacheCtx {
@@ -204,7 +211,7 @@ impl Node {
         } else {
             None
         };
-        if let Some(link) = farm {
+        if let Some(FarmFetch { link, _permit }) = farm {
             let replay = Instant::now();
             let end = self
                 .drive_remote(
@@ -217,6 +224,9 @@ impl Node {
                     live,
                 )
                 .await;
+            // Transfer is over. Wrapper acceptance or a local retry must not
+            // occupy download capacity after the peer connection is closed.
+            drop(_permit);
             self.time_since("cache_replay", replay);
             if self
                 .finish_hit(wrapper, info, live, ctx, end, Replay::Farm)
@@ -393,8 +403,9 @@ impl Node {
     /// peer that did not answer in time is not asked again for
     /// [`CACHE_SLOW_PAUSE`]. The first `CacheHave` wins; only then is a
     /// connection opened (at most [`CACHE_FETCH_CONCURRENCY`] at once) and
-    /// returned, ready for `CacheFetch`.
-    pub(crate) async fn farm_lookup(self: &Arc<Self>, key: &CacheKey) -> Option<Link> {
+    /// returned with its download permit, ready for `CacheFetch`. The permit
+    /// remains held until replay ends, including failure or cancellation.
+    pub(crate) async fn farm_lookup(self: &Arc<Self>, key: &CacheKey) -> Option<FarmFetch> {
         if !self.cache_enabled() {
             return None;
         }
@@ -435,12 +446,16 @@ impl Node {
         // The download needs its own connection. A hit saves a compile, so it
         // may wait a moment for a place, but never for long.
         let deadline = tokio::time::Instant::now() + CACHE_FETCH_CONNECT;
-        let _fetch =
+        let permit =
             tokio::time::timeout_at(deadline, self.cache_fetch_sem.clone().acquire_owned())
                 .await
                 .ok()?
                 .ok()?;
-        self.open_conn(holder, deadline).await
+        let link = self.open_conn(holder, deadline).await?;
+        Some(FarmFetch {
+            link,
+            _permit: permit,
+        })
     }
 }
 

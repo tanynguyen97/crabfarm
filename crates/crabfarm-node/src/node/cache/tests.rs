@@ -91,6 +91,84 @@ fn waiters(book: &Book, peer: NodeId) -> bool {
     book.test_has_cache_waiters(peer)
 }
 
+#[tokio::test]
+async fn farm_cache_connections_hold_download_capacity_until_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("submitter");
+    let (id, peer_id) = crate::node::tests::test_farm_identities(&home, "submitter", "holder");
+    let node = crate::node::tests::make_test_node(&home, id, 1);
+    let holder = crate::node::tests::make_test_node(&dir.path().join("holder"), peer_id, 1);
+    std::fs::write(home.join("config.toml"), "cache = true\n").unwrap();
+    node.reload_settings().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = tokio::spawn(holder.clone().peer_listener(listener));
+    let peer = holder.id.node_id;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let mut state = PeerState::new_for_test(peer, "holder");
+    state.info.addrs = vec![addr];
+    state.conns = 1;
+    state.status = Some(holder.own_status());
+    state.ctrl.push((1, tx));
+    node.peers.insert_test_peer(state);
+    let responder = node.clone();
+    let answers = tokio::spawn(async move {
+        while let Some(message) = rx.recv().await {
+            if let Message::CacheQuery { key } = message {
+                responder.cache_answered(peer, key, Some(1));
+            }
+        }
+    });
+    let key = crate::ccache::CacheKey([3; 32]);
+    let mut transfers = Vec::new();
+    for _ in 0..crate::submitter::CACHE_FETCH_CONCURRENCY {
+        transfers.push(
+            node.farm_lookup(&key)
+                .await
+                .expect("authenticated cache connection"),
+        );
+    }
+    assert_eq!(
+        node.cache_fetch_sem.available_permits(),
+        0,
+        "returned connections must retain their download permits, not only bound handshakes"
+    );
+    // Cancelling an additional lookup while it queues cannot steal capacity.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), node.farm_lookup(&key))
+            .await
+            .is_err()
+    );
+    assert_eq!(node.cache_fetch_sem.available_permits(), 0);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), node.farm_lookup(&key))
+            .await
+            .expect("capacity wait keeps its existing deadline")
+            .is_none(),
+        "a fifth download cannot start while four transfers remain live"
+    );
+    drop(transfers.pop());
+    assert_eq!(node.cache_fetch_sem.available_permits(), 1);
+    transfers.push(
+        node.farm_lookup(&key)
+            .await
+            .expect("released capacity is reusable"),
+    );
+    drop(transfers);
+    assert_eq!(
+        node.cache_fetch_sem.available_permits(),
+        crate::submitter::CACHE_FETCH_CONCURRENCY
+    );
+    node.shutdown.cancel();
+    holder.shutdown.cancel();
+    answers.abort();
+    let _ = answers.await;
+    tokio::time::timeout(Duration::from_secs(5), serving)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 /// R5: a question that could not be sent (the control channel is full) or
 /// whose asker was dropped leaves no waiter behind.
 #[tokio::test]
