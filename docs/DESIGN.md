@@ -400,6 +400,9 @@ Startup configuration is unchanged. The sidebar shows “Node running” in gree
 when the node is running and no operation is in progress.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
+Below the chart, node-lifetime counters show successful and failed remote jobs,
+jobs served to peers and local or farm cache hits; they reset when the node
+restarts and are unavailable while its status is disconnected.
 Above the chart, “View machines” and “Invite machines” share an action row;
 the invitation appears while no peers are connected.
 Machine cards show identity, capacity
@@ -527,7 +530,7 @@ Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
 crate's toolchain and target can run on a peer. Activity is node-wide since
-restart for summary counters, not a per-build timeline. Grouped horizontal bars
+restart for Overview counters, not a per-build timeline. Grouped horizontal bars
 compare average seconds per successful job for Local (this node's own compiles),
 Remote (its jobs delegated to peers) and Serving (jobs compiled here for peers).
 Every bar uses one shared linear time scale; labels show seconds and job counts,
