@@ -4,6 +4,7 @@ use super::parser::{
     ALLOWED_EMIT, LINK_CRATE_TYPES, SEARCH_KINDS, Tok, codegen_key_remote_ok, looks_absolute,
     parse_flag,
 };
+use super::semantic;
 use super::{ArtifactPlan, ClassifyOptions, LocalClassification, RemoteCandidate};
 use crate::proto::LocalReason;
 use crate::proto::{Arg, ClientPath, PathStyle};
@@ -137,12 +138,7 @@ pub(super) fn classify_inner(
                 "--sysroot" => return Err("--sysroot".into()),
                 "-Z" => return Err("-Z flag (allow list is empty)".into()),
                 "--crate-type" => {
-                    for t in tok
-                        .value
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|t| !t.is_empty())
-                    {
+                    for t in semantic::crate_types(&tok.value) {
                         if !crate_types.iter().any(|c| c == t) {
                             crate_types.push(t.to_string());
                         }
@@ -155,7 +151,7 @@ pub(super) fn classify_inner(
                 }
                 "--target" => {
                     let v = &tok.value;
-                    if v.ends_with(".json") || v.contains('/') || v.contains('\\') {
+                    if semantic::custom_target(v) {
                         return Err(LocalClassification::new(
                             LocalReason::CustomTarget,
                             "custom target specification file",
@@ -219,10 +215,10 @@ pub(super) fn classify_inner(
                     if tok.value.split(',').any(str::is_empty) {
                         return Err("empty --emit kind".into());
                     }
-                    let items: Vec<&str> = tok.value.split(',').filter(|s| !s.is_empty()).collect();
-                    let has_path = items.iter().any(|it| it.contains('='));
+                    let items: Vec<_> = semantic::emits(&tok.value).collect();
+                    let has_path = items.iter().any(|it| it.path.is_some());
                     for it in &items {
-                        let kind = it.split_once('=').map_or(*it, |(k, _)| k);
+                        let kind = it.kind;
                         if !ALLOWED_EMIT.contains(&kind) {
                             return Err(format!("--emit {kind}").into());
                         }
@@ -233,9 +229,10 @@ pub(super) fn classify_inner(
                     if has_path {
                         // One flag per item, so each path is its own structured argument.
                         for it in items {
-                            match it.split_once('=') {
-                                None => out.push(Arg::Plain(format!("--emit={it}"))),
-                                Some((kind, path)) => {
+                            match it.path {
+                                None => out.push(Arg::Plain(format!("--emit={}", it.kind))),
+                                Some(path) => {
+                                    let kind = it.kind;
                                     let cp = cx.resolve(path)?;
                                     let prefix = format!("--emit={kind}=");
                                     out.push(if looks_absolute(cx.style, path) {
@@ -274,10 +271,7 @@ pub(super) fn classify_inner(
                     }
                 }
                 "-C" => {
-                    let (key, val) = tok
-                        .value
-                        .split_once('=')
-                        .unwrap_or((tok.value.as_str(), ""));
+                    let semantic::Codegen { key, value: val } = semantic::codegen(&tok.value);
                     match key {
                         "incremental" => {
                             if cx.opts.strip_incremental {

@@ -75,6 +75,62 @@ fn cp(s: &str) -> ClientPath {
 /// A minimal remote-eligible library invocation to append flags to.
 const BASE: &str = "--crate-name foo --edition=2024 src/lib.rs --crate-type lib --emit=dep-info,metadata,link --out-dir E:/w/tgt/debug/deps";
 
+#[test]
+fn semantic_contract_preserves_order_and_peer_policy() {
+    let args = v(
+        "--crate-name foo src/lib.rs --crate-type=lib,lib --emit=metadata --emit=dep-info,metadata --out-dir out -Cextra-filename=-one --codegen extra-filename=-two --target x86_64-pc-windows-msvc",
+    );
+    let candidate = remote(&args, &opts(false));
+    assert_eq!(candidate.crate_types, ["lib"]);
+    assert_eq!(candidate.emits, ["metadata", "dep-info"]);
+    assert!(
+        candidate
+            .artifacts
+            .required
+            .iter()
+            .any(|p| p.path.ends_with("libfoo-two.rmeta"))
+    );
+    assert_eq!(render_args(&candidate.args, &|p| p.path.clone()), args);
+    assert!(crate::guard::validate_args(&candidate.args, true).is_ok());
+
+    let incremental = v(&format!("{BASE} -Cincremental=cache"));
+    assert!(matches!(
+        classify(&incremental, &opts(false)),
+        Classified::Local { .. }
+    ));
+    let stripped = remote(&incremental, &opts(true));
+    assert!(crate::guard::validate_args(&stripped.args, true).is_ok());
+    let mut untrusted = stripped.args.clone();
+    untrusted.push(Arg::Plain("-Cincremental=cache".into()));
+    assert!(crate::guard::validate_args(&untrusted, true).is_err());
+
+    for flag in [
+        "--target custom.json",
+        "--emit=metadata,",
+        "-Ctarget-cpu=native",
+        "-Csave-temps",
+    ] {
+        let args = v(&format!("{BASE} {flag}"));
+        assert!(
+            matches!(classify(&args, &opts(false)), Classified::Local { .. }),
+            "{flag}"
+        );
+    }
+    let pm = v(
+        "--crate-name foo src/lib.rs --crate-type proc-macro --emit=link --out-dir E:/w/tgt -Clink-arg=-s",
+    );
+    let pm = remote(&pm, &opts(false));
+    assert!(crate::guard::validate_args(&pm.args, true).is_ok());
+    assert!(crate::guard::validate_args(&pm.args, false).is_err());
+    let pm_path = v(
+        "--crate-name foo src/lib.rs --crate-type proc-macro --emit=link --out-dir E:/w/tgt -Clink-arg=/tmp/x",
+    );
+    assert!(matches!(
+        classify(&pm_path, &opts(false)),
+        Classified::Local { .. }
+    ));
+}
+
 // ---- real cargo command lines (cargo 1.100, `cargo build -v`, Windows, shortened target dir) ----
 
 const BUILD_SCRIPT: &str = r"C:\r\rustc.exe --crate-name build_script_build --edition=2024 'app\build.rs' --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type bin --emit=dep-info,link -C embed-bitcode=no --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=e56bfc6782fc8e77 -C extra-filename=-39678dbd824befe1 --out-dir 'E:/w/tgt\debug\build\app-39678dbd824befe1' -C 'incremental=E:/w/tgt\debug\incremental' -L 'dependency=E:/w/tgt\debug\deps'";

@@ -87,10 +87,14 @@ bounded read-only collection in `dump/collect.rs` and pure presentation in
 Large implementation modules also delegate along responsibility boundaries:
 
 - The compiler's `rustc_args/parser.rs` owns the shared flag grammar and
-  allow-lists, while `classify.rs` plans remote candidates and outputs.
+  allow-lists. `rustc_args/semantic.rs` interprets individual emit, crate-type,
+  target and codegen values without deciding policy or rewriting their spellings;
+  `classify.rs` plans remote candidates and outputs.
   `guard/arguments.rs`, `guard/environment.rs` and `guard/limits.rs` separately
   validate compiler arguments, forwarded variables and input/collision limits;
-  `guard.rs` composes those checks using the existing peer policy.
+  `guard.rs` composes those checks using the existing peer policy. The peer
+  independently validates untrusted arguments; shared interpretation does not
+  replace its stricter path, incremental and host checks.
 - The node's `exec.rs` retains execution contracts. `exec/sandbox.rs` owns path
   validation, active-job ownership and cleanup; `command.rs` maps compiler and
   linker arguments; `outputs.rs` bounds diagnostics and validates/re-writes
