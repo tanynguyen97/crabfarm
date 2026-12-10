@@ -303,3 +303,44 @@ fn administrative_operations_serialize_through_confirmation() {
         "second operation entered before confirmation completed"
     );
 }
+
+#[test]
+fn administrative_operation_child() {
+    let Some(dir) = std::env::var_os("CRABFARM_TEST_OPERATION_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::write(dir.join("child-ready"), "ready").unwrap();
+    administrative_operation(&dir, || {
+        std::fs::write(dir.join("child-entered"), "entered")
+    })
+    .unwrap()
+    .unwrap();
+}
+
+#[test]
+fn administrative_lock_blocks_another_process_but_not_manual_edits() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    administrative_operation(path, || {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "settings::tests::administrative_operation_child"])
+            .env("CRABFARM_TEST_OPERATION_DIR", path)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !path.join("child-ready").exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(path.join("child-ready").exists(), "child did not start");
+        std::fs::write(path.join("config.toml"), "prefer_remote = true\n").unwrap();
+        assert!(Config::load(path).unwrap().prefer_remote);
+        assert!(!path.join("child-entered").exists());
+        child
+    })
+    .unwrap()
+    .wait()
+    .unwrap();
+    assert!(path.join("child-entered").exists());
+}
