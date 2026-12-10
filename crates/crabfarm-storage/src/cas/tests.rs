@@ -140,6 +140,53 @@ fn remove_is_idempotent() {
 }
 
 #[test]
+fn stale_blobs_are_evicted_even_under_size_limit() {
+    let (_d, s) = store(u64::MAX);
+    let key = [9u8; 32];
+    let old = put(&s, owner(1), &key, b"old");
+    let fresh = put(&s, owner(1), &key, b"fresh");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(s.path_of(owner(1), &old))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(4 * 86400))
+        .unwrap();
+    s.evict_to_with_age(u64::MAX, Some(Duration::from_secs(3 * 86400)))
+        .unwrap();
+    assert!(!s.has(owner(1), &old));
+    assert!(s.has(owner(1), &fresh));
+}
+
+#[test]
+fn age_cleanup_respects_refresh_pins_and_disabled_policy() {
+    let (_d, s) = store(u64::MAX);
+    let key = [8u8; 32];
+    let pinned = put(&s, owner(1), &key, b"pinned");
+    let refreshed = put(&s, owner(1), &key, b"refreshed");
+    let old = SystemTime::now() - Duration::from_secs(4 * 86400);
+    for hash in [&pinned, &refreshed] {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(s.path_of(owner(1), hash))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    s.evict_to_with_age(u64::MAX, None).unwrap();
+    assert!(s.has(owner(1), &pinned));
+    s.get(owner(1), &key, &refreshed).unwrap();
+    let guard = s.pin(owner(1), [pinned]);
+    s.evict_to_with_age(u64::MAX, Some(Duration::from_secs(3 * 86400)))
+        .unwrap();
+    assert!(s.has(owner(1), &pinned));
+    assert!(s.has(owner(1), &refreshed));
+    drop(guard);
+    s.evict_to_with_age(u64::MAX, Some(Duration::from_secs(3 * 86400)))
+        .unwrap();
+    assert!(!s.has(owner(1), &pinned));
+}
+
+#[test]
 fn evicts_oldest_first_and_get_refreshes() {
     let (_d, s) = store(u64::MAX);
     let key = [9u8; 32];

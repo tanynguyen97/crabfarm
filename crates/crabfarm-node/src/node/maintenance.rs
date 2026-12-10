@@ -33,7 +33,12 @@ impl Node {
             tracing::warn!("blob store eviction failed: {e:#}");
         }
         if let Some(cache) = self.cache_store()
-            && let Err(e) = cache.evict_to(settings.cache_entries_max_gb.saturating_mul(1 << 30))
+            && let Err(e) = cache.evict_to_with_age(
+                settings.cache_entries_max_gb.saturating_mul(1 << 30),
+                (settings.cache_max_age_days != 0).then(|| {
+                    Duration::from_secs(settings.cache_max_age_days.saturating_mul(86400))
+                }),
+            )
         {
             tracing::warn!("compile cache eviction failed: {e:#}");
         }

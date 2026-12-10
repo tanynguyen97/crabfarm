@@ -72,6 +72,7 @@ fn the_compile_cache_is_on_by_default_with_ten_gb() {
     let c = Config::default();
     assert!(c.cache);
     assert_eq!(c.cache_entries_max_gb, 10);
+    assert_eq!(c.cache_max_age_days, 3);
     let off: Config = toml::from_str(
         "cache = false
 cache_entries_max_gb = 2",

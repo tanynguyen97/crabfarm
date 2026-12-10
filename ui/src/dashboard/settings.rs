@@ -12,6 +12,7 @@ pub(super) struct CacheDraft {
     pub worktrees: Option<bool>,
     pub results: Option<String>,
     pub inputs: Option<String>,
+    pub age: Option<String>,
 }
 
 impl Dashboard {
@@ -36,6 +37,13 @@ impl Dashboard {
                 .inputs
                 .as_ref()
                 .map_or(Some(saved.cache_max_gb), |value| value.trim().parse().ok())?,
+            cache_max_age_days: self
+                .cache_settings
+                .age
+                .as_ref()
+                .map_or(Some(saved.cache_max_age_days), |value| {
+                    value.trim().parse().ok()
+                })?,
         };
         settings.validate().ok()?;
         Some(settings)
@@ -106,6 +114,10 @@ impl Dashboard {
             Input::CacheInputsLimit,
             "Job inputs limit (GB)",
         ));
+        blocks.push(Block::Input(
+            Input::CacheMaxAge,
+            "Remove unused compiled results after (days)",
+        ));
         blocks.push(Block::Buttons(vec![(
             "Apply",
             Action::ApplyCacheSettings,
@@ -113,7 +125,7 @@ impl Dashboard {
         )]));
         note(
             blocks,
-            "Apply saves and updates the running node. Limits use whole GB (1,073,741,824 bytes); zero removes unused blobs during cleanup. Active builds keep the inputs they need.",
+            "Apply updates the running node. Limits use whole GB; zero removes unused blobs. Age uses whole days; zero disables age cleanup. Cleanup runs about every 10 minutes.",
         );
         note(
             blocks,

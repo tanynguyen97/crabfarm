@@ -58,6 +58,7 @@ pub struct CacheSettings {
     pub cache_worktrees: bool,
     pub cache_entries_max_gb: u64,
     pub cache_max_gb: u64,
+    pub cache_max_age_days: u64,
 }
 
 impl From<&crate::config::Config> for CacheSettings {
@@ -68,13 +69,19 @@ impl From<&crate::config::Config> for CacheSettings {
             cache_worktrees: config.cache_worktrees,
             cache_entries_max_gb: config.cache_entries_max_gb,
             cache_max_gb: config.cache_max_gb,
+            cache_max_age_days: config.cache_max_age_days,
         }
     }
 }
 
 impl CacheSettings {
     pub fn validate(&self) -> anyhow::Result<()> {
-        crate::config::validate_cache_limits(self.cache_entries_max_gb, self.cache_max_gb)
+        crate::config::validate_cache_limits(self.cache_entries_max_gb, self.cache_max_gb)?;
+        anyhow::ensure!(
+            self.cache_max_age_days <= i64::MAX as u64,
+            "Cache age is too large"
+        );
+        Ok(())
     }
 }
 
@@ -85,6 +92,11 @@ pub fn set_cache(dir: &Path, settings: CacheSettings) -> anyhow::Result<()> {
         set_value(document, "cache", settings.cache.into());
         set_value(document, "retain_blobs", settings.retain_blobs.into());
         set_value(document, "cache_worktrees", settings.cache_worktrees.into());
+        set_value(
+            document,
+            "cache_max_age_days",
+            (settings.cache_max_age_days as i64).into(),
+        );
         set_value(
             document,
             "cache_entries_max_gb",
