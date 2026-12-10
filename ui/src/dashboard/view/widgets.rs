@@ -448,6 +448,66 @@ impl Dashboard {
                 Block::FarmMap(machines) => super::farm_map::view(machines),
                 Block::MachineMetrics(metrics) => super::machines::metrics(metrics),
                 Block::MachineTest(test) => super::machines::test(test, interactive),
+                Block::LocalDecisions(decisions) => {
+                    let header = row![
+                        text("REASON").width(Length::FillPortion(21)),
+                        text("COUNT").width(Length::FillPortion(9)),
+                        text("CATEGORY").width(Length::FillPortion(20)),
+                        text("EXPLANATION & NEXT STEP").width(Length::FillPortion(50)),
+                    ]
+                    .spacing(12);
+                    let mut table =
+                        column![container(header).padding([10, 12]).style(|theme: &Theme| {
+                            container::Style {
+                                background: Some(style::colors(theme).secondary_soft.into()),
+                                text_color: Some(style::colors(theme).muted),
+                                ..Default::default()
+                            }
+                        })]
+                        .width(Length::Fill);
+                    for decision in decisions {
+                        let cells = row![
+                            text(&decision.reason)
+                                .size(style::BODY_SIZE)
+                                .font(style::HEADING)
+                                .wrapping(widget::text::Wrapping::WordOrGlyph)
+                                .width(Length::FillPortion(21)),
+                            text(decision.count.to_string())
+                                .size(style::BODY_SIZE)
+                                .font(style::HEADING)
+                                .width(Length::FillPortion(9)),
+                            text(decision.guidance.kind.label())
+                                .size(style::CAPTION_SIZE)
+                                .font(style::LABEL)
+                                .style(|theme: &Theme| widget::text::Style {
+                                    color: Some(style::colors(theme).accent),
+                                })
+                                .width(Length::FillPortion(20)),
+                            column![
+                                text(decision.guidance.explanation).size(style::BODY_SIZE),
+                                text(format!("Next: {}", decision.guidance.next_step))
+                                    .size(style::BODY_SIZE),
+                            ]
+                            .spacing(6)
+                            .width(Length::FillPortion(50)),
+                        ]
+                        .spacing(12);
+                        table = table.push(
+                            container(cells)
+                                .padding([12, 12])
+                                .width(Length::Fill)
+                                .style(|theme: &Theme| container::Style {
+                                    border: iced::Border {
+                                        color: style::colors(theme).line,
+                                        width: 1.,
+                                        radius: 0.0.into(),
+                                    },
+                                    ..Default::default()
+                                }),
+                        );
+                    }
+                    table.into()
+                }
                 Block::CompileChart(chart) => super::compile_chart::view(chart),
                 Block::Chart => {
                     let bins = self.state.job_history.bins(self.state.sampled_at);

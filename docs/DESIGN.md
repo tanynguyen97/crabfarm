@@ -1451,6 +1451,8 @@ suggests weakening authentication, input validation or the strict macro safeguar
 `NoPeer` remains an aggregate compatibility/availability reason, not a diagnosis
 of a particular missing compiler or target. Unknown future reasons stay visible
 as unclassified, with control characters removed and names limited to 64 characters.
+The Activity page presents ranked decisions in a table with count, category,
+explanation and next step, and labels the counts as since the node restart.
 
 When `proc_macro_strict_local` is observed alongside `local.NotEligible`, at most
 that many decisions are split out as intentional `StrictProcMacro` work; their

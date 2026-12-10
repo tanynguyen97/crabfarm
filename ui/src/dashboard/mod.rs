@@ -185,6 +185,7 @@ pub(super) enum Block {
     InviteAddresses(Vec<String>),
     SettingsNavigation,
     ActivityFilters,
+    LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     CollapsibleHeading {
         label: &'static str,
         action: Action,

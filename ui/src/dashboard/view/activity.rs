@@ -211,10 +211,9 @@ impl Dashboard {
             if let Some(snapshot) = &s.snapshot {
                 let decisions = crabfarm::local_guidance::ranked(&snapshot.counters);
                 if !decisions.is_empty() {
-                    heading(b, "Local decisions, largest first");
-                    for decision in decisions {
-                        note(b, decision.line());
-                    }
+                    heading(b, "Local decisions");
+                    note(b, "Since node restart · ordered by number of decisions");
+                    b.push(Block::LocalDecisions(decisions));
                 }
             }
             note(b, crabfarm::local_guidance::COVERAGE_NOTE);
