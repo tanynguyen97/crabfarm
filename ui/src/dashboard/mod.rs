@@ -191,6 +191,7 @@ pub(super) enum Block {
     },
     Input(Input, &'static str),
     Chart,
+    CompileChart(view::compile_chart::CompileChart),
     Secret,
     JobRow {
         id: Option<crabfarm::proto::JobId>,

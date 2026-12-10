@@ -756,8 +756,17 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             1080,
             1600,
         ));
-        for (tab, section, dialog, width, height) in
-            pages.chain(compact).chain(dialogs).chain(machines_detail)
+        for (tab, section, dialog, width, height) in pages
+            .chain(compact)
+            .chain(dialogs)
+            .chain(machines_detail)
+            .chain((accent == AccentChoice::Orange).then_some((
+                Tab::Activity,
+                SettingsSection::Appearance,
+                None,
+                1080,
+                1400,
+            )))
         {
             let size = iced::Size::new(width as f32, height as f32);
             ui.state.tab = tab;
@@ -812,6 +821,32 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                     Some(remote),
                 ));
                 snapshot.local = Some(local);
+                Some(ui.state.snapshot.replace(Box::new(snapshot)))
+            } else if tab == Tab::Activity {
+                let mut snapshot = crate::dashboard::tests::snapshot();
+                snapshot.local = Some(crabfarm::proto::Status {
+                    node_id: crabfarm::proto::NodeId([1; 16]),
+                    node_name: "Chart fixture".into(),
+                    host_triple: "x86_64-pc-windows-msvc".into(),
+                    slots_total: 4,
+                    slots_busy: 0,
+                    queue_len: 0,
+                    speed: 100,
+                    toolchains: vec![],
+                    targets: vec![],
+                    accepting: true,
+                });
+                snapshot.counters = vec![
+                    ("compile_remote_source.small.samples".into(), 4),
+                    ("compile_remote_source.small.ms".into(), 5_000),
+                    ("compile_remote_source.small.bytes".into(), 40_960),
+                    ("compile_local_source.16mib.samples".into(), 2),
+                    ("compile_local_source.16mib.ms".into(), 80_000),
+                    ("compile_local_source.16mib.bytes".into(), 72 << 20),
+                    ("compile_serving_source.256mib.samples".into(), 1),
+                    ("compile_serving_source.256mib.ms".into(), 220_000),
+                    ("compile_serving_source.256mib.bytes".into(), 400 << 20),
+                ];
                 Some(ui.state.snapshot.replace(Box::new(snapshot)))
             } else {
                 None

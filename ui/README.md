@@ -321,12 +321,19 @@ the x86-64 setup; ARM64 portable archives remain manual.
    to all retained jobs before pagination. Changing filters returns to the newest
    matching page; Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
-  Remote and local averages are grouped by estimated Rust source size, with bands
-  split at 64 KiB, 1 MiB, 16 MiB, 256 MiB, 1 GiB, 4 GiB and 16 GiB. Each reports seconds
-  per successful job, average source size and sample count. Jobs without a
-  size estimate are counted separately. Remote timing includes returned outputs;
-  queueing, input upload, failed jobs and cache replays are excluded. Size bands
-  help compare similar jobs, though file size does not measure compiler complexity.
+  A grouped horizontal bar chart compares Remote (sent to peers), Local (own
+  compiles) and Serving (compiled here for peers) on one seconds-per-job scale.
+  Rust source-size bands split at 64 KiB, 1 MiB, 16 MiB and 256 MiB; the final
+  **256 MiB+** bucket combines all larger sizes. Empty buckets stay visible.
+  Labels show seconds and job counts; hover for average source size. Older nodes'
+  combined 1 MiB+ counters appear separately when present. Serving size estimates
+  use the validated package input manifest, avoiding reads of submitter paths on
+  the serving machine. Jobs without a size estimate are counted separately.
+  Remote and Serving times include returned outputs; queueing, input upload,
+  failures and cache replays are excluded. Serving samples require successful
+  execution and delivery, without observed disconnection; wrapper acceptance is
+  only known on the submitting node. Stats begin with new jobs after updating the
+  node and reset on restart. Size does not measure compiler complexity.
   Jobs bypassing the node are not recorded.
 - Settings > Cache: local usage measured automatically while the page is open, an
   **Open cache folder** action, the selectable absolute storage path, live hits,
