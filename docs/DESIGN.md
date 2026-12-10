@@ -703,8 +703,11 @@ The preference applies immediately and is saved alongside theme/accent in the
 current data home's `ui-appearance.conf` by the background worker. Existing
 preference files without this setting default to normal minimization.
 On Windows/macOS, left-clicking restores and activates the UI. Only right-click
-opens its menu, which offers Open, shortcuts to all pages, Refresh status,
-and Quit app (keep node running). Page shortcuts restore the window without
+opens its menu, which offers Open Crabfarm UI (the bold default item on Windows),
+shortcuts to all pages, a disabled Status: Running or Status: Stopped line above
+Refresh status, and Quit app (keep node running) or Quit app (node stopped).
+Status and Quit labels follow the latest node status snapshot, including manual
+refreshes. Page shortcuts restore the window without
 dismissing an open dialog; Refresh status uses the existing worker queue.
 Linux uses a StatusNotifierItem service over the session D-Bus, with the same
 menu and activation actions; the desktop host controls menu presentation.

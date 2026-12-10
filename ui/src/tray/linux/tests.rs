@@ -8,6 +8,7 @@ fn fixture() -> (LinuxTray, Receiver<TrayAction>) {
             requested,
             ready: Default::default(),
             available: Default::default(),
+            running: Default::default(),
         },
         actions,
     )
@@ -20,25 +21,26 @@ fn activation_and_every_menu_item_wake_the_ui_without_a_display() {
     assert!(matches!(actions.try_recv(), Ok(TrayAction::Open)));
     assert!(tray.ready.swap(false, Ordering::AcqRel));
     let menu = tray.menu();
-    assert_eq!(menu.len(), Tab::ALL.len() + 6);
+    assert_eq!(menu.len(), Tab::ALL.len() + 7);
     let mut labels = Vec::new();
     for item in menu {
         if let ksni::MenuItem::Standard(item) = item {
             labels.push(item.label);
             (item.activate)(&mut tray);
-            assert!(tray.ready.swap(false, Ordering::AcqRel));
+            assert_eq!(tray.ready.swap(false, Ordering::AcqRel), item.enabled);
         }
     }
     assert_eq!(
         labels,
         [
-            "Open crabfarm",
+            "Open Crabfarm UI",
             "Overview",
             "Machines",
             "Activity",
             "Settings",
+            "Status: Stopped",
             "Refresh status",
-            "Quit app (keep node running)"
+            "Quit app (node stopped)"
         ]
     );
     assert!(matches!(actions.try_recv(), Ok(TrayAction::Open)));
@@ -48,6 +50,33 @@ fn activation_and_every_menu_item_wake_the_ui_without_a_display() {
     assert!(matches!(actions.try_recv(), Ok(TrayAction::Refresh)));
     assert!(matches!(actions.try_recv(), Ok(TrayAction::Quit)));
     assert!(actions.try_recv().is_err());
+    for running in [true, false] {
+        tray.running.store(running, Ordering::Release);
+        let menu = tray.menu();
+        let ksni::MenuItem::Standard(status) = &menu[Tab::ALL.len() + 3] else {
+            panic!("missing status")
+        };
+        let ksni::MenuItem::Standard(quit) = menu.last().unwrap() else {
+            panic!("missing quit")
+        };
+        assert!(!status.enabled);
+        assert_eq!(
+            status.label,
+            if running {
+                "Status: Running"
+            } else {
+                "Status: Stopped"
+            }
+        );
+        assert_eq!(
+            quit.label,
+            if running {
+                "Quit app (keep node running)"
+            } else {
+                "Quit app (node stopped)"
+            }
+        );
+    }
 }
 
 #[test]

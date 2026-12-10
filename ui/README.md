@@ -378,8 +378,11 @@ the x86-64 setup; ARM64 portable archives remain manual.
   authenticated shutdown to finish before requesting a start. Cancel leaves the
   node running, and these controls do not change startup settings.
 - Windows, macOS and Linux: closing hides the app when a tray is available.
-  The tray menu offers Open, shortcuts to Overview, Machines, Activity and
-  Settings, Refresh status, and Quit app (keep node running). Page shortcuts
+  The tray menu offers **Open Crabfarm UI** (bold on Windows), shortcuts to
+  Overview, Machines, Activity and Settings, and a disabled **Status: Running**
+  or **Status: Stopped** line above **Refresh status**. Quit reads **Quit app
+  (keep node running)** while the node is running, or **Quit app (node stopped)**
+  otherwise. These labels follow the latest status snapshot. Page shortcuts
   preserve any open dialog. On Windows/macOS, left-click opens the UI and
   right-click shows the menu. Linux uses the desktop's StatusNotifier tray:
   activation opens the UI, and the desktop controls how the menu is shown.

@@ -1,6 +1,24 @@
 //! Desktop tray actions shared by the native and StatusNotifier adapters.
 use crate::model::Tab;
 
+const OPEN_LABEL: &str = "Open Crabfarm UI";
+
+fn status_label(running: bool) -> &'static str {
+    if running {
+        "Status: Running"
+    } else {
+        "Status: Stopped"
+    }
+}
+
+fn quit_label(running: bool) -> &'static str {
+    if running {
+        "Quit app (keep node running)"
+    } else {
+        "Quit app (node stopped)"
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum TrayAction {
     Open,

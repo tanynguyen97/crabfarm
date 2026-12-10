@@ -1,5 +1,5 @@
 //! StatusNotifier tray for Linux desktops, without a second GUI event loop.
-use super::TrayAction;
+use super::{OPEN_LABEL, TrayAction, quit_label, status_label};
 use crate::model::Tab;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{
@@ -12,6 +12,7 @@ struct LinuxTray {
     requested: Sender<TrayAction>,
     ready: Arc<AtomicBool>,
     available: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
 }
 
 impl LinuxTray {
@@ -70,8 +71,9 @@ impl ksni::Tray for LinuxTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        let running = self.running.load(Ordering::Acquire);
         let mut menu = vec![
-            Self::item("Open crabfarm", TrayAction::Open),
+            Self::item(OPEN_LABEL, TrayAction::Open),
             ksni::MenuItem::Separator,
         ];
         menu.extend(
@@ -81,9 +83,15 @@ impl ksni::Tray for LinuxTray {
         );
         menu.extend([
             ksni::MenuItem::Separator,
+            ksni::menu::StandardItem {
+                label: status_label(running).into(),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
             Self::item("Refresh status", TrayAction::Refresh),
             ksni::MenuItem::Separator,
-            Self::item("Quit app (keep node running)", TrayAction::Quit),
+            Self::item(quit_label(running), TrayAction::Quit),
         ]);
         menu
     }
@@ -119,16 +127,19 @@ pub struct Tray {
     actions: Arc<std::sync::Mutex<Receiver<TrayAction>>>,
     ready: Arc<AtomicBool>,
     available: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
 }
 
 impl Tray {
-    pub async fn new(ready: Arc<AtomicBool>) -> Option<Self> {
+    pub async fn new(ready: Arc<AtomicBool>, running: bool) -> Option<Self> {
         let (requested, actions) = mpsc::channel();
         let available = Arc::new(AtomicBool::new(true));
+        let running = Arc::new(AtomicBool::new(running));
         let tray = LinuxTray {
             requested,
             ready: ready.clone(),
             available: available.clone(),
+            running: running.clone(),
         };
         let handle = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -142,6 +153,18 @@ impl Tray {
             actions: Arc::new(std::sync::Mutex::new(actions)),
             ready,
             available,
+            running,
+        })
+    }
+
+    pub fn set_running(&self, running: bool) -> iced::Task<()> {
+        if self.running.swap(running, Ordering::AcqRel) == running {
+            return iced::Task::none();
+        }
+        let service = self.service.clone();
+        iced::Task::future(async move {
+            // Menu generation reads the latest value even if refresh tasks overlap.
+            let _ = service.0.update(|_| ()).await;
         })
     }
 

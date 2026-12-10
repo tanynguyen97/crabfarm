@@ -454,9 +454,10 @@ impl Dashboard {
                 if self.tray.is_some() {
                     return Task::none();
                 }
+                let running = self.state.snapshot.as_ref().is_some_and(|s| s.running);
                 #[cfg(any(windows, target_os = "macos"))]
                 {
-                    self.tray = crate::tray::Tray::new(self.wake.tray.clone());
+                    self.tray = crate::tray::Tray::new(self.wake.tray.clone(), running);
                     crate::diagnostics::event(if self.tray.is_some() {
                         "tray_ready"
                     } else {
@@ -470,7 +471,7 @@ impl Dashboard {
                 #[cfg(target_os = "linux")]
                 {
                     Task::perform(
-                        crate::tray::Tray::new(self.wake.tray.clone()),
+                        crate::tray::Tray::new(self.wake.tray.clone(), running),
                         Message::TrayReady,
                     )
                 }
@@ -492,7 +493,7 @@ impl Dashboard {
                 } else {
                     "tray_unavailable"
                 });
-                Task::none()
+                self.sync_tray_status()
             }
             Message::Window(id, event) if id == self.window => {
                 match event {
@@ -604,6 +605,7 @@ impl Dashboard {
                     }
                     self.rebuild();
                 }
+                tasks.push(self.sync_tray_status());
                 return Task::batch(tasks);
             }
             Message::Act(action) => self.act(action),
@@ -751,6 +753,20 @@ impl Dashboard {
         };
         self.rebuild();
         task
+    }
+
+    fn sync_tray_status(&mut self) -> Task<Message> {
+        let running = self.state.snapshot.as_ref().is_some_and(|s| s.running);
+        let Some(tray) = self.tray.as_mut() else {
+            return Task::none();
+        };
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            tray.set_running(running);
+            Task::none()
+        }
+        #[cfg(target_os = "linux")]
+        tray.set_running(running).discard()
     }
 
     fn tray_page(&mut self, tab: Tab) {
