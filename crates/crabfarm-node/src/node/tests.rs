@@ -97,6 +97,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         running_local: AtomicU32::new(0),
         running_remote: AtomicU32::new(0),
         counters: Mutex::new(BTreeMap::new()),
+        running_history: Mutex::new(super::status::RunningHistory::new()),
         instance: rand::random(),
         activity: Mutex::new(Default::default()),
         invites: Mutex::new(Invites::load(dir).unwrap()),

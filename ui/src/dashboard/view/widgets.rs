@@ -495,7 +495,17 @@ impl Dashboard {
                     }
                     column![
                         text(if current.is_some() {
-                            "Running jobs"
+                            if self.state.snapshot.as_ref().is_some_and(|snapshot| {
+                                crabfarm::status::counter_value(
+                                    &snapshot.counters,
+                                    "running_history.count",
+                                )
+                                .is_some()
+                            }) {
+                                "Running jobs · peak per 3 s"
+                            } else {
+                                "Running jobs · sampled"
+                            }
                         } else {
                             "Running jobs · no live status"
                         })

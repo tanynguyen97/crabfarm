@@ -63,7 +63,7 @@ fn hover_uses_the_sample_under_the_cursor_and_ignores_empty_space() {
     let bounds = Rectangle::new(Point::new(100., 200.), Size::new(600., 96.));
     for (x, y, expected) in [
         (104., 204., Some(0)),
-        (114., 270., Some(1)),
+        (114., 278., Some(1)),
         (694., 285., Some(59)),
         (114., 220., None),  // Above the shorter bar.
         (109.5, 280., None), // Between bars.
@@ -109,4 +109,15 @@ fn changing_hover_requests_a_redraw_and_leaving_clears_it() {
             .is_some()
     );
     assert_eq!(state, None);
+}
+
+#[test]
+fn independent_series_peaks_are_not_added_as_simultaneous_jobs() {
+    let mut bins = [None; crate::activity::SAMPLES];
+    bins[59] = Some(Counts {
+        local: 2,
+        remote: 3,
+        serving: 4,
+    });
+    assert_eq!(Chart(bins).peak(), 4.);
 }

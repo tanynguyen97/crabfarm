@@ -60,8 +60,8 @@ still requires desktop testing.
 
 Idle 100 ms transport checks are filtered before reaching iced: only worker/tray
 notifications and due status/cache/invitation deadlines emit updates. Status still
-polls every three seconds while focused, with fast worker/tray response; inactive
-windows do not poll status. Ignored window/keyboard events do not become redundant
+polls every three seconds, including while unfocused or hidden, with fast
+worker/tray response. Ignored window/keyboard events do not become redundant
 application messages. Activity uses 25-row pages (150 data-cell editors instead
 of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
@@ -303,11 +303,13 @@ Development builds and independent data homes are not updated. Windows desktop u
 the x86-64 setup; ARM64 portable archives remain manual.
 
 - Overview: readiness, available remote capacity, one attention indicator, and a
-  live three-minute stacked chart of local, delegated and serving-peer jobs on
-  this node. Uses three-second focused status polling, stores at most 60 samples
-  in memory, and leaves missing samples blank. Hover a nonempty bar to see its
-  Local, Delegated and Serving counts; zero-count series are omitted. Short jobs
-  between polls can be missed.
+  three-minute chart of local, delegated and serving-peer jobs on this node.
+  Each group shows the peak concurrent count for each category during a
+  three-second interval, including short jobs between UI refreshes. Category
+  peaks may occur at different times; serving includes reserved slots. The node
+  keeps 60 intervals in memory until it restarts. Older nodes show labelled
+  instantaneous samples that can miss short jobs. Hover a nonempty group to see
+  its values; missing intervals stay blank.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
 - Activity: recent submitted and served jobs with local/remote destination, cache reuse,
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
@@ -410,8 +412,9 @@ Cargo-config enablement (`crabfarm enable`), advanced configuration, Doctor repa
 and diagnostic export remain in the CLI. The UI has no remote administration API.
 
 Blocking operations run in one background worker, not on the render thread.
-Status refreshes every three seconds while focused. A foreground timer drains
-worker and tray events independently of rendering, including while hidden.
+Status refreshes every three seconds, including while unfocused or hidden. A
+foreground timer drains worker and tray events independently of rendering,
+including while hidden.
 Credentials stay in Rust;
 join codes are concealed, never logged and cleared on submission or dialog
 closure. Generated codes expire from the UI after ten minutes. Code buffers use
@@ -458,8 +461,8 @@ background actions behind dialogs, rejected submissions retaining inputs,
 secret clearing and rejecting edits to read-only metadata.
 Renderer-backed layout tests cover all pages/dialogs at 640×520, 1080×760 and
 1440×900; real pointer events exercise navigation and modal interception.
-Existing state and transport checks retain worker disconnection, focus-only polling, cache cadence
-and invitation expiry/cancellation policies. Time-policy tests use explicit
+Existing state and transport checks retain worker disconnection, background
+status polling, cache cadence and invitation expiry/cancellation policies. Time-policy tests use explicit
 timestamps instead of sleeping. A Windows adapter regression checks that direct
 minimization and the system Minimize command request close-to-tray only when
 enabled; disabled minimization and normal resize/maximize events do not. Native

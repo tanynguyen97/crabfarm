@@ -81,13 +81,7 @@ impl Drop for QueuedGuard {
 
 impl RunningGuard {
     fn new(node: &Arc<Node>, remote: bool) -> RunningGuard {
-        let c = if remote {
-            &node.running_remote
-        } else {
-            &node.running_local
-        };
-        c.fetch_add(1, Ordering::Relaxed);
-        node.status_changed();
+        node.update_running(remote, true);
         RunningGuard {
             node: node.clone(),
             remote,
@@ -97,13 +91,7 @@ impl RunningGuard {
 
 impl Drop for RunningGuard {
     fn drop(&mut self) {
-        let c = if self.remote {
-            &self.node.running_remote
-        } else {
-            &self.node.running_local
-        };
-        c.fetch_sub(1, Ordering::Relaxed);
-        self.node.status_changed();
+        self.node.update_running(self.remote, false);
     }
 }
 
