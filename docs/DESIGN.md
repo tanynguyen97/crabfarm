@@ -859,13 +859,13 @@ on an independent worker. Software updates always shows a Check for updates
 button, disabled while an update operation is active or a UI restart is pending.
 Manual checks do not require installer ownership or the sign-in data home and
 never modify the installation. Automatic checks remain limited to supported
-installations. Last checked shows the completion time of the latest automatic or
-manual check in the local time zone (including its UTC offset), including failed
+installations. Last checked shows the relative time since the latest automatic or
+manual check, including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit
 installation or session-only opt-in installation when the node is stopped.
-The updater never shuts down a running node for desktop updates: shutdown
-cancels jobs, so an idle snapshot is not a sufficient drain guarantee. A
+The updater can stop a running node for a confirmed desktop update: shutdown
+cancels jobs, so the confirmation is explicit and an idle snapshot is not a sufficient drain guarantee. A
 per-installation file lock serializes CLI and UI updates. The desktop verifies
 downloads, stages the installer payload in a private update directory (NSIS
 `/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI
@@ -875,8 +875,8 @@ and UI. Portable and Cargo locations replace only these four binaries, preservin
 unrelated files and any separately registered installation. Registered Windows
 setup folders also replace their installer files and update their registered version. A failed replacement attempts rollback and retains recovery
 copies; it is not a crash-atomic filesystem transaction. PATH, sign-in startup
-and farm configuration are unchanged. The UI offers a restart to load the new
-code and automatically restarts after an opted-in automatic installation; no
+and farm configuration are unchanged. The UI automatically restarts to load the new
+code after installation. A node stopped for a confirmed update is restarted after replacement; no
 new service or protocol change is required. Prereleases and dev/worktree UI builds remain ineligible for desktop installation.
 The CLI update command uses the same current-folder target. SHA256 checksums are obtained from the same HTTPS release,
 not a separate cryptographic signature trust root.

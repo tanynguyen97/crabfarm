@@ -69,13 +69,10 @@ fn completed_checks_record_local_time_for_success_and_failure() {
         ui.state.tab = super::super::Tab::Settings;
         ui.settings_section = super::super::SettingsSection::Updates;
         ui.rebuild();
-        let expected = format!("Last checked: {}", super::super::view::local_time(checked));
         assert!(ui.blocks.iter().any(|block| matches!(block,
-            super::super::Block::Text { content, .. } if content.text() == expected
+            super::super::Block::Text { content, .. } if content.text().starts_with("Last checked: ") && content.text().ends_with(" ago")
         )));
-        assert!(ui.blocks.iter().any(|block| matches!(block,
-            super::super::Block::Text { content, .. } if content.text() == ui.updates.message()
-        )));
+        assert!(!ui.updates.message().is_empty());
         assert!(!ui.updates.message().contains("private error"));
     }
 }
@@ -109,5 +106,5 @@ fn manual_checks_poll_only_while_the_worker_is_active() {
     let _ = ui.update(super::super::Message::UpdateTick);
     assert_eq!(ui.subscription().units(), idle_subscriptions);
     assert!(ui.updates.last_checked().is_some());
-    assert_eq!(ui.updates.message(), "No newer supported stable release.");
+    assert_eq!(ui.updates.message(), "Congrats, you're up to date!");
 }

@@ -98,7 +98,7 @@ impl Updates {
         });
     }
 
-    pub(super) fn install(&mut self) {
+    pub(super) fn install(&mut self, stop_running_node: bool) {
         if !self.supported || !self.can_install() {
             return;
         }
@@ -107,11 +107,11 @@ impl Updates {
         };
         self.message = "Preparing update…".into();
         self.installing = true;
-        self.auto_restart = self.auto_install;
+        self.auto_restart = true;
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
         std::thread::spawn(move || {
-            let result = update::apply_desktop(&release, |p| {
+            let result = update::apply_desktop(&release, stop_running_node, |p| {
                 let _ = sender.send(Event::Progress(p));
             });
             let _ = sender.send(Event::Installed(result));
@@ -132,7 +132,7 @@ impl Updates {
                             self.release = Some(release);
                             message
                         }
-                        Ok(None) => "No newer supported stable release.".into(),
+                        Ok(None) => "Congrats, you're up to date!".into(),
                         Err(_) => "Could not check for updates. Try again.".into(),
                     };
                 }
