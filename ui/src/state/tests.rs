@@ -564,6 +564,7 @@ fn every_status_reply_and_error_has_an_expiry() {
     }
     for failure in [
         Failure::Operation,
+        Failure::MachineTest,
         Failure::Snapshot,
         Failure::SaveAppearance,
         Failure::CacheLocation,
@@ -803,4 +804,63 @@ fn routing_worker_disconnect_clears_coverage_and_stops_immediate_wakes() {
     );
     state.tick_at(false, false, now + Duration::from_secs(15));
     assert!(state.next_wake(true, false).is_none());
+}
+
+#[test]
+fn machine_test_failure_after_background_reply_clears_only_running_indicator() {
+    use std::sync::mpsc;
+    let (started, events) = mpsc::channel();
+    let (release, waits) = mpsc::channel();
+    let worker = Worker::spawn(move |request| {
+        started.send(()).unwrap();
+        waits.recv_timeout(Duration::from_secs(5)).unwrap();
+        match request {
+            Request::Snapshot => Ok(Reply::Snapshot(snapshot())),
+            Request::MachineTest { .. } => anyhow::bail!("private path, environment, key or token"),
+            _ => panic!("unexpected request"),
+        }
+    });
+    let mut state = State::with_worker(worker);
+    let now = state.last_poll;
+    let peer = crabfarm::proto::NodeId([7; 16]);
+    let previous = (crabfarm::proto::NodeId([8; 16]), true);
+    state
+        .machine_tests
+        .insert(previous, (crabfarm::proto::MachineTestOutcome::Passed, 500));
+    state.checked = true;
+    state.maintenance_message = "existing checks".into();
+    state.tick_at(true, false, now + Duration::from_secs(3));
+    events.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(state.try_send(Request::MachineTest {
+        peer,
+        reverse: false
+    }));
+    state.testing_machine = Some((peer, false));
+    release.send(()).unwrap();
+    events.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(4));
+    assert!(
+        state.busy,
+        "older background reply must not complete the machine test"
+    );
+    assert_eq!(state.testing_machine, Some((peer, false)));
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.busy && Instant::now() < deadline {
+        state.tick_at(false, false, now + Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert!(!state.busy);
+    assert!(
+        state.testing_machine.is_none(),
+        "failed test must no longer appear to run"
+    );
+    assert_eq!(
+        state.message,
+        "Could not read the machine test result. Check node status and retry."
+    );
+    assert!(state.snapshot.is_some());
+    assert!(state.machine_tests.contains_key(&previous));
+    assert!(state.checked);
+    assert_eq!(state.maintenance_message, "existing checks");
 }

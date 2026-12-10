@@ -8,6 +8,7 @@ use std::sync::{
 
 pub(crate) enum Failure {
     Snapshot,
+    MachineTest,
     LoadAppearance,
     SaveAppearance,
     Operation,
@@ -54,6 +55,8 @@ impl Worker {
             while let Ok(request) = requests.recv() {
                 let failure = if matches!(request, Request::Snapshot) {
                     Failure::Snapshot
+                } else if matches!(request, Request::MachineTest { .. }) {
+                    Failure::MachineTest
                 } else if matches!(request, Request::RouteStatus(_)) {
                     Failure::RoutingStatus
                 } else if matches!(request, Request::RouteEnable { .. }) {

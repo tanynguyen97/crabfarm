@@ -1497,6 +1497,22 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     local.targets[0].push(mac);
     ui.state.snapshot.as_mut().unwrap().local = Some(local);
     ui.rebuild();
+    let _ = ui.update(Message::Act(Action::MachineTest(id, false)));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::MachineTest { peer, reverse: false }) if peer == id
+    ));
+    assert!(page_text(&ui).contains("Compiling remotely"));
+    replies
+        .send(Err(crate::state::Failure::MachineTest))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(ui.state.testing_machine.is_none());
+    assert_eq!(
+        ui.state.message,
+        "Could not read the machine test result. Check node status and retry."
+    );
+
     for reverse in [false, true] {
         assert!(enabled(&ui, reverse));
         let _ = ui.update(Message::Act(Action::MachineTest(id, reverse)));

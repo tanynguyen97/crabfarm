@@ -96,3 +96,21 @@ fn repository_routing_errors_never_expose_raw_diagnostics() {
         ));
     }
 }
+
+#[test]
+fn machine_test_errors_are_distinct_from_generic_operations() {
+    let worker = Worker::spawn(|_| anyhow::bail!("private path, environment, key or token"));
+    assert!(
+        worker
+            .try_send(Request::MachineTest {
+                peer: crabfarm::proto::NodeId([7; 16]),
+                reverse: false,
+            })
+            .is_ok()
+    );
+    let reply = worker
+        .receiver
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert!(matches!(reply, Err(Failure::MachineTest)));
+}

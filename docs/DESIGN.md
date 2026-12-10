@@ -298,6 +298,9 @@ resume on the destination, or a matching compiler/source host target is missing.
 Busy UI operations disable test actions with a waiting hint; a running test shows
 progress and its 90-second deadline. Independent last outcomes and elapsed times
 remain visible for the current UI session/identity, including after disconnects.
+If executing a machine test fails before a result is available, the UI ends its
+running indicator and displays the existing retry message; underlying error
+details are not exposed.
 Passed results use success color; other outcomes use attention color and explicit
 text. The shared test explanation follows the machine inventory. Tests run
 on the background worker. Authenticated local IPC `RunMachineTest` selects one
