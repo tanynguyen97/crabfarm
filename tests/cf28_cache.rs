@@ -2187,6 +2187,9 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
             .env("CARGO_TARGET_DIR", &target)
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_ENCODED_RUSTFLAGS", &flags)
+            // This fixture supplies exactly one controlled linker in its flags.
+            // Do not inherit a second linker option from the host build config.
+            .env_remove("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER")
             .env("RUSTC_WRAPPER", "")
             .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "")
             .env("CRABFARM_LOG", "debug");
