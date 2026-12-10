@@ -18,30 +18,36 @@ pub(super) fn build_mode(
     dir: &std::path::Path,
     mode: crabfarm::config::BuildMode,
 ) -> anyhow::Result<Reply> {
-    crabfarm::settings::set_build_mode(dir, mode)?;
-    Ok(settings_reply(crabfarm::settings::apply_build_mode(
-        dir, mode,
-    )))
+    crabfarm::settings::administrative_operation(dir, || {
+        crabfarm::settings::set_build_mode(dir, mode)?;
+        Ok(settings_reply(crabfarm::settings::apply_build_mode(
+            dir, mode,
+        )))
+    })?
 }
 
 pub(super) fn proc_macro_policy(
     dir: &std::path::Path,
     policy: crabfarm::config::ProcMacroPolicy,
 ) -> anyhow::Result<Reply> {
-    crabfarm::settings::set_proc_macro_policy(dir, policy)?;
-    Ok(settings_reply(crabfarm::settings::apply_proc_macro_policy(
-        dir, policy,
-    )))
+    crabfarm::settings::administrative_operation(dir, || {
+        crabfarm::settings::set_proc_macro_policy(dir, policy)?;
+        Ok(settings_reply(crabfarm::settings::apply_proc_macro_policy(
+            dir, policy,
+        )))
+    })?
 }
 
 pub(super) fn cache(
     dir: &std::path::Path,
     settings: crabfarm::settings::CacheSettings,
 ) -> anyhow::Result<Reply> {
-    crabfarm::settings::set_cache(dir, settings)?;
-    Ok(settings_reply(crabfarm::settings::apply_cache(
-        dir, settings,
-    )))
+    crabfarm::settings::administrative_operation(dir, || {
+        crabfarm::settings::set_cache(dir, settings)?;
+        Ok(settings_reply(crabfarm::settings::apply_cache(
+            dir, settings,
+        )))
+    })?
 }
 
 pub(super) fn capacity(
@@ -50,11 +56,13 @@ pub(super) fn capacity(
     local_slots: u32,
     accepting: bool,
 ) -> anyhow::Result<Reply> {
-    crabfarm::settings::set_capacity(dir, slots, local_slots, accepting)?;
-    Ok(settings_reply(crabfarm::settings::apply_capacity(
-        dir,
-        slots,
-        local_slots,
-        accepting,
-    )))
+    crabfarm::settings::administrative_operation(dir, || {
+        crabfarm::settings::set_capacity(dir, slots, local_slots, accepting)?;
+        Ok(settings_reply(crabfarm::settings::apply_capacity(
+            dir,
+            slots,
+            local_slots,
+            accepting,
+        )))
+    })?
 }

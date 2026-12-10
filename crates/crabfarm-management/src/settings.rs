@@ -1,6 +1,19 @@
 //! Local node settings shared by administration clients.
 use std::path::Path;
 
+/// Serialize a supported administrative save, reload and confirmation operation.
+pub fn administrative_operation<T>(dir: &Path, operation: impl FnOnce() -> T) -> anyhow::Result<T> {
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("settings-operation.lock"))?;
+    file.lock()?;
+    Ok(operation())
+}
+
 /// Persist the scheduling preference; call `apply` to update a running node.
 pub fn set_prefer_remote(dir: &Path, enabled: bool) -> anyhow::Result<()> {
     set_build_mode(dir, enabled.into())
@@ -15,7 +28,8 @@ pub fn set_build_mode(dir: &Path, mode: crate::config::BuildMode) -> anyhow::Res
 }
 
 fn write_mode(document: &mut toml_edit::DocumentMut, mode: crate::config::BuildMode) {
-    let mut value = toml_edit::Value::from(mode == crate::config::BuildMode::PreferRemote);
+    let (spelling, legacy) = crate::config::build_mode_config_values(mode);
+    let mut value = toml_edit::Value::from(legacy);
     if let Some(previous) = document
         .get("prefer_remote")
         .and_then(|item| item.as_value())
@@ -23,12 +37,7 @@ fn write_mode(document: &mut toml_edit::DocumentMut, mode: crate::config::BuildM
         *value.decor_mut() = previous.decor().clone();
     }
     document["prefer_remote"] = toml_edit::Item::Value(value);
-    let mut value = toml_edit::Value::from(match mode {
-        crate::config::BuildMode::Automatic => "automatic",
-        crate::config::BuildMode::PreferRemote => "prefer_remote",
-        crate::config::BuildMode::PreferLocal => "prefer_local",
-        crate::config::BuildMode::Adaptive => "adaptive",
-    });
+    let mut value = toml_edit::Value::from(spelling);
     if let Some(previous) = document.get("build_mode").and_then(|item| item.as_value()) {
         *value.decor_mut() = previous.decor().clone();
     }

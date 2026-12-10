@@ -159,3 +159,21 @@ fn extra_input_declarations_are_bounded_and_absolute() {
         );
     }
 }
+#[test]
+fn build_mode_editor_values_match_serialization_and_legacy_behavior() {
+    for (mode, spelling, legacy) in [
+        (BuildMode::Automatic, "automatic", false),
+        (BuildMode::PreferRemote, "prefer_remote", true),
+        (BuildMode::PreferLocal, "prefer_local", false),
+        (BuildMode::Adaptive, "adaptive", false),
+    ] {
+        let (actual, actual_legacy) = build_mode_config_values(mode);
+        assert_eq!((actual.as_str(), actual_legacy), (spelling, legacy));
+        let config: Config = toml::from_str(&format!(
+            "build_mode = '{actual}'\nprefer_remote = {actual_legacy}"
+        ))
+        .unwrap();
+        assert_eq!(config.build_mode(), mode);
+        assert_eq!(config.prefer_remote, legacy);
+    }
+}

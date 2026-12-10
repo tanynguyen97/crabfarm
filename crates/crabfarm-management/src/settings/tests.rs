@@ -273,3 +273,33 @@ fn proc_macro_policy_save_preserves_comments_and_is_usable_offline() {
         ApplyOutcome::SavedForNextStart
     );
 }
+#[test]
+fn administrative_operations_serialize_through_confirmation() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let first = std::thread::spawn(move || {
+        administrative_operation(&path, || {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        })
+        .unwrap();
+    });
+    entered_rx.recv().unwrap();
+    let path = dir.path().to_owned();
+    let (second_tx, second_rx) = mpsc::channel();
+    let second = std::thread::spawn(move || {
+        administrative_operation(&path, || second_tx.send(()).unwrap()).unwrap();
+    });
+    let early = second_rx.recv_timeout(Duration::from_millis(300));
+    release_tx.send(()).unwrap();
+    first.join().unwrap();
+    second.join().unwrap();
+    assert!(
+        early.is_err(),
+        "second operation entered before confirmation completed"
+    );
+}
