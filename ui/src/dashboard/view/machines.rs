@@ -402,12 +402,6 @@ impl Dashboard {
                     "Your machines will appear here after you create or join a farm."
                 },
             );
-        } else {
-            heading(b, "About connection tests");
-            note(
-                b,
-                "Each direction checks a tiny remote Rust compile and verifies the returned metadata. Tests use a serving slot, require a matching compiler and the source host target on the destination, and stop after 90 seconds.",
-            );
         }
         if snapshot.in_farm {
             heading(b, "Farm membership");
