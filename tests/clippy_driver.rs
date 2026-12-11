@@ -3,48 +3,56 @@ mod common;
 
 use common::{Behavior, FakeNode};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
-fn bounded(mut command: Command) -> Output {
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().expect("spawn probe child");
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let out = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut stdout, &mut bytes).unwrap();
-        bytes
-    });
-    let err = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut stderr, &mut bytes).unwrap();
-        bytes
-    });
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
+fn bounded(mut command: Command) -> crabfarm_platform::capture::Output {
+    capture(&mut command, Duration::from_secs(120)).expect("capture Clippy probe")
+}
+
+fn capture(
+    command: &mut Command,
+    timeout: Duration,
+) -> anyhow::Result<crabfarm_platform::capture::Output> {
+    crabfarm_platform::capture::run(command, timeout, 4 * 1024 * 1024)
+}
+
+fn pipe_child(mode: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--ignored", "--exact", "hold_probe_pipes"])
+        .env("CRABFARM_TEST_PIPE_CHILD", mode);
+    command
+}
+
+#[test]
+#[ignore = "subprocess fixture for the capture timeout test"]
+fn hold_probe_pipes() {
+    match std::env::var("CRABFARM_TEST_PIPE_CHILD").as_deref() {
+        Ok("parent") => {
+            // Deliberately leave a descendant holding the captured handles.
+            #[allow(clippy::zombie_processes)]
+            let _child = pipe_child("descendant").spawn().unwrap();
         }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("owned Clippy probe child exceeded 120s");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    Output {
-        status,
-        stdout: out.join().unwrap(),
-        stderr: err.join().unwrap(),
+        Ok("descendant") => std::thread::sleep(Duration::from_secs(4)),
+        _ => {}
     }
+}
+
+#[test]
+fn capture_times_out_when_an_exited_child_leaves_pipes_open() {
+    let Err(error) = capture(&mut pipe_child("parent"), Duration::from_secs(1)) else {
+        panic!("inherited pipes exceeded the capture deadline");
+    };
+    assert_eq!(
+        error.downcast_ref(),
+        Some(&std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
 }
 
 fn command(program: &Path, work: &Path, home: &Path) -> Command {
     let mut c = Command::new(program);
-    c.current_dir(work)
-        .env("CRABFARM_HOME", home)
-        .stdin(Stdio::null());
+    c.current_dir(work);
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
         if name.starts_with("CARGO_")

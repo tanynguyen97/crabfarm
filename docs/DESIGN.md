@@ -1501,11 +1501,15 @@ The independent physical-machine gate is specified in
 bounded offline two-library binary/test fixture against an independent local
 baseline at identical paths, preserving SHA-256 input/executable/dep-info hashes,
 structured diagnostics, returned local execution and exact remote/fallback
-counter deltas. `crabfarm-compiler`'s `msvc-profile` example obtains identities
-through production discovery, including ordered SDK/MSVC inputs. Operators must
-create a separate authenticated TLS farm, compare fresh identities on both physical
-hosts, review worker-side evidence, and run both directions. The current environment
-has an advertised Windows peer but no remote-management access to prepare and
+counter deltas. It uses disjoint evidence and farm-home trees and pins the fixture
+to the directly invoked Cargo and compiler from the profiled toolchain. The
+`msvc-profile` example rechecks the live production profile before and after each
+run, including ordered SDK/MSVC inputs. Automated evidence leaves the physical
+gate pending. Operators must attest the mapping between the independent profiles,
+physical assets and authenticated node identities, correlate fixture activity and
+the executable-specific `executable linking disabled` refusal, and sign off in
+both directions. The current environment has an advertised Windows peer but no
+remote-management access to prepare and
 inspect its isolated installation; this gate remains pending. Neither this harness
 nor its tests change production admission or enable executable caching.
 

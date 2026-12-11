@@ -265,9 +265,11 @@ The bounded [physical-machine procedure](MSVC-MACHINES.md) and
 profile identities, isolated mutually authenticated farm setup, a two-library
 binary/test chain, exact executable/dep-info hashes, structured diagnostics,
 returned local execution, freshness/clean rebuilds, and counted disabled-peer
-fallback. Run both directions and review physical asset identity and worker-side
-evidence. **Still pending:** this session sees an online Windows farm peer but
-has no remote-management access to prepare its isolated home or inspect its
+fallback. The fixture uses the freshly verified compiler and a disjoint evidence
+tree. Both directions require signed operator evidence tying the independent
+physical profiles to the authenticated workers, the fixture activity, and the
+specific disabled-linking refusal. **Still pending:** this session sees an online
+Windows farm peer but has no remote-management access to prepare its isolated home or inspect its
 SDK/profile and worker evidence. Existing shared farm configuration is untouched;
 no physical-machine equivalence is claimed and admission remains unchanged.
 

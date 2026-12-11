@@ -8,8 +8,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
+
+
+OPERATOR_EVIDENCE = (
+    "Attest separate physical assets and map each fresh profile to its node ID and certificate "
+    "fingerprint on the same authenticated validation farm, with matching public CA hashes.",
+    "Correlate the remote build, test compile and clean rebuild with the expected authenticated "
+    "worker's fixture activity, and confirm isolation and zero jobs for the fresh phase.",
+    "Correlate the fallback link_fixture executable job with the same worker's refusal "
+    "'executable linking disabled' and the submitter's successful local rerun.",
+    "Sign the reviewed evidence manifests for both directions before declaring the physical gate passed.",
+)
 
 
 def require(condition, message):
@@ -36,11 +49,16 @@ def validate_profiles(local, peer):
 
 
 def counters(text):
-    import re
-    match = re.search(r"jobs: (\d+) remote ok, (\d+) remote failed", text)
-    require(match is not None, "Status has no job counters")
-    require("compile cache: off" in text, "Disable cache in the isolated validation home")
-    require("1 of 1 peers online" in text, "Require exactly one authenticated peer online")
+    lines = text.splitlines()
+    require([line for line in lines if line.startswith("compile cache:")] == ["compile cache: off"],
+            "Disable cache in the isolated validation home")
+    farm = [line for line in lines if line.startswith("farm:")]
+    require(len(farm) == 1 and re.fullmatch(r"farm: 1 of 1 peers online, \d+ free remote slots", farm[0]),
+            "Require exactly one peer online")
+    jobs = [line for line in lines if line.startswith("jobs:")]
+    match = re.fullmatch(r"jobs: (\d+) remote ok, (\d+) remote failed, \d+ local, 0 running remote",
+                         jobs[0]) if len(jobs) == 1 else None
+    require(match is not None, "Status must report unambiguous counters and no running remote jobs")
     return tuple(map(int, match.groups()))
 
 
@@ -50,7 +68,7 @@ def check_delta(before, after, phase, mode):
     if mode == "remote":
         require(delta == (expected[phase], 0), f"{phase}: remote counters {delta}")
     else:
-        # The leaf and middle may delegate; the executable must fail admission and rerun locally.
+        # Aggregate prerequisite only. Operator evidence identifies the refused job and reason.
         require(delta == (2, 1), f"Counted linking fallback missing: {delta}")
     return delta
 
@@ -93,41 +111,96 @@ def artifacts(target):
     return {str(p.relative_to(target)): digest(p) for p in files}
 
 
+def disjoint_paths(root, home):
+    # Resolve the closest existing ancestor of a new root. Refuse ambiguous
+    # missing components which Win32 could later alias when mkdir creates them.
+    for path in (root, home):
+        require(path.is_absolute() and all(not part.endswith((".", " ")) and ":" not in part
+                                           for part in path.parts[1:]),
+                "Use absolute evidence and home paths without ambiguous components")
+    home = home.resolve(strict=True)
+    require(home.is_dir(), "Farm home must already exist as a directory")
+    prefix = root
+    missing = []
+    while True:
+        try:
+            prefix.lstat()
+        except FileNotFoundError:
+            require(prefix != prefix.parent, "Evidence volume is unavailable")
+            missing.append(prefix.name)
+            prefix = prefix.parent
+        else:
+            break
+    prefix = prefix.resolve(strict=True)
+    require(prefix.is_dir(), "Evidence root or its existing ancestor must be a directory")
+    # File IDs also catch case, drive-letter and mount aliases that may retain
+    # different spellings after resolve(). Check both directions for existing trees.
+    require(not any(home.samefile(path) for path in (prefix, *prefix.parents)) and
+            (missing or not any(prefix.samefile(path) for path in home.parents)),
+            "Farm home and evidence trees overlap")
+    return prefix.joinpath(*reversed(missing)), home
+
+
+def check_evidence_tree(directory):
+    for path in directory.iterdir():
+        info = path.lstat()
+        require(not stat.S_ISLNK(info.st_mode) and
+                not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                f"Evidence contains a symbolic link or reparse point: {path}")
+        if stat.S_ISDIR(info.st_mode):
+            check_evidence_tree(path)
+
+
 def run_gate(args):
     require(sys.platform == "win32", "Use two physical Windows x64 machines")
+    root, home = disjoint_paths(args.root, args.home)
+    require(args.crabfarm.is_absolute() and args.profile_probe.is_absolute(),
+            "Use absolute CLI and profile probe paths")
+    require(args.machine.strip() and args.peer_machine.strip() and
+            args.machine.strip().casefold() != args.peer_machine.strip().casefold(),
+            "Distinct physical asset labels required for the operator record")
     local = json.loads(args.identity.read_text(encoding="utf-8-sig"))
     peer = json.loads(args.peer_identity.read_text(encoding="utf-8-sig"))
     validate_profiles(local, peer)
-    require(args.machine != args.peer_machine, "Distinct operator-attested physical asset IDs required")
-    require(args.home.resolve() != args.root.resolve(), "Keep farm home separate from evidence")
-    require(args.root.is_absolute() and args.home.is_absolute() and args.crabfarm.is_absolute(),
-            "Use absolute evidence, home and executable paths")
-    args.root.mkdir(parents=True, exist_ok=True)
-    work = args.root / "fixture"
-    for parent in (args.root, *args.root.parents):
+    require(all(isinstance(local.get(key), str) and Path(local[key]).is_absolute()
+                for key in ("compiler", "linker")), "Expected absolute compiler and linker in local profile")
+    compiler = Path(local["compiler"]).resolve(strict=True)
+    cargo = compiler.with_name("cargo.exe")
+    require(cargo.is_file() and cargo.resolve(strict=True).parent == compiler.parent,
+            "Use the real cargo.exe adjacent to the profiled rustc.exe")
+
+    work = root / "fixture"
+    for parent in (work, *work.parents):
         require(not (parent / ".git").exists(), "Evidence root must be outside a checkout")
+        require(not any(os.path.lexists(parent / ".cargo" / name) for name in ("config", "config.toml")),
+                "Fixture must not inherit ancestor Cargo configuration")
+    root.mkdir(parents=True, exist_ok=True)
     if args.mode == "baseline":
-        require(not (args.home / "ipc.port").exists(), "Baseline home must have no node")
-        config = (args.home / "config.toml").read_text(encoding="utf-8-sig")
+        require(not any(root.iterdir()), "Baseline requires a new, empty evidence root")
+        require(not (home / "ipc.port").exists(), "Baseline home must have no node")
+        config = (home / "config.toml").read_text(encoding="utf-8-sig")
         import tomllib
         settings = tomllib.loads(config)
         require(settings.get("remote_linking") is True and settings.get("cache") is False
                 and settings.get("cache_worktrees") is False, "Baseline profile/cache settings missing")
-        require(not work.exists(), "Baseline requires a new evidence root")
         fixture(work)
+    else:
+        check_evidence_tree(root)
     require(work.is_dir(), "Run baseline first at the same absolute root")
-    report = args.root / args.mode
+    report = root / args.mode
     require(not report.exists(), "Phase evidence already exists; use a new root for a new run")
     report.mkdir()
-    env = os.environ.copy()
-    for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WORKSPACE_WRAPPER",
-                "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
-                "CRABFARM_BUILD_REPORT"):
-        env.pop(key, None)
+    cargo_home = report / "cargo-home"
+    cargo_home.mkdir()
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("CARGO_", "RUSTC", "RUSTUP_", "CRABFARM_"))
+           and key.upper() not in ("RUSTFLAGS", "RUSTDOC", "RUSTDOCFLAGS")}
+    require("RUSTC_BOOTSTRAP" not in os.environ, "Unset RUSTC_BOOTSTRAP before profiling")
     # Only the fixture bypasses the installed inner cache. Repository checks still self-host.
-    env.update(CRABFARM_HOME=str(args.home.resolve()), RUSTC_WRAPPER="",
-               CRABFARM_INNER_WRAPPER="", CARGO_NET_OFFLINE="true",
-               CARGO_INCREMENTAL="0", CARGO_TARGET_DIR=str((work / "target").resolve()),
+    env.update(CRABFARM_HOME=str(home), CRABFARM_REAL_CARGO=str(cargo),
+               RUSTC=str(compiler), RUSTC_WRAPPER="", RUSTC_WORKSPACE_WRAPPER="",
+               CRABFARM_INNER_WRAPPER="", CARGO_HOME=str(cargo_home), CARGO_NET_OFFLINE="true",
+               CARGO_INCREMENTAL="0", CARGO_TARGET_DIR=str(work / "target"),
                CARGO_ENCODED_RUSTFLAGS="\x1f".join((f'-Clinker={local["linker"]}',
                    "-Clink-arg=/Brepro", "-Clink-arg=/DEBUG:NONE")))
     index = 0
@@ -154,15 +227,26 @@ def run_gate(args):
     def status():
         return counters(owned([args.crabfarm, "status"], "status", 30))
 
-    summary = {"schema": 1, "machine": args.machine, "peer_machine": args.peer_machine,
+    def check_fresh_profile(label):
+        fresh = json.loads(owned([args.profile_probe, compiler], label))
+        require(fresh == local, f"{label}: fresh production profile differs from --identity")
+        validate_profiles(fresh, peer)
+
+    check_fresh_profile("profile-before")
+    summary = {"schema": 2, "machine": args.machine, "peer_machine": args.peer_machine,
                "mode": args.mode, "profile": local, "peer_profile": peer,
-               "rustc_vV": owned([local["compiler"], "-vV"], "rustc", 30),
+               "automated_checks": "complete", "physical_gate": "pending_operator_review",
+               "required_operator_evidence": OPERATOR_EVIDENCE,
+               "rustc_vV": owned([compiler, "-vV"], "rustc", 30),
+               "cargo_sha256": digest(cargo), "profile_probe_sha256": digest(args.profile_probe),
                "crabfarm_sha256": digest(args.crabfarm), "phases": {}}
     reference = None
     if args.mode != "baseline":
-        reference = json.loads((args.root / "baseline/summary.json").read_text())
-        require(reference["profile"] == local, "Baseline identity changed")
-        require(reference["crabfarm_sha256"] == summary["crabfarm_sha256"], "Binary changed since baseline")
+        reference = json.loads((root / "baseline/summary.json").read_text(encoding="utf-8"))
+        require(reference.get("schema") == summary["schema"], "Run a new baseline with this harness")
+        for key in ("profile", "peer_profile", "machine", "peer_machine", "rustc_vV",
+                    "cargo_sha256", "profile_probe_sha256", "crabfarm_sha256"):
+            require(reference.get(key) == summary[key], f"{key} changed since baseline")
     phases = ("build",) if args.mode == "fallback" else ("build", "test", "fresh", "rebuild")
     for phase in phases:
         target = work / "target"
@@ -194,14 +278,19 @@ def run_gate(args):
                                if p.is_file() and "target" not in p.relative_to(work).parts}
     if reference is not None:
         require(summary["inputs_sha256"] == reference["inputs_sha256"], "Fixture inputs changed")
+    check_fresh_profile("profile-after")
+    for path, key in ((cargo, "cargo_sha256"), (args.crabfarm, "crabfarm_sha256"),
+                      (args.profile_probe, "profile_probe_sha256")):
+        require(digest(path) == summary[key], f"{key} changed during the run")
     (report / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"{args.mode}: passed; evidence: {report}. Physical-machine and TLS checklist still requires review.")
+    print(f"{args.mode}: automated checks complete. Evidence: {report}.")
+    print("Physical gate PENDING. Signed operator evidence is required for both directions.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("baseline", "remote", "fallback"))
-    for name in ("root", "home", "identity", "peer-identity", "crabfarm"):
+    for name in ("root", "home", "identity", "peer-identity", "crabfarm", "profile-probe"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--machine", required=True)
     parser.add_argument("--peer-machine", required=True)

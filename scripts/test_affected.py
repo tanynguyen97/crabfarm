@@ -19,6 +19,11 @@ GLOBAL = {"Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain",
           "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml",
           ".cargo/config.example.toml"}
 DOC_TEST = {"docs/GETTING-STARTED.md", "website/guide.html"}
+# These scripts are executed by the compiler's Windows library tests.
+RUNTIME_TEST_INPUTS = dict.fromkeys(
+    (f"scripts/probe-msvc-{name}.ps1" for name in ("cdylib", "dylib", "native-inputs")),
+    "crates/crabfarm-compiler/src/msvc_linking/tests.rs",
+)
 CI_TOOLING = {'.github/workflows/ci.yml', '.github/workflows/release.yml',
               'scripts/ci_plan.py', 'scripts/check_release_ci.py',
               'scripts/test_ci_gates.py', 'scripts/test_ci_workflow.py'}
@@ -37,7 +42,7 @@ def ui_asset(path):
 
 def package_input(path):
     return (path.endswith(".rs") or Path(path).name in {"Cargo.toml", "Cargo.lock"}
-            or "/tests/" in "/" + path or path in DOC_TEST or ui_asset(path))
+             or "/tests/" in "/" + path or path in DOC_TEST or path in RUNTIME_TEST_INPUTS or ui_asset(path))
 
 
 def ui_worktree_target(root, metadata):
@@ -187,6 +192,7 @@ def build_workspace_plan(root, files, metadata, *, verify=False):
         # Keep docs and non-Rust ancillary files out of the package test gate.
         if not package_input(path):
             continue
+        path = RUNTIME_TEST_INPUTS.get(path, path)
         absolute = (root / path).resolve()
         candidates = [pid for pid, directory in directories.items() if absolute.is_relative_to(directory)]
         if path.startswith("crates/") and not any(directories[pid] != root for pid in candidates):

@@ -213,6 +213,20 @@ class WorkspaceTests(unittest.TestCase):
             ["cargo", "test", "--locked", "-p", "core", "--lib"],
         ])
 
+    def test_runtime_msvc_probe_selects_compiler_and_verify_consumers(self):
+        compiler = self.metadata["packages"][0]
+        compiler["name"] = "crabfarm-compiler"
+        compiler["manifest_path"] = str(self.root / "crates/crabfarm-compiler/Cargo.toml")
+        self.metadata["packages"][1]["dependencies"] = [{"path": str(self.root / "crates/crabfarm-compiler")}]
+        for name in ("cdylib", "dylib", "native-inputs"):
+            with self.subTest(probe=name):
+                path = f"scripts/probe-msvc-{name}.ps1"
+                self.assertIn(["cargo", "test", "--locked", "-p", "crabfarm-compiler", "--lib"], self.plan(path))
+                plan = self.plan(path, verify=True)
+                self.assertIn(["cargo", "test", "--locked", "-p", "crabfarm-compiler"], plan)
+                self.assertIn(["cargo", "check", "--locked", "-p", "node", "--all-targets"], plan)
+                self.assertFalse(any("cli" in cmd for cmd in plan))
+
     def test_verify_checks_direct_consumers_without_retesting_them(self):
         plan = self.plan("crates/core/src/lib.rs", verify=True)
         self.assertIn(["cargo", "check", "--locked", "-p", "node", "--all-targets"], plan)
