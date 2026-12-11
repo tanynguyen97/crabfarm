@@ -2,6 +2,18 @@ use super::*;
 
 impl Dashboard {
     pub(super) fn open_dialog(&mut self, dialog: Dialog) -> Task<Message> {
+        if let Dialog::Confirm(Confirmation::RepositoryTest(index, _)) = dialog {
+            let Some(repository) = self
+                .state
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.repositories.get(index))
+            else {
+                return Task::none();
+            };
+            self.project = repository.path.display().to_string();
+            self.state.select_repository(self.selected_repository());
+        }
         if matches!(dialog, Dialog::Setup | Dialog::JoinFarm) {
             self.code.zeroize();
             self.code_generation += 1;
@@ -106,6 +118,12 @@ impl Dashboard {
                 path: self.project.trim().into(),
                 enabled,
             },
+            Some(Dialog::Confirm(Confirmation::RepositoryTest(_, demo))) => {
+                Request::RepositoryTest {
+                    path: self.project.trim().into(),
+                    demo,
+                }
+            }
             Some(Dialog::Confirm(c)) => c.request(),
             _ => return false,
         };
@@ -270,6 +288,9 @@ impl Dashboard {
             }
             Dialog::Confirm(c) => {
                 heading(&mut b, c.title());
+                if matches!(c, Confirmation::RepositoryTest(_, _)) {
+                    note(&mut b, &self.project);
+                }
                 note(&mut b, c.message());
             }
             Dialog::Invite => {

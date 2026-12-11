@@ -35,6 +35,7 @@ impl StartupUnavailable {
 }
 
 pub struct Snapshot {
+    pub repositories: Vec<crabfarm::repositories::Repository>,
     pub in_farm: bool,
     pub can_invite: bool,
     pub invite_addresses: Vec<String>,
@@ -90,6 +91,10 @@ impl Snapshot {
 }
 
 pub enum Request {
+    RepositoryTest {
+        path: std::path::PathBuf,
+        demo: bool,
+    },
     RouteEnable {
         path: std::path::PathBuf,
         enabled: bool,
@@ -136,6 +141,10 @@ pub enum Request {
 }
 
 pub enum Reply {
+    RepositoryTest {
+        path: std::path::PathBuf,
+        message: &'static str,
+    },
     Appearance(crate::model::Appearance),
     AppearanceSaved,
     MachineTest {
@@ -168,8 +177,15 @@ pub enum Reply {
 pub fn execute(request: Request) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
+        Request::RepositoryTest { path, demo } => {
+            let message = crabfarm::repositories::test(&dir, &path, &cli_executable()?, demo)?;
+            Ok(Reply::RepositoryTest { path, message })
+        }
         Request::RouteEnable { path, enabled } => routing::enable(&dir, &path, enabled),
         Request::RouteStatus(path) => {
+            if crabfarm::route::common_dir(&path).is_some() {
+                crabfarm::repositories::remember(&dir, &path)?;
+            }
             Ok(Reply::RoutingStatus(crabfarm::route::status(&dir, &path)))
         }
         Request::RouteInstall(enabled) => routing::install(&dir, enabled),

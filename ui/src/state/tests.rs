@@ -2,6 +2,7 @@ use super::*;
 
 fn snapshot() -> Box<Snapshot> {
     Box::new(Snapshot {
+        repositories: vec![],
         in_farm: true,
         can_invite: true,
         invite_addresses: vec![],

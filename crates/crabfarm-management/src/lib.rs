@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod doctor;
 pub mod enable;
 pub mod farm_admin;
+pub mod repositories;
 pub mod route;
 pub mod service;
 pub mod settings;

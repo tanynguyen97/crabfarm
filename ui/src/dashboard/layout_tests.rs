@@ -17,6 +17,7 @@ fn styled_renderer() -> iced::Renderer {
 fn fixture() -> Dashboard {
     let (mut state, _, _) = State::for_test();
     state.snapshot = Some(Box::new(backend::Snapshot {
+        repositories: vec![],
         in_farm: false,
         can_invite: false,
         invite_addresses: vec![],
@@ -437,7 +438,7 @@ fn longest_local_reason_fits_its_column() {
 #[test]
 fn dispatcher_controls_have_a_visible_card_without_disclosure_controls() {
     let mut ui = fixture();
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     let renderer = styled_renderer();
     for details in [false, true] {
@@ -946,6 +947,8 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                 let path = std::path::PathBuf::from(directory).join(format!(
                     "{}-{width}x{height}-{}-{}.rgba",
                     match dialog {
+                        Some(Dialog::Confirm(Confirmation::RepositoryTest(_, demo))) =>
+                            format!("RepositoryTest-{demo}"),
                         Some(Dialog::Setup) => "Setup".into(),
                         Some(Dialog::JoinFarm) => "Join".into(),
                         Some(Dialog::Invite) => "Invite".into(),

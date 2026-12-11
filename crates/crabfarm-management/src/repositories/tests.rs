@@ -1,0 +1,126 @@
+use super::*;
+
+fn git(path: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    isolate_git(&mut command);
+    let output = command.current_dir(path).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn checked_repositories_survive_restart_and_disabled_entries_are_retained() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    remember(&home, &repo).unwrap();
+    let entries = list(&home).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].enabled);
+    crate::route::set_enabled(&home, &repo, true).unwrap();
+    remember(&home, &repo).unwrap();
+    assert_eq!(list(&home).unwrap().len(), 1);
+    assert!(list(&home).unwrap()[0].enabled);
+    crate::route::set_enabled(&home, &repo, false).unwrap();
+    assert!(!list(&home).unwrap()[0].enabled);
+}
+
+#[test]
+fn invalid_paths_are_not_remembered() {
+    let temp = tempfile::tempdir().unwrap();
+    assert!(remember(temp.path(), Path::new("relative")).is_err());
+    assert!(remember(temp.path(), temp.path()).is_err());
+    assert!(list(temp.path()).unwrap().is_empty());
+}
+
+#[test]
+fn demo_is_small_isolated_and_cleaned_after_success_or_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    std::fs::write(repo.join("keep.txt"), "user content").unwrap();
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "fixture",
+        ],
+    );
+    let other = temp.path().join("other-worktree");
+    git(
+        &repo,
+        &["worktree", "add", "--detach", other.to_str().unwrap()],
+    );
+    remember(&home, &repo).unwrap();
+    remember(&home, &other).unwrap();
+    assert_eq!(list(&home).unwrap().len(), 1);
+    git(&repo, &["worktree", "remove", other.to_str().unwrap()]);
+    assert!(!list(&home).unwrap()[0].available);
+    for success in [false, true] {
+        let result = probe(&home, &repo, true, |cwd, target| {
+            assert_ne!(cwd, repo);
+            assert!(crate::route::common_dir(cwd) == crate::route::common_dir(&repo));
+            assert!(cwd.join("src/lib.rs").is_file());
+            assert!(!cwd.join("keep.txt").exists());
+            std::fs::create_dir_all(target)?;
+            std::fs::write(target.join("generated"), "temporary")?;
+            anyhow::ensure!(success, "simulated compile failure");
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), success);
+        assert_eq!(
+            std::fs::read_dir(home.join("repository-tests"))
+                .unwrap()
+                .count(),
+            0
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("keep.txt")).unwrap(),
+            "user content"
+        );
+        let mut command = Command::new("git");
+        isolate_git(&mut command);
+        let worktrees = command
+            .current_dir(&repo)
+            .args(["worktree", "list", "--porcelain"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(worktrees.stdout)
+                .unwrap()
+                .matches("worktree ")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn cli_opt_ins_are_imported_without_ui_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    crate::route::set_enabled(&home, &repo, true).unwrap();
+    let entries = list(&home).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].enabled && entries[0].available);
+    crate::route::set_enabled(&home, &repo, false).unwrap();
+    let entries = list(&home).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].enabled);
+}

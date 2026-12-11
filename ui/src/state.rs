@@ -31,6 +31,7 @@ pub enum Dialog {
 
 #[derive(Clone, Copy)]
 pub enum Confirmation {
+    RepositoryTest(usize, bool),
     RouteInstall(bool),
     ClearCache,
     Startup(bool),
@@ -47,6 +48,8 @@ enum RequestContext {
 }
 
 pub struct State {
+    testing_repository: Option<std::path::PathBuf>,
+    pub repository_tests: std::collections::HashMap<std::path::PathBuf, &'static str>,
     pub routing: Option<crabfarm::route::Status>,
     pub enabling_routing: bool,
     routing_repository: Option<std::path::PathBuf>,
@@ -150,6 +153,8 @@ impl State {
 
     fn with_worker(worker: Worker) -> Self {
         Self {
+            testing_repository: None,
+            repository_tests: Default::default(),
             routing: None,
             enabling_routing: false,
             routing_repository: None,
@@ -261,8 +266,19 @@ impl State {
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
         let appearance_save = matches!(request, Request::SaveAppearance(_));
+        let repository_test = match &request {
+            Request::RepositoryTest { path, .. } => Some(path.clone()),
+            _ => None,
+        };
         match self.worker.try_send(request) {
             Ok(()) => {
+                if let Some(path) = repository_test {
+                    self.repository_tests.remove(&path);
+                    self.testing_repository = Some(path);
+                    self.set_progress_message(
+                        "Running repository compile test… (120-second limit)",
+                    );
+                }
                 let context = if appearance_save {
                     self.appearance_save = true;
                     RequestContext::AppearanceSave
@@ -288,6 +304,7 @@ impl State {
     }
 
     fn worker_disconnected(&mut self, now: Instant) {
+        self.testing_repository = None;
         self.testing_machine = None;
         self.machine_tests.clear();
         self.worker_available = false;
@@ -372,6 +389,19 @@ impl State {
             }
             let accept_invite = matches!(context, RequestContext::Foreground { invite_generation: Some(generation) } if generation == self.dialog_generation);
             match reply {
+                Err(Failure::RepositoryTest) => {
+                    let message = "Repository test failed, timed out, or could not clean up. Check the installed compiler, library target, offline dependencies and node status. No remote success was recorded.";
+                    if let Some(path) = self.testing_repository.take() {
+                        self.repository_tests.insert(path, message);
+                    }
+                    self.set_error_message(message, now);
+                }
+                Ok(Reply::RepositoryTest { path, message }) => {
+                    self.testing_repository = None;
+                    self.repository_tests.insert(path, message);
+                    self.set_message(message, now);
+                    self.send(Request::Snapshot);
+                }
                 Ok(Reply::Appearance(value)) => {
                     if self.pending_appearance.is_none() {
                         self.theme = value.theme;
@@ -696,6 +726,7 @@ impl State {
 impl Confirmation {
     pub fn title(self) -> &'static str {
         match self {
+            Self::RepositoryTest(_, _) => "Run repository compile test?",
             Self::RouteInstall(true) => "Install Cargo dispatcher?",
             Self::RouteInstall(false) => "Remove Cargo dispatcher?",
             Self::ClearCache => "Clear local cache?",
@@ -707,6 +738,12 @@ impl Confirmation {
 
     pub fn message(self) -> &'static str {
         match self {
+            Self::RepositoryTest(_, true) => {
+                "Create a temporary detached Git worktree with a tiny no-std demo and check it through Crabfarm? Only the generated worktree and outputs are removed. Requires an existing commit and installed compiler. No remote success is inferred from local fallback."
+            }
+            Self::RepositoryTest(_, false) => {
+                "Check this trusted repository through Crabfarm? Cargo may execute its build scripts. Uses --locked --offline, fresh temporary outputs and a 120-second deadline. Requires an installed compiler and cached dependencies. Local fallback is allowed. Cargo may write generated files in the repository."
+            }
             Self::RouteInstall(true) => {
                 "Install a Cargo dispatcher without replacing Rustup? On Windows this prepends its directory to your user PATH. On macOS/Linux it prints a PATH setup line; no shell profile is edited. This adds only cargo, not the crabfarm command: use crabfarm path add for that. Repositories remain disabled until you opt them in. Restart terminals and this app, then check routing."
             }
@@ -728,6 +765,7 @@ impl Confirmation {
 
     pub fn request(self) -> Request {
         match self {
+            Self::RepositoryTest(_, _) => unreachable!("repository tests require a captured path"),
             Self::RouteInstall(enabled) => Request::RouteInstall(enabled),
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),

@@ -40,14 +40,16 @@ pub fn overview(peers: &[Peer], live: bool) -> Overview {
 pub enum Tab {
     Overview,
     Machines,
+    Repositories,
     Activity,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Overview,
         Self::Machines,
+        Self::Repositories,
         Self::Activity,
         Self::Settings,
     ];
@@ -55,6 +57,7 @@ impl Tab {
         match self {
             Self::Overview => "Overview",
             Self::Machines => "Machines",
+            Self::Repositories => "Repositories",
             Self::Activity => "Activity",
             Self::Settings => "Settings",
         }

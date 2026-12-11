@@ -9,6 +9,58 @@ impl Dashboard {
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
+        if matches!(s.tab, crate::model::Tab::Repositories) {
+            heading(b, "Remembered repositories");
+            note(
+                b,
+                "Valid repositories checked here and existing enabled repositories are remembered on this machine. Test actions may run trusted build scripts and use fresh, temporary outputs (120-second limit). Local fallback is allowed and is not reported as remote success.",
+            );
+            if let Some(snapshot) = &s.snapshot {
+                if snapshot.repositories.is_empty() {
+                    note(
+                        b,
+                        "No remembered repositories yet. Choose a repository below to check it.",
+                    );
+                }
+                for (index, repository) in snapshot.repositories.iter().enumerate() {
+                    heading(b, &repository.path.display().to_string());
+                    note(
+                        b,
+                        if !repository.available {
+                            "Unavailable · choose an existing worktree to check again"
+                        } else if repository.enabled {
+                            "Enabled for Cargo routing"
+                        } else {
+                            "Checked Git repository · routing disabled"
+                        },
+                    );
+                    buttons(
+                        b,
+                        vec![
+                            ("Manage", Action::SelectRepository(index), enabled),
+                            (
+                                "Test repository…",
+                                Action::Confirm(Confirmation::RepositoryTest(index, false)),
+                                enabled && repository.available && repository.enabled,
+                            ),
+                            (
+                                "Test demo worktree…",
+                                Action::Confirm(Confirmation::RepositoryTest(index, true)),
+                                enabled && repository.available && repository.enabled,
+                            ),
+                        ],
+                    );
+                    if let Some(message) = s.repository_tests.get(&repository.path) {
+                        note(b, *message);
+                    }
+                }
+            } else {
+                note(
+                    b,
+                    "Repository inventory is unavailable. Waiting for status.",
+                );
+            }
+        }
         let issues = s
             .findings
             .iter()

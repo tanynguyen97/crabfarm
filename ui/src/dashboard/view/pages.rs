@@ -131,6 +131,7 @@ impl Dashboard {
                 }
             }
             Tab::Machines => self.compose_machines(&mut b),
+            Tab::Repositories => self.compose_projects(&mut b),
             Tab::Settings => self.compose_settings(&mut b),
             Tab::Activity => self.compose_activity(&mut b),
         }

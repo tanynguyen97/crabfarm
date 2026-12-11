@@ -74,9 +74,15 @@ fn empty_and_overcommitted_farms_are_safe() {
 }
 
 #[test]
-fn main_navigation_keeps_configuration_under_settings() {
+fn main_navigation_places_repositories_after_machines() {
     assert_eq!(
         Tab::ALL.into_iter().map(Tab::title).collect::<Vec<_>>(),
-        vec!["Overview", "Machines", "Activity", "Settings"]
+        vec![
+            "Overview",
+            "Machines",
+            "Repositories",
+            "Activity",
+            "Settings"
+        ]
     );
 }

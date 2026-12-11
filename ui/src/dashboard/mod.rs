@@ -52,6 +52,7 @@ pub(super) enum Action {
     Maintenance,
     DiagnosticDetails,
     Browse,
+    SelectRepository(usize),
     OpenCache,
     ChangeCache,
     BrowseCache,
@@ -236,6 +237,7 @@ pub(super) enum SettingsSection {
     #[default]
     Appearance,
     Builds,
+    // Internal shortcut target for existing diagnostic links, not a Settings subtab.
     CargoRouting,
     Cache,
     Startup,
@@ -243,10 +245,9 @@ pub(super) enum SettingsSection {
 }
 
 impl SettingsSection {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Appearance,
         Self::Builds,
-        Self::CargoRouting,
         Self::Cache,
         Self::Startup,
         Self::Updates,
@@ -917,6 +918,9 @@ impl Dashboard {
                 }
             }
             Action::Tab(tab) => {
+                if tab == Tab::Settings && self.settings_section == SettingsSection::CargoRouting {
+                    self.settings_section = SettingsSection::Appearance;
+                }
                 if self.state.tab != tab {
                     self.show_back_to_top = false;
                 }
@@ -926,8 +930,16 @@ impl Dashboard {
                 if self.state.tab != Tab::Settings || self.settings_section != section {
                     self.show_back_to_top = false;
                 }
-                self.state.tab = Tab::Settings;
-                self.settings_section = section;
+                self.state.tab = if section == SettingsSection::CargoRouting {
+                    Tab::Repositories
+                } else {
+                    Tab::Settings
+                };
+                self.settings_section = if section == SettingsSection::CargoRouting {
+                    SettingsSection::Appearance
+                } else {
+                    section
+                };
             }
             Action::FarmMap => self.farm_map = !self.farm_map,
             Action::PeerDetails(id) => {
@@ -1088,6 +1100,17 @@ impl Dashboard {
                     },
                     Message::Folder,
                 );
+            }
+            Action::SelectRepository(index) => {
+                if let Some(repository) = self
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.repositories.get(index))
+                {
+                    self.project = repository.path.display().to_string();
+                    self.state.select_repository(self.selected_repository());
+                }
             }
             Action::OpenCache => self.state.send(Request::OpenCache),
             Action::ChangeCache => return self.open_dialog(Dialog::ChangeCache),

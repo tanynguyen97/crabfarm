@@ -7,6 +7,7 @@ fn fixture() -> (Dashboard, std::sync::mpsc::Receiver<Request>) {
 
 pub(super) fn snapshot() -> backend::Snapshot {
     backend::Snapshot {
+        repositories: vec![],
         in_farm: false,
         can_invite: false,
         invite_addresses: vec![],
@@ -19,6 +20,31 @@ pub(super) fn snapshot() -> backend::Snapshot {
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
     }
+}
+
+#[test]
+fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing() {
+    let (state, requests, _) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: std::env::temp_dir().join("trusted-repository"),
+        enabled: true,
+        available: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Repositories)));
+    assert!(page_text(&ui).contains("trusted-repository"));
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::Confirm(Confirmation::RepositoryTest(0, true))) && *enabled))));
+    let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
+        0, true,
+    ))));
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::Submit));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RepositoryTest { demo: true, .. })
+    ));
 }
 
 fn page_text(ui: &Dashboard) -> String {
@@ -228,7 +254,6 @@ fn every_page_composes_without_farm_operations() {
     let headings = [
         "Appearance",
         "Node capacity",
-        "Keep your setup ready",
         "Cache settings",
         "Startup at sign-in",
         "Software updates",
@@ -391,6 +416,7 @@ fn text_selection_actions_cannot_edit_metadata() {
 fn invitations_never_enter_general_selection_content() {
     let (mut ui, _) = fixture();
     ui.state.snapshot = Some(Box::new(backend::Snapshot {
+        repositories: vec![],
         in_farm: true,
         can_invite: true,
         invite_addresses: vec![],
@@ -446,6 +472,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
     let (mut state, _, _) = State::for_test();
     state.tab = Tab::Activity;
     state.snapshot = Some(Box::new(backend::Snapshot {
+        repositories: vec![],
         in_farm: true,
         can_invite: false,
         invite_addresses: vec![],
@@ -529,6 +556,7 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
     let (mut ui, _) = fixture();
     ui.state.tab = Tab::Activity;
     ui.state.snapshot = Some(Box::new(backend::Snapshot {
+        repositories: vec![],
         in_farm: true,
         can_invite: false,
         invite_addresses: vec![],
@@ -589,7 +617,7 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
 fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.state.findings = vec![Finding {
         level: Level::Ok,
@@ -652,7 +680,7 @@ fn changing_repository_clears_previous_readiness_and_findings() {
 #[test]
 fn dispatcher_controls_are_visible_in_their_own_section_before_repository() {
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.rebuild();
     assert!(!page_text(&ui).contains("Advanced controls"));
@@ -686,7 +714,7 @@ fn dispatcher_controls_are_visible_in_their_own_section_before_repository() {
 #[test]
 fn diagnostic_details_expand_without_hiding_dispatcher_controls_or_backend_operations() {
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.rebuild();
     let routing_controls = |ui: &Dashboard| {
@@ -1901,7 +1929,7 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
 #[test]
 fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.project = "fixture-repository".into();
     for registered in [false, true] {
@@ -1955,7 +1983,7 @@ fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
 fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
     let (state, requests, replies) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.project = "fixture-repository".into();
     ui.state.routing = Some(repository_status(false));
@@ -2009,7 +2037,7 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
 #[test]
 fn repository_controls_require_known_status_and_are_disabled_while_busy() {
     let (mut ui, _) = fixture();
-    ui.state.tab = Tab::Settings;
+    ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.project = "fixture-repository".into();
     for status in [None, Some(Default::default())] {

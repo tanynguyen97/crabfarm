@@ -60,6 +60,10 @@ impl widget::canvas::Program<Message> for NavIcon {
                     frame.stroke(&Path::circle(iced::Point::new(x, y), 2.5), stroke);
                 }
             }
+            Tab::Repositories => {
+                frame.stroke(&rectangle(1., 5., 16., 11.), stroke);
+                frame.stroke(&rectangle(1., 2., 7., 3.), stroke);
+            }
         }
         vec![frame.into_geometry()]
     }

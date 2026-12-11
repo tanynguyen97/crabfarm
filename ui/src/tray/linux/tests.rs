@@ -36,6 +36,7 @@ fn activation_and_every_menu_item_wake_the_ui_without_a_display() {
             "Open Crabfarm UI",
             "Overview",
             "Machines",
+            "Repositories",
             "Activity",
             "Settings",
             "Status: Stopped",

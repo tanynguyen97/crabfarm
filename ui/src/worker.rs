@@ -9,6 +9,7 @@ use std::sync::{
 pub(crate) enum Failure {
     Snapshot,
     MachineTest,
+    RepositoryTest,
     LoadAppearance,
     SaveAppearance,
     Operation,
@@ -57,6 +58,8 @@ impl Worker {
                     Failure::Snapshot
                 } else if matches!(request, Request::MachineTest { .. }) {
                     Failure::MachineTest
+                } else if matches!(request, Request::RepositoryTest { .. }) {
+                    Failure::RepositoryTest
                 } else if matches!(request, Request::RouteStatus(_)) {
                     Failure::RoutingStatus
                 } else if matches!(request, Request::RouteEnable { .. }) {

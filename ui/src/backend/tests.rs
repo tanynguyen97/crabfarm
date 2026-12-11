@@ -23,6 +23,7 @@ fn covered_home_allows_startup_and_propagates_results() {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        repositories: vec![],
         in_farm: true,
         can_invite: true,
         invite_addresses: vec![],

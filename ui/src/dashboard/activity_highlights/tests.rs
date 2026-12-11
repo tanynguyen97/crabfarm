@@ -15,6 +15,7 @@ fn job(id: u8, state: JobState) -> JobActivity {
 
 fn snapshot(jobs: Vec<JobActivity>) -> Snapshot {
     Snapshot {
+        repositories: vec![],
         in_farm: true,
         can_invite: false,
         invite_addresses: vec![],

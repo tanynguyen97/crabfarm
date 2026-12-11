@@ -289,6 +289,23 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 
 ## Desktop companion (development)
 
+Repositories is a top-level tab immediately after Machines; repository selection,
+maintenance, dispatcher controls and setup checks live there rather than Settings.
+Management persists checked Git repositories in a private machine-home inventory,
+deduplicated by canonical Git common directory, and imports existing CLI routing
+registrations. Disabled entries remain remembered; unavailable paths are labeled
+without silently changing their registrations. The inventory refreshes with status.
+Each available enabled repository offers explicit confirmed Cargo checks
+and a tiny no-std demo in a temporary detached, no-checkout Git worktree. Probes
+use the companion `crabfarm cargo`, fresh temporary outputs, offline dependencies,
+two Cargo jobs and a 120-second process-tree deadline. Repository checks are
+locked and may execute trusted build scripts; demo probes need an existing HEAD.
+Only the probe's generated worktree/output are cleaned up. They do not change
+startup, routing or farm membership. Passed checks allow normal local fallback
+and explicitly do not claim remote execution; Activity remains the routing record.
+Raw compiler output is neither logged nor displayed. Last probe messages remain
+per repository for the UI session, while the inventory survives app restarts.
+
 The serial background worker completes requests in the order it accepted them. The UI tracks each request context in that order, so status and cache replies do not clear a queued foreground operation. Invitation replies are accepted only by the dialog generation that requested them.
 
 Machines opens with a farm summary: connected remote peers, compatible remote
