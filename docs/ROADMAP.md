@@ -235,6 +235,26 @@ import libraries/EXP and exercise a real local consumer; before supporting debug
 prove matching PE/PDB records and source resolution in a debugger after transfer.
 See [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
 
+Broader native-input investigation is now reproducible with
+`pwsh -NoProfile -File scripts/probe-msvc-native-inputs.ps1`; `-RequireReady`
+intentionally fails. Plain bundled C COFF objects produced byte-identical binary
+and test executables, matching mapped dep-info and successful returned execution
+on this Windows/Rust 1.100.0 installation. A directive-bearing object, however,
+requests an additional `companion.lib` using `.drectve /DEFAULTLIB`; identical
+shipped rlibs link locally but fail in the worker directory without that file,
+which rustc dep-info does not record. The bounded probe retains JSON, directives,
+archive member listings, reproduction archives and diagnostics. A real-object
+regression fails if `native.obj` is naively allowed, and the authenticated chain
+fixture exercises an existing-profile SDK import (`GetCurrentProcessId`).
+
+Exact blocker: no structural, bounded COFF/directive validator or complete
+hashed native-input contract/provenance for members extracted by rustc. Do not
+admit arbitrary `.obj`/`.o` names, trust location in the sandbox as provenance,
+or treat a successful plain-object run as coverage. Keep native bundling, unknown
+inputs, proc macros and debug companions local and executable caching disabled.
+The probe is single-machine evidence, not native-input farm admission or
+independent-machine validation; see DESIGN section 5 for the required next gate.
+
 Remaining in this batch: implementing debug/companion outputs once those blockers
 are resolved, broader native inputs, and
 independent-machine validation. Run the chain fixture on two physical Windows
