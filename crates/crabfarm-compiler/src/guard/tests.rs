@@ -1,6 +1,49 @@
 use super::*;
 use crate::proto::{ClientPath, InputFile, JobId, ToolchainId};
 
+#[test]
+fn custom_target_specs_cannot_be_smuggled_as_plain_or_structured_arguments() {
+    for target in [
+        "custom.json",
+        "./spec/custom.json",
+        "/spec/custom.json",
+        r"C:\spec\custom.json",
+        "spec/custom",
+        r"spec\custom",
+    ] {
+        for args in [
+            vec![p("--target"), p(target)],
+            vec![p(&format!("--target={target}"))],
+        ] {
+            let mut forged = good();
+            forged.extend(args);
+            assert!(va(&forged).is_err(), "{target}");
+        }
+    }
+    for args in [
+        vec![p("--target"), Arg::Path(cp(r"C:\spec\custom.json"))],
+        vec![Arg::PrefixedPath {
+            prefix: "--target=".into(),
+            path: cp(r"C:\spec\custom.json"),
+        }],
+    ] {
+        let mut forged = good();
+        forged.extend(args);
+        assert!(
+            va(&forged).is_err(),
+            "mapped JSON must not bypass target policy"
+        );
+    }
+    let mut spec = spec(Vec::new(), &[]);
+    spec.env
+        .push(("RUST_TARGET_PATH".into(), EnvValue::Plain("specs".into())));
+    spec.extra_env.push("RUST_TARGET_PATH".into());
+    assert!(
+        ve(&spec, &["RUST_TARGET_PATH"]).is_err(),
+        "target discovery must not be forwarded even by explicit opt-in"
+    );
+}
+
 /// `validate_args` for a job from the submitter's own host.
 fn va(a: &[Arg]) -> Result<(), String> {
     validate_args(a, true)

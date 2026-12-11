@@ -41,7 +41,7 @@ priority over broad cache and input optimizations.
 | 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
 | 3 | Controlled Rust dependency-closure profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
-| 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
+| 5 | Investigated placement | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
 | Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
 
 Timing collection and fallback presentation can proceed alongside eligibility
@@ -260,6 +260,18 @@ are resolved, broader native inputs, and
 independent-machine validation. Run the chain fixture on two physical Windows
 machines with identical verified profiles before claiming that validation; the
 current fixture uses authenticated loopback nodes and one installed SDK. No speedup claim.
+The bounded [physical-machine procedure](MSVC-MACHINES.md) and
+`scripts/validate-msvc-machines.py` now provide a reproducible next gate: production
+profile identities, isolated mutually authenticated farm setup, a two-library
+binary/test chain, exact executable/dep-info hashes, structured diagnostics,
+returned local execution, freshness/clean rebuilds, and counted disabled-peer
+fallback. The fixture uses the freshly verified compiler and a disjoint evidence
+tree. Both directions require signed operator evidence tying the independent
+physical profiles to the authenticated workers, the fixture activity, and the
+specific disabled-linking refusal. **Still pending:** this session sees an online
+Windows farm peer but has no remote-management access to prepare its isolated home or inspect its
+SDK/profile and worker evidence. Existing shared farm configuration is untouched;
+no physical-machine equivalence is claimed and admission remains unchanged.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.
@@ -311,8 +323,52 @@ tool/environment contract, complete artifact planning/publication and supported
 local consumer/diagnostic equivalence. Unknown native inputs, debug/LTO variants
 and unsupported profiles stay local. See DESIGN section 5 for the precise gate.
 
-Then add `cdylib` and `dylib` as separate changes with verified import/export
-artifacts, install names, runtime search paths and dynamic dependency behavior.
+Cdylib investigation landed separately; admission remains blocked. Run
+`pwsh -NoProfile -File scripts/probe-msvc-cdylib.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC with Visual Studio tools. Owned children are bounded to 120
+seconds; retained evidence includes import/export/header inspection, artifact
+hashes, diagnostics and a JSON report. Rust-only and plain-COFF DLL controls
+match DLL/import-library bytes, mapped dep-info/diagnostics and local consumer
+executable bytes. Observed outputs are DLL, DLL.LIB and dep-info, without EXP/PDB.
+Returned outputs support local import-linked and explicit-loader consumers from
+unrelated working directories. This is not farm admission or C/C++ driver proof.
+
+Exact blocker: identical companion import libraries permit identical DLL links
+without the companion runtime DLL. Dep-info omits that DLL. Restricted absolute
+`LoadLibraryExW` fails with error 126 despite the companion in cwd; supplying it
+beside the returned DLL restores import-linked and explicit-loader execution.
+`-RequireReady` intentionally fails. Keep cdylib classifier/peer guards and cache
+policy unchanged; mutation-tested unit coverage and authenticated loopback clean
+rebuilds prove the library stays local while its Rust dependency delegates.
+Next acceptance requires bounded complete DLL/import/export/debug artifact
+publication, native input and transitive runtime-DLL content provenance, declared
+loader search policy, peer enforcement, equivalence and counted safe fallback.
+Unknown loader behavior, delay imports, forwarded exports, native dynamic loading
+and debug/LTO variants remain unsupported. See DESIGN section 5 for limits.
+
+Rust `dylib` investigation landed separately; admission remains blocked. Run
+`pwsh -NoProfile -File scripts/probe-msvc-dylib.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC with Visual Studio C++ tools. Owned children have 120-second
+bounds; retained JSON includes compiler/std hashes, DLL/import-library manifests,
+headers/imports/exports, diagnostics and local Rust consumer/load results.
+Observed outputs are DLL, DLL.LIB and dep-info (no EXP/PDB). Import libraries and
+mapped dep-info/diagnostics match, but DLL bytes differ even with source remapping.
+Static-std dylibs load but normal Rust consumers reject duplicate runtime
+dependencies. Dynamic-std/unwind controls pass local Rust `String` consumers with
+equal consumer executable bytes only after runtime DLLs are provided.
+
+Exact blockers: restricted absolute loading fails with error 126 without std;
+std is absent from dep-info, and a transitive Rust dylib additionally requires
+its exact runtime DLL. Same-source/API dependencies with different Rust metadata
+identities are rejected. This is not cross-compiler ABI proof; only the installed
+pinned compiler/runtime is tested. `-RequireReady` intentionally fails. Classifier,
+peer and cache guards remain unchanged; mutation-tested guard coverage and
+authenticated loopback clean rebuilds keep dylib local while its rlib delegates.
+Next acceptance needs proven compiler/metadata/panic/runtime compatibility,
+complete transitive hashed runtime/native closure and loader policy, complete
+artifact planning/publication and DLL/diagnostic equivalence. Cross-machine or
+cross-version Rust ABI, other platforms' install names/rpaths, debug/LTO and
+unknown dynamic loads remain unsupported. See DESIGN section 5 for the gate.
 
 Acceptance: a local consumer links against each returned output and runs locally;
 artifact and diagnostic equivalence checks pass. Unknown native dependencies or
@@ -320,10 +376,49 @@ unsupported loader/path behavior force local execution.
 
 ### Clippy and custom targets
 
+Clippy investigation is complete as a bounded **blocked** slice, not remote
+admission. Run `pwsh -NoProfile -File scripts/probe-clippy-driver.ps1` with pinned
+Rust 1.100.0 plus Clippy. Five real-driver cases compare local versus wrapped
+JSON diagnostics/stdout/exit status: warning, denied lint, `CLIPPY_ARGS` denial,
+and configuration threshold changes. Plain rustc succeeds where Clippy rejects,
+proving substitution is unsound. A listening IPC fixture verifies no Clippy
+submission; mutating the non-rustc guard makes that regression fail. The probe
+retains evidence and hashes (DLL inventory is not a runtime-closure proof);
+`-RequireReady` intentionally fails. See DESIGN's Clippy driver investigation.
+
+Remaining blockers: an explicit authenticated driver capability and independently
+verified component/toolchain/runtime identity; complete lint configuration search
+and absence tracking plus typed environment/Cargo inputs; driver-aware cache
+identity; actual peer diagnostics/artifact/exit equivalence and safe retry tests.
+The current peer always launches rustc and cannot execute Clippy correctly.
+Keep local `NonRustcDriver` fallback, original driver/arguments/environment and
+inner wrapper. This does not establish Cargo Clippy orchestration, fix mode,
+custom drivers, cross-host support, or custom target admission.
+
 Treat Clippy as a distinct driver with verified driver/toolchain inputs and
 lint behavior. Never replace a Clippy invocation with plain rustc. Hash custom
 target specifications, declare referenced tools and include them in execution
 compatibility and cache identity.
+
+Custom-target investigation is also **blocked**, not admission. Run
+`pwsh -NoProfile -File scripts/probe-custom-target.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC. Stable rejects JSON targets; explicitly experimental rustc
+children alone use process-local bootstrap/unstable options. Same-path feature
+edits change cfg, derived-target metadata cannot use installed built-in std,
+and a minimal `no_core` experiment exposes a JSON-embedded missing linker.
+Evidence is retained; `-RequireReady` intentionally fails. There is no successful
+remote compile/link or equivalence claim.
+
+Classifier and independent peer regressions cover target-option spellings and
+forged structured paths, and fail when target detection is disabled. Toolchain
+tests retain custom path/name cache and compatibility exclusion across file edits;
+`RUST_TARGET_PATH` remains non-forwardable. See DESIGN for exact observations.
+Remaining work: supported schema/stability policy, resolved spec content identity,
+discovery/absence and referenced-tool/object/script/SDK closure, verified custom
+sysroot/compiler compatibility, explicit protocol/peer validation and artifact
+plans, content/tool-aware cache invalidation and authenticated equivalence tests.
+Hashing only the JSON is insufficient. Preserve local-only custom-spec guard;
+this does not expand custom-target installation or stable compiler support.
 
 Acceptance: remote Clippy matches local diagnostics and exit behavior; edits to
 a custom target specification invalidate results. Unknown drivers, incomplete
@@ -339,11 +434,46 @@ including preparation, upload and output costs. Use bounded history, uncertainty
 and safe defaults for new peers. Preserve explicit local/remote mode semantics
 and existing adaptive resource admission.
 
+The scheduler still uses deterministic slot and upload scoring. The loopback
+probe exercises the observed accounting split with accepted remote jobs, a
+sandbox-path rejection and local retry, and warm cache replay. It checks raw
+same-instance counter deltas through authenticated status as well as output and
+freshness behavior. For a fixed two-job comparison of cold and warm fixture
+builds, set the process-local `CRABFARM_COMPARE_FIXTURE=1` and run
+`cargo test -p crabfarm --locked --test cf28_cache a_clean_rebuild_is_served_from_the_cache -- --exact --nocapture`.
+The optional baseline disables the inner cache wrapper only inside fixture
+builds. It uses two loopback nodes on one physical host and asserts counts and
+outputs without timing thresholds.
+
+One Windows x64 loopback run measured 5.299/5.073 s for cold/warm local
+and 6.562/4.974 s for cold/warm remote Cargo wall time. The cold remote run
+recorded four accepted jobs, one unused job and one local retry. The warm
+remote run recorded five cache replays and zero remote attempts. These timings
+are descriptive for this fixture and include work outside node placement.
+
+Per-attempt attribution, comparable local execution measurements, bounded
+profile invalidation and held-out physical evidence are prerequisites for an
+opt-in recommendation. The existing per-build aggregates can combine failed
+reservation attempts with a successful one, and their stage totals can overlap.
+See [Learned placement investigation](DESIGN.md#learned-placement-investigation)
+for the proposed measurements and safety constraints.
+
 Acceptance: automatic placement improves representative total build times,
 keeps small jobs local when appropriate, and handles stale/missing measurements
 without starvation or unstable placement.
 
 ### Broader result sharing
+
+Investigation-only slice: existing Windows sharing remains unchanged. The bounded
+authenticated loopback probe now also copies identical sources to a different
+registry home, requires local/farm misses and a new remote compilation, and
+compares both library artifacts against an independent local run. The storage
+identity probe asserts compiler-host sensitivity; removal of compiler-host hashing
+from the implementation was not mutation-tested. Reproduce with
+`cargo test -p crabfarm --locked --test cf28_cache stable_registry_results_cross_worktrees_and_restore_current_paths -- --exact --nocapture`.
+See [Broader sharing investigation](DESIGN.md#broader-sharing-investigation-batch-5)
+for exact source-role, compiler-content, trust, output-closure and invalidation
+blockers. This is not acceptance of broader sharing or Unix equivalence.
 
 Validate the existing stable-path policy independently on Linux/macOS first.
 Then evaluate differing registry homes, workspace sources, generated inputs,
@@ -356,6 +486,21 @@ rendering, Cargo freshness and input invalidation. Ambiguous mappings are refuse
 never patch binary artifacts to conceal path differences.
 
 ### Input preparation and sandbox cost
+
+Investigation-only slice: a bounded opt-in probe now separates collection,
+hashing, owner-scoped have/need, encrypted-store population, authenticated reads,
+fresh mapped writes and cleanup. It checks new-file discovery, same-size edits
+to source/generated/dependency stand-ins, wrong owner/key rejection and sandbox
+copy independence. Its hash invalidation assertion was mutation-tested by
+temporarily ignoring mtime. Reproduce with
+`cargo test -p crabfarm-node --locked --lib exec::tests::input_cost::bounded_input_preparation_and_materialization_probe -- --exact --ignored --nocapture`.
+On one Windows debug-profile run (38 paths, 1.15 MB, seven unique blobs), hashing
+fell from 6.542 ms to 2.347/2.292 ms and warm missing-blob storage was effectively
+zero; authenticated reads remained 277–280 ms. This is synthetic local stage
+evidence, not optimized compiler or network performance. No runtime behavior
+changes. See [Input preparation investigation](DESIGN.md#input-preparation-and-sandbox-cost-investigation-batch-5)
+for measured stages, probe limits and concrete release-profile, ownership,
+invalidation and read-coverage prerequisites. Acceptance remains open.
 
 Use timing evidence to reduce repeated scanning, hashing and sandbox writes.
 Input hashing and missing-blob transfer reuse already exist. Smaller input sets

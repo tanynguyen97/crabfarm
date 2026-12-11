@@ -38,6 +38,22 @@ fn scan_lists_active_toolchain() {
     assert!(tc.is_builtin_target(&active, &active.host), "cached ask");
     assert!(!tc.is_builtin_target(&active, "custom-target.json"));
     assert!(!tc.is_builtin_target(&active, "my-own-target"));
+    // Spec edits must never promote a path into built-in cache identity.
+    // These queries do not schedule rustup installation.
+    let custom = d.path().join("custom.json");
+    for contents in [r#"{"arch":"x86_64"}"#, r#"{"arch":"aarch64"}"#] {
+        std::fs::write(&custom, contents).unwrap();
+        let target = custom.to_str().unwrap();
+        assert!(!tc.is_builtin_target(&active, target));
+        assert!(tc.installed_for(&active, target).is_none());
+        assert!(!super::super::supports_target(
+            &hit.id,
+            &hit.targets,
+            &active,
+            target
+        ));
+    }
+    assert!(tc.installed_for(&active, "my-own-target").is_none());
     let mut other = active.clone();
     other.commit_hash = "0".repeat(40);
     assert!(!tc.is_builtin_target(&other, &active.host), "not installed");

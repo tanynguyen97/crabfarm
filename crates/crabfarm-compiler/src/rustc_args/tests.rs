@@ -3,6 +3,36 @@ use std::path::PathBuf;
 
 const WIN_HOST: &str = "x86_64-pc-windows-msvc";
 
+#[test]
+fn custom_target_specs_are_typed_local_for_all_argument_spellings() {
+    for target in [
+        "custom.json",
+        "./spec/custom.json",
+        "/spec/custom.json",
+        r"C:\spec\custom.json",
+        "spec/custom",
+        r"spec\custom",
+    ] {
+        for attached in [false, true] {
+            let mut args = v(
+                "--crate-name foo src/lib.rs --crate-type lib --emit=metadata,dep-info --out-dir E:/o",
+            );
+            if attached {
+                args.push(format!("--target={target}"));
+            } else {
+                args.extend(["--target".into(), target.into()]);
+            }
+            let rejection =
+                classify_typed(&args, &opts(false)).expect_err("spec is not a built-in target");
+            assert_eq!(
+                rejection.reason,
+                crate::proto::LocalReason::CustomTarget,
+                "{target}"
+            );
+        }
+    }
+}
+
 fn opts(strip: bool) -> ClassifyOptions<'static> {
     ClassifyOptions {
         host_triple: WIN_HOST,
@@ -1038,6 +1068,63 @@ fn staticlib_cannot_borrow_the_controlled_executable_profile() {
     }
     assert!(!crate::msvc_linking::eligible_args(&candidate.args));
     assert!(crate::guard::validate_args(&candidate.args, true).is_err());
+}
+
+#[test]
+fn cdylib_cannot_borrow_the_controlled_executable_profile() {
+    let base = "--crate-name shared src/lib.rs --crate-type cdylib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for extra in [
+        "",
+        " --extern dep=E:/o/libdep.rlib",
+        " -Lnative=E:/native",
+        " -Clink-arg=/IMPLIB:custom.lib",
+        " -Clink-arg=/EXPORT:probe_value",
+        " --test",
+    ] {
+        let args = v(&format!("{base}{extra}"));
+        assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
+    }
+    // Structured paths exercise the peer guard independently of plain-path
+    // rejection, even when a submitter forges the executable profile.
+    let mut candidate = remote(&v(&base.replace("cdylib", "bin")), &opts(false));
+    for arg in &mut candidate.args {
+        if let crate::proto::Arg::Plain(value) = arg
+            && value == "bin"
+        {
+            *value = "cdylib".into();
+        }
+    }
+    assert!(
+        crate::guard::validate_args(&candidate.args, true).is_err(),
+        "peer must reject a mapped cdylib, not accept an executable's artifact plan"
+    );
+    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
+}
+
+#[test]
+fn dylib_cannot_borrow_the_controlled_executable_profile() {
+    let base = "--crate-name shared src/lib.rs --crate-type dylib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for extra in [
+        "",
+        " --extern dep=E:/o/dep.dll",
+        " -Cprefer-dynamic=yes",
+        " -Cpanic=unwind",
+        " -Ldependency=E:/deps",
+        " --emit=metadata",
+    ] {
+        let args = v(&format!("{base}{extra}"));
+        assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
+    }
+    let mut candidate = remote(&v(&base.replace("dylib", "bin")), &opts(false));
+    for arg in &mut candidate.args {
+        if let crate::proto::Arg::Plain(value) = arg
+            && value == "bin"
+        {
+            *value = "dylib".into();
+        }
+    }
+    assert!(crate::guard::validate_args(&candidate.args, true).is_err());
+    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
 }
 
 #[test]

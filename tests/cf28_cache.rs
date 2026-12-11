@@ -389,6 +389,26 @@ fn remote_ok(home: &Path) -> u64 {
         .unwrap_or_else(|| panic!("no jobs line in status:\n{st}"))
 }
 
+fn timing_counters(home: &Path) -> BTreeMap<String, u64> {
+    let Some(crabfarm::proto::Message::FarmStatus { counters, .. }) =
+        crabfarm::cargo_cmd::query_status(home)
+    else {
+        panic!("expected authenticated node status");
+    };
+    counters.into_iter().collect()
+}
+
+fn timing_delta(before: &BTreeMap<String, u64>, after: &BTreeMap<String, u64>, key: &str) -> u64 {
+    assert!(before.contains_key("timing.instance"));
+    assert_eq!(before.get("timing.instance"), after.get("timing.instance"));
+    after
+        .get(key)
+        .copied()
+        .unwrap_or_default()
+        .checked_sub(before.get(key).copied().unwrap_or_default())
+        .unwrap_or_else(|| panic!("counter decreased: {key}"))
+}
+
 /// Hash of every `.rlib`, `.rmeta` and `.d` the build left in the target
 /// directory (the unit directories differ between cargo versions, so the whole
 /// tree is walked), keyed by the path below it.
@@ -511,7 +531,19 @@ fn a_clean_rebuild_is_served_from_the_cache() {
         "local_slots = 2",
     );
 
+    // Placement evidence probe: read aggregate counters from the real node
+    // over authenticated IPC. Use sample counts, independent of clock speed.
+    let before = timing_counters(&n1.home);
     let b1 = cargo_build_report(&n1.home, &f.work, &f.target);
+    let cold = timing_counters(&n1.home);
+    let cold_delta = |key| timing_delta(&before, &cold, key);
+    assert_eq!(cold_delta("timing.accepted.jobs"), cold_delta("remote_ok"));
+    assert!(cold_delta("timing.accepted.compiler.samples") >= 3);
+    // `embed` reaches the peer, trips the sandbox-path guard and runs locally.
+    assert!(cold_delta("timing.unused.jobs") >= 1);
+    assert!(cold_delta("timing.local_retry.samples") >= 1);
+    assert_eq!(cold_delta("cache_hit_local"), 0);
+    assert_eq!(cold_delta("cache_hit_farm"), 0);
     assert!(b1.stderr.contains("deliberately_unused"));
     for label in [
         "build report: Cargo wall time",
@@ -555,6 +587,19 @@ fn a_clean_rebuild_is_served_from_the_cache() {
 
     wipe(&f.target);
     let b2 = cargo_build_report(&n1.home, &f.work, &f.target);
+    let warm = timing_counters(&n1.home);
+    let warm_delta = |key| timing_delta(&cold, &warm, key);
+    assert!(warm_delta("cache_hit_local") >= ELIGIBLE);
+    assert!(warm_delta("timing.cache_replay.samples") >= ELIGIBLE);
+    for key in [
+        "timing.accepted.jobs",
+        "timing.accepted.compiler.samples",
+        "timing.unused.jobs",
+        "timing.unused.compiler.samples",
+        "timing.local_retry.samples",
+    ] {
+        assert_eq!(warm_delta(key), 0, "warm replay polluted {key}");
+    }
     assert!(b2.stderr.contains("cache replay:"), "{}", b2.stderr);
     assert!(
         !b2.stderr.contains("accepted remote: compiler:"),
@@ -1416,7 +1461,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
         std::fs::create_dir_all(&out).unwrap();
         locations.push((cwd, out));
     }
-    let compile = |home: &Path, index: usize| {
+    let compile = |home: &Path, index: usize, source: &Path| {
         let (cwd, out) = &locations[index];
         let mut command = crabfarm(home);
         command
@@ -1440,7 +1485,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
             .arg("--out-dir")
             .arg(out)
             .current_dir(cwd)
-            .env("CARGO_MANIFEST_DIR", &source)
+            .env("CARGO_MANIFEST_DIR", source)
             .env("CARGO_MANIFEST_PATH", source.join("Cargo.toml"))
             .env("CARGO_RUSTC_CURRENT_DIR", cwd)
             .env_remove("OUT_DIR")
@@ -1450,7 +1495,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
         assert!(result.ok, "{}\n{}", result.stderr, node_log(home));
         result
     };
-    compile(&a.home, 0);
+    compile(&a.home, 0, &source);
     assert_eq!(
         remote_ok(&a.home),
         1,
@@ -1460,7 +1505,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     );
     let before = cache(&a.home);
     assert_eq!(before.stored, 1, "{}", node_log(&a.home));
-    let replay = compile(&a.home, 1);
+    let replay = compile(&a.home, 1, &source);
     assert_eq!(
         cache(&a.home).local,
         before.local + 1,
@@ -1482,7 +1527,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     // No farm identity or daemon: exercise the wrapper's node-absent policy.
     let offline = tmp.path().join("offline");
     std::fs::create_dir_all(&offline).unwrap();
-    compile(&offline, 2);
+    compile(&offline, 2, &source);
     for suffix in ["rlib", "rmeta"] {
         let name = format!("libprobe-shared.{suffix}");
         let remote = std::fs::read(locations[0].1.join(&name)).unwrap();
@@ -1526,7 +1571,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     for entry in std::fs::read_dir(&locations[1].1).unwrap() {
         std::fs::remove_file(entry.unwrap().path()).unwrap();
     }
-    compile(&a.home, 1);
+    compile(&a.home, 1, &source);
     assert_eq!(
         cache(&a.home).farm,
         farm_before + 1,
@@ -1536,17 +1581,53 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     for entry in std::fs::read_dir(&locations[1].1).unwrap() {
         std::fs::remove_file(entry.unwrap().path()).unwrap();
     }
-    compile(&a.home, 1);
+    compile(&a.home, 1, &source);
     assert_eq!(cache(&a.home).local, before.local + 2);
     assert!(locations[1].1.join("libprobe-shared.rlib").is_file());
     let remote_before = remote_ok(&a.home);
-    std::fs::write(source.join("src/lib.rs"), "pub fn answer() -> u32 { 43 }\n").unwrap();
-    compile(&a.home, 1);
+    std::fs::write(
+        source.join("src/lib.rs"),
+        "pub fn answer() -> u32 { 43 }\npub fn source() -> &'static str { file!() }\n",
+    )
+    .unwrap();
+    compile(&a.home, 1, &source);
     assert_eq!(
         remote_ok(&a.home),
         remote_before + 1,
         "changed input must miss both caches"
     );
+
+    // Bounded Batch 5 probe: byte-identical sources in a different registry
+    // home must NOT hit the earlier shared entry. file!() and debug/source
+    // metadata still expose this physical location; it is not a declared role.
+    let moved = tmp.path().join("other-home/registry/src/test/probe");
+    copy_dir(&source, &moved);
+    let before = cache(&a.home);
+    let remote_before = remote_ok(&a.home);
+    compile(&a.home, 1, &moved);
+    let after = cache(&a.home);
+    assert_eq!(
+        after.local, before.local,
+        "registry-home change hit local cache"
+    );
+    assert_eq!(
+        after.farm, before.farm,
+        "registry-home change hit farm cache"
+    );
+    assert_eq!(
+        remote_ok(&a.home),
+        remote_before + 1,
+        "registry-home change must compile"
+    );
+    compile(&offline, 2, &moved);
+    for suffix in ["rlib", "rmeta"] {
+        let name = format!("libprobe-shared.{suffix}");
+        assert_eq!(
+            std::fs::read(locations[1].1.join(&name)).unwrap(),
+            std::fs::read(locations[2].1.join(&name)).unwrap(),
+            "moved-registry remote artifact must match independent local: {name}"
+        );
+    }
 }
 
 #[test]
@@ -2151,13 +2232,32 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
 fn staticlib_stays_local_with_authenticated_linking_peers() {
+    library_stays_local_with_authenticated_linking_peers("staticlib", "archive_fixture.lib");
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn cdylib_stays_local_with_authenticated_linking_peers() {
+    library_stays_local_with_authenticated_linking_peers("cdylib", "archive_fixture.dll");
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn dylib_stays_local_with_authenticated_linking_peers() {
+    library_stays_local_with_authenticated_linking_peers("dylib", "archive_fixture.dll");
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+fn library_stays_local_with_authenticated_linking_peers(kind: &str, artifact: &str) {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
-    let work = tmp.path().join("staticlib-workspace");
+    let work = tmp.path().join(format!("{kind}-workspace"));
     let target = tmp.path().join("target");
     write(
         &work.join("Cargo.toml"),
-        "[package]\nname = 'archive_fixture'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['staticlib']\n[dependencies]\nleaf = { path = 'leaf' }\n[profile.dev]\nincremental = false\ndebug = 0\n",
+        &format!(
+            "[package]\nname = 'archive_fixture'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['{kind}']\n[dependencies]\nleaf = {{ path = 'leaf' }}\n[profile.dev]\nincremental = false\ndebug = 0\n"
+        ),
     );
     write(
         &work.join("leaf/Cargo.toml"),
@@ -2205,10 +2305,13 @@ fn staticlib_stays_local_with_authenticated_linking_peers() {
         );
         assert!(
             output.stderr.contains("0 unused remote"),
-            "staticlib must not be submitted then rejected: {}",
+            "{kind} must not be submitted then rejected: {}",
             output.stderr
         );
-        assert!(target.join("debug/archive_fixture.lib").is_file());
+        assert!(target.join("debug").join(artifact).is_file());
+        if matches!(kind, "cdylib" | "dylib") {
+            assert!(target.join("debug/archive_fixture.dll.lib").is_file());
+        }
         assert!(status(&node.home).contains("compile cache: off"));
         wipe(&target);
     }

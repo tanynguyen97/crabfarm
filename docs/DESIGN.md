@@ -1150,6 +1150,82 @@ an explicit opt-in operation using the fork's launchd label on macOS.
      `prefer_remote = true` means Prefer remote and false means Automatic.
   3. Score = `free_slots * speed - link_penalty(upload_bytes)`, where `link_penalty` is one reference slot (100 points) per second of upload at the measured peer bandwidth (EWMA over uploads of at least 2 MiB; default 100 Mbit/s until measured). `upload_bytes` counts the inputs not yet sent to that peer (the submitter remembers what it sent; peers keep blobs). `free_slots` of a peer is its reported free slots minus the reservations this node is about to make; a reservation stops counting once the peer confirmed it. Pick the max; ties go local. Peers without a free slot are never chosen. Local has `free local slots * 100` and link cost 0. Config `prefer_remote = true` picks the best peer with a free slot even when local slots are free.
   4. A slot is reserved on the chosen peer with `Reserve` (on the job connection); if the peer refuses (full) or is unreachable, retry the next candidate once, then run locally. The whole open phase (connect, handshake, `Reserve`) of one job has ONE deadline of 12 s over all addresses and both candidates (CF-27): the addresses of a peer are connected at the same time, the first that answers wins and is remembered to go first next time (the others start 300 ms later then), and the wrapper's liveness is touched only when the peer actually answered. Input collection (the expensive step) only happens after a first scoring without upload cost says a peer beats local. With the compile cache on, the inputs are collected first for every eligible job, because the cache key needs their hashes (section 16).
+
+### Learned placement investigation
+
+Placement continues to use the deterministic score in both planning passes.
+Candidate views are ordered by node ID and equal peer scores keep that order.
+The serving node advertises reference speed. Status capabilities describe cache,
+input reuse and farm-host support. Compiler and target advertisements govern
+eligibility, and a controlled MSVC link request carries a separate compatibility
+profile that the executor verifies. Those values provide compatibility and
+operational context for measurements. A learned timing estimate would have no
+authority to relax any of those checks.
+
+The offline CF-28 loopback fixture probes the current timing boundary using two
+temporary homes, mutual TLS and owner-authenticated IPC. It checks same-instance
+counter deltas after a cold build with successful remote results and a sandbox-path
+retry, and after a target wipe followed by cache replay. Replay must increment the
+cache counters without contributing accepted or unused remote compiler samples
+or remote job counts. The fixture also checks replayed outputs and Cargo freshness.
+Run the bounded local/remote comparison with the command in the Batch 5 roadmap.
+
+The following gaps block a persisted recommendation.
+
+- **Attribution.** `RemoteTiming` lives on the submission and accumulates the
+  open phase for up to two candidates. A successful second reservation can
+  inherit a first peer's connect and reserve time in the accepted bucket.
+  Stage totals and size bands omit the job, peer, load and paired phase data.
+  The local elapsed interval includes the inner wrapper, which can replay a
+  cache hit without revealing whether rustc ran. Local completion counts also
+  omit wrapper bypasses. Local source size comes from a bounded directory walk,
+  while serving size comes from the prepared manifest, so even the size bands
+  need a common feature definition. Node-wide build reports and their saved
+  summaries cannot recover these distinctions.
+- **Prediction.** Collect a bounded record per reservation attempt with locally
+  measured open and reserve time, input bytes actually sent and reused, staged
+  output bytes, and observed completion time through wrapper acceptance. Keep
+  compile, cache replay, rejection, retry, timeout and disconnect outcomes
+  separate. Timed-out attempts are censored observations and still matter for
+  cost and reliability. Output staging can overlap compilation, so fit against
+  elapsed wall time and use stages to explain it. Qualify local samples by
+  compiler execution or known wrapper state. A candidate model would use robust
+  per-bucket medians and a spread estimate, with buckets for invocation class,
+  size, host/target, toolchain and comparable load. Require sufficient recent
+  observations on both sides and an improvement margin above the uncertainty.
+  The first planning pass also needs features available before preparation.
+  Upload estimates use sent-blob history and recent throughput, and preparation
+  can already have been paid for by a cache lookup. A recommendation after
+  preparation can only reason about the remaining work.
+- **Persistence and invalidation.** Any profile should be local to the node home
+  and scoped to the farm, authenticated peer, executor/compiler identity and
+  target. Include the MSVC compatibility fingerprint for controlled links and
+  invalidate affected estimates when the schema, peer enrollment, compiler or
+  target, link profile, wrapper behavior or capacity/load regime changes. Link
+  estimates need independent expiry for changes in path or reachability. Current
+  status lacks an executor generation that reliably identifies same-ID hardware
+  or runtime changes. A short TTL limits this window. Cap serialized bytes,
+  bucket count, samples per bucket and age, use private atomic replacement off
+  the scheduling path, and discard corrupt, expired or unknown-version data.
+  Persist numeric features and bounded identity keys only, with no arguments,
+  paths, environments, content hashes of job inputs or credentials.
+- **Decision safety.** First compare recommendations in shadow mode using
+  fixed local and remote controls and held-out physical runs. Passive samples
+  are biased by current placement and cannot show the cost of the unchosen
+  destination. TLS establishes peer identity but peer-reported compiler time is
+  still untrusted as a score input. Use locally observed outcomes and bounded
+  effect sizes. Any later opt-in should start in Automatic and consult only
+  already eligible candidates with spare capacity. Keep explicit modes, adaptive
+  admission, FIFO and waiting jobs, reservation accounting, retry order and
+  budgets, and result validation authoritative. Use the existing decision when
+  evidence is missing, stale or uncertain. Validate reversibility and starvation
+  under contention along with total Cargo wall time, including different machines,
+  job classes, cold and warm inputs, and direct and dial-back links. The loopback
+  probe establishes outcome accounting on one host. Physical performance and
+  fairness evidence are still required.
+
+### Capacity and admission
+
 - **Live capacity and scheduling**: Settings provides editable serving/local slots and remote-job acceptance with Apply. Management validates and atomically saves only those fields, preserving TOML comments and unrelated values, then sends `ReloadSettings` over owner-authenticated local IPC and waits up to 5 seconds for `SettingsReloaded`. UI apply operations hold a cross-process administrative lock across save, reload and active-value confirmation, serializing cooperating clients; the separate short-lived editor lock still protects atomic edits. Manual edits and standalone save/reload calls do not participate and can supersede an operation; confirmation observes active values, not file provenance, and cannot guarantee persistence against such edits. A stopped node reports saved-for-next-start; missing acknowledgement reports saved-but-not-applied and permits retry. Mode selection uses the same save/reload path, with canonical TOML spelling and the legacy preference mapping owned by platform configuration. Runtime reload changes `slots`, `local_slots`, `accept_remote_jobs`, build mode (including legacy `prefer_remote`), adaptive CPU/RAM thresholds, proc-macro input policy (`proc_macro_policy`), and the cache policy (`cache`, `retain_blobs`, `cache_worktrees`, `cache_max_gb`, `cache_entries_max_gb`); all other settings remain startup-only. Invalid configuration retains the active settings. Slot increases wake waiting local admission immediately. Decreases preserve current jobs and block new starts until holders drain below the new limit; serving slots may be 0–128 and local slots 1–128 (the Cargo concurrency limit); zero serving slots disables new serving. Peer status is pushed on reload and UI capacity reflects running-node status rather than assuming disk values are active. Adaptive telemetry runs throughout the node lifetime so entering or leaving Adaptive needs no restart. The reload IPC variants are appended, keeping existing message encodings and the audited read-only observer exceptions for protocols 7, 8 and 9 unchanged; older nodes cannot acknowledge live reload.
 - **Backpressure**: a node never queues more remote jobs than `slots_total`; it refuses with `Busy`. `slots` (serving capacity) and `local_slots` (concurrent local rustc runs, default half the logical CPUs, minimum 1) are separate. Its own local wrappers get a `RunLocal` permit when a local slot is free, else they wait in a FIFO.
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
@@ -1418,6 +1494,93 @@ native search/environment, debug/LTO/target variants and unknown inputs must sta
 local; staticlib results must remain out of caching until its key and artifact
 coverage are separately verified. No protocol or production guards change here.
 
+**Cdylib investigation (not admission).**
+`pwsh -NoProfile -File scripts/probe-msvc-cdylib.ps1` requires pinned Rust
+1.100.0 Windows x64 MSVC and Visual Studio C++ tools. Like the staticlib probe,
+this is an independent compiler experiment, not a farm job or Cargo bootstrap.
+It clears inherited `LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP`,
+bounds each owned child to 120 seconds, and retains unique temporary evidence:
+DLL headers/imports/exports, build/load diagnostics, artifact hashes and JSON.
+
+With dep-info/link, panic=abort, no debug, bundled rust-lld, `/Brepro` and
+`/DEBUG:NONE`, observed outputs are `probe.dll`, `probe.dll.lib` and `probe.d`;
+no EXP or PDB is emitted. The exported C-ABI function is inspected. Independent
+Rust-only and plain native-COFF controls produce identical DLL/import-library
+bytes, mapped dep-info and diagnostics. Only worker outputs are copied to a
+fresh returned directory. Local Rust C-ABI import-linked consumers and explicit
+`LoadLibraryExW`/`GetProcAddress` consumers run there and produce identical
+executable bytes to independent local consumers. Runs from unrelated working
+directories test executable-directory resolution and explicit absolute DLL paths.
+The loader uses `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`
+(0x1100), deliberately excluding cwd/PATH from dependency search.
+
+Exact blocker: both sides can link identical DLLs using identical
+`companion.dll.lib` bytes while only the submitter has `companion.dll`.
+The runtime DLL is absent from dep-info, although the DLL import table names it.
+The explicit loader fails with error 126 in the returned directory even with
+the companion present in cwd; supplying the companion beside the returned DLL
+restores both import-linked and explicit-loader execution. Successful linking,
+import-library hashing, output equivalence and dep-info do not prove runtime
+closure, content identity or loader policy. `-RequireReady` deliberately fails.
+This is one-machine installed-SDK evidence, not arbitrary C/C++ driver support,
+cross-machine runtime equivalence, or support for other loader configurations.
+
+No cdylib admission, cache or wire changes are made. Classifier and independent
+peer guards still reject cdylib, including forged executable profiles and
+metadata-only requests. A mutation-tested regression rejects broadening the
+executable profile to cdylib; authenticated loopback clean builds delegate only
+its Rust dependency, with no unused remote attempt and caching disabled.
+Admission needs complete bounded output planning/atomic publication for the
+declared DLL/import/export/debug profile, verified native/COFF/directive and
+transitive DLL provenance, explicit supported runtime/loader search policy,
+independent peer enforcement and counted safe fallback. Delay imports,
+forwarded exports, native dynamic loading, debug/LTO/target variants and unknown
+inputs remain unsupported, not inferred safe from these controls.
+
+**Rust dylib investigation (not admission).**
+`pwsh -NoProfile -File scripts/probe-msvc-dylib.ps1` is a separate bounded
+Rust 1.100.0 Windows x64 MSVC compiler experiment, requiring Visual Studio C++
+tools. It clears the same inherited linker/bootstrap environment as the cdylib
+probe, bounds owned children to 120 seconds, and retains JSON, compiler/runtime
+hashes, DLL headers/imports/exports, artifact hashes and build/load diagnostics.
+This is direct rustc evidence, not Cargo bootstrap, farm execution or a portable
+Rust ABI contract. No production, cache or wire admission changes are made.
+
+Controls use bundled rust-lld, `/Brepro`, `/DEBUG:NONE`, no debug, dep-info/link,
+and panic=unwind (the installed dynamic std runtime uses unwind). The observed
+output set is DLL, DLL.LIB and dep-info, without EXP/PDB; the DLL exports Rust
+metadata. Rust-only/static-std, dynamic-std and dynamic Rust-dependency variants
+have equal import-library bytes and mapped dep-info/diagnostics, but **unequal
+DLL bytes**, even with worker-to-local source-path remapping. Equivalence is
+recorded, not waived or repaired by normalizing arbitrary binary differences.
+The static-std DLL loads but a normal std-using Rust consumer is rejected with
+duplicate-runtime dependency diagnostics. Dynamic variants return a Rust `String`
+across the dylib boundary; independently built local and returned consumers have
+equal executable bytes and run locally from an unrelated working directory,
+only after the exact runtime companions are supplied next to the executable.
+
+Restricted absolute `LoadLibraryExW` (0x1100, excluding cwd/PATH) initially fails
+with error 126 for dynamic variants. The std DLL is absent from dep-info; adding
+std alone still fails for the Rust-dependency variant until its exact dep DLL is
+provided. A same-source/API dependency rebuilt with a different `-Cmetadata`
+identity is rejected by rustc (E0460/E0463). This is a crate-identity negative
+control, **not** a mismatched-compiler-version experiment. Only the pinned local
+compiler/installed runtime is exercised; cross-version, cross-installation,
+cross-machine ABI/runtime compatibility and non-Windows install names/rpaths
+remain unproven. The report keeps `ready=false`; `-RequireReady` fails explicitly.
+
+Classifier/independent peer guards continue to reject dylib, including forged
+executable profiles and metadata-only requests. A regression fails when the
+executable eligibility guard is mutated to allow dylib; authenticated loopback
+clean rebuilds delegate only its rlib dependency, without unused remote attempts
+and with caching disabled. Admission requires verified Rust compiler/metadata,
+panic/runtime and dependency-format compatibility; complete hashed transitive
+runtime/native closure and declared loader search policy; bounded artifact
+planning/atomic publication; DLL/diagnostic equivalence and independent peer
+enforcement with counted fallback. Neither matching import libraries nor a
+successful local Rust consumer establishes these gates. Unknown native/dynamic
+loads, debug/LTO/target variants and arbitrary Rust ABI compatibility stay local.
+
 The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
 freshness, proves clean rebuilds recompile instead of hitting a result cache, and
@@ -1427,6 +1590,23 @@ changing or removing its linker invalidates the profile. Unit tests also cover
 same-size native-library changes, foreign linker inputs and profile/policy
 mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
 machine; equivalence between different SDK contents is intentionally refused.
+
+The independent physical-machine gate is specified in
+[MSVC-MACHINES.md](MSVC-MACHINES.md). `scripts/validate-msvc-machines.py` runs a
+bounded offline two-library binary/test fixture against an independent local
+baseline at identical paths, preserving SHA-256 input/executable/dep-info hashes,
+structured diagnostics, returned local execution and exact remote/fallback
+counter deltas. It uses disjoint evidence and farm-home trees and pins the fixture
+to the directly invoked Cargo and compiler from the profiled toolchain. The
+`msvc-profile` example rechecks the live production profile before and after each
+run, including ordered SDK/MSVC inputs. Automated evidence leaves the physical
+gate pending. Operators must attest the mapping between the independent profiles,
+physical assets and authenticated node identities, correlate fixture activity and
+the executable-specific `executable linking disabled` refusal, and sign off in
+both directions. The current environment has an advertised Windows peer but no
+remote-management access to prepare and
+inspect its isolated installation; this gate remains pending. Neither this harness
+nor its tests change production admission or enable executable caching.
 
 For a package with a recorded ordinary Rust dependency closure, set `remote_linking = true` in each node's
 `config.toml` and use `[profile.dev]` / `[profile.test]` with `incremental = false`
@@ -1440,6 +1620,120 @@ establishes correctness and does not promise faster builds for small executables
 Arguments that carry paths and must be mapped (section 6): the input file, `--out-dir`, `-o`, `-L [kind=]path`, `--extern name=path` (and `--extern name` without path stays as is), `--emit kind=path`, `-C linker=` (absolute path is dropped on a remote of a different host or a missing file; bare name kept), existing `--remap-path-prefix FROM=TO` (FROM mapped), `-C link-arg`/`-C link-args` (kept verbatim; rustc hands them to a linker only for a proc macro, so for `lib`/`rlib` they are inert; for a proc macro the job is remote-eligible only when the argument holds no `/` or `\`, and the executor additionally needs the submitter's host triple).
 
 The wrapper only handles a program whose file stem is `rustc`. `clippy-driver` (or any other driver behind `RUSTC_WRAPPER`) always runs locally: the peers have no such driver, and a remote `rustc` run would lint nothing.
+
+**Clippy driver investigation (not admission).**
+
+Run `pwsh -NoProfile -File scripts/probe-clippy-driver.ps1` with pinned Rust
+1.100.0 and its Clippy component. Cargo compilation still uses the configured
+crabfarm/inner wrappers. The real-driver regression runs five bounded cases:
+warning and denied `clippy::needless_bool`, a denied lint supplied through
+`CLIPPY_ARGS` (including Cargo Clippy's `__CLIPPY_HACKERY__` delimiter), and
+`clippy::too_many_arguments` with configuration thresholds 1 and 3. Direct
+Clippy and the real wrapper must match stdout/stderr bytes and exit status at
+the same paths. A plain-rustc negative control succeeds on the denied Clippy
+lint: substituting rustc silently loses enforcement. A listening authenticated
+IPC fixture sees zero `Submit` messages. Temporarily allowing Clippy through
+the wrapper's non-rustc guard makes this regression fail (five submissions).
+On Windows x64 with rustc 1.100.0 / Clippy 0.1.100, commit
+`0ef1bc386059596dada8fb65b50425aab2ea637a`, observed exits are respectively
+0, 1, 1, 1 and 0. This is local fallback evidence, not remote diagnostics equivalence. The
+test clears inherited compiler/Clippy/Cargo/farm overrides and has a 120-second
+timeout for each owned child. The script bounds its Cargo child to ten minutes,
+retains JSON diagnostics and exit statuses, and inventories driver/compiler
+hashes and adjacent DLL hashes on Windows. The DLL inventory is not a verified
+dynamic-loader closure. `-RequireReady` deliberately fails after recording evidence.
+
+There is no complete safe remote slice in the current contract:
+
+- `ToolchainId` describes rustc release/commit/host, not the installed Clippy
+  component. `JobSpec` has no distinct driver identity/capability; the peer's
+  `exec/process.rs` starts `toolchain.rustc` unconditionally. Merely lifting the
+  wrapper guard would therefore execute the wrong program. Admission needs an
+  explicit authenticated driver choice, verified installed driver/component and
+  host runtime/sysroot identity, independent peer validation, and fail-local
+  handling of missing/mismatched installations. Do not accept a client executable
+  path as permission to execute arbitrary transferred programs.
+- Exact lint inputs include expanded rustc/lint arguments, `CLIPPY_ARGS`,
+  configuration discovery (`CLIPPY_CONF_DIR`, `clippy.toml`/`.clippy.toml`, ancestor
+  lookup and absence), lint-relevant Cargo metadata and environment, source and
+  dependency/proc-macro closure. These are not currently a declared Clippy input
+  contract. Configuration edits or newly appearing nearer config files must
+  invalidate collection and results; environment must be typed, validated and
+  mapped rather than forwarding arbitrary driver controls. `CLIPPY_CONF_DIR`
+  can currently be explicitly forwarded as an untyped value: that alone neither
+  transfers configuration nor makes it safe for peer execution.
+- Execution and cache identity must distinguish driver/component, configuration
+  bytes/search policy, environment, lint arguments and diagnostic format. Verify
+  warning/error JSON and rendered diagnostics, paths, stdout, exit codes and
+  artifacts on actual authenticated peers, including missing config/component,
+  version skew, denied lints and local retry without duplicate diagnostics.
+  Cargo Clippy orchestration (including dependency lint suppression), fix mode,
+  arbitrary custom drivers and cross-host equivalence are not established by
+  these five direct-driver cases.
+
+No wire, cache, classifier or peer admission is changed. Clippy remains local,
+retaining its original driver, arguments, inherited environment and configured
+inner wrapper; adaptive mode may queue it as `NonRustcDriver`. Driver bypass
+still does not create dependency-graph records.
+
+**Custom target investigation (not admission).**
+
+Run `pwsh -NoProfile -File scripts/probe-custom-target.ps1` with pinned Rust
+1.100.0 on Windows x64 MSVC. Each owned rustc child has a 120-second timeout;
+evidence is retained outside the checkout. The normal stable compiler rejects
+a custom JSON target as unstable. Only explicitly marked experimental rustc
+children receive process-local `RUSTC_BOOTSTRAP=1` and `-Zunstable-options` to
+export the built-in host specification and investigate its JSON derivative.
+This is not a supported stable profile or a Cargo bootstrap bypass; no persistent
+environment or toolchain installation changes are made. Compiler/linker override
+environment is cleared for these children.
+
+Observed with rustc 1.100.0, commit `0ef1bc386059596dada8fb65b50425aab2ea637a`:
+editing `features` at the same JSON path changes both its SHA-256 and `--print
+cfg` output (`sse4.2` appears). A normal library metadata build against this
+derived target cannot use the installed built-in target's std. An experimental
+`no_core` entry with minimal language items bypasses std/core solely to reach
+linker selection: setting the JSON `linker` to an absent absolute executable
+causes a linker-not-found error naming that tool. This demonstrates a referenced
+tool dependency, not a successful link, relocated compile or output equivalence.
+The script checks these observations and writes a report; `-RequireReady`
+intentionally fails after saving it.
+
+Current safety boundaries remain unchanged:
+
+- Classifier rejects `.json` or slash/backslash target values with typed
+  `CustomTarget`; independent peer argument validation also rejects plain and
+  structured target paths. Regression cases cover attached/separate options,
+  relative/absolute paths and forged mapped paths. Disabling custom-target
+  detection makes both classifier and peer regressions fail. `RUST_TARGET_PATH`
+  is denied even when explicitly requested/accepted for forwarding.
+- Bare custom names are not resolved/parsed by the classifier. Installed-target
+  matching and the job compiler's built-in `--print target-list` cache gate are
+  separate checks; custom names/paths never become result-cacheable. Tests query
+  custom paths before and after same-path file edits and verify they remain
+  non-built-in and unsupported by installed toolchains, without invoking rustup
+  installation. This proves exclusion, not content-keyed invalidation support.
+- There is no target JSON parser/input collector or tool-reference validator.
+  `JobSpec.target` is a string; `ToolchainId` is rustc release/commit/host, not a
+  custom spec or target-specific sysroot identity. Existing input hashes only
+  cover collected inputs, not arbitrary target references. A built-in-looking
+  target name is not a content identity for a JSON override.
+
+Before admission, define a compiler-version-specific schema/feature policy and
+hash the actual resolved spec bytes, not just a name/path. Preserve or explicitly
+reject name discovery through cwd/`RUST_TARGET_PATH`, relative references and
+search-order/absence changes. Enumerate, validate, collect and hash referenced
+linker/tool binaries, runtimes, link scripts, pre/post-link objects and library
+search inputs (including target-embedded arguments, response files and SDK
+dependencies); reject unknown/path-bearing fields and command execution outside
+the supported tool profile. JSON byte hashing alone cannot verify this closure.
+Require compatible compiler backend, host tools and target std/core/sysroot
+artifacts, explicit authenticated protocol representation and independent peer
+guards, target-derived artifact naming/plans, and cache identity/invalidation
+for every declared input/tool. Test authenticated local/peer diagnostics, exits,
+outputs, consumers and dependency changes, with fail-local behavior for missing,
+changed or incompatible resources. No such complete slice is established here;
+there are no wire, cache or admission changes.
 
 The executing peer does not trust the wrapper (CF-8): `guard.rs` re-checks the whole argument list with the same flag parser as the classifier and refuses the job (`Error`, the submitter runs locally) when a path-carrying flag (`--out-dir`, `-o`, `-L`, `--extern name=`, `--emit kind=`, `-C linker=`) holds anything but a structured path or a safe relative path (no root, drive, `..`), or when the list contains `@file`, `-Z`, `--sysroot`, `--print`, `-C incremental`, a `-C` key that is not on the allow-list of section 5 or whose value is a path, `-C link-arg(s)` of a proc macro from another host or with a path separator, `target-cpu=native`, crate/output combinations outside the shared eligibility rules above, an `--emit` kind outside the allowed set, a second input, or an unknown flag with an absolute path attached.
 
@@ -1496,6 +1790,69 @@ A compiler identity and its target must match within the same installation. Reso
 - **Input reuse accounting**: on the submitter, each remote attempt tracks the unique input hash/size set and the union of `NeedBlobs` requests. Conflicting sizes or unknown requests fail closed. Only the first `Started` publishes the attempt atomically: `input_jobs_started`, `input_jobs_reused`, `input_blobs_reused`, `input_bytes_reused`, `input_blobs_requested`, `input_bytes_requested`. Requested/reused bytes are uncompressed unique content, never an estimate of compressed traffic or of time saved. An upload that never reaches rustc Started contributes nothing; a compilation that later fails or retries still avoided that upload and counts. Keepalives, local runs and compile-cache replays do not count. `input_reuse_supported = 1` is always present, including at zero jobs; older nodes lacking it report unavailable. All counters reset with the node. Status, watch and cache stats show these separately from compiled-result hits; watch deltas reset on counter decreases. The companion shows both groups on Settings > Cache.
 
 - **Store**: `cache/<first 2 hex>/<hash hex>`, encrypted (section 3). LRU eviction above `cache_max_gb` (default 20). The input blobs of a running job are pinned from the moment its `JobRequest` arrives until it ends: `evict` skips them and a `remove` (the `no_retain` cleanup of another job) is deferred until the last pin is released. Pin admission and physical deletion share synchronization; eviction rechecks candidates under that synchronization immediately before deletion.
+
+### Input preparation and sandbox cost investigation (Batch 5)
+
+This slice changes no runtime behavior, input identity, wire format or eligibility.
+The opt-in bounded node test uses the real compiler collector/hash cache, encrypted
+blob store and sandbox path mapper, with 32 small source files, four data files,
+one generated file and one explicitly added dependency stand-in: 38 paths,
+1,146,904 logical bytes and seven distinct blobs. It runs three passes, performs
+all discovery again, retains encrypted blobs and hashes, and writes a fresh sandbox
+each time. Reproduce with:
+
+```text
+cargo test -p crabfarm-node --locked --lib exec::tests::input_cost::bounded_input_preparation_and_materialization_probe -- --exact --ignored --nocapture
+```
+
+One Windows x64 debug-profile run measured the following (milliseconds). These
+are first/warm passes, not OS cold-cache measurements; fixture creation, mutation
+checks and independent byte comparisons are excluded from the stage timers.
+
+| Stage | First | Warm 1 | Warm 2 |
+| --- | ---: | ---: | ---: |
+| Collect package and generated files | 0.714 | 0.877 | 0.801 |
+| Hash inputs | 6.542 | 2.347 | 2.292 |
+| Owner-scoped have/need lookup | 1.272 | 1.843 | 1.805 |
+| Read missing files and encrypted-store put | 268.689 | 0.014 | 0.013 |
+| Store get: read, authenticate, decrypt, verify hash, touch | 277.545 | 276.601 | 280.472 |
+| Create parents and write fresh mapped files | 15.137 | 16.957 | 15.422 |
+| Delete sandbox | 7.182 | 6.930 | 7.242 |
+
+The probe requires seven missing unique blobs initially and none thereafter,
+checks every materialized byte, mutates each sandbox copy without changing its
+retained blob, rejects wrong-key and wrong-owner reads, discovers an added source,
+and invalidates same-size edits with changed mtimes in source, generated and
+dependency inputs. Temporarily dropping the hash cache's mtime requirement made
+the new regression fail on the first same-size edit; restoring it passed. It does
+not establish stronger guarantees for same-size edits with preserved timestamps;
+the existing stamp-cache policy is unchanged. The dependency stand-in is not a
+valid rlib or a test of dependency-graph closure acceptance.
+
+Inspection confirmed the submitter still enumerates the complete current input
+policy before hashing; explicit declared inputs use fresh hashes. Executor
+have/need uses owner-scoped blob presence, pins inputs through execution, and
+materialization authenticates and verifies content before independent writes.
+Production transport remains mutually authenticated TLS 1.3 with zstd/chunked
+missing-blob transfer. This local probe sends no network traffic and does not
+model compression, upload, compiler execution, portable-source/link validation,
+async scheduling, cancellation or fallback. Existing authenticated loopback and
+executor tests remain the coverage for those boundaries, not this stage model.
+
+No additional optimization is justified yet. Existing warm hash/transfer reuse
+already removes much of that work. Debug crypto cost on repeated synthetic
+content cannot predict optimized representative builds; release-profile samples
+and real per-attempt stage attribution are needed before choosing a target.
+Deduplicating plaintext reads within a job requires a bounded memory policy,
+unchanged per-path source/link checks and cancellation behavior. Retaining
+plaintext across jobs additionally needs owner/key separation, pin/eviction and
+`no_retain` lifetimes. Hard links or retained sandboxes risk cross-job mutation,
+permissions and stale-file leakage. Smaller manifests require proof of future
+reads (including newly added modules, generated files and proc macros), not old
+dep-info. Persisted scan/hash shortcuts also need explicit invalidation under
+replacement, filesystem timestamp behavior and concurrent changes. Physical
+multi-host and Linux/macOS measurements remain outstanding. No timing threshold,
+performance claim or reduced-read policy is introduced.
 
 ## 9. Running a job on a peer
 
@@ -1768,6 +2125,55 @@ The path-policy marker and logical root roles are also part of the key (see work
 *Why this is complete for rustc.* rustc's output files and printed lines are a function of the compiler, its arguments, the environment variables it reads, the files it reads and its working directory. 1 to 4 and the working directory are in the key. For the environment, the key holds the variables that travel with a job; a variable rustc reads that does not travel (`env!`/`option_env!` of a name outside the list) is caught by the dep-info instead, which lists every variable the crate read: a hit whose dep-info lists a variable that is set on the submitter and was not forwarded is rejected by the wrapper exactly like a remote result with that property (section 9, "Env dependencies"; the wrapper re-runs the crate locally), and a local result whose dep-info lists such a variable is never stored. For files, the key holds the inputs the job sends; a file rustc reads from anywhere else (`include_str!("../../shared.txt")`, a primary input outside the package directory) is not in the key, so an entry is stored only if its dep-info names at least one file and every file it names is one of the hashed inputs (`ccache::deps_covered`). That closes the gap the remote path already has (such a crate fails on a peer and is built locally): the crate is built locally and not cached.
 
 *Known gaps.* (1) The compiler is identified by release, commit hash and host, not by the content of its installed files: a modified toolchain with the same commit hash counts as the same compiler. (2) The `.pdb` of a proc-macro DLL on Windows is not part of an entry (nothing reads it). (3) A rustc whose output is not deterministic gives whichever result was stored first. (5) A proc macro that reads an outside file only when it exists, see "Proc macros". (4) Same path: the key holds the client paths exactly as cargo passed them (working directory, `--out-dir`, `-L`, `--extern`, `CARGO_MANIFEST_DIR`), because rustc writes them into its output and diagnostics. With the exact-path policy an entry is therefore reused only by a build at the same paths, on this machine or on another farm member; a different checkout path is a miss, never a wrong hit. The reverse is not covered: two machines that use the same path with different files outside what a job ships (a header or data file that a crate reads through a path no input names) are not told apart by the key; such a read shows in the dep-info and `deps_covered` refuses to store it, and a proc macro is handled by the rule below.
+
+### Broader sharing investigation (Batch 5)
+
+This slice adds evidence, not new cache eligibility, key normalization, protocol
+messages or trust guarantees. The existing narrow Windows policy below remains
+unchanged. Reproduce its bounded two-node, throwaway-farm probe with
+`cargo test -p crabfarm --locked --test cf28_cache stable_registry_results_cross_worktrees_and_restore_current_paths -- --exact --nocapture`.
+After the existing shared/local/farm replay and source-edit checks, the probe
+copies identical package bytes into a different registry home. Both caches must
+miss, one new remote compilation must succeed, and its `.rlib` and `.rmeta` must
+match an independent node-absent local compile at that new source location.
+The test is Windows x64 MSVC-only; skipping it elsewhere is not validation.
+The storage unit probe `broader_sharing_probe_retains_registry_and_execution_identity`
+checks that registry argument/input/environment paths, release/commit/host,
+target, debug flags, profile, generated content, environment, logical roles and
+policy marker remain exact. The probe asserts compiler-host sensitivity; removal
+of compiler-host hashing from the implementation was not mutation-tested.
+
+Inspection establishes these blockers to a broader safe rollout:
+
+- Linux/macOS still need independent local/remote/replay compiler-equivalence
+  evidence including source/debug paths, diagnostics, dep-info, downstream
+  linking, Cargo freshness and edits. This Windows run cannot supply it.
+- Different registry homes and workspace sources need an explicit versioned
+  source-role policy applied identically offline, locally, remotely and on retry.
+  Erasing source paths only in the key would conflate `file!()`, embedded debug
+  paths and path-valued environment. Current sources remain exact; binary
+  patching is not a solution.
+- Compiler identity is release/commit/host, not a digest of installed rustc,
+  sysroot libraries or backend contents. Modified installations with the same
+  reported identity are an existing gap, not a complete-content identity proof.
+  Link profiles do not repair it: profile jobs are excluded from result caching.
+- Generated/native inputs and proc macros require separately proven read,
+  environment, tool and output closure. Optional proc-macro outside reads remain
+  a known sandbox-policy gap; strict policy bypasses reuse. Executable linking,
+  native/debug companion exclusions and custom-target restrictions stay intact.
+- TLS authenticates farm membership, not compiler equivalence or honest output.
+  Cache entry/blob AEAD and BLAKE3 detect corruption, not a malicious authorized
+  producer; farm members retain full mutual trust. No cross-farm import is added.
+
+Existing lookup/store and invalidation remain the baseline: local then farm
+lookup; exact before shared keys; accepted results only; bounded full-blob
+authentication before serving; wrapper output/environment checks; corruption
+falls back and forgets only the inspected entry; independent blob/index size and
+unused-age eviction. Eviction is not a distributed revocation mechanism: clearing
+one node does not invalidate a peer's entry. A future policy/identity change must
+version its key space (and bump the wire version for incompatible messages),
+rather than rely on age eviction to remove old semantic results. No protocol or
+cache-format bump is needed for this investigation-only slice.
 
 **Worktree sharing.** `cache_worktrees = true` is the default. Set it to `false` or turn it off in Settings > Cache to use exact paths. The policy declares stable compiler-visible working, output and dependency paths for eligible registry library invocations. It can change debug/source-path representation inside artifacts; physical I/O directories remain independent. It applies at the next rustc invocation, even with compile caching disabled or no node running. Cargo-fresh artifacts do not invoke the wrapper; rebuild them to apply the policy. No configuration is changed automatically.
 
