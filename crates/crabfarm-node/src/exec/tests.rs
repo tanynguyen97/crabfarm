@@ -1,5 +1,7 @@
 use super::*;
 
+mod input_cost;
+
 #[tokio::test]
 async fn newline_free_diagnostic_is_bounded_and_rejected() {
     let (write, read) = tokio::io::duplex(4096);

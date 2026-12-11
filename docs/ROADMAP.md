@@ -486,6 +486,21 @@ never patch binary artifacts to conceal path differences.
 
 ### Input preparation and sandbox cost
 
+Investigation-only slice: a bounded opt-in probe now separates collection,
+hashing, owner-scoped have/need, encrypted-store population, authenticated reads,
+fresh mapped writes and cleanup. It checks new-file discovery, same-size edits
+to source/generated/dependency stand-ins, wrong owner/key rejection and sandbox
+copy independence. Its hash invalidation assertion was mutation-tested by
+temporarily ignoring mtime. Reproduce with
+`cargo test -p crabfarm-node --locked --lib exec::tests::input_cost::bounded_input_preparation_and_materialization_probe -- --exact --ignored --nocapture`.
+On one Windows debug-profile run (38 paths, 1.15 MB, seven unique blobs), hashing
+fell from 6.542 ms to 2.347/2.292 ms and warm missing-blob storage was effectively
+zero; authenticated reads remained 277–280 ms. This is synthetic local stage
+evidence, not optimized compiler or network performance. No runtime behavior
+changes. See [Input preparation investigation](DESIGN.md#input-preparation-and-sandbox-cost-investigation-batch-5)
+for measured stages, probe limits and concrete release-profile, ownership,
+invalidation and read-coverage prerequisites. Acceptance remains open.
+
 Use timing evidence to reduce repeated scanning, hashing and sandbox writes.
 Input hashing and missing-blob transfer reuse already exist. Smaller input sets
 are eligible only when dependency coverage and newly introduced reads can be

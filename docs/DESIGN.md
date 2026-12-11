@@ -1772,6 +1772,69 @@ A compiler identity and its target must match within the same installation. Reso
 
 - **Store**: `cache/<first 2 hex>/<hash hex>`, encrypted (section 3). LRU eviction above `cache_max_gb` (default 20). The input blobs of a running job are pinned from the moment its `JobRequest` arrives until it ends: `evict` skips them and a `remove` (the `no_retain` cleanup of another job) is deferred until the last pin is released. Pin admission and physical deletion share synchronization; eviction rechecks candidates under that synchronization immediately before deletion.
 
+### Input preparation and sandbox cost investigation (Batch 5)
+
+This slice changes no runtime behavior, input identity, wire format or eligibility.
+The opt-in bounded node test uses the real compiler collector/hash cache, encrypted
+blob store and sandbox path mapper, with 32 small source files, four data files,
+one generated file and one explicitly added dependency stand-in: 38 paths,
+1,146,904 logical bytes and seven distinct blobs. It runs three passes, performs
+all discovery again, retains encrypted blobs and hashes, and writes a fresh sandbox
+each time. Reproduce with:
+
+```text
+cargo test -p crabfarm-node --locked --lib exec::tests::input_cost::bounded_input_preparation_and_materialization_probe -- --exact --ignored --nocapture
+```
+
+One Windows x64 debug-profile run measured the following (milliseconds). These
+are first/warm passes, not OS cold-cache measurements; fixture creation, mutation
+checks and independent byte comparisons are excluded from the stage timers.
+
+| Stage | First | Warm 1 | Warm 2 |
+| --- | ---: | ---: | ---: |
+| Collect package and generated files | 0.714 | 0.877 | 0.801 |
+| Hash inputs | 6.542 | 2.347 | 2.292 |
+| Owner-scoped have/need lookup | 1.272 | 1.843 | 1.805 |
+| Read missing files and encrypted-store put | 268.689 | 0.014 | 0.013 |
+| Store get: read, authenticate, decrypt, verify hash, touch | 277.545 | 276.601 | 280.472 |
+| Create parents and write fresh mapped files | 15.137 | 16.957 | 15.422 |
+| Delete sandbox | 7.182 | 6.930 | 7.242 |
+
+The probe requires seven missing unique blobs initially and none thereafter,
+checks every materialized byte, mutates each sandbox copy without changing its
+retained blob, rejects wrong-key and wrong-owner reads, discovers an added source,
+and invalidates same-size edits with changed mtimes in source, generated and
+dependency inputs. Temporarily dropping the hash cache's mtime requirement made
+the new regression fail on the first same-size edit; restoring it passed. It does
+not establish stronger guarantees for same-size edits with preserved timestamps;
+the existing stamp-cache policy is unchanged. The dependency stand-in is not a
+valid rlib or a test of dependency-graph closure acceptance.
+
+Inspection confirmed the submitter still enumerates the complete current input
+policy before hashing; explicit declared inputs use fresh hashes. Executor
+have/need uses owner-scoped blob presence, pins inputs through execution, and
+materialization authenticates and verifies content before independent writes.
+Production transport remains mutually authenticated TLS 1.3 with zstd/chunked
+missing-blob transfer. This local probe sends no network traffic and does not
+model compression, upload, compiler execution, portable-source/link validation,
+async scheduling, cancellation or fallback. Existing authenticated loopback and
+executor tests remain the coverage for those boundaries, not this stage model.
+
+No additional optimization is justified yet. Existing warm hash/transfer reuse
+already removes much of that work. Debug crypto cost on repeated synthetic
+content cannot predict optimized representative builds; release-profile samples
+and real per-attempt stage attribution are needed before choosing a target.
+Deduplicating plaintext reads within a job requires a bounded memory policy,
+unchanged per-path source/link checks and cancellation behavior. Retaining
+plaintext across jobs additionally needs owner/key separation, pin/eviction and
+`no_retain` lifetimes. Hard links or retained sandboxes risk cross-job mutation,
+permissions and stale-file leakage. Smaller manifests require proof of future
+reads (including newly added modules, generated files and proc macros), not old
+dep-info. Persisted scan/hash shortcuts also need explicit invalidation under
+replacement, filesystem timestamp behavior and concurrent changes. Physical
+multi-host and Linux/macOS measurements remain outstanding. No timing threshold,
+performance claim or reduced-read policy is introduced.
+
 ## 9. Running a job on a peer
 
 1. Resolve toolchain; ensure target.
