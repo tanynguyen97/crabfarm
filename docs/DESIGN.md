@@ -981,7 +981,7 @@ unrelated files and any separately registered installation. Registered Windows
 setup folders also replace their installer files and update their registered version. A failed replacement attempts rollback and retains recovery
 copies; it is not a crash-atomic filesystem transaction. PATH, sign-in startup
 and farm configuration are unchanged. The UI automatically restarts to load the new
-code after installation. A node stopped for a confirmed update is restarted after replacement; no
+code after installation. The node is started after a successful update, even if it was stopped beforehand; no
 new service or protocol change is required. Prereleases and dev/worktree UI builds remain ineligible for desktop installation.
 The CLI update command uses the same current-folder target. SHA256 checksums are obtained from the same HTTPS release,
 not a separate cryptographic signature trust root.
@@ -1289,10 +1289,11 @@ cache format are unchanged.
 
 **Controlled executable linking.** `remote_linking = false` is
 the default. Opting in on submitting and executing nodes enables a controlled
-profile for dependency-free binaries and test harnesses on Rust 1.100.0
+profile for binaries and test harnesses with recorded ordinary Rust dependencies on Rust 1.100.0
 x86-64 Windows MSVC. It requires the bundled `rust-lld.exe`, no incremental
 state or debug information, explicit dep-info/link outputs and exactly
-`/Brepro` and `/DEBUG:NONE` as additional linker flags. Extern dependencies,
+`/Brepro` and `/DEBUG:NONE` as additional linker flags. Explicit structured
+`.rlib`/`.rmeta` externs are admitted; name-only externs, proc-macro consumers,
 custom native search paths, source remaps and unsupported codegen options stay
 local. Both nodes must opt in; restart nodes after changing this configuration.
 `LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP` must be absent in the
@@ -1306,6 +1307,7 @@ fingerprint, require the same host and bypass result caching and retention.
 The executor rechecks the fingerprint before compilation, selects its own
 verified linker and collects a bounded rust-lld reproduction archive. Before
 releasing artifact notices, it verifies that opened libraries match the profile
+or the content hashes of shipped Rust dependency rlibs
 and objects belong to the job sandbox. It accepts only the planned executable
 and dep-info outputs, preserving ordinary authenticated transfer, publication,
 cancellation and counted local fallback. Fingerprints are freshly read rather
@@ -1314,7 +1316,107 @@ the wrapper IPC connection. An unavailable verified linker is refused, never
 replaced by a default linker. The archive and input materialization remain inside
 the owned job directory and are cleaned up after execution.
 
-The two-node loopback fixture compares the returned executable with an independent
+Debug/companion investigation (Rust 1.100.0, LLVM 23.1.5):
+`pwsh -NoProfile -File scripts/probe-msvc-debug-companions.ps1` independently
+builds binary/test pairs in submitter/worker directories and retains a JSON
+manifest and all files under a unique temporary directory. Add
+`-RequireEquivalent` for a readiness gate that currently fails intentionally.
+The no-debug control has identical executables and mapped dep-info. Removing
+`/DEBUG:NONE` even at `debuginfo=0`, or selecting `debuginfo=2` and `/DEBUG:FULL`,
+produces differing executable/PDB bytes. PDBs retain physical worker output,
+link-command and object paths, including rustc's random temporary `symbols.o`
+directory. Source remapping and `/PDBALTPATH:probe.pdb` do not remove them; the
+PE CodeView path is already a basename in this installation. Returned programs
+and tests run locally, which proves neither source-level debugging nor PDB
+equivalence. The probe records CodeView evidence, not structural PDB validation.
+
+An explicit `/EXPORT:probe_export` with no debug emits `probe.lib` as well as
+the executable and dep-info on this lld (no EXP observed); those files happened
+to match across directories, but no import-library consumer has been validated.
+This is not a supported profile. Debug flags, PDB overrides, exports/import-library
+flags, split debug info and saved temporaries remain local. Unexpected PDB, LIB
+or EXP outputs remain rejected, before the proc-macro scan exemptions can apply.
+Future expansion needs deterministic/canonical object and linker debug records
+without mutating opaque PDB bytes, explicit bounded artifact plans and validators,
+per-file atomic publication of the whole required set before Cargo notices,
+matching PE/PDB identity, and a local debugger/import-library consumer fixture.
+No guards, cache policy or wire version are relaxed by this investigation.
+
+Final links use the dependency graph's verified linking closure, including recorded
+sibling rlibs for transitive pipelined rmeta dependencies. Unknown, missing or changed
+records fall back locally; a proc macro anywhere in the closure stays local regardless
+of the general proc-macro policy. During materialization the executor inspects bounded
+rlib archives and admits only metadata (`lib.rmeta`/`lib.rmeta-link`), archive indexes/name tables and Rust codegen-unit
+objects (`.rcgu.o`), rejecting bundled native objects/archives, thin archives and unknown
+formats. Dependency hashes authorize only `.rlib` linker inputs, never `.lib` inputs.
+Source-level native link attributes still require libraries from the verified installation.
+No wire fields or protocol version change is needed: existing hashed inputs carry the closure.
+
+**Broader native-input probe (not admission).** Run
+`pwsh -NoProfile -File scripts/probe-msvc-native-inputs.ps1` on the pinned Windows
+x64 host with Visual Studio C++ tools. Every owned compiler/linker/tool/test child
+has a 120-second bound. A unique temporary evidence directory retains the rlibs,
+COFF directive/member listings, linker reproduction archives, diagnostics and JSON
+report. The probe bundles a single `/O2 /GS- /Brepro` C object into an rlib, copies
+that exact rlib to the worker directory, and independently links binaries/tests
+with the controlled no-debug flags. On Rust 1.100.0 and this installation's MSVC
+tools, plain objects yield byte-identical executables, mapped dep-info and passing
+returned programs/tests. This does not prove arbitrary COFF input coverage.
+
+The counterexample bundles an object with `.drectve /DEFAULTLIB:companion.lib`.
+Both sides receive identical rlib bytes; the submitter alone has the companion.
+Its links succeed, the worker links fail, and rustc dep-info does not name the
+companion. `-RequireReady` deliberately fails this readiness gate. The executable
+rlib guard still rejects both plain and directive-bearing native members; the
+regression is mutation-tested against admitting `native.obj`. Supporting even a
+narrow COFF subset requires structural validation of machine/type, sections and
+directives (including directives requesting other libraries/files), complete
+content-addressed input planning, and provenance checks for extracted members in
+the reproduction archive. A filename or sandbox location alone establishes none
+of these. No native archive/search flag, proc-macro or debug-companion admission,
+cache policy or protocol changes are made. The authenticated loopback chain
+additionally calls `GetCurrentProcessId` via a source-level `kernel32` import;
+this exercises the existing verified SDK profile, not user-supplied libraries.
+
+**Staticlib investigation (not admission).**
+`pwsh -NoProfile -File scripts/probe-msvc-staticlib.ps1` requires the pinned
+Rust 1.100.0 x64 MSVC host and installed Visual Studio tools. It clears inherited
+`LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP` for its children, bounds
+each owned process to 120 seconds and retains a unique temporary evidence tree:
+archive/member listings, native directives, assembly/consumer diagnostics,
+per-artifact hashes, native-static-libs diagnostics and a JSON report. This is
+an independent compiler experiment, not a farm submission or Cargo bootstrap.
+
+With dep-info/link, no debug, panic=abort and the controlled linker flags, rustc
+emits `probe.lib` and `probe.d` (no PDB/EXP observed). Independently assembled
+Rust-only and single plain-COFF archives match byte-for-byte across directories;
+mapped dep-info and assembly diagnostics match. A fresh submitter-side directory
+receives only the worker archive. A local Rust C-ABI consumer links and runs,
+producing the same executable bytes as the independent local archive consumer.
+That tests the installed Rust consumer environment, not arbitrary C/C++ drivers.
+
+The counterexample bundles a COFF member requesting `/DEFAULTLIB:companion.lib`.
+Both archive assemblies succeed and produce identical bytes even though only the
+submitter has the companion. Archive membership and dep-info omit it; the local
+consumer succeeds and the returned-only consumer fails to find `companion.lib`.
+Thus successful archive assembly, archive hashing, native-static-libs output and
+dep-info do not establish complete consumer/native closure. `-RequireReady`
+deliberately fails. No staticlib profile is admitted, including metadata-only
+requests or attempts to borrow the executable profile. An authenticated two-node
+loopback regression delegates a Rust dependency but keeps archive assembly local
+on clean rebuilds, with no unused remote attempt and result caching disabled.
+
+Admission requires a bounded structural archive/COFF/directive validator and
+content-addressed provenance for all bundled/extracted members and transitive
+native inputs, an explicit archive-assembly/tool/environment profile (not merely
+the final-link reproduction contract), complete bounded artifact publication,
+diagnostic/path equivalence, and independent local consumer tests using the
+declared native library set/SDK and supported driver. Unsupported directives,
+native search/environment, debug/LTO/target variants and unknown inputs must stay
+local; staticlib results must remain out of caching until its key and artifact
+coverage are separately verified. No protocol or production guards change here.
+
+The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
 freshness, proves clean rebuilds recompile instead of hitting a result cache, and
 checks counted fallback when the executing node disables linking. A relocated
@@ -1324,7 +1426,7 @@ same-size native-library changes, foreign linker inputs and profile/policy
 mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
 machine; equivalence between different SDK contents is intentionally refused.
 
-For a dependency-free package, set `remote_linking = true` in each node's
+For a package with a recorded ordinary Rust dependency closure, set `remote_linking = true` in each node's
 `config.toml` and use `[profile.dev]` / `[profile.test]` with `incremental = false`
 and `debug = 0`. Explicitly select the active toolchain's bundled `rust-lld.exe`
 through Cargo's target linker setting and use

@@ -57,6 +57,31 @@ fn link_archive_rejects_unverified_native_inputs_and_foreign_objects() {
     };
     write(library, &object);
     verify_archive(&profile, &archive, &sandbox).unwrap();
+    let dependencies = [crate::proto::InputFile {
+        path: crate::proto::ClientPath::from_local(&sandbox.join("libdep.rlib"), &sandbox).unwrap(),
+        hash: BlobHash::of(b"dependency"),
+        size: 10,
+        executable: false,
+    }];
+    // A dependency hash cannot authorize a native .lib, nor a changed rlib.
+    write(b"dependency", &object);
+    assert!(verify_archive_with_dependencies(&profile, &archive, &sandbox, &dependencies).is_err());
+    let write_rlib = |bytes: &[u8]| {
+        let mut builder = tar::Builder::new(std::fs::File::create(&archive).unwrap());
+        for (name, data) in [("repro/libdep.rlib", bytes), (&object, &b"object"[..])] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o600);
+            header.set_cksum();
+            builder.append_data(&mut header, name, data).unwrap();
+        }
+        builder.finish().unwrap();
+    };
+    write_rlib(b"dependency");
+    verify_archive_with_dependencies(&profile, &archive, &sandbox, &dependencies).unwrap();
+    assert!(verify_archive(&profile, &archive, &sandbox).is_err());
+    write_rlib(b"changed!!!");
+    assert!(verify_archive_with_dependencies(&profile, &archive, &sandbox, &dependencies).is_err());
     write(b"foreign-library!", &object);
     assert!(
         verify_archive(&profile, &archive, &sandbox)
@@ -73,6 +98,100 @@ fn link_archive_rejects_unverified_native_inputs_and_foreign_objects() {
     );
     write(library, "repro/C/outside/unknown.dll");
     assert!(verify_archive(&profile, &archive, &sandbox).is_err());
+}
+
+#[test]
+fn rust_rlib_rejects_native_members_and_malformed_archives() {
+    let make = |member: &str| {
+        let mut bytes = b"!<arch>\n".to_vec();
+        for name in ["lib.rmeta/", "lib.rmeta-link/", member] {
+            bytes.extend(
+                format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 0, 2).as_bytes(),
+            );
+            bytes.extend(b"xx");
+        }
+        bytes
+    };
+    verify_rust_rlib(&make("unit.rcgu.o/")).unwrap();
+    for member in ["native.obj/", "native.o/", "native.lib/", "../bad.rcgu.o/"] {
+        assert!(verify_rust_rlib(&make(member)).is_err(), "{member}");
+    }
+    let mut truncated = make("unit.rcgu.o/");
+    truncated.pop();
+    assert!(verify_rust_rlib(&truncated).is_err());
+    assert!(verify_rust_rlib(b"!<thin>\n").is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn ordinary_rustc_rlib_passes_member_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("lib.rs");
+    std::fs::write(&source, "pub fn value() -> u32 { 42 }").unwrap();
+    let output = crabfarm_platform::capture::run(
+        std::process::Command::new("rustc")
+            .arg(&source)
+            .args(["--crate-type=rlib", "--crate-name=probe", "--out-dir"])
+            .arg(dir.path()),
+        std::time::Duration::from_secs(60),
+        65536,
+    )
+    .unwrap();
+    assert!(output.status.success());
+    verify_rust_rlib(&std::fs::read(dir.path().join("libprobe.rlib")).unwrap()).unwrap();
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn native_probe_demonstrates_equivalence_and_incomplete_directive_inputs_stay_rejected() {
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/probe-msvc-native-inputs.ps1");
+    let output = crabfarm_platform::capture::run(
+        std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-File"])
+            .arg(script),
+        std::time::Duration::from_secs(120),
+        1024 * 1024,
+    )
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let report = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Evidence retained: "))
+        .unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(report.trim()).unwrap()).unwrap();
+    let root = Path::new(report["root"].as_str().unwrap());
+    for candidate in ["plain-coff", "defaultlib-companion"] {
+        for layout in ["local", "worker"] {
+            let bytes = std::fs::read(
+                root.join(candidate)
+                    .join(layout)
+                    .join("libnative_probe.rlib"),
+            )
+            .unwrap();
+            let error =
+                verify_rust_rlib(&bytes).expect_err("bundled native input must remain local");
+            assert!(error.to_string().contains("bundled native"), "{error}");
+        }
+    }
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 4);
+    for result in results {
+        assert_eq!(result["rlibIdentical"], true);
+        assert_eq!(result["localExit"], 0);
+        if result["candidate"] == "plain-coff" {
+            assert_eq!(result["executableEquivalent"], true);
+            assert_eq!(result["returnedExecutionPassed"], true);
+        } else {
+            assert_ne!(result["workerExit"], 0);
+        }
+    }
 }
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]

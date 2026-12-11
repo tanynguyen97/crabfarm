@@ -167,7 +167,7 @@ the connection without building a project.
 
 Some work is expected to remain local: most linking, build scripts and incremental
 workspace compilation. Remote linking is opt-in and currently limited to
-dependency-free Windows x64 MSVC binaries and test harnesses with the verified
+Windows x64 MSVC binaries and test harnesses with recorded ordinary Rust dependencies and the verified
 linking profile (see [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)).
 Remote failures trigger a local retry rather than using an uncertain result. Repeated failures or missing peers warrant setup checks
 (step 9).

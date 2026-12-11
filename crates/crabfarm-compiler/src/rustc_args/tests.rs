@@ -1015,10 +1015,65 @@ fn metadata_only_outputs_preserve_explicit_paths_and_reject_link_requests() {
 }
 
 #[test]
+fn staticlib_cannot_borrow_the_controlled_executable_profile() {
+    let base = "--crate-name archive src/lib.rs --crate-type staticlib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for extra in [
+        "",
+        " --extern dep=E:/o/libdep.rlib",
+        " -Lnative=E:/native",
+        " --test",
+    ] {
+        let args = v(&format!("{base}{extra}"));
+        assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
+    }
+    // Use structured paths from an admitted executable to exercise the peer's
+    // independent guard, not merely an unmapped plain-path rejection.
+    let mut candidate = remote(&v(&base.replace("staticlib", "bin")), &opts(false));
+    for arg in &mut candidate.args {
+        if let crate::proto::Arg::Plain(value) = arg
+            && value == "bin"
+        {
+            *value = "staticlib".into();
+        }
+    }
+    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
+    assert!(crate::guard::validate_args(&candidate.args, true).is_err());
+}
+
+#[test]
+fn msvc_debug_and_export_companions_remain_local() {
+    let base = "--crate-name app src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for kind in ["--crate-type bin", "--test"] {
+        let base = base.replace("--crate-type bin", kind);
+        for unsupported in [
+            base.replace("-Clink-arg=/DEBUG:NONE", ""),
+            base.replace("/DEBUG:NONE", "/DEBUG:FULL"),
+            base.replace("/DEBUG:NONE", "/DEBUG"),
+            base.replace("debuginfo=0", "debuginfo=1"),
+            base.replace("debuginfo=0", "debuginfo=2"),
+            format!("{base} -Clink-arg=/PDB:app.pdb"),
+            format!("{base} -Clink-arg=/PDBALTPATH:app.pdb"),
+            format!("{base} -Clink-arg=/PDBSTRIPPED:app-stripped.pdb"),
+            format!("{base} -Clink-arg=/EXPORT:probe_export"),
+            format!("{base} -Clink-arg=/IMPLIB:app.lib"),
+            format!("{base} -Csplit-debuginfo=packed"),
+            format!("{base} -Csave-temps=yes"),
+        ] {
+            local(&v(&unsupported), &opts(false));
+        }
+    }
+}
+
+#[test]
 fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links() {
     let o = opts(false);
     let base = "--crate-name app --edition=2024 src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE -Ldependency=E:/o/deps";
-    for args in [v(base), v(&base.replace("--crate-type bin", "--test"))] {
+    for args in [
+        v(base),
+        v(&base.replace("--crate-type bin", "--test")),
+        v(&format!("{base} --extern dep=E:/o/libdep.rlib")),
+        v(&format!("{base} --extern dep=E:/o/libdep.rmeta")),
+    ] {
         let candidate = remote(&args, &o);
         assert!(candidate.links_executable);
         assert!(candidate.produces.is_empty());
@@ -1034,7 +1089,8 @@ fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links(
         base.replace("debuginfo=0", "debuginfo=2"),
         base.replace("rust-lld.exe", "link.exe"),
         format!("{base} -Clink-arg=/DLL"),
-        format!("{base} --extern dep=E:/o/libdep.rlib"),
+        format!("{base} --extern dep=E:/o/dep.dll"),
+        format!("{base} --extern dep"),
         format!("{base} -Lnative=E:/native"),
         format!("{base} -lwinhttp"),
         format!("{base} -Cprefer-dynamic=yes"),

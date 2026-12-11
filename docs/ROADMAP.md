@@ -2,8 +2,8 @@
 
 Status: Batch 1 is complete. Batch 2 delivered local recording for incremental
 libraries, operator-declared extra inputs, and metadata-only binary and test
-harness delegation. Batch 3 now supports an opt-in, dependency-free Windows
-x64 MSVC linking profile; broader executable dependency closures and debug outputs remain.
+harness delegation. Batch 3 now supports an opt-in Windows x64 MSVC linking
+profile with verified ordinary Rust dependency closures; debug outputs remain.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -18,7 +18,7 @@ priority over broad cache and input optimizations.
 - Library and same-host proc-macro compilation are already remote candidates.
   Binary and test-harness checks can delegate metadata and dep-info. Final
   executable linking stays local by default; both nodes can opt in to the
-  supported dependency-free Windows x64 MSVC profile. `staticlib`, `cdylib` and
+  supported Windows x64 MSVC profile with recorded Rust dependencies. `staticlib`, `cdylib` and
   `dylib` outputs stay local.
 - Incremental compilation stays local by default. The existing explicit
   `remote_incremental = "strip"` option removes incremental state from the remote
@@ -39,7 +39,7 @@ priority over broad cache and input optimizations.
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
 | 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
-| 3 | Controlled dependency-free profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
+| 3 | Controlled Rust dependency-closure profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
 | Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
@@ -208,9 +208,58 @@ same-size native-library changes invalidate profiles. See
 configuration and the initial restrictions. These tests share one physical
 machine's SDK; differing SDK contents require exact profile agreement.
 
-Remaining in this batch: verified Rust dependency closures, debug/companion
-outputs, broader native inputs, and independent-machine validation. The initial
-profile intentionally admits no extern dependencies and makes no speedup claim.
+Implemented next slice: explicit ordinary Rust externs use the recorded linking
+closure (including transitive pipelined metadata's sibling rlibs). The executor
+rejects bundled native archive members and proc-macro inputs, and checks opened
+dependency rlibs against shipped hashes. The loopback fixture now links and runs
+a binary/test using a two-library chain against an independent local build.
+Debug/companion investigation is reproducible with
+`pwsh -NoProfile -File scripts/probe-msvc-debug-companions.ps1`; add
+`-RequireEquivalent` to demonstrate the currently failing readiness gate. On
+Rust 1.100.0 / LLVM 23.1.5, both binary and test no-debug controls matched and
+ran locally. Implicit PDBs at debug=0, full debug=2, and a basename PDB override
+all produced differing EXE/PDB bytes; PDBs contain worker output, linker-command
+and random rustc temporary-object paths despite source remapping. A basename
+CodeView path alone does not solve this. Explicit export without debug produced
+an additional byte-identical `.lib`, but no validated consumer or complete
+artifact contract. All these unsupported flags still fall back locally; no
+runtime behavior is expanded. The script retains manifests/files for debugger
+inspection and bounds each owned child to 120 seconds. It is an independent
+single-machine probe, not a farm/Cargo/debugger equivalence test.
+
+Exact blocker: no demonstrated canonicalization of the linker's physical and
+random temporary debug records, nor structural PE/PDB identity and local
+source-debugging validation. Do not copy the proc-macro PDB/EXP exemptions into
+executable linking. Before supporting exports, explicitly plan and validate
+import libraries/EXP and exercise a real local consumer; before supporting debug,
+prove matching PE/PDB records and source resolution in a debugger after transfer.
+See [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
+
+Broader native-input investigation is now reproducible with
+`pwsh -NoProfile -File scripts/probe-msvc-native-inputs.ps1`; `-RequireReady`
+intentionally fails. Plain bundled C COFF objects produced byte-identical binary
+and test executables, matching mapped dep-info and successful returned execution
+on this Windows/Rust 1.100.0 installation. A directive-bearing object, however,
+requests an additional `companion.lib` using `.drectve /DEFAULTLIB`; identical
+shipped rlibs link locally but fail in the worker directory without that file,
+which rustc dep-info does not record. The bounded probe retains JSON, directives,
+archive member listings, reproduction archives and diagnostics. A real-object
+regression fails if `native.obj` is naively allowed, and the authenticated chain
+fixture exercises an existing-profile SDK import (`GetCurrentProcessId`).
+
+Exact blocker: no structural, bounded COFF/directive validator or complete
+hashed native-input contract/provenance for members extracted by rustc. Do not
+admit arbitrary `.obj`/`.o` names, trust location in the sandbox as provenance,
+or treat a successful plain-object run as coverage. Keep native bundling, unknown
+inputs, proc macros and debug companions local and executable caching disabled.
+The probe is single-machine evidence, not native-input farm admission or
+independent-machine validation; see DESIGN section 5 for the required next gate.
+
+Remaining in this batch: implementing debug/companion outputs once those blockers
+are resolved, broader native inputs, and
+independent-machine validation. Run the chain fixture on two physical Windows
+machines with identical verified profiles before claiming that validation; the
+current fixture uses authenticated loopback nodes and one installed SDK. No speedup claim.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.
@@ -238,6 +287,30 @@ transfers and rejected outputs trigger counted local fallback.
 ### Static and shared libraries
 
 Add `staticlib` first, validating archive assembly and bundled native inputs.
+Investigation landed, admission blocked: run
+`pwsh -NoProfile -File scripts/probe-msvc-staticlib.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC with Visual Studio C++ tools. Every owned child has a 120-second
+bound; the unique temporary evidence directory retains artifact hashes/member
+listings, directives, native-static-libs/consumer diagnostics and JSON results.
+Rust-only and plain native-object archives have identical LIB bytes, mapped
+dep-info and diagnostics; returned-only archives link/run through local Rust
+C-ABI consumers with identical executable bytes. Observed outputs are LIB and
+dep-info, without PDB/EXP. This is one-machine compiler evidence, not delegation
+or validation of C/C++ consumer driver environments.
+
+Exact blocker: a bundled `/DEFAULTLIB:companion.lib` object assembles successfully
+on both sides into identical archives, but the companion is absent from archive
+membership/dep-info. The submitter consumer links/runs and the returned-only
+consumer fails. `-RequireReady` intentionally fails. Keep production staticlib
+classification/peer guards and cache restrictions unchanged. Mutation-tested
+regressions reject borrowing the executable profile; authenticated loopback
+clean builds delegate only the Rust dependency, never the staticlib attempt.
+Next acceptance requires bounded archive/COFF/directive validation, complete
+hashed native/member provenance and consumer closure, a verified archive assembly
+tool/environment contract, complete artifact planning/publication and supported
+local consumer/diagnostic equivalence. Unknown native inputs, debug/LTO variants
+and unsupported profiles stay local. See DESIGN section 5 for the precise gate.
+
 Then add `cdylib` and `dylib` as separate changes with verified import/export
 artifacts, install names, runtime search paths and dynamic dependency behavior.
 

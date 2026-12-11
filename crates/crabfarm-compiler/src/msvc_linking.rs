@@ -286,6 +286,16 @@ pub fn eligible_args(args: &[crate::proto::Arg]) -> bool {
                 }
             }
             "-L" if value.starts_with("dependency=") => {}
+            "--extern" => {
+                // Require an explicit mapped ordinary Rust artifact, never a
+                // name-only lookup or a host-loaded proc-macro library.
+                if !args[i..i + token.original.len()].iter().any(|arg| {
+                    matches!(arg, Arg::PrefixedPath { prefix, path }
+                        if prefix.contains('=') && is_rust_dependency(path))
+                }) {
+                    return false;
+                }
+            }
             "--crate-name" | "--edition" | "--cfg" | "--check-cfg" | "--error-format"
             | "--json" | "--color" | "--cap-lints" | "--out-dir" | "--diagnostic-width" | "-A"
             | "-W" | "-D" | "-F" | "--force-warn" => {}
@@ -310,6 +320,22 @@ pub fn eligible_args(args: &[crate::proto::Arg]) -> bool {
 /// Verify the libraries actually opened by lld, including source-level link
 /// attributes and default libraries. Inspect the bounded archive without unpacking.
 pub fn verify_archive(profile: &Profile, archive: &Path, sandbox: &Path) -> Result<()> {
+    verify_archive_with_dependencies(profile, archive, sandbox, &[])
+}
+
+/// Only content-addressed rlibs from the verified dependency closure may extend
+/// the installation's library allow-list. Never allow arbitrary sandbox `.lib`s.
+pub fn verify_archive_with_dependencies(
+    profile: &Profile,
+    archive: &Path,
+    sandbox: &Path,
+    dependencies: &[crate::proto::InputFile],
+) -> Result<()> {
+    let rust_hashes: std::collections::HashSet<_> = dependencies
+        .iter()
+        .filter(|input| input.path.path.ends_with(".rlib"))
+        .map(|input| input.hash)
+        .collect();
     let file = std::fs::File::open(archive).context("missing linker reproduction archive")?;
     ensure!(
         file.metadata()?.len() <= MAX_BYTES,
@@ -371,10 +397,10 @@ pub fn verify_archive(profile: &Profile, archive: &Path, sandbox: &Path) -> Resu
                 }
                 hash.update(&buffer[..n]);
             }
+            let digest = BlobHash(*hash.finalize().as_bytes());
             ensure!(
-                profile
-                    .native_hashes
-                    .contains(&BlobHash(*hash.finalize().as_bytes())),
+                profile.native_hashes.contains(&digest)
+                    || (extension == "rlib" && rust_hashes.contains(&digest)),
                 "linker read an unverified library"
             );
             libraries += 1;
@@ -402,6 +428,71 @@ pub fn verify_archive(profile: &Profile, archive: &Path, sandbox: &Path) -> Resu
         libraries > 0 && objects > 0,
         "incomplete linker reproduction archive"
     );
+    Ok(())
+}
+
+/// Deliberately case-sensitive: these are rustc's ordinary output extensions.
+pub fn is_rust_dependency(path: &crate::proto::ClientPath) -> bool {
+    path.path.ends_with(".rlib") || path.path.ends_with(".rmeta")
+}
+
+/// Reject bundled native objects/archives, thin archives and unfamiliar member
+/// formats. Ordinary rustc rlibs contain metadata and Rust codegen-unit objects.
+/// This is a conservative format check, not a way to trust unrecorded artifacts.
+pub fn verify_rust_rlib(bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() as u64 <= MAX_FILE, "rlib exceeds size limit");
+    ensure!(bytes.starts_with(b"!<arch>\n"), "unsupported Rust archive");
+    let mut offset = 8usize;
+    let mut names = &b""[..];
+    let mut metadata = false;
+    let mut count = 0;
+    while offset < bytes.len() {
+        count += 1;
+        ensure!(count <= MAX_FILES, "too many Rust archive members");
+        let header = bytes
+            .get(offset..offset + 60)
+            .context("truncated rlib header")?;
+        ensure!(&header[58..] == b"`\n", "invalid rlib header");
+        let size: usize = std::str::from_utf8(&header[48..58])?.trim().parse()?;
+        offset += 60;
+        let end = offset.checked_add(size).context("rlib size overflow")?;
+        let data = bytes.get(offset..end).context("truncated rlib member")?;
+        let raw = std::str::from_utf8(&header[..16])?.trim();
+        if raw == "//" {
+            ensure!(
+                names.is_empty() && size <= 1024 * 1024,
+                "invalid rlib names"
+            );
+            names = data;
+        } else if !matches!(raw, "/" | "/SYM64/") {
+            let name = if let Some(index) = raw.strip_prefix('/') {
+                let index: usize = index.parse()?;
+                let tail = names.get(index..).context("invalid rlib name offset")?;
+                // COFF long names are NUL-terminated; GNU archives use `/\n`.
+                let length = tail
+                    .iter()
+                    .position(|b| *b == 0)
+                    .or_else(|| tail.windows(2).position(|w| w == b"/\n"))
+                    .context("invalid rlib name")?;
+                std::str::from_utf8(&tail[..length])?
+            } else {
+                raw.strip_suffix('/').unwrap_or(raw)
+            };
+            ensure!(!name.contains(['/', '\\']), "invalid rlib member path");
+            if name == "lib.rmeta" {
+                ensure!(!metadata, "duplicate rlib metadata");
+                metadata = true;
+            } else if name != "lib.rmeta-link" {
+                ensure!(
+                    name.ends_with(".rcgu.o"),
+                    "bundled native or unsupported rlib member"
+                );
+            }
+        }
+        offset = end.checked_add(size % 2).context("rlib size overflow")?;
+        ensure!(offset <= bytes.len(), "truncated rlib padding");
+    }
+    ensure!(metadata, "missing rlib metadata");
     Ok(())
 }
 

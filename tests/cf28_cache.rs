@@ -2150,6 +2150,72 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
+fn staticlib_stays_local_with_authenticated_linking_peers() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("staticlib-workspace");
+    let target = tmp.path().join("target");
+    write(
+        &work.join("Cargo.toml"),
+        "[package]\nname = 'archive_fixture'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['staticlib']\n[dependencies]\nleaf = { path = 'leaf' }\n[profile.dev]\nincremental = false\ndebug = 0\n",
+    );
+    write(
+        &work.join("leaf/Cargo.toml"),
+        "[package]\nname = 'leaf'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &work.join("leaf/src/lib.rs"),
+        "pub fn value() -> u32 { 42 }\n",
+    );
+    write(
+        &work.join("src/lib.rs"),
+        "#[unsafe(no_mangle)] pub extern \"C\" fn archive_value() -> u32 { leaf::value() }\n",
+    );
+    let mut query = Command::new("rustc");
+    query.args(["--print", "sysroot"]);
+    let sysroot = run(query, 30);
+    assert!(sysroot.ok, "{}", sysroot.stderr);
+    let linker = Path::new(sysroot.stdout.trim())
+        .join("lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe");
+    let flags = format!(
+        "-Clinker={}\u{1f}-Clink-arg=/Brepro\u{1f}-Clink-arg=/DEBUG:NONE",
+        linker.display()
+    );
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "prefer_remote = true\nremote_linking = true\ncache = false\ncache_worktrees = false",
+        "remote_linking = true\ncache = false",
+    );
+    for expected_remote in [1, 2] {
+        let mut cmd = crabfarm(&node.home);
+        cmd.current_dir(&work)
+            .args(["cargo", "build", "--color", "never", "-j", "1"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
+            .env_remove("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER")
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        let output = run(cmd, 150);
+        assert!(output.ok, "{}\n{}", output.stderr, node_log(&node.home));
+        assert_eq!(
+            remote_ok(&node.home),
+            expected_remote,
+            "only leaf may delegate"
+        );
+        assert!(
+            output.stderr.contains("0 unused remote"),
+            "staticlib must not be submitted then rejected: {}",
+            output.stderr
+        );
+        assert!(target.join("debug/archive_fixture.lib").is_file());
+        assert!(status(&node.home).contains("compile cache: off"));
+        wipe(&target);
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
 fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
@@ -2157,11 +2223,27 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     let target = tmp.path().join("target");
     write(
         &work.join("Cargo.toml"),
-        "[package]\nname = 'link_fixture'\nversion = '0.1.0'\nedition = '2024'\n[profile.dev]\nincremental = false\ndebug = 0\n[profile.test]\nincremental = false\ndebug = 0\n",
+        "[package]\nname = 'link_fixture'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nmiddle = { path = 'middle' }\n[profile.dev]\nincremental = false\ndebug = 0\n[profile.test]\nincremental = false\ndebug = 0\n",
+    );
+    write(
+        &work.join("middle/Cargo.toml"),
+        "[package]\nname = 'middle'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nleaf = { path = '../leaf' }\n",
+    );
+    write(
+        &work.join("middle/src/lib.rs"),
+        "pub fn value() -> u32 { leaf::value() + 1 }\n",
+    );
+    write(
+        &work.join("leaf/Cargo.toml"),
+        "[package]\nname = 'leaf'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &work.join("leaf/src/lib.rs"),
+        "#[link(name = \"kernel32\")] unsafe extern \"system\" { fn GetCurrentProcessId() -> u32; }\npub fn value() -> u32 { assert_ne!(unsafe { GetCurrentProcessId() }, 0); 41 }\n",
     );
     write(
         &work.join("src/main.rs"),
-        "#[deprecated(note = \"controlled link warning\")] fn old() {}\nfn main() { old(); println!(\"{}\", file!()); }\n#[test] fn local_test() { assert_eq!(file!(), \"src\\\\main.rs\"); }\n",
+        "#[deprecated(note = \"controlled link warning\")] fn old() {}\nfn main() { old(); assert_eq!(middle::value(), 42); println!(\"{}\", file!()); }\n#[test] fn local_test() { assert_eq!(middle::value(), 42); assert_eq!(file!(), \"src\\\\main.rs\"); }\n",
     );
     let query = crabfarm_compiler::toolchain::query(Path::new("rustc")).unwrap();
     assert_eq!(query.host, crabfarm_compiler::msvc_linking::TARGET);
@@ -2204,17 +2286,18 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     wipe(&target);
     let (node, mut peer) = two_nodes(
         tmp.path(),
-        "prefer_remote = true\nremote_linking = true\ncache_worktrees = false",
-        "remote_linking = true",
+        "prefer_remote = true\nremote_linking = true\ncache = false\ncache_worktrees = false",
+        "remote_linking = true\ncache = false",
     );
     let build = run(command(&node.home, "build"), 150);
     assert!(build.ok, "{}\n{}", build.stderr, node_log(&node.home));
     assert_eq!(
         remote_ok(&node.home),
-        1,
-        "{}\n{}",
+        3,
+        "{}\n{}\n{}",
         build.stderr,
-        node_log(&node.home)
+        node_log(&node.home),
+        node_log(&peer.home)
     );
     assert!(
         build.stderr.contains("controlled link warning"),
@@ -2232,7 +2315,7 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     assert!(tests.ok, "{}\n{}", tests.stderr, node_log(&node.home));
     assert_eq!(
         remote_ok(&node.home),
-        2,
+        4,
         "{}\n{}",
         tests.stderr,
         node_log(&node.home)
@@ -2242,16 +2325,16 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
         "{}",
         tests.stdout
     );
-    assert_eq!(cache(&node.home).stored, 0);
+    assert!(status(&node.home).contains("compile cache: off"));
     let fresh = run(command(&node.home, "test"), 120);
     assert!(fresh.ok, "{}", fresh.stderr);
-    assert_eq!(remote_ok(&node.home), 2);
+    assert_eq!(remote_ok(&node.home), 4);
     wipe(&target);
     let again = run(command(&node.home, "build"), 150);
     assert!(again.ok, "{}", again.stderr);
     assert_eq!(
         remote_ok(&node.home),
-        3,
+        7,
         "must compile again rather than reuse a result"
     );
     // A peer which has not opted into linking must refuse the request and cause
@@ -2276,7 +2359,7 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     assert!(fallback.ok, "{}", fallback.stderr);
     assert_eq!(
         remote_ok(&node.home),
-        3,
+        9,
         "disabled peer must not execute linking"
     );
     assert!(
@@ -2284,5 +2367,5 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
         "{}",
         status(&node.home)
     );
-    assert_eq!(cache(&node.home).stored, 0);
+    assert!(status(&node.home).contains("compile cache: off"));
 }
