@@ -1399,6 +1399,50 @@ native search/environment, debug/LTO/target variants and unknown inputs must sta
 local; staticlib results must remain out of caching until its key and artifact
 coverage are separately verified. No protocol or production guards change here.
 
+**Cdylib investigation (not admission).**
+`pwsh -NoProfile -File scripts/probe-msvc-cdylib.ps1` requires pinned Rust
+1.100.0 Windows x64 MSVC and Visual Studio C++ tools. Like the staticlib probe,
+this is an independent compiler experiment, not a farm job or Cargo bootstrap.
+It clears inherited `LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP`,
+bounds each owned child to 120 seconds, and retains unique temporary evidence:
+DLL headers/imports/exports, build/load diagnostics, artifact hashes and JSON.
+
+With dep-info/link, panic=abort, no debug, bundled rust-lld, `/Brepro` and
+`/DEBUG:NONE`, observed outputs are `probe.dll`, `probe.dll.lib` and `probe.d`;
+no EXP or PDB is emitted. The exported C-ABI function is inspected. Independent
+Rust-only and plain native-COFF controls produce identical DLL/import-library
+bytes, mapped dep-info and diagnostics. Only worker outputs are copied to a
+fresh returned directory. Local Rust C-ABI import-linked consumers and explicit
+`LoadLibraryExW`/`GetProcAddress` consumers run there and produce identical
+executable bytes to independent local consumers. Runs from unrelated working
+directories test executable-directory resolution and explicit absolute DLL paths.
+The loader uses `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`
+(0x1100), deliberately excluding cwd/PATH from dependency search.
+
+Exact blocker: both sides can link identical DLLs using identical
+`companion.dll.lib` bytes while only the submitter has `companion.dll`.
+The runtime DLL is absent from dep-info, although the DLL import table names it.
+The explicit loader fails with error 126 in the returned directory even with
+the companion present in cwd; supplying the companion beside the returned DLL
+restores both import-linked and explicit-loader execution. Successful linking,
+import-library hashing, output equivalence and dep-info do not prove runtime
+closure, content identity or loader policy. `-RequireReady` deliberately fails.
+This is one-machine installed-SDK evidence, not arbitrary C/C++ driver support,
+cross-machine runtime equivalence, or support for other loader configurations.
+
+No cdylib admission, cache or wire changes are made. Classifier and independent
+peer guards still reject cdylib, including forged executable profiles and
+metadata-only requests. A mutation-tested regression rejects broadening the
+executable profile to cdylib; authenticated loopback clean builds delegate only
+its Rust dependency, with no unused remote attempt and caching disabled.
+Admission needs complete bounded output planning/atomic publication for the
+declared DLL/import/export/debug profile, verified native/COFF/directive and
+transitive DLL provenance, explicit supported runtime/loader search policy,
+independent peer enforcement and counted safe fallback. Delay imports,
+forwarded exports, native dynamic loading, debug/LTO/target variants and unknown
+inputs remain unsupported, not inferred safe from these controls. A Rust `dylib`
+profile remains a separate investigation.
+
 The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
 freshness, proves clean rebuilds recompile instead of hitting a result cache, and

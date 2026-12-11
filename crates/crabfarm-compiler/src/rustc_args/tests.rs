@@ -1041,6 +1041,37 @@ fn staticlib_cannot_borrow_the_controlled_executable_profile() {
 }
 
 #[test]
+fn cdylib_cannot_borrow_the_controlled_executable_profile() {
+    let base = "--crate-name shared src/lib.rs --crate-type cdylib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for extra in [
+        "",
+        " --extern dep=E:/o/libdep.rlib",
+        " -Lnative=E:/native",
+        " -Clink-arg=/IMPLIB:custom.lib",
+        " -Clink-arg=/EXPORT:probe_value",
+        " --test",
+    ] {
+        let args = v(&format!("{base}{extra}"));
+        assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
+    }
+    // Structured paths exercise the peer guard independently of plain-path
+    // rejection, even when a submitter forges the executable profile.
+    let mut candidate = remote(&v(&base.replace("cdylib", "bin")), &opts(false));
+    for arg in &mut candidate.args {
+        if let crate::proto::Arg::Plain(value) = arg
+            && value == "bin"
+        {
+            *value = "cdylib".into();
+        }
+    }
+    assert!(
+        crate::guard::validate_args(&candidate.args, true).is_err(),
+        "peer must reject a mapped cdylib, not accept an executable's artifact plan"
+    );
+    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
+}
+
+#[test]
 fn msvc_debug_and_export_companions_remain_local() {
     let base = "--crate-name app src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
     for kind in ["--crate-type bin", "--test"] {

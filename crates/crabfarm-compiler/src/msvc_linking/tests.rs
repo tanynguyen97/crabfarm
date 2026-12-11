@@ -196,6 +196,55 @@ fn native_probe_demonstrates_equivalence_and_incomplete_directive_inputs_stay_re
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
+fn cdylib_probe_requires_runtime_closure_not_just_equivalent_link_outputs() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/probe-msvc-cdylib.ps1");
+    let output = crabfarm_platform::capture::run(
+        std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-File"])
+            .arg(script),
+        std::time::Duration::from_secs(120),
+        1024 * 1024,
+    )
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let report = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Evidence retained: "))
+        .unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(report.trim()).unwrap()).unwrap();
+    assert_eq!(report["ready"], false);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    for result in results {
+        for field in [
+            "artifactsEquivalent",
+            "depInfoEquivalent",
+            "diagnosticsEquivalent",
+            "consumerExecutableEquivalent",
+        ] {
+            assert_eq!(result[field], true, "{result}");
+        }
+        assert_eq!(result["returnedConsumerExit"], 0);
+        assert_eq!(result["relocatedLoadExit"], 0);
+        assert_eq!(
+            result["initialLoadExit"],
+            if result["candidate"] == "dynamic-companion" {
+                7
+            } else {
+                0
+            }
+        );
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
 fn active_msvc_installation_profile_can_be_discovered() {
     let temp = tempfile::tempdir().unwrap();
     let id = crate::toolchain::query(Path::new("rustc")).unwrap();

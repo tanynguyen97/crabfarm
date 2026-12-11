@@ -311,8 +311,31 @@ tool/environment contract, complete artifact planning/publication and supported
 local consumer/diagnostic equivalence. Unknown native inputs, debug/LTO variants
 and unsupported profiles stay local. See DESIGN section 5 for the precise gate.
 
-Then add `cdylib` and `dylib` as separate changes with verified import/export
-artifacts, install names, runtime search paths and dynamic dependency behavior.
+Cdylib investigation landed separately; admission remains blocked. Run
+`pwsh -NoProfile -File scripts/probe-msvc-cdylib.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC with Visual Studio tools. Owned children are bounded to 120
+seconds; retained evidence includes import/export/header inspection, artifact
+hashes, diagnostics and a JSON report. Rust-only and plain-COFF DLL controls
+match DLL/import-library bytes, mapped dep-info/diagnostics and local consumer
+executable bytes. Observed outputs are DLL, DLL.LIB and dep-info, without EXP/PDB.
+Returned outputs support local import-linked and explicit-loader consumers from
+unrelated working directories. This is not farm admission or C/C++ driver proof.
+
+Exact blocker: identical companion import libraries permit identical DLL links
+without the companion runtime DLL. Dep-info omits that DLL. Restricted absolute
+`LoadLibraryExW` fails with error 126 despite the companion in cwd; supplying it
+beside the returned DLL restores import-linked and explicit-loader execution.
+`-RequireReady` intentionally fails. Keep cdylib classifier/peer guards and cache
+policy unchanged; mutation-tested unit coverage and authenticated loopback clean
+rebuilds prove the library stays local while its Rust dependency delegates.
+Next acceptance requires bounded complete DLL/import/export/debug artifact
+publication, native input and transitive runtime-DLL content provenance, declared
+loader search policy, peer enforcement, equivalence and counted safe fallback.
+Unknown loader behavior, delay imports, forwarded exports, native dynamic loading
+and debug/LTO variants remain unsupported. See DESIGN section 5 for limits.
+
+Then investigate Rust `dylib` separately with verified import/export artifacts,
+install names, runtime search paths and dynamic dependency behavior.
 
 Acceptance: a local consumer links against each returned output and runs locally;
 artifact and diagnostic equivalence checks pass. Unknown native dependencies or

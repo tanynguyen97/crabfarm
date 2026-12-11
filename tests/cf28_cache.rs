@@ -2151,13 +2151,26 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
 fn staticlib_stays_local_with_authenticated_linking_peers() {
+    library_stays_local_with_authenticated_linking_peers("staticlib", "archive_fixture.lib");
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn cdylib_stays_local_with_authenticated_linking_peers() {
+    library_stays_local_with_authenticated_linking_peers("cdylib", "archive_fixture.dll");
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+fn library_stays_local_with_authenticated_linking_peers(kind: &str, artifact: &str) {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
-    let work = tmp.path().join("staticlib-workspace");
+    let work = tmp.path().join(format!("{kind}-workspace"));
     let target = tmp.path().join("target");
     write(
         &work.join("Cargo.toml"),
-        "[package]\nname = 'archive_fixture'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['staticlib']\n[dependencies]\nleaf = { path = 'leaf' }\n[profile.dev]\nincremental = false\ndebug = 0\n",
+        &format!(
+            "[package]\nname = 'archive_fixture'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['{kind}']\n[dependencies]\nleaf = {{ path = 'leaf' }}\n[profile.dev]\nincremental = false\ndebug = 0\n"
+        ),
     );
     write(
         &work.join("leaf/Cargo.toml"),
@@ -2205,10 +2218,13 @@ fn staticlib_stays_local_with_authenticated_linking_peers() {
         );
         assert!(
             output.stderr.contains("0 unused remote"),
-            "staticlib must not be submitted then rejected: {}",
+            "{kind} must not be submitted then rejected: {}",
             output.stderr
         );
-        assert!(target.join("debug/archive_fixture.lib").is_file());
+        assert!(target.join("debug").join(artifact).is_file());
+        if kind == "cdylib" {
+            assert!(target.join("debug/archive_fixture.dll.lib").is_file());
+        }
         assert!(status(&node.home).contains("compile cache: off"));
         wipe(&target);
     }
