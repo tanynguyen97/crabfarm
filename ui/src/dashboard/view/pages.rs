@@ -90,6 +90,21 @@ impl Dashboard {
                 b.push(Block::Chart);
                 heading(&mut b, "Since this node started");
                 if live {
+                    let local = s.snapshot.as_ref().map_or(0, |snapshot| {
+                        snapshot
+                            .counters
+                            .iter()
+                            .filter(|(name, _)| name.starts_with("local."))
+                            .fold(0u64, |total, (_, count)| total.saturating_add(*count))
+                    });
+                    let remote = s.counter("remote_ok");
+                    let failures = s
+                        .counter("remote_failed")
+                        .saturating_add(s.counter("remote_exit_nonzero"));
+                    let hits = s
+                        .counter("cache_hit_local")
+                        .saturating_add(s.counter("cache_hit_farm"));
+                    let lookups = hits.saturating_add(s.counter("cache_miss"));
                     let metric = |label, value: u64, detail: &str| Metric {
                         label,
                         value: value.to_string(),
@@ -97,23 +112,33 @@ impl Dashboard {
                         usage: None,
                     };
                     b.push(Block::MachineMetrics(vec![
-                        metric(
-                            "Remote jobs",
-                            s.counter("remote_ok"),
-                            "completed successfully",
-                        ),
+                        metric("Jobs: Local", local, "run locally"),
+                        metric("Jobs: Remote", remote, "completed successfully"),
+                        metric("Jobs: Serving", s.counter("served"), "for other machines"),
                         metric(
                             "Remote failures",
-                            s.counter("remote_failed")
-                                .saturating_add(s.counter("remote_exit_nonzero")),
-                            "failed attempts",
+                            failures,
+                            &if remote.saturating_add(failures) == 0 {
+                                "no remote attempts".into()
+                            } else {
+                                format!(
+                                    "{:.1}‰ of remote attempts",
+                                    failures as f64 * 1000.0
+                                        / remote.saturating_add(failures) as f64
+                                )
+                            },
                         ),
-                        metric("Jobs served", s.counter("served"), "for other machines"),
                         metric(
                             "Cache hits",
-                            s.counter("cache_hit_local")
-                                .saturating_add(s.counter("cache_hit_farm")),
-                            "local and farm",
+                            hits,
+                            &if lookups == 0 {
+                                "no cache lookups".into()
+                            } else {
+                                format!(
+                                    "{:.1}% of cache lookups",
+                                    hits as f64 * 100.0 / lookups as f64
+                                )
+                            },
                         ),
                     ]));
                 } else {
