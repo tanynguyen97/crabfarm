@@ -2121,7 +2121,8 @@ The test is Windows x64 MSVC-only; skipping it elsewhere is not validation.
 The storage unit probe `broader_sharing_probe_retains_registry_and_execution_identity`
 checks that registry argument/input/environment paths, release/commit/host,
 target, debug flags, profile, generated content, environment, logical roles and
-policy marker remain exact. Omitting compiler-host hashing makes that test fail.
+policy marker remain exact. The probe asserts compiler-host sensitivity; removal
+of compiler-host hashing from the implementation was not mutation-tested.
 
 Inspection establishes these blockers to a broader safe rollout:
 

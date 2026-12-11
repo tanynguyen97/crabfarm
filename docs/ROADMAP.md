@@ -467,8 +467,9 @@ without starvation or unstable placement.
 Investigation-only slice: existing Windows sharing remains unchanged. The bounded
 authenticated loopback probe now also copies identical sources to a different
 registry home, requires local/farm misses and a new remote compilation, and
-compares both library artifacts against an independent local run. Storage identity
-coverage is mutation-tested by removing compiler-host hashing. Reproduce with
+compares both library artifacts against an independent local run. The storage
+identity probe asserts compiler-host sensitivity; removal of compiler-host hashing
+from the implementation was not mutation-tested. Reproduce with
 `cargo test -p crabfarm --locked --test cf28_cache stable_registry_results_cross_worktrees_and_restore_current_paths -- --exact --nocapture`.
 See [Broader sharing investigation](DESIGN.md#broader-sharing-investigation-batch-5)
 for exact source-role, compiler-content, trust, output-closure and invalidation
