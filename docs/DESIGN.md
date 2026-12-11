@@ -453,8 +453,9 @@ Startup configuration is unchanged. The sidebar shows “Node running” in gree
 when the node is running and no operation is in progress.
 Overview shows its readiness summary and running-jobs chart, with contextual
 guidance for unavailable status, a missing farm or a stopped/disconnected node.
-Below the chart, node-lifetime counters show successful and failed remote jobs,
-jobs served to peers and local or farm cache hits; they reset when the node
+Below the chart, node-lifetime counters show local jobs, successful remote jobs,
+jobs served to peers, remote failures per thousand remote attempts, and local or
+farm cache hits with their percentage of hits and misses; they reset when the node
 restarts and are unavailable while its status is disconnected.
 Above the chart, “View machines” and “Invite machines” share an action row;
 the invitation appears while no peers are connected.
