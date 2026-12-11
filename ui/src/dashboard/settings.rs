@@ -423,6 +423,18 @@ impl Dashboard {
             ],
         );
         note(b, "Usage refreshes automatically while this page is open.");
+        note(
+            b,
+            "Removes results on this machine only. Future builds repopulate it.",
+        );
+        buttons(
+            b,
+            vec![(
+                "Clear cache…",
+                Action::Confirm(Confirmation::ClearCache),
+                enabled,
+            )],
+        );
         heading(b, "Input reuse");
         note(
             b,
@@ -478,18 +490,5 @@ impl Dashboard {
                 ),
             );
         }
-        heading(b, "Clear local cache");
-        note(
-            b,
-            "Removes results on this machine only. Future builds repopulate it.",
-        );
-        buttons(
-            b,
-            vec![(
-                "Clear cache…",
-                Action::Confirm(Confirmation::ClearCache),
-                enabled,
-            )],
-        );
     }
 }

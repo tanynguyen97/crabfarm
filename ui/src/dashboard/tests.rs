@@ -26,6 +26,13 @@ fn page_text(ui: &Dashboard) -> String {
         .iter()
         .filter_map(|block| match block {
             Block::Text { content, .. } => Some(content.text()),
+            Block::LocalDecisions(decisions) => Some(
+                decisions
+                    .iter()
+                    .map(|decision| decision.line())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
             Block::CompileChart(chart) => Some(
                 chart
                     .bands

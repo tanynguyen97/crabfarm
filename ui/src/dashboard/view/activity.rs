@@ -197,24 +197,13 @@ impl Dashboard {
                 "No live job history available. A node update/restart may be required.",
             );
         }
-        heading(b, "Summary since node restart");
         if s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
-            note(
-                b,
-                format!(
-                    "{} remote jobs completed · {} failures/retries · {} jobs served for peers",
-                    s.counter("remote_ok"),
-                    s.counter("remote_failed") + s.counter("remote_exit_nonzero"),
-                    s.counter("served")
-                ),
-            );
             if let Some(snapshot) = &s.snapshot {
                 let decisions = crabfarm::local_guidance::ranked(&snapshot.counters);
                 if !decisions.is_empty() {
-                    heading(b, "Local decisions, largest first");
-                    for decision in decisions {
-                        note(b, decision.line());
-                    }
+                    heading(b, "Local decisions");
+                    note(b, "Since node restart · ordered by number of decisions");
+                    b.push(Block::LocalDecisions(decisions));
                 }
             }
             note(b, crabfarm::local_guidance::COVERAGE_NOTE);
