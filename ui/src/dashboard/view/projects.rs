@@ -150,7 +150,7 @@ impl Dashboard {
             }
             note(
                 b,
-                "Set up & repair also installs a missing Cargo dispatcher and enables this repository. Only build, check, test and clippy are routed; execution and linking stay local. Quitting does not disable routing.",
+                "Set up & repair also installs a missing Cargo dispatcher and enables this repository. Only build, check, test and clippy are routed; program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile. Quitting does not disable routing.",
             );
         } else {
             note(
