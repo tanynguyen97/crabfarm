@@ -1272,10 +1272,11 @@ cache format are unchanged.
 
 **Controlled executable linking.** `remote_linking = false` is
 the default. Opting in on submitting and executing nodes enables a controlled
-profile for dependency-free binaries and test harnesses on Rust 1.100.0
+profile for binaries and test harnesses with recorded ordinary Rust dependencies on Rust 1.100.0
 x86-64 Windows MSVC. It requires the bundled `rust-lld.exe`, no incremental
 state or debug information, explicit dep-info/link outputs and exactly
-`/Brepro` and `/DEBUG:NONE` as additional linker flags. Extern dependencies,
+`/Brepro` and `/DEBUG:NONE` as additional linker flags. Explicit structured
+`.rlib`/`.rmeta` externs are admitted; name-only externs, proc-macro consumers,
 custom native search paths, source remaps and unsupported codegen options stay
 local. Both nodes must opt in; restart nodes after changing this configuration.
 `LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP` must be absent in the
@@ -1289,6 +1290,7 @@ fingerprint, require the same host and bypass result caching and retention.
 The executor rechecks the fingerprint before compilation, selects its own
 verified linker and collects a bounded rust-lld reproduction archive. Before
 releasing artifact notices, it verifies that opened libraries match the profile
+or the content hashes of shipped Rust dependency rlibs
 and objects belong to the job sandbox. It accepts only the planned executable
 and dep-info outputs, preserving ordinary authenticated transfer, publication,
 cancellation and counted local fallback. Fingerprints are freshly read rather
@@ -1297,7 +1299,17 @@ the wrapper IPC connection. An unavailable verified linker is refused, never
 replaced by a default linker. The archive and input materialization remain inside
 the owned job directory and are cleaned up after execution.
 
-The two-node loopback fixture compares the returned executable with an independent
+Final links use the dependency graph's verified linking closure, including recorded
+sibling rlibs for transitive pipelined rmeta dependencies. Unknown, missing or changed
+records fall back locally; a proc macro anywhere in the closure stays local regardless
+of the general proc-macro policy. During materialization the executor inspects bounded
+rlib archives and admits only metadata (`lib.rmeta`/`lib.rmeta-link`), archive indexes/name tables and Rust codegen-unit
+objects (`.rcgu.o`), rejecting bundled native objects/archives, thin archives and unknown
+formats. Dependency hashes authorize only `.rlib` linker inputs, never `.lib` inputs.
+Source-level native link attributes still require libraries from the verified installation.
+No wire fields or protocol version change is needed: existing hashed inputs carry the closure.
+
+The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
 freshness, proves clean rebuilds recompile instead of hitting a result cache, and
 checks counted fallback when the executing node disables linking. A relocated
@@ -1307,7 +1319,7 @@ same-size native-library changes, foreign linker inputs and profile/policy
 mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
 machine; equivalence between different SDK contents is intentionally refused.
 
-For a dependency-free package, set `remote_linking = true` in each node's
+For a package with a recorded ordinary Rust dependency closure, set `remote_linking = true` in each node's
 `config.toml` and use `[profile.dev]` / `[profile.test]` with `incremental = false`
 and `debug = 0`. Explicitly select the active toolchain's bundled `rust-lld.exe`
 through Cargo's target linker setting and use

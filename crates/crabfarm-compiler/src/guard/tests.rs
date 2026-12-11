@@ -780,6 +780,14 @@ fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_po
         accept_build_env: true,
     };
     validate_spec(&job, &policy).unwrap();
+    let mut proc_macro = job.clone();
+    proc_macro.inputs.push(crate::proto::InputFile {
+        path: cp(r"C:\w\macro.dll"),
+        hash: crate::proto::BlobHash::of(b"macro"),
+        size: 5,
+        executable: false,
+    });
+    assert!(validate_spec(&proc_macro, &policy).is_err());
     let mut no_profile = job.clone();
     no_profile.link_profile = None;
     assert!(validate_spec(&no_profile, &policy).is_err());

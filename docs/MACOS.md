@@ -69,7 +69,7 @@ note: the msvc targets depend on the msvc linker but `link.exe` was not found
 ```
 
 Crabfarm's opt-in [controlled executable linking](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)
-profile requires matching Windows hosts and a restricted dependency-free build.
+profile requires matching Windows hosts and a restricted build with recorded ordinary Rust dependencies.
 It does not offload a Mac submitter's Windows link.
 
 ## Check Windows-target code without the Windows SDK
