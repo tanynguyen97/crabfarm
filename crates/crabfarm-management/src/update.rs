@@ -466,15 +466,20 @@ fn install(
                 record_version(kind, &rel.version)
             })
         })();
-        let ready = if was_running {
-            progress(UpdateProgress::Restarting);
-            crate::daemon::request_start(data_dir, &daemon).is_ok()
-                && crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5))
-                    == crate::daemon::Readiness::Ready
-        } else {
-            true
-        };
-        result?;
+        if result.is_err() {
+            if was_running {
+                progress(UpdateProgress::Restarting);
+                let _ = crate::daemon::request_start(data_dir, &daemon);
+            }
+            result?;
+        }
+        // The node is part of the desktop installation's usable state. Start it
+        // after every successful update, including when it was stopped before
+        // the update began.
+        progress(UpdateProgress::Restarting);
+        let ready = crate::daemon::request_start(data_dir, &daemon).is_ok()
+            && crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5))
+                == crate::daemon::Readiness::Ready;
         return Ok(if ready {
             UpdateOutcome::Installed
         } else {
@@ -490,22 +495,20 @@ fn install(
     if !st.success() {
         bail!("installer failed ({st}); close programs using crabfarm and retry");
     }
-    // Autostart (when on) starts the new node itself; otherwise start it when
-    // it ran before the update.
-    if was_running {
-        progress(UpdateProgress::Restarting);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !crate::daemon::node_running(data_dir) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        if !crate::daemon::node_running(data_dir) {
-            crate::daemon::request_start(data_dir, &daemon)?;
-        }
-        if crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5))
-            != crate::daemon::Readiness::Ready
-        {
-            return Ok(UpdateOutcome::NodeNotReady);
-        }
+    // The node is part of the installation's usable state. Start it after
+    // every successful update, including when it was stopped beforehand.
+    progress(UpdateProgress::Restarting);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !crate::daemon::node_running(data_dir) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if !crate::daemon::node_running(data_dir) {
+        crate::daemon::request_start(data_dir, &daemon)?;
+    }
+    if crate::daemon::wait_for_readiness(data_dir, Duration::from_secs(5))
+        != crate::daemon::Readiness::Ready
+    {
+        return Ok(UpdateOutcome::NodeNotReady);
     }
     Ok(UpdateOutcome::Installed)
 }

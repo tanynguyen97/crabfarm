@@ -964,7 +964,7 @@ unrelated files and any separately registered installation. Registered Windows
 setup folders also replace their installer files and update their registered version. A failed replacement attempts rollback and retains recovery
 copies; it is not a crash-atomic filesystem transaction. PATH, sign-in startup
 and farm configuration are unchanged. The UI automatically restarts to load the new
-code after installation. A node stopped for a confirmed update is restarted after replacement; no
+code after installation. The node is started after a successful update, even if it was stopped beforehand; no
 new service or protocol change is required. Prereleases and dev/worktree UI builds remain ineligible for desktop installation.
 The CLI update command uses the same current-folder target. SHA256 checksums are obtained from the same HTTPS release,
 not a separate cryptographic signature trust root.
