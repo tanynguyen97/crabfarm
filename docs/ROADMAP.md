@@ -388,6 +388,26 @@ lint behavior. Never replace a Clippy invocation with plain rustc. Hash custom
 target specifications, declare referenced tools and include them in execution
 compatibility and cache identity.
 
+Custom-target investigation is also **blocked**, not admission. Run
+`pwsh -NoProfile -File scripts/probe-custom-target.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC. Stable rejects JSON targets; explicitly experimental rustc
+children alone use process-local bootstrap/unstable options. Same-path feature
+edits change cfg, derived-target metadata cannot use installed built-in std,
+and a minimal `no_core` experiment exposes a JSON-embedded missing linker.
+Evidence is retained; `-RequireReady` intentionally fails. There is no successful
+remote compile/link or equivalence claim.
+
+Classifier and independent peer regressions cover target-option spellings and
+forged structured paths, and fail when target detection is disabled. Toolchain
+tests retain custom path/name cache and compatibility exclusion across file edits;
+`RUST_TARGET_PATH` remains non-forwardable. See DESIGN for exact observations.
+Remaining work: supported schema/stability policy, resolved spec content identity,
+discovery/absence and referenced-tool/object/script/SDK closure, verified custom
+sysroot/compiler compatibility, explicit protocol/peer validation and artifact
+plans, content/tool-aware cache invalidation and authenticated equivalence tests.
+Hashing only the JSON is insufficient. Preserve local-only custom-spec guard;
+this does not expand custom-target installation or stable compiler support.
+
 Acceptance: remote Clippy matches local diagnostics and exit behavior; edits to
 a custom target specification invalidate results. Unknown drivers, incomplete
 target environments and mismatched tool installations remain local.

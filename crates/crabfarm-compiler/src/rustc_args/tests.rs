@@ -3,6 +3,36 @@ use std::path::PathBuf;
 
 const WIN_HOST: &str = "x86_64-pc-windows-msvc";
 
+#[test]
+fn custom_target_specs_are_typed_local_for_all_argument_spellings() {
+    for target in [
+        "custom.json",
+        "./spec/custom.json",
+        "/spec/custom.json",
+        r"C:\spec\custom.json",
+        "spec/custom",
+        r"spec\custom",
+    ] {
+        for attached in [false, true] {
+            let mut args = v(
+                "--crate-name foo src/lib.rs --crate-type lib --emit=metadata,dep-info --out-dir E:/o",
+            );
+            if attached {
+                args.push(format!("--target={target}"));
+            } else {
+                args.extend(["--target".into(), target.into()]);
+            }
+            let rejection =
+                classify_typed(&args, &opts(false)).expect_err("spec is not a built-in target");
+            assert_eq!(
+                rejection.reason,
+                crate::proto::LocalReason::CustomTarget,
+                "{target}"
+            );
+        }
+    }
+}
+
 fn opts(strip: bool) -> ClassifyOptions<'static> {
     ClassifyOptions {
         host_triple: WIN_HOST,

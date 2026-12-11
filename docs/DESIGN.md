@@ -1564,6 +1564,65 @@ retaining its original driver, arguments, inherited environment and configured
 inner wrapper; adaptive mode may queue it as `NonRustcDriver`. Driver bypass
 still does not create dependency-graph records.
 
+**Custom target investigation (not admission).**
+
+Run `pwsh -NoProfile -File scripts/probe-custom-target.ps1` with pinned Rust
+1.100.0 on Windows x64 MSVC. Each owned rustc child has a 120-second timeout;
+evidence is retained outside the checkout. The normal stable compiler rejects
+a custom JSON target as unstable. Only explicitly marked experimental rustc
+children receive process-local `RUSTC_BOOTSTRAP=1` and `-Zunstable-options` to
+export the built-in host specification and investigate its JSON derivative.
+This is not a supported stable profile or a Cargo bootstrap bypass; no persistent
+environment or toolchain installation changes are made. Compiler/linker override
+environment is cleared for these children.
+
+Observed with rustc 1.100.0, commit `0ef1bc386059596dada8fb65b50425aab2ea637a`:
+editing `features` at the same JSON path changes both its SHA-256 and `--print
+cfg` output (`sse4.2` appears). A normal library metadata build against this
+derived target cannot use the installed built-in target's std. An experimental
+`no_core` entry with minimal language items bypasses std/core solely to reach
+linker selection: setting the JSON `linker` to an absent absolute executable
+causes a linker-not-found error naming that tool. This demonstrates a referenced
+tool dependency, not a successful link, relocated compile or output equivalence.
+The script checks these observations and writes a report; `-RequireReady`
+intentionally fails after saving it.
+
+Current safety boundaries remain unchanged:
+
+- Classifier rejects `.json` or slash/backslash target values with typed
+  `CustomTarget`; independent peer argument validation also rejects plain and
+  structured target paths. Regression cases cover attached/separate options,
+  relative/absolute paths and forged mapped paths. Disabling custom-target
+  detection makes both classifier and peer regressions fail. `RUST_TARGET_PATH`
+  is denied even when explicitly requested/accepted for forwarding.
+- Bare custom names are not resolved/parsed by the classifier. Installed-target
+  matching and the job compiler's built-in `--print target-list` cache gate are
+  separate checks; custom names/paths never become result-cacheable. Tests query
+  custom paths before and after same-path file edits and verify they remain
+  non-built-in and unsupported by installed toolchains, without invoking rustup
+  installation. This proves exclusion, not content-keyed invalidation support.
+- There is no target JSON parser/input collector or tool-reference validator.
+  `JobSpec.target` is a string; `ToolchainId` is rustc release/commit/host, not a
+  custom spec or target-specific sysroot identity. Existing input hashes only
+  cover collected inputs, not arbitrary target references. A built-in-looking
+  target name is not a content identity for a JSON override.
+
+Before admission, define a compiler-version-specific schema/feature policy and
+hash the actual resolved spec bytes, not just a name/path. Preserve or explicitly
+reject name discovery through cwd/`RUST_TARGET_PATH`, relative references and
+search-order/absence changes. Enumerate, validate, collect and hash referenced
+linker/tool binaries, runtimes, link scripts, pre/post-link objects and library
+search inputs (including target-embedded arguments, response files and SDK
+dependencies); reject unknown/path-bearing fields and command execution outside
+the supported tool profile. JSON byte hashing alone cannot verify this closure.
+Require compatible compiler backend, host tools and target std/core/sysroot
+artifacts, explicit authenticated protocol representation and independent peer
+guards, target-derived artifact naming/plans, and cache identity/invalidation
+for every declared input/tool. Test authenticated local/peer diagnostics, exits,
+outputs, consumers and dependency changes, with fail-local behavior for missing,
+changed or incompatible resources. No such complete slice is established here;
+there are no wire, cache or admission changes.
+
 The executing peer does not trust the wrapper (CF-8): `guard.rs` re-checks the whole argument list with the same flag parser as the classifier and refuses the job (`Error`, the submitter runs locally) when a path-carrying flag (`--out-dir`, `-o`, `-L`, `--extern name=`, `--emit kind=`, `-C linker=`) holds anything but a structured path or a safe relative path (no root, drive, `..`), or when the list contains `@file`, `-Z`, `--sysroot`, `--print`, `-C incremental`, a `-C` key that is not on the allow-list of section 5 or whose value is a path, `-C link-arg(s)` of a proc macro from another host or with a path separator, `target-cpu=native`, crate/output combinations outside the shared eligibility rules above, an `--emit` kind outside the allowed set, a second input, or an unknown flag with an absolute path attached.
 
 Target: if no `--target` is given, the wrapper adds `--target <client host triple>` for the remote run (a remote of another OS would otherwise build for its own host). Cargo's sysroot detection is not affected because the explicit target equals the default.
