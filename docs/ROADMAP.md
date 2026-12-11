@@ -260,6 +260,16 @@ are resolved, broader native inputs, and
 independent-machine validation. Run the chain fixture on two physical Windows
 machines with identical verified profiles before claiming that validation; the
 current fixture uses authenticated loopback nodes and one installed SDK. No speedup claim.
+The bounded [physical-machine procedure](MSVC-MACHINES.md) and
+`scripts/validate-msvc-machines.py` now provide a reproducible next gate: production
+profile identities, isolated mutually authenticated farm setup, a two-library
+binary/test chain, exact executable/dep-info hashes, structured diagnostics,
+returned local execution, freshness/clean rebuilds, and counted disabled-peer
+fallback. Run both directions and review physical asset identity and worker-side
+evidence. **Still pending:** this session sees an online Windows farm peer but
+has no remote-management access to prepare its isolated home or inspect its
+SDK/profile and worker evidence. Existing shared farm configuration is untouched;
+no physical-machine equivalence is claimed and admission remains unchanged.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.

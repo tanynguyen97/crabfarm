@@ -1496,6 +1496,19 @@ same-size native-library changes, foreign linker inputs and profile/policy
 mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
 machine; equivalence between different SDK contents is intentionally refused.
 
+The independent physical-machine gate is specified in
+[MSVC-MACHINES.md](MSVC-MACHINES.md). `scripts/validate-msvc-machines.py` runs a
+bounded offline two-library binary/test fixture against an independent local
+baseline at identical paths, preserving SHA-256 input/executable/dep-info hashes,
+structured diagnostics, returned local execution and exact remote/fallback
+counter deltas. `crabfarm-compiler`'s `msvc-profile` example obtains identities
+through production discovery, including ordered SDK/MSVC inputs. Operators must
+create a separate authenticated TLS farm, compare fresh identities on both physical
+hosts, review worker-side evidence, and run both directions. The current environment
+has an advertised Windows peer but no remote-management access to prepare and
+inspect its isolated installation; this gate remains pending. Neither this harness
+nor its tests change production admission or enable executable caching.
+
 For a package with a recorded ordinary Rust dependency closure, set `remote_linking = true` in each node's
 `config.toml` and use `[profile.dev]` / `[profile.test]` with `incremental = false`
 and `debug = 0`. Explicitly select the active toolchain's bundled `rust-lld.exe`

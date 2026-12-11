@@ -27,7 +27,8 @@ TOOLING = CI_TOOLING | {"scripts/test_affected.py", "scripts/test_test_affected.
              "scripts/install-git-hooks.sh", "scripts/ui-worktree.ps1", "scripts/test-ui-worktree.ps1",
              "scripts/release.ps1", "scripts/release-versions.ps1", "scripts/test-release-versions.ps1",
              "scripts/publish_plan.py", "scripts/test_publish_plan.py",
-             "scripts/dev-watch.ps1", "scripts/dev-watch-supervisor.ps1", "scripts/test_dev_watch.py"}
+              "scripts/dev-watch.ps1", "scripts/dev-watch-supervisor.ps1", "scripts/test_dev_watch.py",
+              "scripts/validate-msvc-machines.py", "scripts/test_validate_msvc_machines.py"}
 
 
 def ui_asset(path):
@@ -79,6 +80,8 @@ def build_plan(root, files, *, verify=False, metadata=None):
             return build_workspace_plan(root, files, metadata, verify=verify)
     files = {p.replace("\\", "/").removeprefix("./") for p in files}
     commands = []
+    if files & {"scripts/validate-msvc-machines.py", "scripts/test_validate_msvc_machines.py"}:
+        commands.append(["python", "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_validate_msvc_machines.py"])
     if files & TOOLING or any(p.startswith(".githooks/") for p in files):
         commands.append(["python", "-B", "-m", "unittest", "discover",
                          "-s", "scripts", "-p", "test_test_affected.py"])
