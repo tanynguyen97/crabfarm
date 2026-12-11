@@ -229,13 +229,16 @@ impl Dashboard {
             "System follows your OS. Appearance changes apply immediately and are saved for next time.",
         );
         note(b, "Main color");
-        buttons(
-            b,
-            AccentChoice::ALL
-                .into_iter()
-                .map(|choice| (choice.label(), Action::Accent(choice), true))
-                .collect(),
-        );
+        for choices in AccentChoice::ALL.chunks(4) {
+            buttons(
+                b,
+                choices
+                    .iter()
+                    .copied()
+                    .map(|choice| (choice.label(), Action::Accent(choice), true))
+                    .collect(),
+            );
+        }
         note(b, "Orange is the default.");
         #[cfg(windows)]
         {

@@ -86,6 +86,14 @@ pub(super) fn accent_colors(choice: AccentChoice, dark: bool) -> (Color, Color) 
         (AccentChoice::Teal, true) => ((94, 234, 212), (22, 49, 48)),
         (AccentChoice::Violet, false) => ((109, 40, 217), (237, 233, 254)),
         (AccentChoice::Violet, true) => ((196, 181, 253), (46, 36, 67)),
+        (AccentChoice::Red, false) => ((185, 28, 28), (254, 226, 226)),
+        (AccentChoice::Red, true) => ((252, 165, 165), (69, 29, 32)),
+        (AccentChoice::Green, false) => ((21, 110, 54), (220, 252, 231)),
+        (AccentChoice::Green, true) => ((134, 239, 172), (20, 48, 32)),
+        (AccentChoice::Pink, false) => ((157, 19, 76), (252, 231, 243)),
+        (AccentChoice::Pink, true) => ((244, 114, 182), (66, 28, 49)),
+        (AccentChoice::Gold, false) => ((133, 77, 14), (254, 249, 195)),
+        (AccentChoice::Gold, true) => ((253, 224, 71), (70, 56, 18)),
     };
     (
         Color::from_rgb8(accent.0, accent.1, accent.2),

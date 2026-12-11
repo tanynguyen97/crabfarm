@@ -214,7 +214,7 @@ impl Dashboard {
                             if let Action::Accent(choice) = action {
                                 let choice = *choice;
                                 row![
-                                    container(Space::new().width(9).height(9)).style(
+                                    container(Space::new().width(14).height(14)).style(
                                         move |theme: &Theme| {
                                             let dark = theme.palette().background.r < 0.5;
                                             container::Style {
@@ -222,7 +222,7 @@ impl Dashboard {
                                                     style::accent_colors(choice, dark).0.into(),
                                                 ),
                                                 border: iced::Border {
-                                                    radius: 5.into(),
+                                                    radius: 7.into(),
                                                     ..Default::default()
                                                 },
                                                 ..Default::default()
@@ -252,6 +252,9 @@ impl Dashboard {
                                 label_text.into()
                             };
                         let mut control = button(button_content).padding([8, 12]);
+                        if matches!(action, Action::Accent(_)) {
+                            control = control.width(112);
+                        }
                         if matches!(action, Action::ActivityPage(_)) {
                             control = control.width(36).height(36).padding(0);
                         }

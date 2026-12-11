@@ -899,6 +899,34 @@ fn appearance_saves_keep_start_stop_and_restart_available() {
 }
 
 #[test]
+fn appearance_colors_are_grouped_into_compact_rows() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.rebuild();
+    let rows: Vec<_> = ui
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Buttons(actions)
+                if actions
+                    .iter()
+                    .all(|(_, action, _)| matches!(action, Action::Accent(_)))
+                    && !actions.is_empty() =>
+            {
+                Some(actions)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(rows.len() >= 2, "the palette must have multiple rows");
+    assert!(rows.iter().all(|row| row.len() <= 4));
+    assert_eq!(
+        rows.iter().map(|row| row.len()).sum::<usize>(),
+        AccentChoice::ALL.len()
+    );
+}
+
+#[test]
 fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     let (mut ui, requests) = fixture();
     assert_eq!(ui.state.accent, AccentChoice::Orange);
@@ -929,7 +957,7 @@ fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     }
     ui.state.dialog = Some(Dialog::Setup);
     let _ = ui.update(Message::Act(Action::Accent(AccentChoice::Orange)));
-    assert_eq!(ui.state.accent, AccentChoice::Violet);
+    assert_eq!(ui.state.accent, *AccentChoice::ALL.last().unwrap());
     assert!(
         requests.try_recv().is_err(),
         "appearance changes cannot perform node operations"

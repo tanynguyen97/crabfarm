@@ -14,7 +14,7 @@ use iced::{
 
 // Share the embedded pixels and renderer handles across dashboard refreshes. The crab body is
 // recolored from the selected main color while the seedling, eyes and transparency stay intact.
-static BRAND_LOGOS: std::sync::LazyLock<[image::Handle; 8]> = std::sync::LazyLock::new(|| {
+static BRAND_LOGOS: std::sync::LazyLock<[image::Handle; 16]> = std::sync::LazyLock::new(|| {
     std::array::from_fn(|index| {
         let choice = AccentChoice::ALL[index / 2];
         let dark = index % 2 == 1;
