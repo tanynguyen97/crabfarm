@@ -1361,6 +1361,44 @@ cache policy or protocol changes are made. The authenticated loopback chain
 additionally calls `GetCurrentProcessId` via a source-level `kernel32` import;
 this exercises the existing verified SDK profile, not user-supplied libraries.
 
+**Staticlib investigation (not admission).**
+`pwsh -NoProfile -File scripts/probe-msvc-staticlib.ps1` requires the pinned
+Rust 1.100.0 x64 MSVC host and installed Visual Studio tools. It clears inherited
+`LIB`, `LIBPATH`, `LINK`, `_LINK_` and `RUSTC_BOOTSTRAP` for its children, bounds
+each owned process to 120 seconds and retains a unique temporary evidence tree:
+archive/member listings, native directives, assembly/consumer diagnostics,
+per-artifact hashes, native-static-libs diagnostics and a JSON report. This is
+an independent compiler experiment, not a farm submission or Cargo bootstrap.
+
+With dep-info/link, no debug, panic=abort and the controlled linker flags, rustc
+emits `probe.lib` and `probe.d` (no PDB/EXP observed). Independently assembled
+Rust-only and single plain-COFF archives match byte-for-byte across directories;
+mapped dep-info and assembly diagnostics match. A fresh submitter-side directory
+receives only the worker archive. A local Rust C-ABI consumer links and runs,
+producing the same executable bytes as the independent local archive consumer.
+That tests the installed Rust consumer environment, not arbitrary C/C++ drivers.
+
+The counterexample bundles a COFF member requesting `/DEFAULTLIB:companion.lib`.
+Both archive assemblies succeed and produce identical bytes even though only the
+submitter has the companion. Archive membership and dep-info omit it; the local
+consumer succeeds and the returned-only consumer fails to find `companion.lib`.
+Thus successful archive assembly, archive hashing, native-static-libs output and
+dep-info do not establish complete consumer/native closure. `-RequireReady`
+deliberately fails. No staticlib profile is admitted, including metadata-only
+requests or attempts to borrow the executable profile. An authenticated two-node
+loopback regression delegates a Rust dependency but keeps archive assembly local
+on clean rebuilds, with no unused remote attempt and result caching disabled.
+
+Admission requires a bounded structural archive/COFF/directive validator and
+content-addressed provenance for all bundled/extracted members and transitive
+native inputs, an explicit archive-assembly/tool/environment profile (not merely
+the final-link reproduction contract), complete bounded artifact publication,
+diagnostic/path equivalence, and independent local consumer tests using the
+declared native library set/SDK and supported driver. Unsupported directives,
+native search/environment, debug/LTO/target variants and unknown inputs must stay
+local; staticlib results must remain out of caching until its key and artifact
+coverage are separately verified. No protocol or production guards change here.
+
 The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
 freshness, proves clean rebuilds recompile instead of hitting a result cache, and

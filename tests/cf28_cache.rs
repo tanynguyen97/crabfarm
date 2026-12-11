@@ -2150,6 +2150,72 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
+fn staticlib_stays_local_with_authenticated_linking_peers() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("staticlib-workspace");
+    let target = tmp.path().join("target");
+    write(
+        &work.join("Cargo.toml"),
+        "[package]\nname = 'archive_fixture'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['staticlib']\n[dependencies]\nleaf = { path = 'leaf' }\n[profile.dev]\nincremental = false\ndebug = 0\n",
+    );
+    write(
+        &work.join("leaf/Cargo.toml"),
+        "[package]\nname = 'leaf'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &work.join("leaf/src/lib.rs"),
+        "pub fn value() -> u32 { 42 }\n",
+    );
+    write(
+        &work.join("src/lib.rs"),
+        "#[unsafe(no_mangle)] pub extern \"C\" fn archive_value() -> u32 { leaf::value() }\n",
+    );
+    let mut query = Command::new("rustc");
+    query.args(["--print", "sysroot"]);
+    let sysroot = run(query, 30);
+    assert!(sysroot.ok, "{}", sysroot.stderr);
+    let linker = Path::new(sysroot.stdout.trim())
+        .join("lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe");
+    let flags = format!(
+        "-Clinker={}\u{1f}-Clink-arg=/Brepro\u{1f}-Clink-arg=/DEBUG:NONE",
+        linker.display()
+    );
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "prefer_remote = true\nremote_linking = true\ncache = false\ncache_worktrees = false",
+        "remote_linking = true\ncache = false",
+    );
+    for expected_remote in [1, 2] {
+        let mut cmd = crabfarm(&node.home);
+        cmd.current_dir(&work)
+            .args(["cargo", "build", "--color", "never", "-j", "1"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
+            .env_remove("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER")
+            .env("RUSTC_WRAPPER", "")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        let output = run(cmd, 150);
+        assert!(output.ok, "{}\n{}", output.stderr, node_log(&node.home));
+        assert_eq!(
+            remote_ok(&node.home),
+            expected_remote,
+            "only leaf may delegate"
+        );
+        assert!(
+            output.stderr.contains("0 unused remote"),
+            "staticlib must not be submitted then rejected: {}",
+            output.stderr
+        );
+        assert!(target.join("debug/archive_fixture.lib").is_file());
+        assert!(status(&node.home).contains("compile cache: off"));
+        wipe(&target);
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
 fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();

@@ -287,6 +287,30 @@ transfers and rejected outputs trigger counted local fallback.
 ### Static and shared libraries
 
 Add `staticlib` first, validating archive assembly and bundled native inputs.
+Investigation landed, admission blocked: run
+`pwsh -NoProfile -File scripts/probe-msvc-staticlib.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC with Visual Studio C++ tools. Every owned child has a 120-second
+bound; the unique temporary evidence directory retains artifact hashes/member
+listings, directives, native-static-libs/consumer diagnostics and JSON results.
+Rust-only and plain native-object archives have identical LIB bytes, mapped
+dep-info and diagnostics; returned-only archives link/run through local Rust
+C-ABI consumers with identical executable bytes. Observed outputs are LIB and
+dep-info, without PDB/EXP. This is one-machine compiler evidence, not delegation
+or validation of C/C++ consumer driver environments.
+
+Exact blocker: a bundled `/DEFAULTLIB:companion.lib` object assembles successfully
+on both sides into identical archives, but the companion is absent from archive
+membership/dep-info. The submitter consumer links/runs and the returned-only
+consumer fails. `-RequireReady` intentionally fails. Keep production staticlib
+classification/peer guards and cache restrictions unchanged. Mutation-tested
+regressions reject borrowing the executable profile; authenticated loopback
+clean builds delegate only the Rust dependency, never the staticlib attempt.
+Next acceptance requires bounded archive/COFF/directive validation, complete
+hashed native/member provenance and consumer closure, a verified archive assembly
+tool/environment contract, complete artifact planning/publication and supported
+local consumer/diagnostic equivalence. Unknown native inputs, debug/LTO variants
+and unsupported profiles stay local. See DESIGN section 5 for the precise gate.
+
 Then add `cdylib` and `dylib` as separate changes with verified import/export
 artifacts, install names, runtime search paths and dynamic dependency behavior.
 
