@@ -1509,6 +1509,61 @@ Arguments that carry paths and must be mapped (section 6): the input file, `--ou
 
 The wrapper only handles a program whose file stem is `rustc`. `clippy-driver` (or any other driver behind `RUSTC_WRAPPER`) always runs locally: the peers have no such driver, and a remote `rustc` run would lint nothing.
 
+**Clippy driver investigation (not admission).**
+
+Run `pwsh -NoProfile -File scripts/probe-clippy-driver.ps1` with pinned Rust
+1.100.0 and its Clippy component. Cargo compilation still uses the configured
+crabfarm/inner wrappers. The real-driver regression runs five bounded cases:
+warning and denied `clippy::needless_bool`, a denied lint supplied through
+`CLIPPY_ARGS` (including Cargo Clippy's `__CLIPPY_HACKERY__` delimiter), and
+`clippy::too_many_arguments` with configuration thresholds 1 and 3. Direct
+Clippy and the real wrapper must match stdout/stderr bytes and exit status at
+the same paths. A plain-rustc negative control succeeds on the denied Clippy
+lint: substituting rustc silently loses enforcement. A listening authenticated
+IPC fixture sees zero `Submit` messages. Temporarily allowing Clippy through
+the wrapper's non-rustc guard makes this regression fail (five submissions).
+On Windows x64 with rustc 1.100.0 / Clippy 0.1.100, commit
+`0ef1bc386059596dada8fb65b50425aab2ea637a`, observed exits are respectively
+0, 1, 1, 1 and 0. This is local fallback evidence, not remote diagnostics equivalence. The
+test clears inherited compiler/Clippy/Cargo/farm overrides and has a 120-second
+timeout for each owned child. The script bounds its Cargo child to ten minutes,
+retains JSON diagnostics and exit statuses, and inventories driver/compiler
+hashes and adjacent DLL hashes on Windows. The DLL inventory is not a verified
+dynamic-loader closure. `-RequireReady` deliberately fails after recording evidence.
+
+There is no complete safe remote slice in the current contract:
+
+- `ToolchainId` describes rustc release/commit/host, not the installed Clippy
+  component. `JobSpec` has no distinct driver identity/capability; the peer's
+  `exec/process.rs` starts `toolchain.rustc` unconditionally. Merely lifting the
+  wrapper guard would therefore execute the wrong program. Admission needs an
+  explicit authenticated driver choice, verified installed driver/component and
+  host runtime/sysroot identity, independent peer validation, and fail-local
+  handling of missing/mismatched installations. Do not accept a client executable
+  path as permission to execute arbitrary transferred programs.
+- Exact lint inputs include expanded rustc/lint arguments, `CLIPPY_ARGS`,
+  configuration discovery (`CLIPPY_CONF_DIR`, `clippy.toml`/`.clippy.toml`, ancestor
+  lookup and absence), lint-relevant Cargo metadata and environment, source and
+  dependency/proc-macro closure. These are not currently a declared Clippy input
+  contract. Configuration edits or newly appearing nearer config files must
+  invalidate collection and results; environment must be typed, validated and
+  mapped rather than forwarding arbitrary driver controls. `CLIPPY_CONF_DIR`
+  can currently be explicitly forwarded as an untyped value: that alone neither
+  transfers configuration nor makes it safe for peer execution.
+- Execution and cache identity must distinguish driver/component, configuration
+  bytes/search policy, environment, lint arguments and diagnostic format. Verify
+  warning/error JSON and rendered diagnostics, paths, stdout, exit codes and
+  artifacts on actual authenticated peers, including missing config/component,
+  version skew, denied lints and local retry without duplicate diagnostics.
+  Cargo Clippy orchestration (including dependency lint suppression), fix mode,
+  arbitrary custom drivers and cross-host equivalence are not established by
+  these five direct-driver cases.
+
+No wire, cache, classifier or peer admission is changed. Clippy remains local,
+retaining its original driver, arguments, inherited environment and configured
+inner wrapper; adaptive mode may queue it as `NonRustcDriver`. Driver bypass
+still does not create dependency-graph records.
+
 The executing peer does not trust the wrapper (CF-8): `guard.rs` re-checks the whole argument list with the same flag parser as the classifier and refuses the job (`Error`, the submitter runs locally) when a path-carrying flag (`--out-dir`, `-o`, `-L`, `--extern name=`, `--emit kind=`, `-C linker=`) holds anything but a structured path or a safe relative path (no root, drive, `..`), or when the list contains `@file`, `-Z`, `--sysroot`, `--print`, `-C incremental`, a `-C` key that is not on the allow-list of section 5 or whose value is a path, `-C link-arg(s)` of a proc macro from another host or with a path separator, `target-cpu=native`, crate/output combinations outside the shared eligibility rules above, an `--emit` kind outside the allowed set, a second input, or an unknown flag with an absolute path attached.
 
 Target: if no `--target` is given, the wrapper adds `--target <client host triple>` for the remote run (a remote of another OS would otherwise build for its own host). Cargo's sysroot detection is not affected because the explicit target equals the default.

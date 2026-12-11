@@ -364,6 +364,25 @@ unsupported loader/path behavior force local execution.
 
 ### Clippy and custom targets
 
+Clippy investigation is complete as a bounded **blocked** slice, not remote
+admission. Run `pwsh -NoProfile -File scripts/probe-clippy-driver.ps1` with pinned
+Rust 1.100.0 plus Clippy. Five real-driver cases compare local versus wrapped
+JSON diagnostics/stdout/exit status: warning, denied lint, `CLIPPY_ARGS` denial,
+and configuration threshold changes. Plain rustc succeeds where Clippy rejects,
+proving substitution is unsound. A listening IPC fixture verifies no Clippy
+submission; mutating the non-rustc guard makes that regression fail. The probe
+retains evidence and hashes (DLL inventory is not a runtime-closure proof);
+`-RequireReady` intentionally fails. See DESIGN's Clippy driver investigation.
+
+Remaining blockers: an explicit authenticated driver capability and independently
+verified component/toolchain/runtime identity; complete lint configuration search
+and absence tracking plus typed environment/Cargo inputs; driver-aware cache
+identity; actual peer diagnostics/artifact/exit equivalence and safe retry tests.
+The current peer always launches rustc and cannot execute Clippy correctly.
+Keep local `NonRustcDriver` fallback, original driver/arguments/environment and
+inner wrapper. This does not establish Cargo Clippy orchestration, fix mode,
+custom drivers, cross-host support, or custom target admission.
+
 Treat Clippy as a distinct driver with verified driver/toolchain inputs and
 lint behavior. Never replace a Clippy invocation with plain rustc. Hash custom
 target specifications, declare referenced tools and include them in execution
