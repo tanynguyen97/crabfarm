@@ -2173,7 +2173,7 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     );
     write(
         &work.join("leaf/src/lib.rs"),
-        "pub fn value() -> u32 { 41 }\n",
+        "#[link(name = \"kernel32\")] unsafe extern \"system\" { fn GetCurrentProcessId() -> u32; }\npub fn value() -> u32 { assert_ne!(unsafe { GetCurrentProcessId() }, 0); 41 }\n",
     );
     write(
         &work.join("src/main.rs"),

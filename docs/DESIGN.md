@@ -1335,6 +1335,32 @@ formats. Dependency hashes authorize only `.rlib` linker inputs, never `.lib` in
 Source-level native link attributes still require libraries from the verified installation.
 No wire fields or protocol version change is needed: existing hashed inputs carry the closure.
 
+**Broader native-input probe (not admission).** Run
+`pwsh -NoProfile -File scripts/probe-msvc-native-inputs.ps1` on the pinned Windows
+x64 host with Visual Studio C++ tools. Every owned compiler/linker/tool/test child
+has a 120-second bound. A unique temporary evidence directory retains the rlibs,
+COFF directive/member listings, linker reproduction archives, diagnostics and JSON
+report. The probe bundles a single `/O2 /GS- /Brepro` C object into an rlib, copies
+that exact rlib to the worker directory, and independently links binaries/tests
+with the controlled no-debug flags. On Rust 1.100.0 and this installation's MSVC
+tools, plain objects yield byte-identical executables, mapped dep-info and passing
+returned programs/tests. This does not prove arbitrary COFF input coverage.
+
+The counterexample bundles an object with `.drectve /DEFAULTLIB:companion.lib`.
+Both sides receive identical rlib bytes; the submitter alone has the companion.
+Its links succeed, the worker links fail, and rustc dep-info does not name the
+companion. `-RequireReady` deliberately fails this readiness gate. The executable
+rlib guard still rejects both plain and directive-bearing native members; the
+regression is mutation-tested against admitting `native.obj`. Supporting even a
+narrow COFF subset requires structural validation of machine/type, sections and
+directives (including directives requesting other libraries/files), complete
+content-addressed input planning, and provenance checks for extracted members in
+the reproduction archive. A filename or sandbox location alone establishes none
+of these. No native archive/search flag, proc-macro or debug-companion admission,
+cache policy or protocol changes are made. The authenticated loopback chain
+additionally calls `GetCurrentProcessId` via a source-level `kernel32` import;
+this exercises the existing verified SDK profile, not user-supplied libraries.
+
 The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
 freshness, proves clean rebuilds recompile instead of hitting a result cache, and
