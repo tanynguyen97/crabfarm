@@ -86,10 +86,23 @@ pub enum AccentChoice {
     Blue,
     Teal,
     Violet,
+    Red,
+    Green,
+    Pink,
+    Gold,
 }
 
 impl AccentChoice {
-    pub const ALL: [Self; 4] = [Self::Orange, Self::Blue, Self::Teal, Self::Violet];
+    pub const ALL: [Self; 8] = [
+        Self::Orange,
+        Self::Blue,
+        Self::Teal,
+        Self::Violet,
+        Self::Red,
+        Self::Green,
+        Self::Pink,
+        Self::Gold,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -97,6 +110,10 @@ impl AccentChoice {
             Self::Blue => "Blue",
             Self::Teal => "Teal",
             Self::Violet => "Violet",
+            Self::Red => "Red",
+            Self::Green => "Green",
+            Self::Pink => "Pink",
+            Self::Gold => "Gold",
         }
     }
 }

@@ -838,8 +838,9 @@ source or Git metadata changes invalidate it on the next build.
 Navigation scrolls independently when tabs exceed the available height.
 Detail pages retain their content height inside the centered scroll viewport so
 all settings and diagnostic findings remain reachable in short windows.
-Light/dark/system theme selection and orange/blue/teal/violet main colors are
-available and saved across restarts. On Windows, System reads the OS app
+Light/dark/system theme selection and orange/blue/teal/violet/red/green/pink/gold
+main colors are available and saved across restarts. Main color choices appear in
+compact rows with labeled color swatches. On Windows, System reads the OS app
 appearance preference at startup, when selected, and on native theme
 notifications or window focus; Light and Dark override it.
 Startup and node controls expect the companion beside
