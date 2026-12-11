@@ -213,7 +213,30 @@ closure (including transitive pipelined metadata's sibling rlibs). The executor
 rejects bundled native archive members and proc-macro inputs, and checks opened
 dependency rlibs against shipped hashes. The loopback fixture now links and runs
 a binary/test using a two-library chain against an independent local build.
-Remaining in this batch: debug/companion outputs, broader native inputs, and
+Debug/companion investigation is reproducible with
+`pwsh -NoProfile -File scripts/probe-msvc-debug-companions.ps1`; add
+`-RequireEquivalent` to demonstrate the currently failing readiness gate. On
+Rust 1.100.0 / LLVM 23.1.5, both binary and test no-debug controls matched and
+ran locally. Implicit PDBs at debug=0, full debug=2, and a basename PDB override
+all produced differing EXE/PDB bytes; PDBs contain worker output, linker-command
+and random rustc temporary-object paths despite source remapping. A basename
+CodeView path alone does not solve this. Explicit export without debug produced
+an additional byte-identical `.lib`, but no validated consumer or complete
+artifact contract. All these unsupported flags still fall back locally; no
+runtime behavior is expanded. The script retains manifests/files for debugger
+inspection and bounds each owned child to 120 seconds. It is an independent
+single-machine probe, not a farm/Cargo/debugger equivalence test.
+
+Exact blocker: no demonstrated canonicalization of the linker's physical and
+random temporary debug records, nor structural PE/PDB identity and local
+source-debugging validation. Do not copy the proc-macro PDB/EXP exemptions into
+executable linking. Before supporting exports, explicitly plan and validate
+import libraries/EXP and exercise a real local consumer; before supporting debug,
+prove matching PE/PDB records and source resolution in a debugger after transfer.
+See [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
+
+Remaining in this batch: implementing debug/companion outputs once those blockers
+are resolved, broader native inputs, and
 independent-machine validation. Run the chain fixture on two physical Windows
 machines with identical verified profiles before claiming that validation; the
 current fixture uses authenticated loopback nodes and one installed SDK. No speedup claim.

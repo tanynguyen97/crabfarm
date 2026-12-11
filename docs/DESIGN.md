@@ -1299,6 +1299,32 @@ the wrapper IPC connection. An unavailable verified linker is refused, never
 replaced by a default linker. The archive and input materialization remain inside
 the owned job directory and are cleaned up after execution.
 
+Debug/companion investigation (Rust 1.100.0, LLVM 23.1.5):
+`pwsh -NoProfile -File scripts/probe-msvc-debug-companions.ps1` independently
+builds binary/test pairs in submitter/worker directories and retains a JSON
+manifest and all files under a unique temporary directory. Add
+`-RequireEquivalent` for a readiness gate that currently fails intentionally.
+The no-debug control has identical executables and mapped dep-info. Removing
+`/DEBUG:NONE` even at `debuginfo=0`, or selecting `debuginfo=2` and `/DEBUG:FULL`,
+produces differing executable/PDB bytes. PDBs retain physical worker output,
+link-command and object paths, including rustc's random temporary `symbols.o`
+directory. Source remapping and `/PDBALTPATH:probe.pdb` do not remove them; the
+PE CodeView path is already a basename in this installation. Returned programs
+and tests run locally, which proves neither source-level debugging nor PDB
+equivalence. The probe records CodeView evidence, not structural PDB validation.
+
+An explicit `/EXPORT:probe_export` with no debug emits `probe.lib` as well as
+the executable and dep-info on this lld (no EXP observed); those files happened
+to match across directories, but no import-library consumer has been validated.
+This is not a supported profile. Debug flags, PDB overrides, exports/import-library
+flags, split debug info and saved temporaries remain local. Unexpected PDB, LIB
+or EXP outputs remain rejected, before the proc-macro scan exemptions can apply.
+Future expansion needs deterministic/canonical object and linker debug records
+without mutating opaque PDB bytes, explicit bounded artifact plans and validators,
+per-file atomic publication of the whole required set before Cargo notices,
+matching PE/PDB identity, and a local debugger/import-library consumer fixture.
+No guards, cache policy or wire version are relaxed by this investigation.
+
 Final links use the dependency graph's verified linking closure, including recorded
 sibling rlibs for transitive pipelined rmeta dependencies. Unknown, missing or changed
 records fall back locally; a proc macro anywhere in the closure stays local regardless

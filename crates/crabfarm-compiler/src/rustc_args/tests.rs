@@ -1015,6 +1015,30 @@ fn metadata_only_outputs_preserve_explicit_paths_and_reject_link_requests() {
 }
 
 #[test]
+fn msvc_debug_and_export_companions_remain_local() {
+    let base = "--crate-name app src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for kind in ["--crate-type bin", "--test"] {
+        let base = base.replace("--crate-type bin", kind);
+        for unsupported in [
+            base.replace("-Clink-arg=/DEBUG:NONE", ""),
+            base.replace("/DEBUG:NONE", "/DEBUG:FULL"),
+            base.replace("/DEBUG:NONE", "/DEBUG"),
+            base.replace("debuginfo=0", "debuginfo=1"),
+            base.replace("debuginfo=0", "debuginfo=2"),
+            format!("{base} -Clink-arg=/PDB:app.pdb"),
+            format!("{base} -Clink-arg=/PDBALTPATH:app.pdb"),
+            format!("{base} -Clink-arg=/PDBSTRIPPED:app-stripped.pdb"),
+            format!("{base} -Clink-arg=/EXPORT:probe_export"),
+            format!("{base} -Clink-arg=/IMPLIB:app.lib"),
+            format!("{base} -Csplit-debuginfo=packed"),
+            format!("{base} -Csave-temps=yes"),
+        ] {
+            local(&v(&unsupported), &opts(false));
+        }
+    }
+}
+
+#[test]
 fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links() {
     let o = opts(false);
     let base = "--crate-name app --edition=2024 src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE -Ldependency=E:/o/deps";
