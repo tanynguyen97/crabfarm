@@ -51,7 +51,6 @@ pub(super) enum Action {
     EnableRepositoryRouting,
     Maintenance,
     DiagnosticDetails,
-    AdvancedSetup,
     Browse,
     OpenCache,
     ChangeCache,
@@ -170,6 +169,7 @@ pub(super) enum Block {
         content: text_editor::Content,
         size: f32,
         height: f32,
+        success: bool,
     },
     Checkbox {
         label: &'static str,
@@ -185,11 +185,6 @@ pub(super) enum Block {
     InviteAddresses(Vec<String>),
     SettingsNavigation,
     ActivityFilters,
-    CollapsibleHeading {
-        label: &'static str,
-        action: Action,
-        expanded: bool,
-    },
     Input(Input, &'static str),
     Chart,
     CompileChart(view::compile_chart::CompileChart),
@@ -217,7 +212,6 @@ pub(crate) struct Dashboard {
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
     diagnostic_details: bool,
-    advanced_setup: bool,
     search: String,
     name: String,
     address: String,
@@ -296,7 +290,6 @@ impl Dashboard {
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
             diagnostic_details: false,
-            advanced_setup: false,
             search: String::new(),
             name: String::new(),
             address: String::new(),
@@ -897,7 +890,6 @@ impl Dashboard {
                     | Action::Theme(_)
                     | Action::Accent(_)
                     | Action::DiagnosticDetails
-                    | Action::AdvancedSetup
                     | Action::PeerDetails(_)
                     | Action::FarmMap
                     | Action::ActivityPage(_)
@@ -1084,7 +1076,6 @@ impl Dashboard {
                 }
             }
             Action::DiagnosticDetails => self.diagnostic_details = !self.diagnostic_details,
-            Action::AdvancedSetup => self.advanced_setup = !self.advanced_setup,
             Action::Browse => {
                 return Task::perform(
                     async {

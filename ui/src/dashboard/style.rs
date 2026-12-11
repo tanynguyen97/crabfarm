@@ -196,7 +196,6 @@ pub(super) enum Role {
     Danger,
     Choice(bool),
     Navigation(bool),
-    Section,
 }
 
 pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> button::Style {
@@ -205,7 +204,6 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
         Role::Primary => (c.primary_fill, c.on_primary, c.primary_fill),
         Role::Danger => (c.surface, c.danger, c.line),
         Role::Secondary => (c.secondary_soft, c.text, c.line),
-        Role::Section => (c.surface, c.text, Color::TRANSPARENT),
         Role::Choice(true) | Role::Navigation(true) => (c.accent_soft, c.accent, c.accent_soft),
         Role::Choice(false) => (c.surface, c.muted, c.line),
         Role::Navigation(false) => (Color::TRANSPARENT, c.muted, Color::TRANSPARENT),
@@ -224,7 +222,7 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
             b: background.b * 0.9 + tint.b * 0.1,
             a: 1.,
         }
-    } else if matches!(role, Role::Navigation(false) | Role::Section) {
+    } else if matches!(role, Role::Navigation(false)) {
         c.secondary_soft
     } else {
         Color {
@@ -251,7 +249,6 @@ pub(super) fn control(theme: &Theme, status: button::Status, role: Role) -> butt
                     Role::Secondary | Role::Choice(false) => c.secondary,
                     Role::Danger => c.danger,
                     Role::Choice(true) | Role::Navigation(_) => c.accent,
-                    Role::Section => Color::TRANSPARENT,
                 }
             } else {
                 outline

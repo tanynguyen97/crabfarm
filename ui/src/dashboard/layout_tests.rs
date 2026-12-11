@@ -435,34 +435,48 @@ fn longest_local_reason_fits_its_column() {
 }
 
 #[test]
-fn advanced_controls_have_their_own_collapsed_section_and_full_width_header() {
+fn dispatcher_controls_have_a_visible_card_without_disclosure_controls() {
     let mut ui = fixture();
     ui.state.tab = Tab::Settings;
     ui.settings_section = SettingsSection::CargoRouting;
     let renderer = styled_renderer();
     for details in [false, true] {
         ui.diagnostic_details = details;
-        for expanded in [false, true] {
-            ui.advanced_setup = expanded;
+        for busy in [false, true] {
+            ui.state.busy = busy;
             ui.rebuild();
-            let mut element = ui.render_blocks(&ui.blocks, false);
+            let start = ui
+                .blocks
+                .iter()
+                .position(|block| {
+                    matches!(block,
+                        Block::Text { content, .. } if content.text() == "Cargo dispatcher"
+                    )
+                })
+                .unwrap();
+            let end = ui
+                .blocks
+                .iter()
+                .position(|block| {
+                    matches!(block,
+                        Block::Text { content, .. } if content.text() == "Repository"
+                    )
+                })
+                .unwrap();
+            let mut element = ui.render_blocks_at(&ui.blocks[start..end], false, start);
             let mut tree = Tree::new(element.as_widget());
             let node = element.as_widget_mut().layout(
                 &mut tree,
                 &renderer,
                 &layout::Limits::new(iced::Size::ZERO, iced::Size::new(392., 2000.)),
             );
-            let card = node.children().last().unwrap();
+            assert_eq!(node.children().len(), 1, "dispatcher has its own card");
+            let card = &node.children()[0];
             let section = &card.children()[0];
             assert_eq!(
                 section.children().len(),
-                if expanded { 4 } else { 1 },
-                "advanced controls must stay in one separate card, with only its header when closed"
-            );
-            assert_eq!(
-                section.children()[0].size().width,
-                section.size().width,
-                "the section header must be clickable across the card"
+                4,
+                "dispatcher heading, explanation, actions and PATH guidance must always be visible"
             );
         }
     }

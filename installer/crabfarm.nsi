@@ -75,7 +75,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 UninstPage custom un.DataPageCreate un.DataPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "crabfarm is removed"
-!define MUI_FINISHPAGE_TEXT "If Cargo routing is still installed, reinstall crabfarm and run `crabfarm route uninstall`, or use Settings > Cargo routing > Advanced controls to remove the dispatcher. Separately built companion binaries remain; quit them before removing their files.$\r$\n$\r$\nProjects where you ran `crabfarm enable` keep a rustc-wrapper entry in their .cargo\config.toml. Run `crabfarm disable` in each project after reinstalling crabfarm, or remove that entry by hand. A global entry pointing at this install was removed by the uninstaller."
+!define MUI_FINISHPAGE_TEXT "If Cargo routing is still installed, reinstall crabfarm and run `crabfarm route uninstall`, or use Settings > Cargo routing > Cargo dispatcher to remove the dispatcher. Separately built companion binaries remain; quit them before removing their files.$\r$\n$\r$\nProjects where you ran `crabfarm enable` keep a rustc-wrapper entry in their .cargo\config.toml. Run `crabfarm disable` in each project after reinstalling crabfarm, or remove that entry by hand. A global entry pointing at this install was removed by the uninstaller."
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "English"
 
@@ -301,7 +301,7 @@ Function un.DataPageCreate
   ; Silent uninstalls decide with /DELETEDATA instead.
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 85u "Before continuing, quit the companion UI and remove Cargo routing: run `crabfarm route uninstall`, or use Settings > Cargo routing > Advanced controls. Run `crabfarm disable` in every project where you used `crabfarm enable`.$\r$\n$\r$\nYour farm identity and cache stay unless you tick the box below; keeping them lets a reinstall rejoin the same farm."
+  ${NSD_CreateLabel} 0 0 100% 85u "Before continuing, quit the companion UI and remove Cargo routing: run `crabfarm route uninstall`, or use Settings > Cargo routing > Cargo dispatcher. Run `crabfarm disable` in every project where you used `crabfarm enable`.$\r$\n$\r$\nYour farm identity and cache stay unless you tick the box below; keeping them lets a reinstall rejoin the same farm."
   Pop $0
   ${NSD_CreateCheckbox} 0 95u 100% 12u "Also delete my farm identity and cache"
   Pop $DeleteDataBox

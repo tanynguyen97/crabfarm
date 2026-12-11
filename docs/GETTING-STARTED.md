@@ -129,8 +129,9 @@ it does not edit shell profiles. Shell aliases/functions and IDEs using an
 absolute Cargo path can bypass routing. Check the terminal your editor or agent
 actually uses with `crabfarm route status` when troubleshooting.
 
-Use **Check only** for read-only setup checks. Manual routing enable/disable and
-install/remove actions are under **Advanced controls**. The alternative wrapper
+Use **Check only** for read-only setup checks. Enable or disable the selected
+repository in the **Repository** section; enabled registration stays visible in
+green. Dispatcher install/remove actions are in **Cargo dispatcher** above Repository. The alternative wrapper
 commands and Cargo configuration options are in the [CLI reference](#cli-reference).
 
 ## 7. Work repositories
@@ -310,7 +311,7 @@ protocol in current `main`. Rebuild all participating nodes and wrappers togethe
 ## 11. Uninstall
 
 Before removing Crabfarm, remove its Cargo routing through **Settings → Cargo
-routing → Advanced controls**, or run `crabfarm route uninstall`. Quit the
+routing → Cargo dispatcher**, or run `crabfarm route uninstall`. Quit the
 companion before removing its binaries.
 
 In Windows Settings, open **Apps → crabfarm → Uninstall** (or run `uninstall.exe`

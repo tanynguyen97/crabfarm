@@ -72,9 +72,13 @@ supported node/connection fixes, and recheck. Select a trusted repository to use
 **Set up & repair**, which also installs missing Cargo routing and enables that
 repository and its worktrees. The page states PATH changes before this opt-in.
 **Check only** is read-only. Healthy checks and repair hints live under **Show
-details**, and manual enable/disable/install/remove actions live in a separate
-**Advanced controls** section, collapsed by default. Click its heading or activate
-it with Enter/Space to expand or collapse it. Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
+details**. The **Repository** section shows registration status and a confirmed
+**Enable repository** or **Disable repository** action, depending on current status.
+Enabled registration stays green rather than disappearing with the global notice;
+dispatcher, PATH and bypass problems are shown separately. Installation/removal
+live in the visible **Cargo dispatcher** section above Repository, with their
+existing confirmations and an explanation of their machine-wide scope.
+Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous check results.
 
 Machines opens with connected peers, compatible available remote slots, serving
