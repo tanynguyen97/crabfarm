@@ -254,7 +254,11 @@ impl Dashboard {
                 note(&mut b, self.project.clone());
                 note(
                     &mut b,
-                    "Applies to this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed; execution and linking stay local. Only enable repositories you trust.",
+                    if enabled {
+                        "Enable routing for this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed when the dispatcher is ready; execution and linking stay local. Only enable repositories you trust."
+                    } else {
+                        "Disable routing for this Git repository and all current/future worktrees on this machine. Future builds will not use repository routing. No project files change. Other enabled repositories and the Cargo dispatcher are unaffected."
+                    },
                 );
             }
             Dialog::NodeControl => {
@@ -359,6 +363,7 @@ pub(super) fn note(b: &mut Vec<Block>, value: impl AsRef<str>) {
         content: text_editor::Content::with_text(value),
         size: super::style::BODY_SIZE,
         height: 0.,
+        success: false,
     });
 }
 pub(super) fn heading(b: &mut Vec<Block>, value: &str) {
@@ -366,5 +371,6 @@ pub(super) fn heading(b: &mut Vec<Block>, value: &str) {
         content: text_editor::Content::with_text(value),
         size: 20.,
         height: 0.,
+        success: false,
     });
 }

@@ -650,26 +650,58 @@ fn changing_repository_clears_previous_readiness_and_findings() {
 }
 
 #[test]
-fn details_and_advanced_controls_expand_without_backend_operations() {
+fn dispatcher_controls_are_visible_in_their_own_section_before_repository() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Settings;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.rebuild();
-    assert!(!ui.advanced_setup, "advanced controls must start collapsed");
+    assert!(!page_text(&ui).contains("Advanced controls"));
+    let dispatcher = ui
+        .blocks
+        .iter()
+        .position(|block| {
+            matches!(block,
+                Block::Text { content, .. } if content.text() == "Cargo dispatcher"
+            )
+        })
+        .expect("dispatcher controls need a visible section");
+    let repository = ui
+        .blocks
+        .iter()
+        .position(|block| matches!(block, Block::Input(Input::Project, _)))
+        .unwrap();
+    for install in [true, false] {
+        let (index, enabled) = ui.blocks.iter().enumerate().find_map(|(index, block)| match block {
+            Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
+                matches!(action, Action::Confirm(Confirmation::RouteInstall(value)) if *value == install).then_some((index, *enabled))
+            }),
+            _ => None,
+        }).expect("both dispatcher actions must always be visible");
+        assert!(index > dispatcher && index < repository);
+        assert!(enabled);
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn diagnostic_details_expand_without_hiding_dispatcher_controls_or_backend_operations() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
+    ui.rebuild();
     let routing_controls = |ui: &Dashboard| {
         ui.blocks.iter().any(|block| {
-            matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::RouteEnable(_))))
+            matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::Confirm(Confirmation::RouteInstall(_)))))
         })
     };
-    assert!(!routing_controls(&ui));
+    assert!(routing_controls(&ui));
     let _ = ui.update(Message::Act(Action::DiagnosticDetails));
-    let _ = ui.update(Message::Act(Action::AdvancedSetup));
-    assert!(ui.diagnostic_details && ui.advanced_setup);
+    assert!(ui.diagnostic_details);
     assert!(page_text(&ui).contains("Diagnostic details"));
     assert!(routing_controls(&ui));
-    let _ = ui.update(Message::Act(Action::AdvancedSetup));
-    assert!(!ui.advanced_setup);
-    assert!(!routing_controls(&ui));
+    let _ = ui.update(Message::Act(Action::DiagnosticDetails));
+    assert!(!ui.diagnostic_details);
+    assert!(routing_controls(&ui));
     assert!(requests.try_recv().is_err());
 }
 
@@ -1863,6 +1895,137 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
         registered,
         bypassed: false,
         common_dir: Some(std::path::absolute("fixture-repository/.git").unwrap()),
+    }
+}
+
+#[test]
+fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
+    ui.project = "fixture-repository".into();
+    for registered in [false, true] {
+        for details in [false, true] {
+            ui.diagnostic_details = details;
+            ui.state.routing = Some(repository_status(registered));
+            ui.rebuild();
+            let controls: Vec<_> = ui
+                .blocks
+                .iter()
+                .enumerate()
+                .flat_map(|(index, block)| match block {
+                    Block::Buttons(actions) => actions
+                        .iter()
+                        .filter_map(move |(_, action, enabled)| {
+                            if let Action::RouteEnable(value) = action {
+                                Some((index, *value, *enabled))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => vec![],
+                })
+                .collect();
+            assert_eq!(controls.len(), 1);
+            assert_eq!(controls[0].1, !registered);
+            assert!(controls[0].2);
+            let repository = ui
+                .blocks
+                .iter()
+                .position(|block| matches!(block, Block::Input(Input::Project, _)))
+                .unwrap();
+            let checks = ui
+                .blocks
+                .iter()
+                .position(|block| {
+                    matches!(
+                        block,
+                        Block::Text { content, .. } if content.text() == "Setup checks"
+                    )
+                })
+                .unwrap();
+            assert!(controls[0].0 > repository && controls[0].0 < checks);
+        }
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
+    ui.project = "fixture-repository".into();
+    ui.state.routing = Some(repository_status(false));
+    let _ = ui.update(Message::Act(Action::RouteEnable(true)));
+    assert!(
+        requests.try_recv().is_err(),
+        "opening confirmation is read-only"
+    );
+    assert!(matches!(ui.state.dialog, Some(Dialog::RouteEnable(true))));
+    let _ = ui.update(Message::Act(Action::Submit));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RouteEnable { enabled: true, .. })
+    ));
+    replies
+        .send(Ok(backend::Reply::Route(repository_status(true))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    ui.state.set_message("", std::time::Instant::now());
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Appearance,
+    )));
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::CargoRouting,
+    )));
+    assert!(ui.blocks.iter().any(|block| matches!(block,
+        Block::Text { content, success: true, .. } if content.text().contains("Repository enabled")
+    )));
+    ui.state.routing = Some(crabfarm::route::Status {
+        on_path: false,
+        bypassed: true,
+        ..repository_status(true)
+    });
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Repository enabled"));
+    assert!(page_text(&ui).contains("registration does not override a routing bypass"));
+    let _ = ui.update(Message::Act(Action::RouteEnable(false)));
+    assert!(page_text(&ui).contains("Repository enabled"));
+    let _ = ui.update(Message::Act(Action::CloseDialog));
+    assert!(
+        requests.try_recv().is_err(),
+        "cancel must not disable the repository"
+    );
+    let _ = ui.update(Message::Input(
+        Input::Project,
+        Zeroizing::new("another-repository".into()),
+    ));
+    assert!(!page_text(&ui).contains("Repository enabled"));
+}
+
+#[test]
+fn repository_controls_require_known_status_and_are_disabled_while_busy() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::CargoRouting;
+    ui.project = "fixture-repository".into();
+    for status in [None, Some(Default::default())] {
+        ui.state.routing = status;
+        ui.rebuild();
+        assert!(!ui.blocks.iter().any(|block| matches!(block,
+            Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::RouteEnable(_)))
+        )));
+    }
+    for registered in [false, true] {
+        ui.state.routing = Some(repository_status(registered));
+        ui.state.busy = true;
+        ui.rebuild();
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::RouteEnable(_)) && !enabled)
+        )));
     }
 }
 

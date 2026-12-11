@@ -7,7 +7,6 @@ use crate::state::Confirmation;
 
 impl Dashboard {
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
-        self.compose_repository_routing_notice(b);
         let s = &self.state;
         let enabled = !s.busy;
         let issues = s
@@ -62,17 +61,103 @@ impl Dashboard {
             note(b, "Create or join a farm to finish setup.");
             buttons(b, vec![("Create or join farm…", Action::Setup, enabled)]);
         }
-        heading(b, "Repository (optional)");
+        heading(b, "Cargo dispatcher");
+        note(
+            b,
+            "The dispatcher connects Cargo to Crabfarm on this machine. Repositories opt in separately below. Removing it stops dispatcher routing for all repositories but keeps their registrations saved.",
+        );
+        buttons(
+            b,
+            vec![
+                (
+                    "Install dispatcher…",
+                    Action::Confirm(Confirmation::RouteInstall(true)),
+                    enabled,
+                ),
+                (
+                    "Remove dispatcher…",
+                    Action::Confirm(Confirmation::RouteInstall(false)),
+                    enabled,
+                ),
+            ],
+        );
+        note(
+            b,
+            if cfg!(windows) {
+                "Installation updates user PATH. Restart terminals and this app afterward."
+            } else {
+                "After installation, add the dispatcher to your shell PATH using the printed instructions."
+            },
+        );
+        heading(b, "Repository");
         b.push(Block::Input(Input::Project, "Repository or worktree path"));
         buttons(b, vec![("Choose folder…", Action::Browse, enabled)]);
         note(
             b,
-            if self.selected_repository().is_some() {
-                "Set up & repair installs Cargo routing if needed and enables this trusted repository and all its worktrees. No project files change."
-            } else {
-                "Choose a trusted repository to include Cargo setup."
-            },
+            "Choose a trusted Git repository or worktree. This setting covers all its current and future worktrees on this machine. No project files change.",
         );
+        if self.selected_repository().is_some() {
+            match &s.routing {
+                Some(route) if route.common_dir.is_some() => {
+                    if route.registered {
+                        note(
+                            b,
+                            "Repository enabled · This repository and all its worktrees are registered for Cargo routing.",
+                        );
+                        if let Some(Block::Text { success, .. }) = b.last_mut() {
+                            *success = true;
+                        }
+                    } else {
+                        note(
+                            b,
+                            "This repository is not covered by Crabfarm routing. Enable it to route eligible builds to your farm.",
+                        );
+                    }
+                    buttons(
+                        b,
+                        vec![(
+                            if s.enabling_routing {
+                                "Enabling repository…"
+                            } else if route.registered {
+                                "Disable repository…"
+                            } else {
+                                "Enable repository…"
+                            },
+                            Action::RouteEnable(!route.registered),
+                            enabled,
+                        )],
+                    );
+                    if !route.installed || !route.on_path || route.bypassed {
+                        note(b, route.summary());
+                        note(
+                            b,
+                            "Repository registration is saved separately from dispatcher readiness. Use Set up & repair to repair setup; registration does not override a routing bypass.",
+                        );
+                    }
+                }
+                Some(_) => note(
+                    b,
+                    "Could not identify the Git repository. Choose an available Git repository or worktree.",
+                ),
+                None => note(
+                    b,
+                    if s.routing_loading() {
+                        "Checking selected repository routing…"
+                    } else {
+                        "Repository status unavailable. Use Check only to retry."
+                    },
+                ),
+            }
+            note(
+                b,
+                "Set up & repair also installs a missing Cargo dispatcher and enables this repository. Only build, check, test and clippy are routed; execution and linking stay local. Quitting does not disable routing.",
+            );
+        } else {
+            note(
+                b,
+                "Optional: choose a repository to view or change its routing status.",
+            );
+        }
         if self.selected_repository().is_some() {
             note(
                 b,
@@ -83,6 +168,7 @@ impl Dashboard {
                 },
             );
         }
+        heading(b, "Setup checks");
         if s.checked {
             note(
                 b,
@@ -91,11 +177,6 @@ impl Dashboard {
                     s.findings.len()
                 ),
             );
-            if let Some(route) = &s.routing
-                && self.selected_repository().is_some()
-            {
-                note(b, route.summary());
-            }
             let mut findings: Vec<_> = s
                 .findings
                 .iter()
@@ -160,47 +241,6 @@ impl Dashboard {
             note(
                 b,
                 "Run crabfarm route install in your terminal to see the PATH line for your shell profile.",
-            );
-        }
-        b.push(Block::CollapsibleHeading {
-            label: "Advanced controls",
-            action: Action::AdvancedSetup,
-            expanded: self.advanced_setup,
-        });
-        if self.advanced_setup {
-            buttons(
-                b,
-                vec![
-                    (
-                        "Install dispatcher…",
-                        Action::Confirm(Confirmation::RouteInstall(true)),
-                        enabled,
-                    ),
-                    (
-                        "Remove dispatcher…",
-                        Action::Confirm(Confirmation::RouteInstall(false)),
-                        enabled,
-                    ),
-                ],
-            );
-            buttons(
-                b,
-                vec![
-                    (
-                        "Enable repository…",
-                        Action::RouteEnable(true),
-                        enabled && self.selected_repository().is_some(),
-                    ),
-                    (
-                        "Disable repository…",
-                        Action::RouteEnable(false),
-                        enabled && self.selected_repository().is_some(),
-                    ),
-                ],
-            );
-            note(
-                b,
-                "Only build, check, test and clippy are routed. CRABFARM_ROUTE=off temporarily bypasses routing. Quitting does not disable it.",
             );
         }
     }
