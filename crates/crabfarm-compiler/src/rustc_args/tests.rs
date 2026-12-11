@@ -1015,6 +1015,32 @@ fn metadata_only_outputs_preserve_explicit_paths_and_reject_link_requests() {
 }
 
 #[test]
+fn staticlib_cannot_borrow_the_controlled_executable_profile() {
+    let base = "--crate-name archive src/lib.rs --crate-type staticlib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for extra in [
+        "",
+        " --extern dep=E:/o/libdep.rlib",
+        " -Lnative=E:/native",
+        " --test",
+    ] {
+        let args = v(&format!("{base}{extra}"));
+        assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
+    }
+    // Use structured paths from an admitted executable to exercise the peer's
+    // independent guard, not merely an unmapped plain-path rejection.
+    let mut candidate = remote(&v(&base.replace("staticlib", "bin")), &opts(false));
+    for arg in &mut candidate.args {
+        if let crate::proto::Arg::Plain(value) = arg
+            && value == "bin"
+        {
+            *value = "staticlib".into();
+        }
+    }
+    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
+    assert!(crate::guard::validate_args(&candidate.args, true).is_err());
+}
+
+#[test]
 fn msvc_debug_and_export_companions_remain_local() {
     let base = "--crate-name app src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
     for kind in ["--crate-type bin", "--test"] {
