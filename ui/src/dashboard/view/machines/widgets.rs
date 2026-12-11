@@ -2,7 +2,7 @@ use super::{CompileTest, Metric, Tone};
 use crate::dashboard::{Message, keyboard_button, style};
 use iced::{
     Element, Length, Theme,
-    widget::{self, button, column, container, row, text},
+    widget::{self, button, column, container, row, text, tooltip},
 };
 
 pub(in crate::dashboard) fn tone_color(theme: &Theme, tone: Tone) -> iced::Color {
@@ -62,10 +62,15 @@ pub(in crate::dashboard) fn test<'a>(
 ) -> Element<'a, Message> {
     let tone = value.tone;
     let mut body = column![
-        text(&value.title)
-            .font(style::LABEL)
-            .size(style::LABEL_SIZE)
-            .wrapping(widget::text::Wrapping::WordOrGlyph),
+        tooltip(
+            text(&value.title)
+                .font(style::LABEL)
+                .size(style::LABEL_SIZE)
+                .wrapping(widget::text::Wrapping::WordOrGlyph),
+            text("Each direction checks a tiny remote Rust compile and verifies the returned metadata. Tests use a serving slot, require a matching compiler and the source host target on the destination, and stop after 90 seconds.")
+                .size(style::CAPTION_SIZE),
+            tooltip::Position::Top,
+        ),
         text(&value.detail)
             .size(style::CAPTION_SIZE)
             .style(|theme| widget::text::Style {
