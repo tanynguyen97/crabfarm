@@ -255,7 +255,7 @@ impl Dashboard {
                 note(
                     &mut b,
                     if enabled {
-                        "Enable routing for this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed when the dispatcher is ready; execution and linking stay local. Only enable repositories you trust."
+                        "Enable routing for this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed when the dispatcher is ready; program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile. Only enable repositories you trust."
                     } else {
                         "Disable routing for this Git repository and all current/future worktrees on this machine. Future builds will not use repository routing. No project files change. Other enabled repositories and the Cargo dispatcher are unaffected."
                     },

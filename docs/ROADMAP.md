@@ -17,7 +17,9 @@ priority over broad cache and input optimizations.
 
 - Library and same-host proc-macro compilation are already remote candidates.
   Binary and test-harness checks can delegate metadata and dep-info. Final
-  executable linking and `staticlib`, `cdylib` and `dylib` outputs stay local.
+  executable linking stays local by default; both nodes can opt in to the
+  supported dependency-free Windows x64 MSVC profile. `staticlib`, `cdylib` and
+  `dylib` outputs stay local.
 - Incremental compilation stays local by default. The existing explicit
   `remote_incremental = "strip"` option removes incremental state from the remote
   invocation; it does not distribute or preserve incremental state on a peer.
@@ -127,8 +129,9 @@ build scripts are outside the observed rustc history. See
   outside the package, invalidates exact results after a same-size edit and
   falls back when a declaration is missing or a file is protected. See
   [DESIGN.md section 12](DESIGN.md#12-configuration-configtoml).
-- Explain the existing incremental-strip option in the CLI/UI. Keep it an
-  explicit choice, and measure the loss of local incremental reuse.
+- Implemented: CLI/UI fallback guidance explains the existing incremental-strip
+  option as an explicit choice and warns about its local incremental reuse cost.
+  Remaining measurement: quantify the loss of local incremental reuse.
 - Expand supported flags only with argument parsing, peer guard checks and
   equivalence evidence for each addition.
 
