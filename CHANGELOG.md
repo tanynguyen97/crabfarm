@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 1.1.5
+
+- Interoperate with audited peer protocols 12 through 15 in both
+  directions while the wire version stays 15. Ordinary jobs are translated
+  to the legacy layout without dropping fields; jobs that require an MSVC
+  link profile are never downgraded and fall back locally instead, counted
+  as before. Unknown or future peer versions still run locally.
+
+- Add age-based cleanup for compiled results: blobs and index entries
+  unused for `cache_max_age_days` (default 3 days; zero disables it) are
+  removed during maintenance even below the size limit, while pinned blobs
+  and retained job inputs are unaffected. Move the cache clear action into
+  local storage settings, and retain farm cache capacity throughout result
+  replay.
+
+- Improve repository routing in the companion: clearer routing controls
+  and dispatcher setup, plus a warning when the selected repository has no
+  Cargo routing.
+
+- Record served compile timings and compare local and remote times by
+  source size in a chart; present local decisions in a table, show node
+  lifetime metrics on Overview, track running-job peaks while the companion
+  is unfocused, and add a back-to-top control.
+
+- Let a confirmed desktop update stop and restart a running node, show
+  Last checked as relative time, and restart the UI automatically after
+  installation.
+
+- Refactor settings transactions into management, serialize settings
+  application under a cross-process lock, and separate IPC session routing
+  from compiler lifecycle behind a focused peer registry.
+
 ## 1.1.4
 
 - Allow stable desktop updates from any complete executable bundle, including portable and Cargo locations, by replacing the current folder while preserving unrelated files and separate installer registrations.
