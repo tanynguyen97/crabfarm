@@ -41,7 +41,7 @@ priority over broad cache and input optimizations.
 | 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
 | 3 | Controlled Rust dependency-closure profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
-| 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
+| 5 | Investigated placement | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
 | Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
 
 Timing collection and fallback presentation can proceed alongside eligibility
@@ -433,6 +433,30 @@ cache replay, queue/transfer time and failed attempts. Estimate completion time
 including preparation, upload and output costs. Use bounded history, uncertainty
 and safe defaults for new peers. Preserve explicit local/remote mode semantics
 and existing adaptive resource admission.
+
+The scheduler still uses deterministic slot and upload scoring. The loopback
+probe exercises the observed accounting split with accepted remote jobs, a
+sandbox-path rejection and local retry, and warm cache replay. It checks raw
+same-instance counter deltas through authenticated status as well as output and
+freshness behavior. For a fixed two-job comparison of cold and warm fixture
+builds, set the process-local `CRABFARM_COMPARE_FIXTURE=1` and run
+`cargo test -p crabfarm --locked --test cf28_cache a_clean_rebuild_is_served_from_the_cache -- --exact --nocapture`.
+The optional baseline disables the inner cache wrapper only inside fixture
+builds. It uses two loopback nodes on one physical host and asserts counts and
+outputs without timing thresholds.
+
+One Windows x64 loopback run measured 5.299/5.073 s for cold/warm local
+and 6.562/4.974 s for cold/warm remote Cargo wall time. The cold remote run
+recorded four accepted jobs, one unused job and one local retry. The warm
+remote run recorded five cache replays and zero remote attempts. These timings
+are descriptive for this fixture and include work outside node placement.
+
+Per-attempt attribution, comparable local execution measurements, bounded
+profile invalidation and held-out physical evidence are prerequisites for an
+opt-in recommendation. The existing per-build aggregates can combine failed
+reservation attempts with a successful one, and their stage totals can overlap.
+See [Learned placement investigation](DESIGN.md#learned-placement-investigation)
+for the proposed measurements and safety constraints.
 
 Acceptance: automatic placement improves representative total build times,
 keeps small jobs local when appropriate, and handles stale/missing measurements

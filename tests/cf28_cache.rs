@@ -389,6 +389,26 @@ fn remote_ok(home: &Path) -> u64 {
         .unwrap_or_else(|| panic!("no jobs line in status:\n{st}"))
 }
 
+fn timing_counters(home: &Path) -> BTreeMap<String, u64> {
+    let Some(crabfarm::proto::Message::FarmStatus { counters, .. }) =
+        crabfarm::cargo_cmd::query_status(home)
+    else {
+        panic!("expected authenticated node status");
+    };
+    counters.into_iter().collect()
+}
+
+fn timing_delta(before: &BTreeMap<String, u64>, after: &BTreeMap<String, u64>, key: &str) -> u64 {
+    assert!(before.contains_key("timing.instance"));
+    assert_eq!(before.get("timing.instance"), after.get("timing.instance"));
+    after
+        .get(key)
+        .copied()
+        .unwrap_or_default()
+        .checked_sub(before.get(key).copied().unwrap_or_default())
+        .unwrap_or_else(|| panic!("counter decreased: {key}"))
+}
+
 /// Hash of every `.rlib`, `.rmeta` and `.d` the build left in the target
 /// directory (the unit directories differ between cargo versions, so the whole
 /// tree is walked), keyed by the path below it.
@@ -511,7 +531,19 @@ fn a_clean_rebuild_is_served_from_the_cache() {
         "local_slots = 2",
     );
 
+    // Placement evidence probe: read aggregate counters from the real node
+    // over authenticated IPC. Use sample counts, independent of clock speed.
+    let before = timing_counters(&n1.home);
     let b1 = cargo_build_report(&n1.home, &f.work, &f.target);
+    let cold = timing_counters(&n1.home);
+    let cold_delta = |key| timing_delta(&before, &cold, key);
+    assert_eq!(cold_delta("timing.accepted.jobs"), cold_delta("remote_ok"));
+    assert!(cold_delta("timing.accepted.compiler.samples") >= 3);
+    // `embed` reaches the peer, trips the sandbox-path guard and runs locally.
+    assert!(cold_delta("timing.unused.jobs") >= 1);
+    assert!(cold_delta("timing.local_retry.samples") >= 1);
+    assert_eq!(cold_delta("cache_hit_local"), 0);
+    assert_eq!(cold_delta("cache_hit_farm"), 0);
     assert!(b1.stderr.contains("deliberately_unused"));
     for label in [
         "build report: Cargo wall time",
@@ -555,6 +587,19 @@ fn a_clean_rebuild_is_served_from_the_cache() {
 
     wipe(&f.target);
     let b2 = cargo_build_report(&n1.home, &f.work, &f.target);
+    let warm = timing_counters(&n1.home);
+    let warm_delta = |key| timing_delta(&cold, &warm, key);
+    assert!(warm_delta("cache_hit_local") >= ELIGIBLE);
+    assert!(warm_delta("timing.cache_replay.samples") >= ELIGIBLE);
+    for key in [
+        "timing.accepted.jobs",
+        "timing.accepted.compiler.samples",
+        "timing.unused.jobs",
+        "timing.unused.compiler.samples",
+        "timing.local_retry.samples",
+    ] {
+        assert_eq!(warm_delta(key), 0, "warm replay polluted {key}");
+    }
     assert!(b2.stderr.contains("cache replay:"), "{}", b2.stderr);
     assert!(
         !b2.stderr.contains("accepted remote: compiler:"),

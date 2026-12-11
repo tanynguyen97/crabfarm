@@ -1131,6 +1131,82 @@ an explicit opt-in operation using the fork's launchd label on macOS.
      `prefer_remote = true` means Prefer remote and false means Automatic.
   3. Score = `free_slots * speed - link_penalty(upload_bytes)`, where `link_penalty` is one reference slot (100 points) per second of upload at the measured peer bandwidth (EWMA over uploads of at least 2 MiB; default 100 Mbit/s until measured). `upload_bytes` counts the inputs not yet sent to that peer (the submitter remembers what it sent; peers keep blobs). `free_slots` of a peer is its reported free slots minus the reservations this node is about to make; a reservation stops counting once the peer confirmed it. Pick the max; ties go local. Peers without a free slot are never chosen. Local has `free local slots * 100` and link cost 0. Config `prefer_remote = true` picks the best peer with a free slot even when local slots are free.
   4. A slot is reserved on the chosen peer with `Reserve` (on the job connection); if the peer refuses (full) or is unreachable, retry the next candidate once, then run locally. The whole open phase (connect, handshake, `Reserve`) of one job has ONE deadline of 12 s over all addresses and both candidates (CF-27): the addresses of a peer are connected at the same time, the first that answers wins and is remembered to go first next time (the others start 300 ms later then), and the wrapper's liveness is touched only when the peer actually answered. Input collection (the expensive step) only happens after a first scoring without upload cost says a peer beats local. With the compile cache on, the inputs are collected first for every eligible job, because the cache key needs their hashes (section 16).
+
+### Learned placement investigation
+
+Placement continues to use the deterministic score in both planning passes.
+Candidate views are ordered by node ID and equal peer scores keep that order.
+The serving node advertises reference speed. Status capabilities describe cache,
+input reuse and farm-host support. Compiler and target advertisements govern
+eligibility, and a controlled MSVC link request carries a separate compatibility
+profile that the executor verifies. Those values provide compatibility and
+operational context for measurements. A learned timing estimate would have no
+authority to relax any of those checks.
+
+The offline CF-28 loopback fixture probes the current timing boundary using two
+temporary homes, mutual TLS and owner-authenticated IPC. It checks same-instance
+counter deltas after a cold build with successful remote results and a sandbox-path
+retry, and after a target wipe followed by cache replay. Replay must increment the
+cache counters without contributing accepted or unused remote compiler samples
+or remote job counts. The fixture also checks replayed outputs and Cargo freshness.
+Run the bounded local/remote comparison with the command in the Batch 5 roadmap.
+
+The following gaps block a persisted recommendation.
+
+- **Attribution.** `RemoteTiming` lives on the submission and accumulates the
+  open phase for up to two candidates. A successful second reservation can
+  inherit a first peer's connect and reserve time in the accepted bucket.
+  Stage totals and size bands omit the job, peer, load and paired phase data.
+  The local elapsed interval includes the inner wrapper, which can replay a
+  cache hit without revealing whether rustc ran. Local completion counts also
+  omit wrapper bypasses. Local source size comes from a bounded directory walk,
+  while serving size comes from the prepared manifest, so even the size bands
+  need a common feature definition. Node-wide build reports and their saved
+  summaries cannot recover these distinctions.
+- **Prediction.** Collect a bounded record per reservation attempt with locally
+  measured open and reserve time, input bytes actually sent and reused, staged
+  output bytes, and observed completion time through wrapper acceptance. Keep
+  compile, cache replay, rejection, retry, timeout and disconnect outcomes
+  separate. Timed-out attempts are censored observations and still matter for
+  cost and reliability. Output staging can overlap compilation, so fit against
+  elapsed wall time and use stages to explain it. Qualify local samples by
+  compiler execution or known wrapper state. A candidate model would use robust
+  per-bucket medians and a spread estimate, with buckets for invocation class,
+  size, host/target, toolchain and comparable load. Require sufficient recent
+  observations on both sides and an improvement margin above the uncertainty.
+  The first planning pass also needs features available before preparation.
+  Upload estimates use sent-blob history and recent throughput, and preparation
+  can already have been paid for by a cache lookup. A recommendation after
+  preparation can only reason about the remaining work.
+- **Persistence and invalidation.** Any profile should be local to the node home
+  and scoped to the farm, authenticated peer, executor/compiler identity and
+  target. Include the MSVC compatibility fingerprint for controlled links and
+  invalidate affected estimates when the schema, peer enrollment, compiler or
+  target, link profile, wrapper behavior or capacity/load regime changes. Link
+  estimates need independent expiry for changes in path or reachability. Current
+  status lacks an executor generation that reliably identifies same-ID hardware
+  or runtime changes. A short TTL limits this window. Cap serialized bytes,
+  bucket count, samples per bucket and age, use private atomic replacement off
+  the scheduling path, and discard corrupt, expired or unknown-version data.
+  Persist numeric features and bounded identity keys only, with no arguments,
+  paths, environments, content hashes of job inputs or credentials.
+- **Decision safety.** First compare recommendations in shadow mode using
+  fixed local and remote controls and held-out physical runs. Passive samples
+  are biased by current placement and cannot show the cost of the unchosen
+  destination. TLS establishes peer identity but peer-reported compiler time is
+  still untrusted as a score input. Use locally observed outcomes and bounded
+  effect sizes. Any later opt-in should start in Automatic and consult only
+  already eligible candidates with spare capacity. Keep explicit modes, adaptive
+  admission, FIFO and waiting jobs, reservation accounting, retry order and
+  budgets, and result validation authoritative. Use the existing decision when
+  evidence is missing, stale or uncertain. Validate reversibility and starvation
+  under contention along with total Cargo wall time, including different machines,
+  job classes, cold and warm inputs, and direct and dial-back links. The loopback
+  probe establishes outcome accounting on one host. Physical performance and
+  fairness evidence are still required.
+
+### Capacity and admission
+
 - **Live capacity and scheduling**: Settings provides editable serving/local slots and remote-job acceptance with Apply. Management validates and atomically saves only those fields, preserving TOML comments and unrelated values, then sends `ReloadSettings` over owner-authenticated local IPC and waits up to 5 seconds for `SettingsReloaded`. UI apply operations hold a cross-process administrative lock across save, reload and active-value confirmation, serializing cooperating clients; the separate short-lived editor lock still protects atomic edits. Manual edits and standalone save/reload calls do not participate and can supersede an operation; confirmation observes active values, not file provenance, and cannot guarantee persistence against such edits. A stopped node reports saved-for-next-start; missing acknowledgement reports saved-but-not-applied and permits retry. Mode selection uses the same save/reload path, with canonical TOML spelling and the legacy preference mapping owned by platform configuration. Runtime reload changes `slots`, `local_slots`, `accept_remote_jobs`, build mode (including legacy `prefer_remote`), adaptive CPU/RAM thresholds, proc-macro input policy (`proc_macro_policy`), and the cache policy (`cache`, `retain_blobs`, `cache_worktrees`, `cache_max_gb`, `cache_entries_max_gb`); all other settings remain startup-only. Invalid configuration retains the active settings. Slot increases wake waiting local admission immediately. Decreases preserve current jobs and block new starts until holders drain below the new limit; serving slots may be 0–128 and local slots 1–128 (the Cargo concurrency limit); zero serving slots disables new serving. Peer status is pushed on reload and UI capacity reflects running-node status rather than assuming disk values are active. Adaptive telemetry runs throughout the node lifetime so entering or leaving Adaptive needs no restart. The reload IPC variants are appended, keeping existing message encodings and the audited read-only observer exceptions for protocols 7, 8 and 9 unchanged; older nodes cannot acknowledge live reload.
 - **Backpressure**: a node never queues more remote jobs than `slots_total`; it refuses with `Busy`. `slots` (serving capacity) and `local_slots` (concurrent local rustc runs, default half the logical CPUs, minimum 1) are separate. Its own local wrappers get a `RunLocal` permit when a local slot is free, else they wait in a FIFO.
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
