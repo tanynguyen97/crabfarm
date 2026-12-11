@@ -245,6 +245,54 @@ fn cdylib_probe_requires_runtime_closure_not_just_equivalent_link_outputs() {
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
+fn dylib_probe_exposes_rust_runtime_metadata_and_equivalence_blockers() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/probe-msvc-dylib.ps1");
+    let output = crabfarm_platform::capture::run(
+        std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-File"])
+            .arg(script),
+        std::time::Duration::from_secs(120),
+        1024 * 1024,
+    )
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let report = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Evidence retained: "))
+        .unwrap();
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(report.trim()).unwrap()).unwrap();
+    assert_eq!(report["ready"], false);
+    let results = report["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    for result in results {
+        assert_eq!(result["depInfoEquivalent"], true);
+        assert_eq!(result["diagnosticsEquivalent"], true);
+        assert_eq!(result["artifactEquality"]["probe.dll"], false);
+        assert_eq!(result["artifactEquality"]["probe.dll.lib"], true);
+        if result["candidate"] == "rust-only" {
+            assert_eq!(result["consumerRejected"], true);
+            assert_eq!(result["initialLoadExit"], 0);
+        } else {
+            assert_eq!(result["initialLoadExit"], 7);
+            assert_eq!(result["returnedConsumerExit"], 0);
+            assert_eq!(result["completeLoadExit"], 0);
+            assert_eq!(result["consumerExecutableEquivalent"], true);
+            assert_eq!(
+                result["metadataRejected"],
+                result["candidate"] == "rust-dependency"
+            );
+        }
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
 fn active_msvc_installation_profile_can_be_discovered() {
     let temp = tempfile::tempdir().unwrap();
     let id = crate::toolchain::query(Path::new("rustc")).unwrap();

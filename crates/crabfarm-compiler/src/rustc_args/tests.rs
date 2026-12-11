@@ -1072,6 +1072,32 @@ fn cdylib_cannot_borrow_the_controlled_executable_profile() {
 }
 
 #[test]
+fn dylib_cannot_borrow_the_controlled_executable_profile() {
+    let base = "--crate-name shared src/lib.rs --crate-type dylib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
+    for extra in [
+        "",
+        " --extern dep=E:/o/dep.dll",
+        " -Cprefer-dynamic=yes",
+        " -Cpanic=unwind",
+        " -Ldependency=E:/deps",
+        " --emit=metadata",
+    ] {
+        let args = v(&format!("{base}{extra}"));
+        assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
+    }
+    let mut candidate = remote(&v(&base.replace("dylib", "bin")), &opts(false));
+    for arg in &mut candidate.args {
+        if let crate::proto::Arg::Plain(value) = arg
+            && value == "bin"
+        {
+            *value = "dylib".into();
+        }
+    }
+    assert!(crate::guard::validate_args(&candidate.args, true).is_err());
+    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
+}
+
+#[test]
 fn msvc_debug_and_export_companions_remain_local() {
     let base = "--crate-name app src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
     for kind in ["--crate-type bin", "--test"] {

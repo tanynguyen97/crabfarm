@@ -334,8 +334,29 @@ loader search policy, peer enforcement, equivalence and counted safe fallback.
 Unknown loader behavior, delay imports, forwarded exports, native dynamic loading
 and debug/LTO variants remain unsupported. See DESIGN section 5 for limits.
 
-Then investigate Rust `dylib` separately with verified import/export artifacts,
-install names, runtime search paths and dynamic dependency behavior.
+Rust `dylib` investigation landed separately; admission remains blocked. Run
+`pwsh -NoProfile -File scripts/probe-msvc-dylib.ps1` on pinned Rust 1.100.0
+Windows x64 MSVC with Visual Studio C++ tools. Owned children have 120-second
+bounds; retained JSON includes compiler/std hashes, DLL/import-library manifests,
+headers/imports/exports, diagnostics and local Rust consumer/load results.
+Observed outputs are DLL, DLL.LIB and dep-info (no EXP/PDB). Import libraries and
+mapped dep-info/diagnostics match, but DLL bytes differ even with source remapping.
+Static-std dylibs load but normal Rust consumers reject duplicate runtime
+dependencies. Dynamic-std/unwind controls pass local Rust `String` consumers with
+equal consumer executable bytes only after runtime DLLs are provided.
+
+Exact blockers: restricted absolute loading fails with error 126 without std;
+std is absent from dep-info, and a transitive Rust dylib additionally requires
+its exact runtime DLL. Same-source/API dependencies with different Rust metadata
+identities are rejected. This is not cross-compiler ABI proof; only the installed
+pinned compiler/runtime is tested. `-RequireReady` intentionally fails. Classifier,
+peer and cache guards remain unchanged; mutation-tested guard coverage and
+authenticated loopback clean rebuilds keep dylib local while its rlib delegates.
+Next acceptance needs proven compiler/metadata/panic/runtime compatibility,
+complete transitive hashed runtime/native closure and loader policy, complete
+artifact planning/publication and DLL/diagnostic equivalence. Cross-machine or
+cross-version Rust ABI, other platforms' install names/rpaths, debug/LTO and
+unknown dynamic loads remain unsupported. See DESIGN section 5 for the gate.
 
 Acceptance: a local consumer links against each returned output and runs locally;
 artifact and diagnostic equivalence checks pass. Unknown native dependencies or

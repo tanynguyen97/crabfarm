@@ -2161,6 +2161,12 @@ fn cdylib_stays_local_with_authenticated_linking_peers() {
 }
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn dylib_stays_local_with_authenticated_linking_peers() {
+    library_stays_local_with_authenticated_linking_peers("dylib", "archive_fixture.dll");
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 fn library_stays_local_with_authenticated_linking_peers(kind: &str, artifact: &str) {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
@@ -2222,7 +2228,7 @@ fn library_stays_local_with_authenticated_linking_peers(kind: &str, artifact: &s
             output.stderr
         );
         assert!(target.join("debug").join(artifact).is_file());
-        if kind == "cdylib" {
+        if matches!(kind, "cdylib" | "dylib") {
             assert!(target.join("debug/archive_fixture.dll.lib").is_file());
         }
         assert!(status(&node.home).contains("compile cache: off"));

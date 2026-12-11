@@ -1440,8 +1440,51 @@ declared DLL/import/export/debug profile, verified native/COFF/directive and
 transitive DLL provenance, explicit supported runtime/loader search policy,
 independent peer enforcement and counted safe fallback. Delay imports,
 forwarded exports, native dynamic loading, debug/LTO/target variants and unknown
-inputs remain unsupported, not inferred safe from these controls. A Rust `dylib`
-profile remains a separate investigation.
+inputs remain unsupported, not inferred safe from these controls.
+
+**Rust dylib investigation (not admission).**
+`pwsh -NoProfile -File scripts/probe-msvc-dylib.ps1` is a separate bounded
+Rust 1.100.0 Windows x64 MSVC compiler experiment, requiring Visual Studio C++
+tools. It clears the same inherited linker/bootstrap environment as the cdylib
+probe, bounds owned children to 120 seconds, and retains JSON, compiler/runtime
+hashes, DLL headers/imports/exports, artifact hashes and build/load diagnostics.
+This is direct rustc evidence, not Cargo bootstrap, farm execution or a portable
+Rust ABI contract. No production, cache or wire admission changes are made.
+
+Controls use bundled rust-lld, `/Brepro`, `/DEBUG:NONE`, no debug, dep-info/link,
+and panic=unwind (the installed dynamic std runtime uses unwind). The observed
+output set is DLL, DLL.LIB and dep-info, without EXP/PDB; the DLL exports Rust
+metadata. Rust-only/static-std, dynamic-std and dynamic Rust-dependency variants
+have equal import-library bytes and mapped dep-info/diagnostics, but **unequal
+DLL bytes**, even with worker-to-local source-path remapping. Equivalence is
+recorded, not waived or repaired by normalizing arbitrary binary differences.
+The static-std DLL loads but a normal std-using Rust consumer is rejected with
+duplicate-runtime dependency diagnostics. Dynamic variants return a Rust `String`
+across the dylib boundary; independently built local and returned consumers have
+equal executable bytes and run locally from an unrelated working directory,
+only after the exact runtime companions are supplied next to the executable.
+
+Restricted absolute `LoadLibraryExW` (0x1100, excluding cwd/PATH) initially fails
+with error 126 for dynamic variants. The std DLL is absent from dep-info; adding
+std alone still fails for the Rust-dependency variant until its exact dep DLL is
+provided. A same-source/API dependency rebuilt with a different `-Cmetadata`
+identity is rejected by rustc (E0460/E0463). This is a crate-identity negative
+control, **not** a mismatched-compiler-version experiment. Only the pinned local
+compiler/installed runtime is exercised; cross-version, cross-installation,
+cross-machine ABI/runtime compatibility and non-Windows install names/rpaths
+remain unproven. The report keeps `ready=false`; `-RequireReady` fails explicitly.
+
+Classifier/independent peer guards continue to reject dylib, including forged
+executable profiles and metadata-only requests. A regression fails when the
+executable eligibility guard is mutated to allow dylib; authenticated loopback
+clean rebuilds delegate only its rlib dependency, without unused remote attempts
+and with caching disabled. Admission requires verified Rust compiler/metadata,
+panic/runtime and dependency-format compatibility; complete hashed transitive
+runtime/native closure and declared loader search policy; bounded artifact
+planning/atomic publication; DLL/diagnostic equivalence and independent peer
+enforcement with counted fallback. Neither matching import libraries nor a
+successful local Rust consumer establishes these gates. Unknown native/dynamic
+loads, debug/LTO/target variants and arbitrary Rust ABI compatibility stay local.
 
 The two-node loopback fixture builds a two-library transitive chain and compares the returned executable with an independent
 local Cargo build, relays diagnostics, runs its test harness locally, checks Cargo
