@@ -181,7 +181,6 @@ fn build_inputs(
 ) -> Result<Built, PrepError> {
     if let Some(expected) = spec.link_profile {
         if !context.policy.remote_linking
-            || !info.externs.is_empty()
             || !info.link_libs.is_empty()
             || info
                 .search_dirs
@@ -203,12 +202,19 @@ fn build_inputs(
     }
     // Use the same verified closure for strict policy and for shipping inputs.
     // Unknown or changed dependencies cannot enter the cache or go remote.
-    let need_rlib = is_proc_macro_crate(spec);
+    let need_rlib = spec.link_profile.is_some() || is_proc_macro_crate(spec);
     let dependencies = lock(&context.dependencies).snapshot_for(&info.externs, need_rlib);
     let closure = dependencies
         .closure_for(&info.externs, need_rlib)
         .map_err(PrepError::UnknownDep)?;
     let has_proc_macro = closure.iter().any(is_proc_macro_lib);
+    if spec.link_profile.is_some()
+        && closure
+            .iter()
+            .any(|path| !crabfarm_compiler::msvc_linking::is_rust_dependency(path))
+    {
+        return Err(PrepError::Local(LocalReason::Linking));
+    }
     if has_proc_macro && policy == crate::config::ProcMacroPolicy::Strict {
         return Err(PrepError::StrictProcMacro);
     }

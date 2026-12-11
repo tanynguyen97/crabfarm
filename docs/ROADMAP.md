@@ -2,8 +2,8 @@
 
 Status: Batch 1 is complete. Batch 2 delivered local recording for incremental
 libraries, operator-declared extra inputs, and metadata-only binary and test
-harness delegation. Batch 3 now supports an opt-in, dependency-free Windows
-x64 MSVC linking profile; broader executable dependency closures and debug outputs remain.
+harness delegation. Batch 3 now supports an opt-in Windows x64 MSVC linking
+profile with verified ordinary Rust dependency closures; debug outputs remain.
 [DESIGN.md](DESIGN.md) remains the specification for implemented behavior;
 update it with each behavior change.
 
@@ -18,7 +18,7 @@ priority over broad cache and input optimizations.
 - Library and same-host proc-macro compilation are already remote candidates.
   Binary and test-harness checks can delegate metadata and dep-info. Final
   executable linking stays local by default; both nodes can opt in to the
-  supported dependency-free Windows x64 MSVC profile. `staticlib`, `cdylib` and
+  supported Windows x64 MSVC profile with recorded Rust dependencies. `staticlib`, `cdylib` and
   `dylib` outputs stay local.
 - Incremental compilation stays local by default. The existing explicit
   `remote_incremental = "strip"` option removes incremental state from the remote
@@ -39,7 +39,7 @@ priority over broad cache and input optimizations.
 | --- | --- | --- | --- |
 | 1 | Complete | Correctness safeguard, timing baseline and actionable fallback guidance | Establish a safe starting point and identify the largest blockers. |
 | 2 | Local recording, extra inputs and metadata-only units done | Broader library eligibility and metadata-only binary/test compilation | Expand delegation without introducing final executable linking. |
-| 3 | Controlled dependency-free profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
+| 3 | Controlled Rust dependency-closure profile implemented | Controlled same-host executable and test-harness linking | Delegate the final crate invocation, returning runnable artifacts. |
 | 4 | Planned | More library output types and compiler drivers | Extend verified execution to static/shared libraries, Clippy and custom targets. |
 | 5 | Planned | Learned placement, broader cache sharing and input preparation optimization | Use measured costs to make the expanded delegation worthwhile. |
 | Later | Research | Remote incremental state, build-script execution and split compilation/linking | Separate research work with substantially larger equivalence requirements. |
@@ -208,9 +208,15 @@ same-size native-library changes invalidate profiles. See
 configuration and the initial restrictions. These tests share one physical
 machine's SDK; differing SDK contents require exact profile agreement.
 
-Remaining in this batch: verified Rust dependency closures, debug/companion
-outputs, broader native inputs, and independent-machine validation. The initial
-profile intentionally admits no extern dependencies and makes no speedup claim.
+Implemented next slice: explicit ordinary Rust externs use the recorded linking
+closure (including transitive pipelined metadata's sibling rlibs). The executor
+rejects bundled native archive members and proc-macro inputs, and checks opened
+dependency rlibs against shipped hashes. The loopback fixture now links and runs
+a binary/test using a two-library chain against an independent local build.
+Remaining in this batch: debug/companion outputs, broader native inputs, and
+independent-machine validation. Run the chain fixture on two physical Windows
+machines with identical verified profiles before claiming that validation; the
+current fixture uses authenticated loopback nodes and one installed SDK. No speedup claim.
 
 - Define a linking compatibility profile covering compiler/sysroot, target and
   ABI, linker identity, SDK/system libraries and all effective linking inputs.

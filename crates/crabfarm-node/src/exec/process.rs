@@ -129,6 +129,9 @@ async fn run_in_sandbox(
             if written.saturating_add(size) > guard::MAX_MATERIALIZED_BYTES {
                 bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
             }
+            if spec.link_profile.is_some() && input.path.path.ends_with(".rlib") {
+                crabfarm_compiler::msvc_linking::verify_rust_rlib(&data)?;
+            }
             std::fs::write(&dst, &data)?;
             #[cfg(unix)]
             if input.executable {
@@ -352,7 +355,12 @@ async fn run_in_sandbox(
         && let (Some(profile), Some(archive)) = (&link_profile, &link_repro)
     {
         super::blocking_io(|| {
-            crabfarm_compiler::msvc_linking::verify_archive(profile, archive, &map.root)
+            crabfarm_compiler::msvc_linking::verify_archive_with_dependencies(
+                profile,
+                archive,
+                &map.root,
+                &spec.inputs,
+            )
         })?;
     }
     for line in held_link_stderr {

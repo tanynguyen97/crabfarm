@@ -53,6 +53,10 @@ pub fn validate_spec(spec: &JobSpec, policy: &Policy) -> Result<(), String> {
             || !spec.no_retain
             || !spec.needs_host
             || spec.shared_cache
+            || spec
+                .inputs
+                .iter()
+                .any(|input| crate::paths::is_proc_macro_lib(&input.path))
             || !spec.cache_paths.is_empty())
     {
         return Err("invalid executable linking policy".into());
