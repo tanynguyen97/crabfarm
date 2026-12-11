@@ -464,6 +464,16 @@ without starvation or unstable placement.
 
 ### Broader result sharing
 
+Investigation-only slice: existing Windows sharing remains unchanged. The bounded
+authenticated loopback probe now also copies identical sources to a different
+registry home, requires local/farm misses and a new remote compilation, and
+compares both library artifacts against an independent local run. Storage identity
+coverage is mutation-tested by removing compiler-host hashing. Reproduce with
+`cargo test -p crabfarm --locked --test cf28_cache stable_registry_results_cross_worktrees_and_restore_current_paths -- --exact --nocapture`.
+See [Broader sharing investigation](DESIGN.md#broader-sharing-investigation-batch-5)
+for exact source-role, compiler-content, trust, output-closure and invalidation
+blockers. This is not acceptance of broader sharing or Unix equivalence.
+
 Validate the existing stable-path policy independently on Linux/macOS first.
 Then evaluate differing registry homes, workspace sources, generated inputs,
 native dependencies and proc macros as separate extensions. Stable mappings must

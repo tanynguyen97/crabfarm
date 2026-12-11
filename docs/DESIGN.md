@@ -2044,6 +2044,54 @@ The path-policy marker and logical root roles are also part of the key (see work
 
 *Known gaps.* (1) The compiler is identified by release, commit hash and host, not by the content of its installed files: a modified toolchain with the same commit hash counts as the same compiler. (2) The `.pdb` of a proc-macro DLL on Windows is not part of an entry (nothing reads it). (3) A rustc whose output is not deterministic gives whichever result was stored first. (5) A proc macro that reads an outside file only when it exists, see "Proc macros". (4) Same path: the key holds the client paths exactly as cargo passed them (working directory, `--out-dir`, `-L`, `--extern`, `CARGO_MANIFEST_DIR`), because rustc writes them into its output and diagnostics. With the exact-path policy an entry is therefore reused only by a build at the same paths, on this machine or on another farm member; a different checkout path is a miss, never a wrong hit. The reverse is not covered: two machines that use the same path with different files outside what a job ships (a header or data file that a crate reads through a path no input names) are not told apart by the key; such a read shows in the dep-info and `deps_covered` refuses to store it, and a proc macro is handled by the rule below.
 
+### Broader sharing investigation (Batch 5)
+
+This slice adds evidence, not new cache eligibility, key normalization, protocol
+messages or trust guarantees. The existing narrow Windows policy below remains
+unchanged. Reproduce its bounded two-node, throwaway-farm probe with
+`cargo test -p crabfarm --locked --test cf28_cache stable_registry_results_cross_worktrees_and_restore_current_paths -- --exact --nocapture`.
+After the existing shared/local/farm replay and source-edit checks, the probe
+copies identical package bytes into a different registry home. Both caches must
+miss, one new remote compilation must succeed, and its `.rlib` and `.rmeta` must
+match an independent node-absent local compile at that new source location.
+The test is Windows x64 MSVC-only; skipping it elsewhere is not validation.
+The storage unit probe `broader_sharing_probe_retains_registry_and_execution_identity`
+checks that registry argument/input/environment paths, release/commit/host,
+target, debug flags, profile, generated content, environment, logical roles and
+policy marker remain exact. Omitting compiler-host hashing makes that test fail.
+
+Inspection establishes these blockers to a broader safe rollout:
+
+- Linux/macOS still need independent local/remote/replay compiler-equivalence
+  evidence including source/debug paths, diagnostics, dep-info, downstream
+  linking, Cargo freshness and edits. This Windows run cannot supply it.
+- Different registry homes and workspace sources need an explicit versioned
+  source-role policy applied identically offline, locally, remotely and on retry.
+  Erasing source paths only in the key would conflate `file!()`, embedded debug
+  paths and path-valued environment. Current sources remain exact; binary
+  patching is not a solution.
+- Compiler identity is release/commit/host, not a digest of installed rustc,
+  sysroot libraries or backend contents. Modified installations with the same
+  reported identity are an existing gap, not a complete-content identity proof.
+  Link profiles do not repair it: profile jobs are excluded from result caching.
+- Generated/native inputs and proc macros require separately proven read,
+  environment, tool and output closure. Optional proc-macro outside reads remain
+  a known sandbox-policy gap; strict policy bypasses reuse. Executable linking,
+  native/debug companion exclusions and custom-target restrictions stay intact.
+- TLS authenticates farm membership, not compiler equivalence or honest output.
+  Cache entry/blob AEAD and BLAKE3 detect corruption, not a malicious authorized
+  producer; farm members retain full mutual trust. No cross-farm import is added.
+
+Existing lookup/store and invalidation remain the baseline: local then farm
+lookup; exact before shared keys; accepted results only; bounded full-blob
+authentication before serving; wrapper output/environment checks; corruption
+falls back and forgets only the inspected entry; independent blob/index size and
+unused-age eviction. Eviction is not a distributed revocation mechanism: clearing
+one node does not invalidate a peer's entry. A future policy/identity change must
+version its key space (and bump the wire version for incompatible messages),
+rather than rely on age eviction to remove old semantic results. No protocol or
+cache-format bump is needed for this investigation-only slice.
+
 **Worktree sharing.** `cache_worktrees = true` is the default. Set it to `false` or turn it off in Settings > Cache to use exact paths. The policy declares stable compiler-visible working, output and dependency paths for eligible registry library invocations. It can change debug/source-path representation inside artifacts; physical I/O directories remain independent. It applies at the next rustc invocation, even with compile caching disabled or no node running. Cargo-fresh artifacts do not invoke the wrapper; rebuild them to apply the policy. No configuration is changed automatically.
 
 The first policy admits absolute primary sources under a package path containing `registry/src`, no `OUT_DIR` or primary-workspace marker, only dependency search directories, no native links, no user remaps or incremental flags, and unambiguous directory roots outside the registry package. Direct `.rmeta`/`.rlib` extern files receive explicit file roles (which may sit under a dependency directory role); their filenames, Cargo identity hashes, extensions and content hashes remain exact. This covers Cargo moving byte-identical metadata from a pipelined unit output to its completed `deps` copy without treating different artifacts as equivalent. Longest-prefix mapping gives file roles precedence. Duplicate extern bindings and other overlapping roots are refused. Registry sources stay at the same absolute location in the key: moving registry homes is still a miss. Initial rollout is limited to the validated Windows x86-64 MSVC host; Unix mapping is unit-tested but remains disabled until its independent compiler-equivalence tests run. Rustc must be from the supported 1.100+ generation and remote execution must use the submitter's host. Proc-macro compilation is excluded. The node additionally excludes a proc macro anywhere in the dependency closure, extra/build environment declarations, and non-host targets from shared-result caching. Unsupported jobs retain exact-path behavior; path-policy invocations whose closure excludes sharing retain their declared compiler remaps but only exact entries.

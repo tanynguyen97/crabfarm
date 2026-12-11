@@ -1461,7 +1461,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
         std::fs::create_dir_all(&out).unwrap();
         locations.push((cwd, out));
     }
-    let compile = |home: &Path, index: usize| {
+    let compile = |home: &Path, index: usize, source: &Path| {
         let (cwd, out) = &locations[index];
         let mut command = crabfarm(home);
         command
@@ -1485,7 +1485,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
             .arg("--out-dir")
             .arg(out)
             .current_dir(cwd)
-            .env("CARGO_MANIFEST_DIR", &source)
+            .env("CARGO_MANIFEST_DIR", source)
             .env("CARGO_MANIFEST_PATH", source.join("Cargo.toml"))
             .env("CARGO_RUSTC_CURRENT_DIR", cwd)
             .env_remove("OUT_DIR")
@@ -1495,7 +1495,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
         assert!(result.ok, "{}\n{}", result.stderr, node_log(home));
         result
     };
-    compile(&a.home, 0);
+    compile(&a.home, 0, &source);
     assert_eq!(
         remote_ok(&a.home),
         1,
@@ -1505,7 +1505,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     );
     let before = cache(&a.home);
     assert_eq!(before.stored, 1, "{}", node_log(&a.home));
-    let replay = compile(&a.home, 1);
+    let replay = compile(&a.home, 1, &source);
     assert_eq!(
         cache(&a.home).local,
         before.local + 1,
@@ -1527,7 +1527,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     // No farm identity or daemon: exercise the wrapper's node-absent policy.
     let offline = tmp.path().join("offline");
     std::fs::create_dir_all(&offline).unwrap();
-    compile(&offline, 2);
+    compile(&offline, 2, &source);
     for suffix in ["rlib", "rmeta"] {
         let name = format!("libprobe-shared.{suffix}");
         let remote = std::fs::read(locations[0].1.join(&name)).unwrap();
@@ -1571,7 +1571,7 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     for entry in std::fs::read_dir(&locations[1].1).unwrap() {
         std::fs::remove_file(entry.unwrap().path()).unwrap();
     }
-    compile(&a.home, 1);
+    compile(&a.home, 1, &source);
     assert_eq!(
         cache(&a.home).farm,
         farm_before + 1,
@@ -1581,17 +1581,53 @@ fn stable_registry_results_cross_worktrees_and_restore_current_paths() {
     for entry in std::fs::read_dir(&locations[1].1).unwrap() {
         std::fs::remove_file(entry.unwrap().path()).unwrap();
     }
-    compile(&a.home, 1);
+    compile(&a.home, 1, &source);
     assert_eq!(cache(&a.home).local, before.local + 2);
     assert!(locations[1].1.join("libprobe-shared.rlib").is_file());
     let remote_before = remote_ok(&a.home);
-    std::fs::write(source.join("src/lib.rs"), "pub fn answer() -> u32 { 43 }\n").unwrap();
-    compile(&a.home, 1);
+    std::fs::write(
+        source.join("src/lib.rs"),
+        "pub fn answer() -> u32 { 43 }\npub fn source() -> &'static str { file!() }\n",
+    )
+    .unwrap();
+    compile(&a.home, 1, &source);
     assert_eq!(
         remote_ok(&a.home),
         remote_before + 1,
         "changed input must miss both caches"
     );
+
+    // Bounded Batch 5 probe: byte-identical sources in a different registry
+    // home must NOT hit the earlier shared entry. file!() and debug/source
+    // metadata still expose this physical location; it is not a declared role.
+    let moved = tmp.path().join("other-home/registry/src/test/probe");
+    copy_dir(&source, &moved);
+    let before = cache(&a.home);
+    let remote_before = remote_ok(&a.home);
+    compile(&a.home, 1, &moved);
+    let after = cache(&a.home);
+    assert_eq!(
+        after.local, before.local,
+        "registry-home change hit local cache"
+    );
+    assert_eq!(
+        after.farm, before.farm,
+        "registry-home change hit farm cache"
+    );
+    assert_eq!(
+        remote_ok(&a.home),
+        remote_before + 1,
+        "registry-home change must compile"
+    );
+    compile(&offline, 2, &moved);
+    for suffix in ["rlib", "rmeta"] {
+        let name = format!("libprobe-shared.{suffix}");
+        assert_eq!(
+            std::fs::read(locations[1].1.join(&name)).unwrap(),
+            std::fs::read(locations[2].1.join(&name)).unwrap(),
+            "moved-registry remote artifact must match independent local: {name}"
+        );
+    }
 }
 
 #[test]

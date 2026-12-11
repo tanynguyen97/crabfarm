@@ -598,6 +598,86 @@ fn shared_entries_decline_reads_of_environment_values_with_variable_paths() {
     assert!(entry_from(&job, &cache_key(&job), capture(), 0).is_some());
 }
 
+/// Investigation boundary: output/cwd roles do not authorize erasing source
+/// roots or any compiler, argument, environment or input identity.
+#[test]
+fn broader_sharing_probe_retains_registry_and_execution_identity() {
+    let mut base = spec();
+    base.shared_cache = true;
+    base.cache_paths = vec![(cp(r"C:\p"), cp(r"C:\__crabfarm_v1\cwd"))];
+    base.args
+        .push(Arg::Path(cp(r"C:\registry\src\index\foo\src\lib.rs")));
+    base.inputs
+        .push(input(r"C:\registry\src\index\foo\src\lib.rs", b"file!()"));
+    base.env.push((
+        "REGISTRY_SOURCE".into(),
+        EnvValue::Path(cp(r"C:\registry\src\index\foo")),
+    ));
+    let key = cache_key(&base);
+    let changes: Vec<(&str, Edit)> = vec![
+        (
+            "registry source argument",
+            Box::new(|s| {
+                *s.args.last_mut().unwrap() = Arg::Path(cp(r"D:\registry\src\index\foo\src\lib.rs"))
+            }),
+        ),
+        (
+            "registry source input",
+            Box::new(|s| {
+                s.inputs.last_mut().unwrap().path = cp(r"D:\registry\src\index\foo\src\lib.rs")
+            }),
+        ),
+        (
+            "registry environment",
+            Box::new(|s| {
+                s.env.last_mut().unwrap().1 = EnvValue::Path(cp(r"D:\registry\src\index\foo"))
+            }),
+        ),
+        (
+            "compiler release",
+            Box::new(|s| s.toolchain.release.push_str("-custom")),
+        ),
+        (
+            "compiler commit",
+            Box::new(|s| s.toolchain.commit_hash = "b".repeat(40)),
+        ),
+        (
+            "compiler host",
+            Box::new(|s| s.toolchain.host = "aarch64-apple-darwin".into()),
+        ),
+        (
+            "target",
+            Box::new(|s| s.target = "aarch64-apple-darwin".into()),
+        ),
+        (
+            "debug flags",
+            Box::new(|s| s.args.push(Arg::Plain("-Cdebuginfo=2".into()))),
+        ),
+        (
+            "native/profile identity",
+            Box::new(|s| s.link_profile = Some(BlobHash::of(b"profile"))),
+        ),
+        (
+            "generated content",
+            Box::new(|s| s.inputs.push(input(r"C:\generated\data", b"new"))),
+        ),
+        (
+            "environment value",
+            Box::new(|s| s.env.push(("PROBE".into(), EnvValue::Plain("new".into())))),
+        ),
+        (
+            "logical role",
+            Box::new(|s| s.cache_paths[0].1 = cp(r"C:\__crabfarm_v2\cwd")),
+        ),
+        ("policy marker", Box::new(|s| s.shared_cache = false)),
+    ];
+    for (name, change) in changes {
+        let mut changed = base.clone();
+        change(&mut changed);
+        assert_ne!(cache_key(&changed), key, "{name} must remain exact");
+    }
+}
+
 #[test]
 fn executable_link_profiles_cannot_construct_cache_entries() {
     let mut job = spec();
