@@ -8,6 +8,84 @@ use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
 pub const PROTO_VERSION: u16 = 15;
+/// Oldest audited peer execution contract (result ownership and diagnostics).
+pub const MIN_PEER_PROTO_VERSION: u16 = 12;
+
+/// Unknown future versions are not assumed to preserve execution semantics.
+pub fn supports_peer_protocol(version: u16) -> bool {
+    (MIN_PEER_PROTO_VERSION..=PROTO_VERSION).contains(&version)
+}
+
+/// Audited protocol-12 through -14 job layout. Never discard a link binding
+/// when converting a current job to this layout.
+#[derive(Serialize, Deserialize)]
+pub struct LegacyJobSpec {
+    pub job_id: JobId,
+    pub toolchain: ToolchainId,
+    pub target: String,
+    pub args: Vec<Arg>,
+    pub cwd: ClientPath,
+    pub env: Vec<(String, EnvValue)>,
+    pub extra_env: Vec<String>,
+    pub build_env: Vec<String>,
+    pub inputs: Vec<InputFile>,
+    pub dirs: Vec<ClientPath>,
+    pub out_dir: ClientPath,
+    pub crate_name: String,
+    pub no_retain: bool,
+    pub needs_host: bool,
+    pub cache_paths: Vec<(ClientPath, ClientPath)>,
+    pub shared_cache: bool,
+}
+
+impl From<LegacyJobSpec> for JobSpec {
+    fn from(s: LegacyJobSpec) -> Self {
+        Self {
+            job_id: s.job_id,
+            toolchain: s.toolchain,
+            target: s.target,
+            args: s.args,
+            cwd: s.cwd,
+            env: s.env,
+            extra_env: s.extra_env,
+            build_env: s.build_env,
+            inputs: s.inputs,
+            dirs: s.dirs,
+            out_dir: s.out_dir,
+            crate_name: s.crate_name,
+            no_retain: s.no_retain,
+            needs_host: s.needs_host,
+            cache_paths: s.cache_paths,
+            shared_cache: s.shared_cache,
+            link_profile: None,
+        }
+    }
+}
+
+impl JobSpec {
+    /// Borrowed encoding of the audited legacy layout, only when lossless.
+    /// Postcard tuples and structs have the same positional field encoding.
+    pub fn legacy_wire(&self) -> Option<impl Serialize + '_> {
+        self.link_profile.is_none().then_some((
+            &self.job_id,
+            &self.toolchain,
+            &self.target,
+            &self.args,
+            &self.cwd,
+            &self.env,
+            &self.extra_env,
+            &self.build_env,
+            &self.inputs,
+            &self.dirs,
+            &self.out_dir,
+            &self.crate_name,
+            self.no_retain,
+            self.needs_host,
+            &self.cache_paths,
+            self.shared_cache,
+        ))
+    }
+}
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// Blob transfer chunk size (plaintext bytes before compression).

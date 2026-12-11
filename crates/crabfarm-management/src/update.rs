@@ -325,7 +325,7 @@ pub fn run(opts: Options) -> anyhow::Result<i32> {
         );
     }
     println!(
-        "crabfarm {} is installed in {}. Update every machine of the farm: nodes that speak another protocol version cannot work together.",
+        "crabfarm {} is installed in {}. Supported older peer protocols can interoperate; update all farm machines for the latest features. Local wrappers and their node must use matching protocols.",
         rel.version,
         dir.display()
     );

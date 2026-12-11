@@ -8,7 +8,11 @@ fn read(rel: &str) -> String {
 #[test]
 fn the_protocol_mismatch_example_uses_the_current_version() {
     let now = crabfarm::proto::PROTO_VERSION;
-    let want = format!("peer speaks protocol {}, this node speaks {now}", now - 1);
+    let oldest = crabfarm::proto::MIN_PEER_PROTO_VERSION;
+    let want = format!(
+        "peer speaks protocol {}, this node speaks {now}",
+        oldest - 1
+    );
     for f in ["docs/GETTING-STARTED.md", "website/guide.html"] {
         assert!(read(f).contains(&want), "{f} should say: {want}");
     }

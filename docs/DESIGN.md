@@ -4,6 +4,42 @@ crabfarm spreads `rustc` work from one machine over a peer-to-peer **farm** of m
 
 Status of this document: v1 design, 2026-11-19. Phases are marked **P1** (first working version: Windows to Windows), **P2** (cross-OS jobs without proc macros, result cache, live status), **P3** (cross-OS proc macros). Everything marked P1 is the acceptance target of the first build round.
 
+## Peer protocol compatibility
+
+Protocol 15 nodes interoperate with audited peer protocols 12 through 15, in
+both connection directions. The current wire version remains 15. This is an
+explicit supported range, not an assumption that every older or future version
+is safe. Protocol 12 is the baseline for the current result-ownership and
+diagnostic execution contracts; older versions remain available only through
+the restricted read-only IPC observer described below.
+
+Inbound mutually authenticated TLS connections validate the Hello's node ID
+against its certificate and reply using the caller's supported protocol. For
+outbound connections, a legacy server may reject the initial current-version
+Hello. Only its exact historical protocol-mismatch Error, received over
+farm-authenticated TLS and naming a supported lower protocol, permits one fresh
+connection at that version. The certificate identity must remain unchanged.
+Unknown versions, arbitrary errors, unauthenticated discovery hints and malformed
+frames never authorize a downgrade. Existing timeouts, frame limits and TLS 1.3
+requirements remain in force; the retry is bounded to one attempt.
+
+The negotiated codec stays with both halves of a split link. Protocols 12–14
+use their original JobRequest and DiagnosticJob layouts; the current node
+explicitly supplies an absent link profile when reading those jobs. Ordinary
+jobs are encoded without the protocol-15 field when talking to these peers.
+A job with a required MSVC link profile is never downgraded: sending fails before
+queuing it and the existing counted local fallback applies. Other compiler
+eligibility differences may also cause an older peer to refuse a job, which
+retains the same fallback behavior. Cache queries, replay bindings, status,
+reservations, cancellation, timings and dial-back retain their audited layouts.
+Frame decoders reject trailing data as well as truncated/malformed messages.
+
+Local compiler-wrapper IPC still requires matching versions: its publication,
+artifact-tracking and admission contracts are separate from peer execution.
+The private status/activity observer retains its protocol-7 through -14 support.
+New protocol changes must audit these contracts and legacy fixtures rather than
+merely widening the supported range or silently dropping required fields.
+
 ## Crate architecture
 
 The project is a nine-crate workspace: the existing `crabfarm` application and

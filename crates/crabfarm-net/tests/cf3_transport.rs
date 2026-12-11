@@ -477,6 +477,117 @@ async fn client_without_certificate_is_refused_unless_it_joins() {
 }
 
 #[tokio::test]
+async fn older_peer_hello_is_accepted_and_answered_in_its_protocol() {
+    let (_a, mut listener, b) = farm_of_two().await;
+    for protocol in 12..PROTO_VERSION {
+        let mut conn = raw_client(transport::client_config(&b.id).unwrap(), &listener.addr)
+            .await
+            .unwrap();
+        let mut hello = hello_for(&b.id, b.id.node_id);
+        if let Message::Hello { proto, .. } = &mut hello {
+            *proto = protocol;
+        }
+        conn.send(&hello).await.unwrap();
+        assert!(listener.next().await.is_ok(), "protocol {protocol}");
+        assert!(matches!(within(conn.recv()).await.unwrap(),
+            Some(Message::Hello { proto, .. }) if proto == protocol));
+    }
+}
+
+#[tokio::test]
+async fn connect_retries_an_exact_legacy_rejection_over_authenticated_tls() {
+    let (a, _listener, b) = farm_of_two().await;
+    for protocol in 12..PROTO_VERSION {
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap().to_string();
+        let tls_b = TlsContext::new(&b.id).unwrap();
+        let mut hello = hello_for(&b.id, b.id.node_id);
+        if let Message::Hello { proto, .. } = &mut hello {
+            *proto = protocol;
+        }
+        let server = tokio::spawn(async move {
+            for offered in [PROTO_VERSION, protocol] {
+                let (socket, _) = tcp.accept().await.unwrap();
+                let stream = tokio_rustls::TlsAcceptor::from(tls_b.server.clone())
+                    .accept(socket)
+                    .await
+                    .unwrap();
+                let mut conn = FramedConn::new(stream);
+                assert!(matches!(conn.recv().await.unwrap(),
+                    Some(Message::Hello { proto, .. }) if proto == offered));
+                if offered != protocol {
+                    conn.send(&Message::Error {
+                        message: format!(
+                            "peer speaks protocol {offered}, this node speaks {protocol}"
+                        ),
+                    })
+                    .await
+                    .unwrap();
+                } else {
+                    conn.send(&hello).await.unwrap();
+                    let frame = conn.recv_raw(MAX_FRAME).await.unwrap().unwrap();
+                    // Independent legacy fixture: the key follows shared_cache,
+                    // not the protocol-15 Option<link_profile> byte.
+                    assert_eq!(frame.first(), Some(&9));
+                    let (_, rest) =
+                        postcard::take_from_bytes::<crabfarm_net::proto::LegacyJobSpec>(
+                            &frame[1..],
+                        )
+                        .unwrap();
+                    assert_eq!(rest, &[7; 32]);
+                    conn.stream
+                        .write_all(&(frame.len() as u32).to_le_bytes())
+                        .await
+                        .unwrap();
+                    conn.stream.write_all(&frame).await.unwrap();
+                }
+            }
+        });
+        let (peer, hello, mut conn) = within(transport::connect(
+            &TlsContext::new(&a.id).unwrap(),
+            &a.id,
+            &addr,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(peer, b.id.node_id);
+        assert!(matches!(hello, Message::Hello { proto, .. } if proto == protocol));
+        use crabfarm_net::proto::{ClientPath, JobId, JobSpec, PathStyle, ToolchainId};
+        let path = ClientPath::parse(PathStyle::Posix, "/").unwrap();
+        let job = Message::JobRequest {
+            spec: JobSpec {
+                job_id: JobId([1; 16]),
+                toolchain: ToolchainId {
+                    release: "r".into(),
+                    commit_hash: "h".into(),
+                    commit_date: "d".into(),
+                    host: "t".into(),
+                },
+                target: "t".into(),
+                args: vec![],
+                cwd: path.clone(),
+                env: vec![],
+                extra_env: vec![],
+                build_env: vec![],
+                inputs: vec![],
+                dirs: vec![],
+                out_dir: path,
+                crate_name: "x".into(),
+                no_retain: true,
+                needs_host: true,
+                cache_paths: vec![],
+                shared_cache: false,
+                link_profile: None,
+            },
+            blob_key: [7; 32],
+        };
+        conn.send(&job).await.unwrap();
+        assert_eq!(within(conn.recv()).await.unwrap(), Some(job));
+        within(server).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn hello_must_match_certificate_and_protocol() {
     let (a, mut l, b) = farm_of_two().await;
     let cfg = transport::client_config(&b.id).unwrap();

@@ -56,6 +56,7 @@ pub struct Link {
     activity: Arc<Activity>,
     flush: mpsc::Sender<oneshot::Sender<()>>,
     read_end: Option<oneshot::Receiver<bool>>,
+    protocol: u16,
 }
 
 impl Drop for Link {
@@ -87,9 +88,10 @@ impl Link {
             last_ms: AtomicU64::new(0),
             limit_ms: AtomicU64::new(idle.map_or(0, |d| d.as_millis().max(1) as u64)),
         });
+        let protocol = conn.protocol();
         let (rd, wr) = tokio::io::split(conn.stream);
-        let mut rd = FramedConn::new(rd);
-        let mut wr = FramedConn::new(wr);
+        let mut rd = FramedConn::with_protocol(rd, protocol);
+        let mut wr = FramedConn::with_protocol(wr, protocol);
         let (tx, mut out_rx) = mpsc::channel::<Message>(QUEUE);
         let (in_tx, rx) = mpsc::channel::<Message>(QUEUE);
         let (flush, mut flush_rx) = mpsc::channel::<oneshot::Sender<()>>(1);
@@ -176,6 +178,7 @@ impl Link {
             activity,
             flush,
             read_end: Some(read_end),
+            protocol,
         }
     }
 
@@ -225,6 +228,7 @@ impl Link {
 
     /// Queue a frame. Fails once the writer task has stopped (connection gone).
     pub async fn send(&self, m: Message) -> anyhow::Result<()> {
+        crate::transport::check_peer_frame(&m, self.protocol)?;
         self.tx
             .send(m)
             .await

@@ -1,7 +1,7 @@
 //! Framing and mutual TLS 1.3 (DESIGN sections 3 and 11).
 
 use crate::farm::{Identity, cert_fingerprint, node_id_from_cert};
-use crate::proto::{MAX_FRAME, Message, NodeId, PROTO_VERSION};
+use crate::proto::{MAX_FRAME, Message, NodeId, PROTO_VERSION, supports_peer_protocol};
 use anyhow::{Context, bail};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,9 +28,79 @@ const PRE_AUTH_MAX_FRAME: usize = 64 * 1024;
 /// The name offered for SNI; verification ignores hostnames (DESIGN section 3).
 const SERVER_NAME: &str = "crabfarm.local";
 
+fn legacy_rejection(message: &str, offered: u16) -> Option<u16> {
+    // Historical servers describe the caller first and themselves second.
+    let prefix = format!("peer speaks protocol {offered}, this node speaks ");
+    let version: u16 = message.strip_prefix(&prefix)?.parse().ok()?;
+    (supports_peer_protocol(version)
+        && version < offered
+        && message == format!("{prefix}{version}"))
+    .then_some(version)
+}
+
+fn encode_peer_frame(message: &Message, protocol: u16) -> anyhow::Result<Vec<u8>> {
+    check_peer_frame(message, protocol)?;
+    if protocol < 15 {
+        let job = match message {
+            Message::JobRequest { spec, blob_key } => Some((9u8, spec, blob_key)),
+            Message::DiagnosticJob { spec, blob_key } => Some((48u8, spec, blob_key)),
+            _ => None,
+        };
+        if let Some((tag, spec, key)) = job {
+            let legacy = spec
+                .legacy_wire()
+                .context("peer protocol cannot preserve the required link environment binding")?;
+            return postcard::to_stdvec(&(tag, legacy, key)).context("encode legacy job");
+        }
+    }
+    postcard::to_stdvec(message).context("encode frame")
+}
+
+pub(crate) fn check_peer_frame(message: &Message, protocol: u16) -> anyhow::Result<()> {
+    if protocol < 15
+        && matches!(message,
+            Message::JobRequest { spec, .. } | Message::DiagnosticJob { spec, .. }
+                if spec.link_profile.is_some())
+    {
+        bail!("peer protocol cannot preserve the required link environment binding");
+    }
+    Ok(())
+}
+
+fn decode_peer_frame(body: &[u8], protocol: u16) -> anyhow::Result<Message> {
+    if protocol < 15 && matches!(body.first(), Some(9 | 48)) {
+        let (tag, spec, blob_key): (u8, crate::proto::LegacyJobSpec, [u8; 32]) =
+            decode_exact(body).context("decode legacy job")?;
+        return Ok(if tag == 9 {
+            Message::JobRequest {
+                spec: spec.into(),
+                blob_key,
+            }
+        } else {
+            Message::DiagnosticJob {
+                spec: spec.into(),
+                blob_key,
+            }
+        });
+    }
+    decode_exact(body).context("decode frame")
+}
+
+fn decode_exact<'a, T: serde::Deserialize<'a>>(body: &'a [u8]) -> Result<T, postcard::Error> {
+    let (value, rest) = postcard::take_from_bytes(body)?;
+    if !rest.is_empty() {
+        return Err(postcard::Error::DeserializeBadEncoding);
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests;
+
 /// Length-prefixed postcard framing over any async stream.
 pub struct FramedConn<S> {
     pub stream: S,
+    protocol: u16,
 }
 
 impl<S> std::fmt::Debug for FramedConn<S> {
@@ -41,7 +111,19 @@ impl<S> std::fmt::Debug for FramedConn<S> {
 
 impl<S> FramedConn<S> {
     pub fn new(stream: S) -> Self {
-        FramedConn { stream }
+        FramedConn {
+            stream,
+            protocol: PROTO_VERSION,
+        }
+    }
+
+    /// Preserve the negotiated codec when splitting a connection into tasks.
+    pub(crate) fn protocol(&self) -> u16 {
+        self.protocol
+    }
+
+    pub(crate) fn with_protocol(stream: S, protocol: u16) -> Self {
+        Self { stream, protocol }
     }
 }
 
@@ -58,7 +140,7 @@ impl<S: AsyncWrite + Unpin + Send> FramedConn<S> {
                 MAX_FRAME
             );
         }
-        let body = postcard::to_stdvec(msg).context("encode frame")?;
+        let body = encode_peer_frame(msg, self.protocol)?;
         // One write so the length prefix and body leave in the same TLS record burst.
         let mut buf = Vec::with_capacity(4 + body.len());
         buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -80,7 +162,7 @@ impl<S: AsyncRead + Unpin + Send> FramedConn<S> {
     /// Like `recv` with a tighter size cap (used before the peer is trusted).
     pub async fn recv_max(&mut self, max: usize) -> anyhow::Result<Option<Message>> {
         match self.recv_raw(max).await? {
-            Some(body) => Ok(Some(postcard::from_bytes(&body).context("decode frame")?)),
+            Some(body) => Ok(Some(decode_peer_frame(&body, self.protocol)?)),
             None => Ok(None),
         }
     }
@@ -285,9 +367,9 @@ impl TlsContext {
         })
     }
 
-    fn hello(&self, id: &Identity) -> Message {
+    fn hello(&self, id: &Identity, protocol: u16) -> Message {
         Message::Hello {
-            proto: PROTO_VERSION,
+            proto: protocol,
             node_id: id.node_id,
             node_name: id.node_name.clone(),
             host_triple: self.host_triple.clone(),
@@ -348,6 +430,16 @@ pub async fn connect(
     id: &Identity,
     addr: &str,
 ) -> anyhow::Result<(NodeId, Message, FramedConn<ClientStream>)> {
+    connect_version(tls, id, addr, PROTO_VERSION, true).await
+}
+
+async fn connect_version(
+    tls: &TlsContext,
+    id: &Identity,
+    addr: &str,
+    protocol: u16,
+    retry: bool,
+) -> anyhow::Result<(NodeId, Message, FramedConn<ClientStream>)> {
     let handshake = async {
         let tcp = tokio::net::TcpStream::connect(addr)
             .await
@@ -366,7 +458,7 @@ pub async fn connect(
     let cert_id =
         node_id_from_cert(&peer_leaf(stream.get_ref().1).context("peer sent no certificate")?)?;
     let mut conn = FramedConn::new(stream);
-    conn.send(&tls.hello(id)).await?;
+    conn.send(&tls.hello(id, protocol)).await?;
     // A TLS 1.3 client finishes its handshake before the server has judged the
     // client certificate, so a refusal shows up here as a failed read.
     let first = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.recv_max(PRE_AUTH_MAX_FRAME))
@@ -376,22 +468,38 @@ pub async fn connect(
     let hello = match first {
         Some(h @ Message::Hello { .. }) => h,
         Some(Message::Error { message }) => {
+            // Only an exact legacy rejection over farm-authenticated TLS can
+            // trigger one retry. Never trust mDNS or arbitrary error prose.
+            if retry && let Some(version) = legacy_rejection(&message, protocol) {
+                drop(conn);
+                let result = Box::pin(connect_version(tls, id, addr, version, false)).await?;
+                if result.0 != cert_id {
+                    bail!("peer certificate identity changed during protocol negotiation");
+                }
+                return Ok(result);
+            }
             bail!("peer refused: {}", crate::proto::log_safe(&message))
         }
         Some(_) => bail!("peer did not start with Hello"),
         None => bail!("peer closed the connection before Hello"),
     };
     check_hello(&hello, cert_id)?;
+    if let Message::Hello { proto, .. } = &hello {
+        if *proto > protocol {
+            bail!("peer selected a protocol above the offered version");
+        }
+        conn.protocol = *proto;
+    }
     Ok((cert_id, hello, conn))
 }
 
-/// A Hello must carry our protocol version and the node id of the
+/// A Hello must carry an audited protocol version and the node id of the
 /// certificate it arrived under; otherwise a farm member could pose as another.
 fn check_hello(hello: &Message, cert_id: NodeId) -> anyhow::Result<()> {
     let Message::Hello { proto, node_id, .. } = hello else {
         bail!("not a Hello")
     };
-    if *proto != PROTO_VERSION {
+    if !supports_peer_protocol(*proto) {
         bail!("peer speaks protocol {proto}, this node speaks {PROTO_VERSION}");
     }
     if *node_id != cert_id {
@@ -454,7 +562,11 @@ pub async fn accept(
                     .await;
                 return Err(e);
             }
-            conn.send(&tls.hello(id)).await?;
+            let Message::Hello { proto, .. } = &hello else {
+                unreachable!()
+            };
+            conn.protocol = *proto;
+            conn.send(&tls.hello(id, *proto)).await?;
             Ok(Accepted::Peer {
                 node_id: cert_id,
                 hello,

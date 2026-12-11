@@ -231,10 +231,20 @@ fn protocol15_job_spec_appends_the_link_environment_fingerprint() {
         postcard::from_bytes::<JobSpec>(&old_shape).is_err(),
         "old jobs cannot silently lose the profile binding"
     );
+    assert_eq!(
+        postcard::to_stdvec(&spec.legacy_wire().unwrap()).unwrap(),
+        old_shape
+    );
+    let legacy: crabfarm_protocol::proto::LegacyJobSpec = postcard::from_bytes(&old_shape).unwrap();
+    assert_eq!(JobSpec::from(legacy), spec);
     let mut no_profile = old_shape.clone();
     no_profile.push(0);
     assert_eq!(postcard::to_stdvec(&spec).unwrap(), no_profile);
     spec.link_profile = Some(BlobHash([3; 32]));
+    assert!(
+        spec.legacy_wire().is_none(),
+        "link bindings must never be dropped"
+    );
     let mut linked = old_shape;
     linked.push(1);
     linked.extend_from_slice(&[3; 32]);
