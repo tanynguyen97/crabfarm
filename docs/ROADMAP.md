@@ -247,8 +247,16 @@ archive member listings, reproduction archives and diagnostics. A real-object
 regression fails if `native.obj` is naively allowed, and the authenticated chain
 fixture exercises an existing-profile SDK import (`GetCurrentProcessId`).
 
-Exact blocker: no structural, bounded COFF/directive validator or complete
-hashed native-input contract/provenance for members extracted by rustc. Do not
+Implemented prerequisite: the compiler library now checks `.rcgu.o` contents as
+bounded standard AMD64 COFF, including section/symbol/relocation ranges, auxiliary
+symbol counts and long section names. Nonempty `.drectve` payloads are rejected;
+renaming a directive-bearing object to rustc's suffix cannot bypass this check.
+Archive names, duplicate members and padding are also checked. Synthetic malformed
+fixtures and a compiler-produced Rust rlib cover the accepted structural subset;
+the renamed-object regression fails on the prior suffix-only guard.
+
+Exact blocker: no complete hashed native-input contract/provenance for bundled or
+extracted members, directive closure, or validated broader COFF profile. Do not
 admit arbitrary `.obj`/`.o` names, trust location in the sandbox as provenance,
 or treat a successful plain-object run as coverage. Keep native bundling, unknown
 inputs, proc macros and debug companions local and executable caching disabled.
@@ -317,8 +325,11 @@ consumer fails. `-RequireReady` intentionally fails. Keep production staticlib
 classification/peer guards and cache restrictions unchanged. Mutation-tested
 regressions reject borrowing the executable profile; authenticated loopback
 clean builds delegate only the Rust dependency, never the staticlib attempt.
-Next acceptance requires bounded archive/COFF/directive validation, complete
-hashed native/member provenance and consumer closure, a verified archive assembly
+The bounded archive/standard-AMD64 COFF checks in Batch 3 are an implemented
+prerequisite in the executable rlib guard, with nonempty directives refused. They
+do not validate staticlib assembly or expand native admission. Next acceptance
+still requires validation of the declared archive/COFF profile, complete hashed
+native/member provenance and consumer closure, a verified archive assembly
 tool/environment contract, complete artifact planning/publication and supported
 local consumer/diagnostic equivalence. Unknown native inputs, debug/LTO variants
 and unsupported profiles stay local. See DESIGN section 5 for the precise gate.

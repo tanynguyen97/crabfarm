@@ -1434,7 +1434,17 @@ records fall back locally; a proc macro anywhere in the closure stays local rega
 of the general proc-macro policy. During materialization the executor inspects bounded
 rlib archives and admits only metadata (`lib.rmeta`/`lib.rmeta-link`), archive indexes/name tables and Rust codegen-unit
 objects (`.rcgu.o`), rejecting bundled native objects/archives, thin archives and unknown
-formats. Dependency hashes authorize only `.rlib` linker inputs, never `.lib` inputs.
+formats. The compiler library structurally checks each codegen object as standard
+AMD64 COFF: at most 256 MiB, 4096 sections, one million symbol slots and one
+million relocations, and a 16 MiB string table, with bounded names,
+section/symbol/relocation ranges and auxiliary symbol counts. Headers and file-backed ranges must not overlap; missing data,
+invalid relocation references and nonempty `.drectve` payloads are refused, even
+when the section name comes from the string table. Bigobj/import objects, PE
+images, extended relocation counts and obsolete line records stay local. Archive
+name boundaries, duplicate members and padding are checked within the existing
+archive budgets. These checks establish structure, not the origin of a renamed
+object or completeness of its native dependencies. Dependency hashes authorize
+only `.rlib` linker inputs, never `.lib` inputs.
 Source-level native link attributes still require libraries from the verified installation.
 No wire fields or protocol version change is needed: existing hashed inputs carry the closure.
 
@@ -1455,11 +1465,12 @@ Its links succeed, the worker links fail, and rustc dep-info does not name the
 companion. `-RequireReady` deliberately fails this readiness gate. The executable
 rlib guard still rejects both plain and directive-bearing native members; the
 regression is mutation-tested against admitting `native.obj`. Supporting even a
-narrow COFF subset requires structural validation of machine/type, sections and
-directives (including directives requesting other libraries/files), complete
-content-addressed input planning, and provenance checks for extracted members in
-the reproduction archive. A filename or sandbox location alone establishes none
-of these. No native archive/search flag, proc-macro or debug-companion admission,
+narrow COFF subset still requires complete content-addressed input planning and
+provenance checks for bundled/extracted members in the reproduction archive.
+The bounded standard-AMD64 structural check above is an implemented prerequisite;
+it refuses all nonempty directives rather than resolving requested libraries or
+files. It does not validate broader COFF variants or complete native closure.
+A filename or sandbox location alone establishes none of these. No native archive/search flag, proc-macro or debug-companion admission,
 cache policy or protocol changes are made. The authenticated loopback chain
 additionally calls `GetCurrentProcessId` via a source-level `kernel32` import;
 this exercises the existing verified SDK profile, not user-supplied libraries.
@@ -1492,9 +1503,12 @@ requests or attempts to borrow the executable profile. An authenticated two-node
 loopback regression delegates a Rust dependency but keeps archive assembly local
 on clean rebuilds, with no unused remote attempt and result caching disabled.
 
-Admission requires a bounded structural archive/COFF/directive validator and
-content-addressed provenance for all bundled/extracted members and transitive
-native inputs, an explicit archive-assembly/tool/environment profile (not merely
+The executable rlib guard now supplies a bounded archive/standard-AMD64 COFF
+structural prerequisite and rejects nonempty directives, including renamed
+`.rcgu.o` members. It does not validate staticlib assembly or admit native members.
+Staticlib admission still requires validation for its declared archive/COFF
+profile and content-addressed provenance for all bundled/extracted members and
+transitive native inputs, an explicit archive-assembly/tool/environment profile (not merely
 the final-link reproduction contract), complete bounded artifact publication,
 diagnostic/path equivalence, and independent local consumer tests using the
 declared native library set/SDK and supported driver. Unsupported directives,
