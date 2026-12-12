@@ -899,6 +899,27 @@ fn appearance_saves_keep_start_stop_and_restart_available() {
 }
 
 #[test]
+fn appearance_explanations_live_on_controls_not_standalone_text() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::Appearance;
+    ui.rebuild();
+    for expected in ["System follows your OS", "Orange is the default"] {
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::ButtonsWithTooltip(_, help) if help.contains(expected)
+        )));
+        assert!(!ui.blocks.iter().any(|block| matches!(block,
+            Block::Text { content, .. } if content.text().contains(expected)
+        )));
+    }
+    #[cfg(windows)]
+    assert!(ui.blocks.iter().any(|block| matches!(block,
+        Block::CheckboxWithTooltip { label: "Minimize to tray", tooltip, .. }
+            if tooltip.contains("Off by default") && tooltip.contains("saved for next time")
+    )));
+}
+
+#[test]
 fn appearance_colors_are_grouped_into_compact_rows() {
     let (mut ui, _) = fixture();
     ui.state.tab = Tab::Settings;
@@ -907,7 +928,7 @@ fn appearance_colors_are_grouped_into_compact_rows() {
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Buttons(actions)
+            Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _)
                 if actions
                     .iter()
                     .all(|(_, action, _)| matches!(action, Action::Accent(_)))
@@ -934,7 +955,7 @@ fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     ui.rebuild();
     for accent in AccentChoice::ALL {
         assert!(ui.blocks.iter().any(|block| matches!(block,
-            Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
+            Block::ButtonsWithTooltip(actions, _) if actions.iter().any(|(_, action, enabled)|
                 *enabled && matches!(action, Action::Accent(choice) if *choice == accent))
         )));
         ui.state.busy = true;
@@ -1036,9 +1057,12 @@ fn assert_apply_enabled(ui: &mut Dashboard, section: SettingsSection, expected: 
     ui.settings_section = section;
     ui.rebuild();
     let enabled = ui.blocks.iter().find_map(|block| match block {
-        Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
-            matches!(action, Action::ApplyCapacity | Action::ApplyCacheSettings).then_some(*enabled)
-        }),
+        Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _) => {
+            actions.iter().find_map(|(_, action, enabled)| {
+                matches!(action, Action::ApplyCapacity | Action::ApplyCacheSettings)
+                    .then_some(*enabled)
+            })
+        }
         _ => None,
     });
     assert_eq!(enabled, Some(expected));
@@ -1224,7 +1248,7 @@ fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
     ));
     let _ = ui.update(Message::Act(Action::ApplyCapacity));
     assert!(requests.try_recv().is_err());
-    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::ApplyCapacity) && !enabled))));
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::ButtonsWithTooltip(actions, _) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::ApplyCapacity) && !enabled))));
 }
 
 #[test]
@@ -1311,7 +1335,7 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     assert!(!ui.state.minimize_to_tray);
     assert!(ui.blocks.iter().any(|block| matches!(
         block,
-        Block::Checkbox {
+        Block::CheckboxWithTooltip {
             label: "Minimize to tray",
             checked: false,
             ..
@@ -1323,7 +1347,7 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     assert!(ui.state.minimize_to_tray);
     assert!(ui.blocks.iter().any(|block| matches!(
         block,
-        Block::Checkbox {
+        Block::CheckboxWithTooltip {
             label: "Minimize to tray",
             checked: true,
             ..
