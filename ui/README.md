@@ -313,7 +313,10 @@ the x86-64 setup; ARM64 portable archives remain manual.
   peaks may occur at different times; serving includes reserved slots. The node
   keeps 60 intervals in memory until it restarts. Older nodes show labelled
   instantaneous samples that can miss short jobs. Hover a nonempty group to see
-  its values; missing intervals stay blank.
+  its values; missing intervals stay blank. Session counters group local routing
+  decisions, remote results, work served for peers and cache lookups. They may
+  overlap and do not include wrappers that bypass the node. View activity opens
+  Activity, where the retained seven-day job history is available with live status.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
 - Activity: recent submitted and served jobs with local/remote destination, cache reuse,
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
