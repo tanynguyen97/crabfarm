@@ -1402,6 +1402,33 @@ the wrapper IPC connection. An unavailable verified linker is refused, never
 replaced by a default linker. The archive and input materialization remain inside
 the owned job directory and are cleaned up after execution.
 
+Executable artifact-contract prerequisite (Batch 3): the classifier validates
+an exact, complete, bounded output plan. The executor and submitting node each
+reconstruct that plan from the invocation, without trusting a peer output manifest
+or adding a wire field. Plans require 1–64 normalized file destinations, with
+dep-info included when requested; mixed path styles, roots, file/directory overlap
+and Windows case/normalization collisions are refused. The existing sandbox
+collision-key policy supplies conservative normalization checks. Before execution
+or receipt, outputs must lie below the invocation's output directory and must not
+collide with primary or shipped inputs.
+
+Each planned destination may be announced once. Unexpected companions and repeated
+announcements (including identical bytes) are refused before staging; aliases of
+an expected Windows filename do not authorize an extra output. The executor
+requires all planned outputs before a successful Exit. Independently, the submitter
+requires all transfers to finish and the full set to be present before offering
+any publication or artifact notice, including dep-info labeled early. Failed,
+incomplete, interrupted or ambiguous results drop their owned staging files and
+use the existing counted fallback. Publication remains wrapper-owned and atomic
+per file; a filesystem publication failure can still require a local overwrite.
+Failed-link artifact notices are discarded while diagnostic lines remain.
+Library/proc-macro pipelining remains unchanged. Regressions cover failed, incomplete,
+duplicate, case-alias and PDB/LIB/EXP results, staging cleanup and complete-set
+publication ordering, plus bounded plans and input/destination collisions.
+This is artifact-set enforcement, not a PE/PDB content validator: debug/export
+profiles remain local, executable result caching stays disabled, and TLS, process
+ownership, cancellation and timeouts are unchanged.
+
 Debug/companion investigation (Rust 1.100.0, LLVM 23.1.5):
 `pwsh -NoProfile -File scripts/probe-msvc-debug-companions.ps1` independently
 builds binary/test pairs in submitter/worker directories and retains a JSON

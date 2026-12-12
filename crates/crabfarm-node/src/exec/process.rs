@@ -75,6 +75,7 @@ async fn run_in_sandbox(
     cancel: &tokio_util::sync::CancellationToken,
     map: &SandboxMap,
 ) -> anyhow::Result<()> {
+    let contract = crabfarm_compiler::artifacts::ExactOutputContract::for_job(spec)?;
     let preparation_started = std::time::Instant::now();
     let link_profile = if let Some(expected) = spec.link_profile {
         let profile =
@@ -278,6 +279,7 @@ async fn run_in_sandbox(
     let mut em = Emitter {
         diagnostics: Default::default(),
         output_bytes: 0,
+        contract,
         cancel,
         deadline,
         ctx,
@@ -404,6 +406,11 @@ async fn run_in_sandbox(
             }
             em.output(client, data).await?;
         }
+    }
+    if code == 0
+        && let Some(contract) = &em.contract
+    {
+        contract.finish()?;
     }
     em.send(ExecEvent::Exit(code)).await
 }
