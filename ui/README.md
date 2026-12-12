@@ -16,6 +16,10 @@ actions, selected navigation, choices, input highlights and keyboard focus. The
 crab retains its folded shading, eyes and green seedling in both themes. Both the
 main color and System/Light/Dark choice apply immediately and are saved for next time in the
 current data home's `ui-appearance.conf`, separately from node configuration.
+Appearance and minimize-to-tray explanations are attached to their controls as
+hover tooltips instead of standalone paragraphs. Cache Apply/reuse/clear and
+capacity/scheduling controls also carry explanatory tooltips; current values,
+unavailable states, security warnings and destructive-policy caveats remain visible.
 Instances sharing a data home share the saved preference; an open instance keeps
 its current selection. System follows OS theme changes. Typography remains
 28 px page titles, 18 px section headings, 14 px body text and

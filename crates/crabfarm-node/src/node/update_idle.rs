@@ -60,5 +60,4 @@ impl Drop for Work {
 }
 
 #[cfg(test)]
-#[path = "update_idle/tests.rs"]
 mod tests;

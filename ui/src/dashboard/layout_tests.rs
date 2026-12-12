@@ -1161,12 +1161,18 @@ fn settings_checkboxes_stay_in_one_row_and_support_keyboard_without_modal_action
                 ui.state.busy = busy;
                 ui.rebuild();
                 for block in &ui.blocks {
-                    let Block::Checkbox {
+                    let (Block::Checkbox {
                         label,
                         action,
                         enabled,
                         ..
-                    } = block
+                    }
+                    | Block::CheckboxWithTooltip {
+                        label,
+                        action,
+                        enabled,
+                        ..
+                    }) = block
                     else {
                         continue;
                     };

@@ -206,7 +206,11 @@ impl Dashboard {
                     badges.wrap().vertical_spacing(6).into()
                 }
                 Block::ActivityFilters => self.activity_filters(interactive),
-                Block::Buttons(actions) => {
+                Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _) => {
+                    let tooltip_text = match block {
+                        Block::ButtonsWithTooltip(_, tooltip) => Some(*tooltip),
+                        _ => None,
+                    };
                     let mut items = widget::Row::new().spacing(6);
                     for (button_index, (label, action, enabled)) in actions.iter().enumerate() {
                         let label_text = text(*label).size(style::LABEL_SIZE).font(style::LABEL);
@@ -312,37 +316,78 @@ impl Dashboard {
                             ),
                             message,
                         );
-                        items = items.push(if matches!(action, Action::ActivityPage(_)) {
-                            tooltip(
-                                control,
-                                text(*label).size(style::CAPTION_SIZE).font(style::BODY),
-                                tooltip::Position::Bottom,
-                            )
-                            .padding(8)
-                            .style(style::card)
-                            .into()
-                        } else {
-                            control
-                        });
+                        let control: Element<'a, Message> =
+                            if matches!(action, Action::ActivityPage(_)) {
+                                tooltip(
+                                    control,
+                                    text(*label).size(style::CAPTION_SIZE).font(style::BODY),
+                                    tooltip::Position::Bottom,
+                                )
+                                .padding(8)
+                                .style(style::card)
+                                .into()
+                            } else if let Some(tooltip_text) = tooltip_text {
+                                tooltip(
+                                    control,
+                                    text(tooltip_text)
+                                        .size(style::CAPTION_SIZE)
+                                        .font(style::BODY)
+                                        .width(360),
+                                    tooltip::Position::Bottom,
+                                )
+                                .padding(8)
+                                .style(style::card)
+                                .into()
+                            } else {
+                                control
+                            };
+                        items = items.push(control);
                     }
                     items.wrap().vertical_spacing(8).into()
                 }
-                Block::Checkbox {
-                    label,
-                    checked,
-                    action,
-                    enabled,
-                } => {
-                    let mut control = widget::checkbox(*checked)
-                        .label(*label)
+                Block::Checkbox { .. } | Block::CheckboxWithTooltip { .. } => {
+                    let (label, checked, action, enabled, tooltip_text) = match block {
+                        Block::Checkbox {
+                            label,
+                            checked,
+                            action,
+                            enabled,
+                        } => (*label, *checked, *action, *enabled, None),
+                        Block::CheckboxWithTooltip {
+                            label,
+                            checked,
+                            action,
+                            enabled,
+                            tooltip,
+                        } => (*label, *checked, *action, *enabled, Some(*tooltip)),
+                        _ => unreachable!(),
+                    };
+                    let mut control = widget::checkbox(checked)
+                        .label(label)
                         .size(18)
                         .text_size(style::BODY_SIZE)
                         .font(style::BODY);
-                    let message = (*enabled && interactive).then_some(Message::Act(*action));
+                    let message = (enabled && interactive).then_some(Message::Act(action));
                     if let Some(message) = message.clone() {
                         control = control.on_toggle(move |_| message.clone());
                     }
-                    super::super::keyboard_button::wrap(control, (*label).into(), message)
+                    let control =
+                        super::super::keyboard_button::wrap(control, label.into(), message);
+                    if let Some(tooltip_text) = tooltip_text {
+                        tooltip(
+                            control,
+                            text(tooltip_text)
+                                .size(style::CAPTION_SIZE)
+                                .font(style::BODY)
+                                .width(360),
+                            tooltip::Position::Bottom,
+                        )
+                        .padding(8)
+                        .style(style::card)
+                        .into()
+                    } else {
+                        control
+                    }
                 }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
