@@ -14,7 +14,8 @@ fn route(message: &Message) -> Route {
         Message::QueryStatus
         | Message::QueryActivity
         | Message::ReloadSettings
-        | Message::Shutdown => Route::Admin,
+        | Message::Shutdown
+        | Message::ShutdownIfIdle => Route::Admin,
         Message::Submit { .. } | Message::QueueLocal { .. } | Message::TrackLocalLibrary { .. } => {
             Route::Compiler
         }
@@ -40,6 +41,9 @@ impl Node {
                     }
                 }
                 Route::Compiler => {
+                    let Some(_work) = self.update_idle.admit(&self.shutdown) else {
+                        break;
+                    };
                     self.handle_compiler_session(&mut link, message).await;
                     break;
                 }
@@ -78,6 +82,18 @@ impl Node {
                             "Settings could not be reloaded; the active settings were retained."
                                 .into(),
                     }
+                }
+            }
+            Message::ShutdownIfIdle => {
+                if self.update_idle.stop_if_idle(
+                    &self.shutdown,
+                    std::time::Duration::from_secs(crate::proto::AUTO_UPDATE_IDLE_SECS),
+                ) {
+                    tracing::info!("idle update stop requested over local IPC");
+                    return AdminOutcome::Close;
+                }
+                Message::Error {
+                    message: "Node is not idle long enough for an automatic update.".into(),
                 }
             }
             Message::Shutdown => {

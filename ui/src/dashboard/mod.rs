@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     CheckUpdate,
+    OpenReleases,
     InstallUpdate,
     AutoInstallUpdate(bool),
     Tab(Tab),
@@ -36,6 +37,7 @@ pub(super) enum Action {
     FarmMap,
     MachineTest(crabfarm::proto::NodeId, bool),
     ActivityPage(usize),
+    ActivityPageSize(usize),
     Destination(DestinationFilter),
     Status(StatusFilter),
     ClearFilters,
@@ -220,6 +222,7 @@ pub(crate) struct Dashboard {
     code: Zeroizing<String>,
     code_generation: usize,
     activity_page: usize,
+    activity_page_size: usize,
     activity_highlights: activity_highlights::Highlights,
     filters: JobFilters,
     expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
@@ -298,6 +301,7 @@ impl Dashboard {
             code: Zeroizing::new(String::new()),
             code_generation: 0,
             activity_page: 0,
+            activity_page_size: 20,
             activity_highlights: Default::default(),
             filters: JobFilters::default(),
             expanded: Default::default(),
@@ -433,11 +437,17 @@ impl Dashboard {
                 }
                 if self.updates.auto_install()
                     && self.updates.can_install()
+                    && self.updates.auto_retry_ready()
                     && !self.state.busy
                     && self.state.dialog.is_none()
-                    && self.state.snapshot.as_ref().is_some_and(|s| !s.running)
+                    && self.state.snapshot.as_ref().is_some_and(|s| {
+                        !s.running
+                            || (s.local.is_some()
+                                && s.counter("update.idle_seconds")
+                                    >= crabfarm::proto::AUTO_UPDATE_IDLE_SECS)
+                    })
                 {
-                    self.updates.install(false);
+                    self.updates.install_automatic();
                     self.rebuild();
                 } else if changed
                     || (self.state.tab == Tab::Settings
@@ -900,16 +910,29 @@ impl Dashboard {
                     | Action::PeerDetails(_)
                     | Action::FarmMap
                     | Action::ActivityPage(_)
+                    | Action::ActivityPageSize(_)
                     | Action::Destination(_)
                     | Action::Status(_)
                     | Action::ClearFilters
                     | Action::BackToTop
+                    | Action::OpenReleases
             )
         {
             return Task::none();
         }
         match action {
             Action::CheckUpdate => self.updates.check(),
+            Action::OpenReleases => {
+                if software_updates::open_releases().is_err() {
+                    self.state.set_error_message(
+                        format!(
+                            "Could not open the browser. Visit {}",
+                            software_updates::RELEASES_URL
+                        ),
+                        std::time::Instant::now(),
+                    );
+                }
+            }
             Action::AutoInstallUpdate(enabled) => self.updates.set_auto_install(enabled),
             Action::InstallUpdate => {
                 if !self.updates.can_install() {
@@ -968,6 +991,12 @@ impl Dashboard {
                 }
             }
             Action::ActivityPage(page) => self.activity_page = page,
+            Action::ActivityPageSize(size) => {
+                if [20, 50, 100, 200, 500].contains(&size) {
+                    self.activity_page_size = size;
+                    self.activity_page = 0;
+                }
+            }
             Action::Destination(filter) => {
                 self.filters.destination = filter;
                 self.activity_page = 0;

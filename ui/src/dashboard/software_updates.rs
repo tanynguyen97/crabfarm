@@ -3,6 +3,49 @@ use crabfarm::update::{self, Release, UpdateOutcome, UpdateProgress};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+pub(super) const RELEASES_URL: &str = "https://github.com/tanynguyen97/crabfarm/releases";
+
+#[cfg(windows)]
+pub(super) fn open_releases() -> anyhow::Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let url: Vec<u16> = RELEASES_URL.encode_utf16().chain(Some(0)).collect();
+    // The fixed HTTPS URL is opened with the user's default browser.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    anyhow::ensure!((result as isize) > 32, "could not open release notes");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(super) fn open_releases() -> anyhow::Result<()> {
+    use std::process::{Command, Stdio};
+
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = Command::new(program);
+    command
+        .arg(RELEASES_URL)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crabfarm::proctree::no_window(&mut command);
+    command.spawn()?;
+    Ok(())
+}
+
 enum Event {
     Checked(anyhow::Result<Option<Release>>),
     Progress(UpdateProgress),
@@ -20,6 +63,7 @@ pub(super) struct Updates {
     auto_install: bool,
     auto_restart: bool,
     supported: bool,
+    retry_auto_at: Instant,
 }
 
 impl Default for Updates {
@@ -35,6 +79,7 @@ impl Default for Updates {
             auto_install: false,
             auto_restart: false,
             supported: Self::supported(),
+            retry_auto_at: Instant::now(),
         }
     }
 }
@@ -62,6 +107,10 @@ impl Updates {
 
     pub(super) fn set_auto_install(&mut self, enabled: bool) {
         self.auto_install = enabled && self.supported;
+    }
+
+    pub(super) fn auto_retry_ready(&self) -> bool {
+        Instant::now() >= self.retry_auto_at
     }
 
     pub(super) fn can_install(&self) -> bool {
@@ -99,6 +148,14 @@ impl Updates {
     }
 
     pub(super) fn install(&mut self, stop_running_node: bool) {
+        self.start_install(stop_running_node, false);
+    }
+
+    pub(super) fn install_automatic(&mut self) {
+        self.start_install(false, true);
+    }
+
+    fn start_install(&mut self, stop_running_node: bool, automatic: bool) {
         if !self.supported || !self.can_install() {
             return;
         }
@@ -106,14 +163,22 @@ impl Updates {
             return;
         };
         self.message = "Preparing update…".into();
+        if automatic {
+            self.release = Some(release.clone());
+        }
         self.installing = true;
         self.auto_restart = true;
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
         std::thread::spawn(move || {
-            let result = update::apply_desktop(&release, stop_running_node, |p| {
+            let progress = |p| {
                 let _ = sender.send(Event::Progress(p));
-            });
+            };
+            let result = if automatic {
+                update::apply_desktop_automatic(&release, progress)
+            } else {
+                update::apply_desktop(&release, stop_running_node, progress)
+            };
             let _ = sender.send(Event::Installed(result));
         });
     }
@@ -158,8 +223,15 @@ impl Updates {
                 Ok(Event::Installed(result)) => {
                     self.receiver = None;
                     self.installing = false;
-                    self.auto_install = false;
+                    if !matches!(&result, Ok(UpdateOutcome::Deferred)) {
+                        self.auto_install = false;
+                        self.release = None;
+                    }
                     self.message = match result {
+                        Ok(UpdateOutcome::Deferred) => {
+                            self.retry_auto_at = Instant::now() + Duration::from_secs(30);
+                            "Update waiting for the node to be idle.".into()
+                        }
                         Ok(UpdateOutcome::Installed) => {
                             self.restart = true;
                             "Update installed. Restart crabfarm to use the new version.".into()
