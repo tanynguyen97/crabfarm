@@ -173,6 +173,10 @@ Large implementation modules also delegate along responsibility boundaries:
   block rendering to `widgets.rs`,
   window/navigation/modal composition to `chrome.rs`, and canvas drawing to
   `canvas.rs`. These modules use typed actions and never call the backend.
+  Settings controls carry hover tooltips for appearance defaults and persistence,
+  input reuse, cache/capacity Apply semantics, scheduling and local cache clearing.
+  Labels, current values, unavailable states, security warnings and destructive
+  policy caveats stay visible in the page or confirmation dialog.
 
 These private splits preserve existing public module paths through re-exports.
 They add no dependencies or changes to behavior, wire encodings, stored formats,
