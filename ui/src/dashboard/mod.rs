@@ -196,6 +196,7 @@ pub(super) enum Block {
     InviteAddresses(Vec<String>),
     SettingsNavigation,
     ActivityFilters,
+    ActivityPageSize,
     LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     Input(Input, &'static str),
     Chart,

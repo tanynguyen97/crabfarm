@@ -206,6 +206,7 @@ impl Dashboard {
                     badges.wrap().vertical_spacing(6).into()
                 }
                 Block::ActivityFilters => self.activity_filters(interactive),
+                Block::ActivityPageSize => self.activity_page_size(interactive),
                 Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _) => {
                     let tooltip_text = match block {
                         Block::ButtonsWithTooltip(_, tooltip) => Some(*tooltip),
