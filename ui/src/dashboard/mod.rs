@@ -547,6 +547,7 @@ impl Dashboard {
                     .as_ref()
                     .is_some_and(|i| i.take_open_request())
                 {
+                    self.state.ui_opened();
                     tasks.push(self.restore());
                 }
                 while let Some(action) = self.tray.as_ref().and_then(|t| t.take_action()) {
@@ -561,6 +562,7 @@ impl Dashboard {
                         }
                         crate::tray::TrayAction::Refresh => self.state.send(Request::Snapshot),
                         crate::tray::TrayAction::Page(tab) => {
+                            self.state.ui_opened();
                             let changed_page = self.state.tab != tab;
                             self.tray_page(tab);
                             if changed_page && self.state.dialog.is_none() {
@@ -568,7 +570,10 @@ impl Dashboard {
                             }
                             tasks.push(self.restore());
                         }
-                        crate::tray::TrayAction::Open => tasks.push(self.restore()),
+                        crate::tray::TrayAction::Open => {
+                            self.state.ui_opened();
+                            tasks.push(self.restore());
+                        }
                         #[cfg(any(target_os = "linux", test))]
                         crate::tray::TrayAction::Availability(false) if self.hidden => {
                             tasks.push(self.restore())

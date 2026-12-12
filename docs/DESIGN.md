@@ -233,7 +233,8 @@ and sanitized peer book. The home lock serializes publication; `node.crt` is
 published last as the commit marker. Ordinary publication failures undo files
 placed by the attempt. After an interrupted publication, `farm leave` can move
 any remaining partial identity aside. Presentation and post-setup startup remain caller policy:
-CLI starts the node automatically; UI lets the user start when ready.
+CLI starts the node automatically; UI setup leaves it stopped until explicitly
+started or the UI is opened again.
 Management also owns explicit farm switching: validate the name, acquire the
 node lock, move the old identity aside with `farm::leave`, then join under the
 same lock and deadline. Invalid codes are parsed by the caller before switching.
@@ -399,7 +400,14 @@ exclusive file lock under `<home>/ui-instances`, keyed by its canonical executab
 path (case-insensitive on Windows). Repeated/concurrent launches exit successfully
 after leaving a coalesced `.open` file marker for the owner; its filtered transport
 timer consumes the marker and restores/focuses the existing window, including
-from the desktop tray. No network IPC or node/service changes are involved.
+from the desktop tray. Opening the UI, including an explicit tray restore or
+repeat launch, requests a fresh status observation and starts the local companion
+daemon if a farm identity exists and the node is stopped. The observation and
+launch run on the background worker. A pending dialog or foreground operation
+defers the check, and explicit node or membership actions cancel it. Each open
+attempts at most one start; ordinary status polls never restart a stopped node.
+The UI confirms readiness over authenticated IPC and reports failure or timeout.
+Opening the UI does not change sign-in startup settings.
 Locks release on exit or crash; lock files remain so competing launches always
 lock the same file object. Updated UI restarts release ownership before relaunch.
 Development UI instances may run independently per worktree or data home. The Windows

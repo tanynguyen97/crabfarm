@@ -1909,6 +1909,35 @@ fn repeated_launch_wakes_and_restores_an_inactive_window_without_losing_dialog()
 }
 
 #[test]
+fn repeated_launch_checks_the_node_on_the_existing_instance() {
+    let home =
+        std::env::temp_dir().join(format!("crabfarm-ui-open-node-test-{}", std::process::id()));
+    let exe = std::env::current_exe().unwrap();
+    let owner = crabfarm::ui::Instance::acquire_or_notify(&home, &exe)
+        .unwrap()
+        .unwrap();
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.wake.instance = Some(std::sync::Arc::new(owner));
+    assert!(
+        crabfarm::ui::Instance::acquire_or_notify(&home, &exe)
+            .unwrap()
+            .is_none()
+    );
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    let mut stopped = snapshot();
+    stopped.in_farm = true;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(stopped))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(requests.try_recv(), Ok(Request::Start)));
+    drop(ui);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn tray_restore_retains_dialog_inputs_and_does_not_control_the_node() {
     let (mut ui, requests) = fixture();
     ui.state.dialog = Some(Dialog::Setup);
