@@ -82,16 +82,13 @@ impl Dashboard {
             enabled,
         });
         let retain = self.cache_settings.retain.unwrap_or(config.retain_blobs);
-        blocks.push(Block::Checkbox {
+        blocks.push(Block::CheckboxWithTooltip {
             label: "Retain job inputs for reuse",
             checked: retain,
             action: Action::RetainBlobs(!retain),
             enabled,
+            tooltip: "Retained inputs avoid uploads to peers. The peer still compiles the crate; its retention policy also applies.",
         });
-        note(
-            blocks,
-            "Retained inputs avoid uploads to peers. The peer still compiles the crate; its retention policy also applies.",
-        );
         let worktrees = self
             .cache_settings
             .worktrees
@@ -118,15 +115,13 @@ impl Dashboard {
             Input::CacheMaxAge,
             "Remove unused compiled results after (days)",
         ));
-        blocks.push(Block::Buttons(vec![(
+        blocks.push(Block::ButtonsWithTooltip(vec![(
             "Apply",
             Action::ApplyCacheSettings,
             enabled && self.cache_settings_changes().is_some(),
-        )]));
-        note(
-            blocks,
+        )],
             "Apply updates the running node. Limits use whole GB; zero removes unused blobs. Age uses whole days; zero disables age cleanup. Cleanup runs about every 10 minutes.",
-        );
+        ));
         note(
             blocks,
             "Turning retention off also disables result caching and removes unpinned job inputs. Turning only the compile cache off keeps existing results for later reuse. Use Clear cache to remove them.",
@@ -220,43 +215,35 @@ impl Dashboard {
     fn compose_appearance(&self, b: &mut Vec<Block>) {
         heading(b, "Appearance");
         note(b, "Theme");
-        buttons(
-            b,
+        b.push(Block::ButtonsWithTooltip(
             vec![
                 ("System", Action::Theme(ThemeChoice::System), true),
                 ("Light", Action::Theme(ThemeChoice::Light), true),
                 ("Dark", Action::Theme(ThemeChoice::Dark), true),
             ],
-        );
-        note(
-            b,
             "System follows your OS. Appearance changes apply immediately and are saved for next time.",
-        );
+        ));
         note(b, "Main color");
         for choices in AccentChoice::ALL.chunks(4) {
-            buttons(
-                b,
+            b.push(Block::ButtonsWithTooltip(
                 choices
                     .iter()
                     .copied()
                     .map(|choice| (choice.label(), Action::Accent(choice), true))
                     .collect(),
-            );
+                "Orange is the default. Changes apply immediately and are saved for next time.",
+            ));
         }
-        note(b, "Orange is the default.");
         #[cfg(windows)]
         {
             heading(b, "Window behavior");
-            b.push(Block::Checkbox {
+            b.push(Block::CheckboxWithTooltip {
                 label: "Minimize to tray",
                 checked: self.state.minimize_to_tray,
                 action: Action::MinimizeToTray(!self.state.minimize_to_tray),
                 enabled: true,
+                tooltip: "Off by default. When enabled, minimizing hides the window to the tray. Changes apply immediately and are saved for next time.",
             });
-            note(
-                b,
-                "Off by default. When enabled, minimizing hides the window to the tray. Changes apply immediately and are saved for next time.",
-            );
         }
     }
 
@@ -285,26 +272,21 @@ impl Dashboard {
                 action: Action::AcceptRemote(!accepting),
                 enabled,
             });
-            buttons(
-                b,
+            b.push(Block::ButtonsWithTooltip(
                 vec![(
                     "Apply",
                     Action::ApplyCapacity,
                     enabled && self.capacity_changes().is_some(),
                 )],
-            );
-            note(
-                b,
                 "Apply updates the running node immediately. Active jobs finish normally; lower limits delay new starts. Serving slots: 0 to 128. Local slots: 1 to 128.",
-            );
+            ));
             heading(b, "Build scheduling");
             note(
                 b,
                 format!("Build mode: {:?}", snapshot.settings.build_mode()),
             );
             use crabfarm::config::BuildMode;
-            buttons(
-                b,
+            b.push(Block::ButtonsWithTooltip(
                 vec![
                     (
                         "Automatic",
@@ -323,15 +305,8 @@ impl Dashboard {
                     ),
                     ("Adaptive", Action::BuildMode(BuildMode::Adaptive), enabled),
                 ],
-            );
-            note(
-                b,
-                "Automatic compares free slots and upload cost; ties go local. Prefer remote uses eligible peers. Prefer local fills local slots then spills to peers. Adaptive prefers peers and gates local starts on CPU/RAM headroom.",
-            );
-            note(
-                b,
-                "Selecting a mode saves it and applies it immediately. Active builds continue.",
-            );
+                "Automatic compares free slots and upload cost; ties go local. Prefer remote uses eligible peers. Prefer local fills local slots then spills to peers. Adaptive prefers peers and gates local starts on CPU/RAM headroom. Selecting a mode saves it and applies it immediately. Active builds continue.",
+            ));
             heading(b, "Proc-macro inputs");
             use crabfarm::config::ProcMacroPolicy;
             note(
@@ -429,19 +404,14 @@ impl Dashboard {
                 ("Change cache folder…", Action::ChangeCache, enabled),
             ],
         );
-        note(b, "Usage refreshes automatically while this page is open.");
-        note(
-            b,
-            "Removes results on this machine only. Future builds repopulate it.",
-        );
-        buttons(
-            b,
+        b.push(Block::ButtonsWithTooltip(
             vec![(
                 "Clear cache…",
                 Action::Confirm(Confirmation::ClearCache),
                 enabled,
             )],
-        );
+            "Removes results on this machine only. Future builds repopulate it. Usage refreshes automatically while this page is open.",
+        ));
         heading(b, "Input reuse");
         note(
             b,
