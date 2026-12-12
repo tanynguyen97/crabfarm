@@ -81,6 +81,9 @@ fn codegen_ok(value: &str, link_args: &mut Vec<String>) -> Result<(), String> {
     let abs =
         |v: &str| looks_absolute(PathStyle::Windows, v) || looks_absolute(PathStyle::Posix, v);
     match key {
+        "no-vectorize-loops" | "no-vectorize-slp" if value.contains('=') => {
+            Err(format!("-C {key} takes no value"))
+        }
         "incremental" => Err("-C incremental".into()),
         "target-cpu" if val == "native" => Err("-C target-cpu=native".into()),
         // Only `linker` is supported among the programs rustc would start: as a

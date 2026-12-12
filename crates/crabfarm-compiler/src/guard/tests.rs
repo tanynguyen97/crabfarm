@@ -850,3 +850,56 @@ fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_po
     metadata.args = good();
     assert!(validate_spec(&metadata, &policy).is_err());
 }
+
+#[test]
+fn vectorization_switches_are_independently_guarded() {
+    for key in ["no-vectorize-loops", "no-vectorize-slp"] {
+        for flags in [
+            vec![p("-C"), p(key)],
+            vec![p(&format!("-C{key}"))],
+            vec![p("--codegen"), p(key)],
+            vec![p(&format!("--codegen={key}"))],
+        ] {
+            let mut args = good();
+            args.extend(flags);
+            assert_eq!(va(&args), Ok(()));
+            assert_eq!(validate_args(&args, false), Ok(()));
+        }
+        for value in [
+            "",
+            "true",
+            "no",
+            "1",
+            "@options",
+            "/tmp/input",
+            r"C:\input",
+            "../input",
+        ] {
+            for flags in [
+                vec![p("-C"), p(&format!("{key}={value}"))],
+                vec![p(&format!("-C{key}={value}"))],
+                vec![p("--codegen"), p(&format!("{key}={value}"))],
+                vec![p(&format!("--codegen={key}={value}"))],
+            ] {
+                let mut args = good();
+                args.extend(flags);
+                assert!(va(&args).is_err(), "forged explicit value: {args:?}");
+            }
+        }
+        let mut args = good();
+        args.extend([
+            p("-C"),
+            Arg::PrefixedPath {
+                prefix: format!("{key}="),
+                path: cp(r"C:\input"),
+            },
+        ]);
+        assert!(va(&args).is_err(), "forged mapped value");
+        let mut args = good();
+        args.push(Arg::PrefixedPath {
+            prefix: format!("--codegen={key}="),
+            path: cp(r"C:\input"),
+        });
+        assert!(va(&args).is_err(), "forged attached mapped value");
+    }
+}

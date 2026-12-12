@@ -2472,3 +2472,112 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     );
     assert!(status(&node.home).contains("compile cache: off"));
 }
+
+#[test]
+fn vectorization_switches_delegate_equivalent_libraries_and_invalidate_results() {
+    let _g = serial();
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("vectorization-library");
+    let target = tmp.path().join("target");
+    let out = target.join("release");
+    write(
+        &work.join("Cargo.toml"),
+        "[package]\nname = 'vectorization_fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    let source = work.join("src/lib.rs");
+    // Dynamic loops and parallel operations exercise both vectorization passes.
+    let original = "pub fn sum(xs: &[u32]) -> u32 { xs.iter().copied().sum() }\npub fn add(a: [u32; 4], b: [u32; 4]) -> [u32; 4] { [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]] }\n";
+    write(&source, original);
+    let local_home = tmp.path().join("independent-local");
+    write(&local_home.join("config.toml"), "cache_worktrees = false\n");
+    let query = crabfarm_compiler::toolchain::query(Path::new("rustc")).unwrap();
+    let compile = |home: &Path, flags: &[&str]| {
+        std::fs::create_dir_all(&out).unwrap();
+        let mut cmd = crabfarm(home);
+        cmd.arg("rustc")
+            .args([
+                "--crate-name",
+                "vectorization_fixture",
+                "--crate-type=rlib",
+                "--edition=2024",
+                "--emit=dep-info,metadata,link",
+                "--error-format=json",
+                "--json=artifacts",
+                "-Copt-level=3",
+                "-Ccodegen-units=1",
+                "-Cdebuginfo=0",
+                "-Cextra-filename=-flags",
+                "--target",
+                &query.host,
+            ])
+            .arg("src/lib.rs")
+            .arg("--out-dir")
+            .arg(&out)
+            // Match the compiler's remapped-source metadata marker in the
+            // independent local run without changing compiler-visible paths.
+            .arg("--remap-path-prefix")
+            .arg(format!("{}={}", work.display(), work.display()))
+            .args(flags)
+            .current_dir(&work)
+            .env("CARGO_MANIFEST_DIR", &work)
+            .env("CARGO_MANIFEST_PATH", work.join("Cargo.toml"))
+            .env_remove("OUT_DIR")
+            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+        let result = run(cmd, 60);
+        assert!(result.ok, "{}\n{}", result.stderr, node_log(home));
+        outputs(&target)
+    };
+    let spellings: [&[&str]; 3] = [
+        &["-C", "no-vectorize-loops"],
+        &["-Cno-vectorize-slp"],
+        &[
+            "--codegen=no-vectorize-loops",
+            "--codegen",
+            "no-vectorize-slp",
+        ],
+    ];
+    let mut baselines = Vec::new();
+    for flags in spellings {
+        let baseline = compile(&local_home, flags);
+        assert_eq!(baseline.len(), 3, "rlib, rmeta and dep-info required");
+        baselines.push(baseline);
+        wipe(&target);
+    }
+    let (node, _peer) = two_nodes(
+        tmp.path(),
+        "prefer_remote = true\ncache_worktrees = false",
+        "cache = false",
+    );
+    for (index, flags) in spellings.into_iter().enumerate() {
+        let actual = compile(&node.home, flags);
+        assert_eq!(
+            actual, baselines[index],
+            "independent local outputs: {flags:?}"
+        );
+        assert_eq!(
+            remote_ok(&node.home),
+            index as u64 + 1,
+            "changed flags must compile on the peer: {}",
+            status(&node.home)
+        );
+        let before = cache(&node.home).local;
+        wipe(&target);
+        assert_eq!(compile(&node.home, flags), actual, "exact result replay");
+        assert_eq!(remote_ok(&node.home), index as u64 + 1);
+        assert_eq!(cache(&node.home).local, before + 1);
+        wipe(&target);
+    }
+    write(&source, &original.replace(".sum()", ".sum::<u32>() + 1"));
+    let changed_local = compile(&local_home, spellings[2]);
+    assert_ne!(
+        changed_local, baselines[2],
+        "changed source affects outputs"
+    );
+    wipe(&target);
+    assert_eq!(compile(&node.home, spellings[2]), changed_local);
+    assert_eq!(
+        remote_ok(&node.home),
+        4,
+        "changed inputs invalidate exact results"
+    );
+}
