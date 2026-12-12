@@ -51,20 +51,6 @@ impl Dashboard {
         .width(150)
         .style(style::dropdown)
         .menu_style(style::dropdown_menu);
-        let page_sizes = if interactive {
-            &ACTIVITY_PAGE_SIZES[..]
-        } else {
-            &[]
-        };
-        let page_size = pick_list(page_sizes, Some(self.activity_page_size), |size| {
-            Message::Act(Action::ActivityPageSize(size))
-        })
-        .text_size(style::BODY_SIZE)
-        .font(style::BODY)
-        .padding([10, 12])
-        .width(100)
-        .style(style::dropdown)
-        .menu_style(style::dropdown_menu);
         let message = interactive.then_some(Message::Act(Action::ClearFilters));
         let clear = button(
             text("Clear filters")
@@ -79,8 +65,6 @@ impl Dashboard {
                 search,
                 destination,
                 status,
-                text("Per page").size(style::BODY_SIZE).font(style::BODY),
-                page_size,
                 super::super::keyboard_button::wrap(
                     clear,
                     "clear-activity-filters".into(),
@@ -95,6 +79,30 @@ impl Dashboard {
         .direction(scrollable::Direction::Horizontal(
             scrollable::Scrollbar::new().width(6).scroller_width(6),
         ))
+        .into()
+    }
+
+    pub(super) fn activity_page_size(&self, interactive: bool) -> Element<'_, Message> {
+        let page_sizes = if interactive {
+            &ACTIVITY_PAGE_SIZES[..]
+        } else {
+            &[]
+        };
+        let page_size = pick_list(page_sizes, Some(self.activity_page_size), |size| {
+            Message::Act(Action::ActivityPageSize(size))
+        })
+        .text_size(style::BODY_SIZE)
+        .font(style::BODY)
+        .padding([10, 12])
+        .width(100)
+        .style(style::dropdown)
+        .menu_style(style::dropdown_menu);
+        row![
+            text("Per page").size(style::BODY_SIZE).font(style::BODY),
+            page_size
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
         .into()
     }
 
@@ -119,6 +127,7 @@ impl Dashboard {
                     jobs.len()
                 ),
             );
+            b.push(Block::ActivityPageSize);
             buttons(
                 b,
                 vec![
