@@ -606,6 +606,86 @@ fn failed_background_status_poll_does_not_replace_a_notice() {
 }
 
 #[test]
+fn initial_stopped_farm_snapshot_requests_one_node_start() {
+    let (worker, requests, replies) = Worker::for_test();
+    let mut state = State::new(worker);
+    assert!(matches!(requests.try_recv(), Ok(Request::LoadAppearance)));
+    replies.send(Err(Failure::LoadAppearance)).unwrap();
+    state.tick(false, false);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick(false, false);
+    assert!(matches!(requests.try_recv(), Ok(Request::Start)));
+
+    replies
+        .send(Ok(Reply::NodeStarting { restart: false }))
+        .unwrap();
+    state.tick(false, false);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick(false, false);
+    assert!(requests.try_recv().is_err());
+
+    // The launch check is one-shot, so a later stopped snapshot does not
+    // repeatedly restart a node the user stopped.
+    state.send(Request::Snapshot);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick(false, false);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn ui_open_check_skips_running_and_unconfigured_nodes() {
+    for (in_farm, running) in [(false, false), (true, true), (false, true)] {
+        let (worker, requests, replies) = Worker::for_test();
+        let mut state = State::new(worker);
+        assert!(matches!(requests.try_recv(), Ok(Request::LoadAppearance)));
+        replies.send(Err(Failure::LoadAppearance)).unwrap();
+        state.tick(false, false);
+        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+        let mut observed = snapshot();
+        observed.in_farm = in_farm;
+        observed.running = running;
+        replies.send(Ok(Reply::Snapshot(observed))).unwrap();
+        state.tick(false, false);
+        assert!(requests.try_recv().is_err());
+        assert!(!state.auto_start_node);
+    }
+}
+
+#[test]
+fn reopening_checks_again_and_explicit_stop_cancels_pending_open_check() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    state.ui_opened();
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(false, false, now);
+    assert!(matches!(requests.try_recv(), Ok(Request::Start)));
+    replies.send(Err(Failure::Operation)).unwrap();
+    state.tick_at(false, false, now);
+    assert!(!state.message.is_empty());
+
+    // When a background poll and an explicit stop overlap, the stale poll
+    // must not restart the node after the user's choice.
+    state.tick_at(false, false, now + Duration::from_secs(3));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    state.ui_opened();
+    assert!(state.try_send(Request::Stop));
+    assert!(matches!(requests.try_recv(), Ok(Request::Stop)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(4));
+    assert!(requests.try_recv().is_err());
+    replies.send(Ok(Reply::Done("Node stopped."))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(5));
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies.send(Ok(Reply::Snapshot(snapshot()))).unwrap();
+    state.tick_at(false, false, now + Duration::from_secs(6));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
 fn node_status_confirms_start_and_restart_then_expires_the_completion_notice() {
     for restart in [false, true] {
         let (mut state, requests, replies) = State::for_test();

@@ -75,6 +75,8 @@ pub struct State {
     status_expires: Option<Instant>,
     status_progress: bool,
     node_starting: Option<bool>,
+    /// A UI open requests one fresh node check; regular polling never restarts it.
+    auto_start_node: bool,
     pub dialog: Option<Dialog>,
     pub invite: Zeroizing<String>,
     pub reveal: bool,
@@ -147,6 +149,7 @@ impl State {
     pub fn new(worker: Worker) -> Self {
         let mut state = Self::with_worker(worker);
         state.appearance_loaded = false;
+        state.auto_start_node = true;
         state.send(Request::LoadAppearance);
         state
     }
@@ -178,6 +181,7 @@ impl State {
             status_expires: None,
             status_progress: false,
             node_starting: None,
+            auto_start_node: false,
             dialog: None,
             invite: Zeroizing::new(String::new()),
             reveal: false,
@@ -248,6 +252,17 @@ impl State {
         self.node_starting = None;
     }
 
+    /// Explicitly opening the UI (including an existing tray instance) requests
+    /// one fresh observation. Defer while a dialog or foreground action is active.
+    pub fn ui_opened(&mut self) {
+        if self.node_starting.is_none() {
+            self.auto_start_node = true;
+            if !self.busy && self.dialog.is_none() {
+                self.send(Request::Snapshot);
+            }
+        }
+    }
+
     pub fn send(&mut self, request: Request) {
         self.try_send(request);
     }
@@ -263,6 +278,14 @@ impl State {
         if self.cache_poll && matches!(request, Request::Cache) {
             return true;
         }
+        let overrides_auto_start = matches!(
+            request,
+            Request::Start
+                | Request::Stop
+                | Request::Restart
+                | Request::Setup { .. }
+                | Request::JoinFarm { .. }
+        );
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
         let appearance_save = matches!(request, Request::SaveAppearance(_));
@@ -272,6 +295,9 @@ impl State {
         };
         match self.worker.try_send(request) {
             Ok(()) => {
+                if overrides_auto_start {
+                    self.auto_start_node = false;
+                }
                 if let Some(path) = repository_test {
                     self.repository_tests.remove(&path);
                     self.testing_repository = Some(path);
@@ -448,6 +474,10 @@ impl State {
                     self.routing = None;
                 }
                 Ok(Reply::Snapshot(s)) => {
+                    let try_start = self.auto_start_node && !self.busy && self.dialog.is_none();
+                    if try_start {
+                        self.auto_start_node = false;
+                    }
                     self.routing_pending = self.routing_repository.is_some();
                     if s.readiness() == crabfarm::daemon::Readiness::Ready
                         && let Some(restart) = self.node_starting
@@ -486,6 +516,15 @@ impl State {
                     }
                     self.sampled_at = now;
                     self.snapshot = Some(s);
+                    if try_start
+                        && self
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| s.in_farm && !s.running)
+                    {
+                        self.set_progress_message("Starting node...");
+                        self.send(Request::Start);
+                    }
                 }
                 Ok(Reply::Cache(usage)) => {
                     self.cache = Some(usage);
