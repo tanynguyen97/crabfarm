@@ -106,7 +106,11 @@ UI and return immediately to your terminal. Repeating the command restores the
 existing window, including one hidden in the desktop tray. Direct `crabfarm-ui`
 launches use the same singleton guard. Each executable/data-home pair has one
 instance; separate worktree builds or explicit `CRABFARM_HOME` values stay
-independent. Opening the UI does not start a node or change startup settings.
+independent. Opening the UI, including restoring it from the tray or launching it
+again, requests the companion daemon if a farm identity exists and the node is
+stopped. The UI checks readiness and reports a failed or unconfirmed start.
+Stopping the node does not cause status polling to restart it. Opening the UI
+does not change sign-in startup settings.
 
 ### Crash diagnostics
 
@@ -383,8 +387,9 @@ the x86-64 setup; ARM64 portable archives remain manual.
   the node first, enter a code from the destination farm's creator, then confirm
   **Leave and join**. The old identity is backed up under `left-farms`; if joining
   fails it is not restored automatically. Leaving the creator also removes its
-  ability to issue invitations for the old farm. Startup settings are unchanged,
-  and the node is not started automatically.
+  ability to issue invitations for the old farm. Startup settings are unchanged.
+  Creating or joining a farm does not start the node; opening the UI later
+  requests it when it is stopped.
   Invitations are available in Machines and emphasized in Overview while no remote
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the
