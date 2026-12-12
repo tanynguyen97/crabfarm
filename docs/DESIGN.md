@@ -1345,7 +1345,7 @@ Always local (passthrough, no node contact):
 - `--crate-type` contains `dylib`, `cdylib` or `staticlib`. Binary and test-harness invocations stay local unless their explicit emit list contains only `metadata` and/or `dep-info`, or they satisfy the opt-in executable profile below; omitted emits imply linking.
 - `--emit` contains anything besides `dep-info`, `metadata`, `link`.
 - `-C incremental=...` unless `config.toml` `remote_incremental = "strip"` (then the flag is removed for the remote run; P1 default `"local"`).
-- Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
+- Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`, `no-vectorize-loops`, `no-vectorize-slp`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
 - `-C target-cpu=native`, `-C profile-generate`, `-C profile-use`, `-Z` flags not on the allow list (P1 allow list: empty), `--sysroot`, unknown flags that take a path.
 - With the submitting node's `proc_macro_policy = "strict"`, any crate whose recorded dependency closure contains a proc-macro library (section 16). This check runs before cache lookup, even when caching is off.
 - Crate-type `proc-macro` or jobs with a proc-macro dependency when no same-host peer is available (the wrapper or dependency-closure preparation marks the job `needs_host = true`). The executor independently refuses a different host when the flag is set, the invocation builds a proc macro, or a shipped input has a dynamic library extension that can contain a proc macro.
@@ -1372,6 +1372,25 @@ original type, `--test`, emit flags, inputs and environment in the existing key;
 worktree sharing stays restricted to plain `lib`/`rlib` jobs. Protocol 14 prevents
 newly eligible jobs from being sent to older peers. The wire shapes and result
 cache format are unchanged.
+
+**Vectorization switches.** Ordinary library jobs may carry
+`-C no-vectorize-loops` and `-C no-vectorize-slp`, separately or together.
+These stable switches disable LLVM optimization passes without reading extra
+files, invoking another program or adding outputs. The shared argument grammar
+handles separate and attached `-C` and `--codegen` spellings, preserving their
+order and text. The classifier and executing-peer guard independently reject
+any explicit value, including an empty `key=`, as rustc 1.100 does. Mapped paths
+cannot occupy these value positions. The existing output, dependency, target,
+environment and proc-macro restrictions still apply; the controlled executable
+profile's separate allow-list is unchanged.
+
+The CF-28 authenticated two-node regression compares complete `.rlib`, `.rmeta`
+and dep-info hashes with independent local rustc runs at identical client paths
+for each switch and their combination. It checks exact replay and verifies that
+changing the switches or source forces a new peer compilation. Original flag
+spellings remain in the existing result key; no wire or cache-format change is
+needed. This evidence covers loopback Rust 1.100 on the test host; it does not
+measure performance or validate arbitrary LLVM options.
 
 **Controlled executable linking.** `remote_linking = false` is
 the default. Opting in on submitting and executing nodes enables a controlled

@@ -132,8 +132,15 @@ build scripts are outside the observed rustc history. See
 - Implemented: CLI/UI fallback guidance explains the existing incremental-strip
   option as an explicit choice and warns about its local incremental reuse cost.
   Remaining measurement: quantify the loss of local incremental reuse.
-- Expand supported flags only with argument parsing, peer guard checks and
-  equivalence evidence for each addition.
+- Implemented: ordinary libraries accept the stable `-C no-vectorize-loops`
+  and `-C no-vectorize-slp` switches, independently or together. Complete short/
+  long argument parsing preserves spelling and order; classifier and peer guard
+  reject explicit values and forged paths. An authenticated loopback fixture
+  compares rlib, metadata and dep-info with independent local compilation and
+  checks exact replay plus flag/source invalidation. See
+  [DESIGN.md section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
+- Expand further supported flags only with argument parsing, peer guard checks
+  and equivalence evidence for each addition.
 
 Acceptance: representative workspace/debug and generated-input fixtures newly
 run remotely, changed inputs invalidate reuse, and missing or changed dependency
