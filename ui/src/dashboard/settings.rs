@@ -180,12 +180,16 @@ impl Dashboard {
         );
         buttons(
             b,
-            vec![(
-                "Check for updates",
-                Action::CheckUpdate,
-                !self.updates.busy() && !self.updates.restart(),
-            )],
+            vec![
+                (
+                    "Check for updates",
+                    Action::CheckUpdate,
+                    !self.updates.busy() && !self.updates.restart(),
+                ),
+                ("View releases and changelog", Action::OpenReleases, true),
+            ],
         );
+        note(b, "Release notes open in your browser.");
         if !self.updates.enabled() {
             note(
                 b,

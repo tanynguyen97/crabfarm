@@ -3,6 +3,49 @@ use crabfarm::update::{self, Release, UpdateOutcome, UpdateProgress};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+pub(super) const RELEASES_URL: &str = "https://github.com/tanynguyen97/crabfarm/releases";
+
+#[cfg(windows)]
+pub(super) fn open_releases() -> anyhow::Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let url: Vec<u16> = RELEASES_URL.encode_utf16().chain(Some(0)).collect();
+    // The fixed HTTPS URL is opened with the user's default browser.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    anyhow::ensure!((result as isize) > 32, "could not open release notes");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(super) fn open_releases() -> anyhow::Result<()> {
+    use std::process::{Command, Stdio};
+
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = Command::new(program);
+    command
+        .arg(RELEASES_URL)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crabfarm::proctree::no_window(&mut command);
+    command.spawn()?;
+    Ok(())
+}
+
 enum Event {
     Checked(anyhow::Result<Option<Release>>),
     Progress(UpdateProgress),

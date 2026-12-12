@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     CheckUpdate,
+    OpenReleases,
     InstallUpdate,
     AutoInstallUpdate(bool),
     Tab(Tab),
@@ -899,12 +900,24 @@ impl Dashboard {
                     | Action::Status(_)
                     | Action::ClearFilters
                     | Action::BackToTop
+                    | Action::OpenReleases
             )
         {
             return Task::none();
         }
         match action {
             Action::CheckUpdate => self.updates.check(),
+            Action::OpenReleases => {
+                if software_updates::open_releases().is_err() {
+                    self.state.set_error_message(
+                        format!(
+                            "Could not open the browser. Visit {}",
+                            software_updates::RELEASES_URL
+                        ),
+                        std::time::Instant::now(),
+                    );
+                }
+            }
             Action::AutoInstallUpdate(enabled) => self.updates.set_auto_install(enabled),
             Action::InstallUpdate => {
                 if !self.updates.can_install() {

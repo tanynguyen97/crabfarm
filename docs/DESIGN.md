@@ -964,6 +964,8 @@ x86-64 only. Release selection requires a desktop capability marker, checksums
 and the host installer/archive. The UI checks at startup and every six hours
 on an independent worker. Software updates always shows a Check for updates
 button, disabled while an update operation is active or a UI restart is pending.
+A View releases and changelog button opens the project's GitHub releases page in
+the default browser, including when no update is available or installation is unsupported.
 Manual checks do not require installer ownership or the sign-in data home and
 never modify the installation. Automatic checks remain limited to supported
 installations. Last checked shows the relative time since the latest automatic or

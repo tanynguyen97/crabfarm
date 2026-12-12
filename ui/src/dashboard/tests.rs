@@ -294,6 +294,10 @@ fn software_updates_allow_manual_checks_without_installation_support() {
     ui.settings_section = SettingsSection::Updates;
     ui.rebuild();
     assert!(page_text(&ui).contains("Last checked: Never"));
+    assert!(ui.blocks.iter().any(|block| matches!(block,
+        Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)|
+            *label == "View releases and changelog" && matches!(action, Action::OpenReleases) && *enabled)
+    )));
     let enabled = ui.blocks.iter().find_map(|block| match block {
         Block::Buttons(actions) => actions.iter().find_map(|(label, action, enabled)| {
             (*label == "Check for updates" && matches!(action, Action::CheckUpdate))
