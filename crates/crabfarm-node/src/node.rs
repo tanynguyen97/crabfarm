@@ -38,6 +38,7 @@ mod runtime;
 mod settings;
 pub(crate) use settings::RuntimeSettings;
 mod status;
+mod update_idle;
 
 use admission::RateLimitedLog;
 pub use admission::{InboundLimits, InboundPermit};
@@ -103,6 +104,7 @@ pub fn unix_now() -> u64 {
 
 pub struct Node {
     pub(crate) tasks: crate::tasks::Tasks,
+    pub(crate) update_idle: Arc<update_idle::UpdateIdle>,
     pub(crate) cleanup: crate::cleanup::Cleanup,
     pub data_dir: PathBuf,
     pub cfg: Config,

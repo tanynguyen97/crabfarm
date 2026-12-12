@@ -76,6 +76,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
     let shutdown = CancellationToken::new();
     Arc::new(Node {
         tasks: crate::tasks::Tasks::new(shutdown.clone()),
+        update_idle: Arc::new(super::update_idle::UpdateIdle::new()),
         cleanup: crate::cleanup::Cleanup::new().unwrap(),
         ccache: std::sync::RwLock::new(None),
         cache_ask_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_ASK_CONCURRENCY)),
@@ -674,5 +675,17 @@ fn input_reuse_support_is_reported_before_any_jobs() {
     assert!(
         node.counters_snapshot()
             .contains(&("input_reuse_supported".into(), 1))
+    );
+}
+
+#[test]
+fn shutdown_rejects_new_remote_reservations() {
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = test_farm_identities(dir.path(), "idle-update", "peer");
+    let node = make_test_node(dir.path(), id, 1);
+    node.shutdown.cancel();
+    assert!(
+        node.reserve_slot().is_none(),
+        "a stopping node must reject new jobs"
     );
 }

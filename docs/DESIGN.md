@@ -688,8 +688,9 @@ Normal page refreshes preserve selection in unchanged job metadata by identity.
 Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply
-to all retained history before pagination (25 rows per page); changing a filter
-returns to the newest matching page. Compact left/right chevron buttons page
+to all retained history before pagination. The Per page selector offers 20, 50,
+100, 200 or 500 rows, defaulting to 20; changing it or a filter returns to the
+newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at
 the first and last pages. Filters are presentation-only and do not affect retention
 or node-wide summary counters. Search remains editable during
@@ -979,15 +980,23 @@ x86-64 only. Release selection requires a desktop capability marker, checksums
 and the host installer/archive. The UI checks at startup and every six hours
 on an independent worker. Software updates always shows a Check for updates
 button, disabled while an update operation is active or a UI restart is pending.
+A View releases and changelog button opens the project's GitHub releases page in
+the default browser, including when no update is available or installation is unsupported.
 Manual checks do not require installer ownership or the sign-in data home and
 never modify the installation. Automatic checks remain limited to supported
 installations. Last checked shows the relative time since the latest automatic or
 manual check, including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit
-installation or session-only opt-in installation when the node is stopped.
-The updater can stop a running node for a confirmed desktop update: shutdown
-cancels jobs, so the confirmation is explicit and an idle snapshot is not a sufficient drain guarantee. A
+installation or session-only opt-in installation when the node is stopped or has
+been idle for five minutes. The node tracks admitted local compiler sessions,
+remote reservations and machine tests, including queued and preparing work, and
+reports its continuous idle time. After staging, the automatic updater requests
+an authenticated idle shutdown; the node checks the five-minute interval and
+closes work admission atomically with shutdown. If work arrived during staging,
+the update is deferred and retried. Older nodes without this capability require a
+manual stop. The updater can also stop a running node for a confirmed desktop
+update: shutdown cancels jobs, so that confirmation is explicit. A
 per-installation file lock serializes CLI and UI updates. The desktop verifies
 downloads, stages the installer payload in a private update directory (NSIS
 `/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI

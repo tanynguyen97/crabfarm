@@ -63,6 +63,41 @@ pub fn wait_for_readiness(data_dir: &Path, timeout: Duration) -> Readiness {
     }
 }
 
+/// Request a race-free idle shutdown. An old or unreachable node is never
+/// stopped by this path; the caller can retry later.
+pub fn stop_node_if_idle(data_dir: &Path, timeout: Duration) -> anyhow::Result<bool> {
+    if !node_running(data_dir) {
+        return Ok(true);
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let accepted = rt.block_on(async {
+        let mut conn =
+            match tokio::time::timeout(Duration::from_secs(3), ipc::connect(data_dir)).await {
+                Ok(Ok(conn)) => conn,
+                _ => return false,
+            };
+        if conn.send(&Message::ShutdownIfIdle).await.is_err() {
+            return false;
+        }
+        // Successful shutdown closes the connection; a busy node explicitly
+        // replies with Error. Older nodes also close it but retain their lock.
+        !matches!(
+            tokio::time::timeout(Duration::from_secs(3), conn.recv()).await,
+            Ok(Ok(Some(_))) | Err(_)
+        )
+    });
+    if !accepted {
+        return Ok(false);
+    }
+    let deadline = Instant::now() + timeout;
+    while node_running(data_dir) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(!node_running(data_dir))
+}
+
 pub fn stop_node(data_dir: &Path, timeout: Duration) -> anyhow::Result<bool> {
     if !node_running(data_dir) {
         return Ok(false);
