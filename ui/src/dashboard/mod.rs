@@ -36,6 +36,7 @@ pub(super) enum Action {
     FarmMap,
     MachineTest(crabfarm::proto::NodeId, bool),
     ActivityPage(usize),
+    ActivityPageSize(usize),
     Destination(DestinationFilter),
     Status(StatusFilter),
     ClearFilters,
@@ -220,6 +221,7 @@ pub(crate) struct Dashboard {
     code: Zeroizing<String>,
     code_generation: usize,
     activity_page: usize,
+    activity_page_size: usize,
     activity_highlights: activity_highlights::Highlights,
     filters: JobFilters,
     expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
@@ -298,6 +300,7 @@ impl Dashboard {
             code: Zeroizing::new(String::new()),
             code_generation: 0,
             activity_page: 0,
+            activity_page_size: 20,
             activity_highlights: Default::default(),
             filters: JobFilters::default(),
             expanded: Default::default(),
@@ -895,6 +898,7 @@ impl Dashboard {
                     | Action::PeerDetails(_)
                     | Action::FarmMap
                     | Action::ActivityPage(_)
+                    | Action::ActivityPageSize(_)
                     | Action::Destination(_)
                     | Action::Status(_)
                     | Action::ClearFilters
@@ -963,6 +967,12 @@ impl Dashboard {
                 }
             }
             Action::ActivityPage(page) => self.activity_page = page,
+            Action::ActivityPageSize(size) => {
+                if [20, 50, 100, 200, 500].contains(&size) {
+                    self.activity_page_size = size;
+                    self.activity_page = 0;
+                }
+            }
             Action::Destination(filter) => {
                 self.filters.destination = filter;
                 self.activity_page = 0;
