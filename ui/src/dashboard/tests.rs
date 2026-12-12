@@ -294,6 +294,10 @@ fn software_updates_allow_manual_checks_without_installation_support() {
     ui.settings_section = SettingsSection::Updates;
     ui.rebuild();
     assert!(page_text(&ui).contains("Last checked: Never"));
+    assert!(ui.blocks.iter().any(|block| matches!(block,
+        Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)|
+            *label == "View releases and changelog" && matches!(action, Action::OpenReleases) && *enabled)
+    )));
     let enabled = ui.blocks.iter().find_map(|block| match block {
         Block::Buttons(actions) => actions.iter().find_map(|(label, action, enabled)| {
             (*label == "Check for updates" && matches!(action, Action::CheckUpdate))
@@ -511,7 +515,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         ),
     }));
     let mut ui = Dashboard::with_state(state, window::Id::unique());
-    for (page, count) in [(0, 25), (1, 25), (2, 10)] {
+    for (page, count) in [(0, 20), (1, 20), (2, 20)] {
         ui.activity_page = page;
         ui.rebuild();
         let rows: Vec<_> = ui
@@ -526,7 +530,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             })
             .collect();
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
-        assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
+        assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 20));
         assert_eq!(rows[1][1].text(), "Serving · 02020202");
         assert_eq!(rows[0][3].text(), "Start time");
         assert!(rows[1][3].text().ends_with(" ago"));
@@ -535,6 +539,19 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             Block::JobRow { id: Some(_), started_at: Some(timestamp), .. }
                 if timestamp.contains("UTC") && !timestamp.ends_with(" ago")
         )));
+    }
+    for (size, count) in [(20, 20), (50, 50), (100, 60), (200, 60), (500, 60)] {
+        ui.activity_page = 2;
+        let _ = ui.update(Message::Act(Action::ActivityPageSize(size)));
+        assert_eq!(ui.activity_page, 0);
+        assert_eq!(ui.activity_page_size, size);
+        assert_eq!(
+            ui.blocks
+                .iter()
+                .filter(|b| matches!(b, Block::JobRow { .. }))
+                .count(),
+            count + 1
+        );
     }
     ui.filters.destination = DestinationFilter::Serving;
     ui.rebuild();
@@ -1933,6 +1950,35 @@ fn repeated_launch_wakes_and_restores_an_inactive_window_without_losing_dialog()
 }
 
 #[test]
+fn repeated_launch_checks_the_node_on_the_existing_instance() {
+    let home =
+        std::env::temp_dir().join(format!("crabfarm-ui-open-node-test-{}", std::process::id()));
+    let exe = std::env::current_exe().unwrap();
+    let owner = crabfarm::ui::Instance::acquire_or_notify(&home, &exe)
+        .unwrap()
+        .unwrap();
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.wake.instance = Some(std::sync::Arc::new(owner));
+    assert!(
+        crabfarm::ui::Instance::acquire_or_notify(&home, &exe)
+            .unwrap()
+            .is_none()
+    );
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    let mut stopped = snapshot();
+    stopped.in_farm = true;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(stopped))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(matches!(requests.try_recv(), Ok(Request::Start)));
+    drop(ui);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn tray_restore_retains_dialog_inputs_and_does_not_control_the_node() {
     let (mut ui, requests) = fixture();
     ui.state.dialog = Some(Dialog::Setup);
@@ -2260,4 +2306,77 @@ fn changing_or_clearing_the_repository_invalidates_coverage_and_queries_manageme
     assert!(repository_routing_button(&ui).is_none());
     let _ = ui.update(Message::Tick);
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn overview_session_groups_counters_and_links_to_activity() {
+    let (mut ui, requests) = fixture();
+    let mut snapshot = snapshot();
+    snapshot.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([0; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    snapshot.counters = vec![
+        ("local.RemoteFailed".into(), 2),
+        ("local.Incremental".into(), 3),
+        ("remote_ok".into(), 10),
+        ("remote_failed".into(), 2),
+        ("remote_exit_nonzero".into(), 1),
+        ("served".into(), 4),
+        ("cache_hit_local".into(), 3),
+        ("cache_hit_farm".into(), 2),
+        ("cache_miss".into(), 6),
+    ];
+    ui.state.snapshot = Some(Box::new(snapshot));
+    ui.rebuild();
+    let groups: Vec<_> = ui
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::MachineMetrics(metrics) => Some(
+                metrics
+                    .iter()
+                    .map(|m| (m.label, m.value.as_str()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        vec![
+            vec![
+                ("Local decisions", "5"),
+                ("Remote successes", "10"),
+                ("Served for peers", "4")
+            ],
+            vec![("Remote fallbacks", "2"), ("Remote compiler errors", "1")],
+            vec![("Cache hits", "5"), ("Cache misses", "6")],
+        ]
+    );
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "View activity" && matches!(action, Action::Tab(Tab::Activity)) && *enabled))));
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Activity)));
+    assert!(ui.state.tab == Tab::Activity);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn overview_activity_link_remains_available_without_a_live_node() {
+    let (mut ui, _) = fixture();
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Metrics are available when the node is connected."));
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "View activity" && matches!(action, Action::Tab(Tab::Activity)) && *enabled))));
+    assert!(
+        !ui.blocks
+            .iter()
+            .any(|b| matches!(b, Block::MachineMetrics(_)))
+    );
 }

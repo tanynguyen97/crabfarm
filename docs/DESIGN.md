@@ -237,7 +237,8 @@ and sanitized peer book. The home lock serializes publication; `node.crt` is
 published last as the commit marker. Ordinary publication failures undo files
 placed by the attempt. After an interrupted publication, `farm leave` can move
 any remaining partial identity aside. Presentation and post-setup startup remain caller policy:
-CLI starts the node automatically; UI lets the user start when ready.
+CLI starts the node automatically; UI setup leaves it stopped until explicitly
+started or the UI is opened again.
 Management also owns explicit farm switching: validate the name, acquire the
 node lock, move the old identity aside with `farm::leave`, then join under the
 same lock and deadline. Invalid codes are parsed by the caller before switching.
@@ -403,7 +404,14 @@ exclusive file lock under `<home>/ui-instances`, keyed by its canonical executab
 path (case-insensitive on Windows). Repeated/concurrent launches exit successfully
 after leaving a coalesced `.open` file marker for the owner; its filtered transport
 timer consumes the marker and restores/focuses the existing window, including
-from the desktop tray. No network IPC or node/service changes are involved.
+from the desktop tray. Opening the UI, including an explicit tray restore or
+repeat launch, requests a fresh status observation and starts the local companion
+daemon if a farm identity exists and the node is stopped. The observation and
+launch run on the background worker. A pending dialog or foreground operation
+defers the check, and explicit node or membership actions cancel it. Each open
+attempts at most one start; ordinary status polls never restart a stopped node.
+The UI confirms readiness over authenticated IPC and reports failure or timeout.
+Opening the UI does not change sign-in startup settings.
 Locks release on exit or crash; lock files remain so competing launches always
 lock the same file object. Updated UI restarts release ownership before relaunch.
 Development UI instances may run independently per worktree or data home. The Windows
@@ -593,8 +601,16 @@ buckets remain gaps. A node without bucket support uses explicitly labelled
 instantaneous samples, which can miss short jobs. Hovering a nonempty bar shows
 that interval's Local, Delegated and Serving peaks (or legacy samples), omitting
 zero-count series. Zero-count baselines, missing samples and gaps show no tooltip.
-Counts cover this node's work, not farm-wide utilization. Machines, Activity and
-the Settings subtabs carry detail.
+Counts cover this node's work, not farm-wide utilization. Below the chart,
+Overview groups counters since node start into local routing decisions, accepted
+remote successes and jobs served for peers; remote fallbacks and nonzero remote
+compiler exits; and cache hits and misses. Local decisions include retries and
+do not cover wrappers that bypass the node; served jobs include unsuccessful
+executions. Cache counts cover eligible lookups, and the groups may overlap, so
+they are not a total of unique jobs. A View activity button opens Activity even
+when live counters are unavailable. Activity history covers retained jobs from
+the last seven days and can therefore differ from these session counters.
+Machines, Activity and the Settings subtabs carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.
 Compatibility is conservative and capacity is not a guarantee that a particular
@@ -677,8 +693,9 @@ Normal page refreshes preserve selection in unchanged job metadata by identity.
 Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply
-to all retained history before pagination (25 rows per page); changing a filter
-returns to the newest matching page. Compact left/right chevron buttons page
+to all retained history before pagination. The Per page selector offers 20, 50,
+100, 200 or 500 rows, defaulting to 20; changing it or a filter returns to the
+newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at
 the first and last pages. Filters are presentation-only and do not affect retention
 or node-wide summary counters. Search remains editable during
@@ -968,15 +985,23 @@ x86-64 only. Release selection requires a desktop capability marker, checksums
 and the host installer/archive. The UI checks at startup and every six hours
 on an independent worker. Software updates always shows a Check for updates
 button, disabled while an update operation is active or a UI restart is pending.
+A View releases and changelog button opens the project's GitHub releases page in
+the default browser, including when no update is available or installation is unsupported.
 Manual checks do not require installer ownership or the sign-in data home and
 never modify the installation. Automatic checks remain limited to supported
 installations. Last checked shows the relative time since the latest automatic or
 manual check, including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit
-installation or session-only opt-in installation when the node is stopped.
-The updater can stop a running node for a confirmed desktop update: shutdown
-cancels jobs, so the confirmation is explicit and an idle snapshot is not a sufficient drain guarantee. A
+installation or session-only opt-in installation when the node is stopped or has
+been idle for five minutes. The node tracks admitted local compiler sessions,
+remote reservations and machine tests, including queued and preparing work, and
+reports its continuous idle time. After staging, the automatic updater requests
+an authenticated idle shutdown; the node checks the five-minute interval and
+closes work admission atomically with shutdown. If work arrived during staging,
+the update is deferred and retried. Older nodes without this capability require a
+manual stop. The updater can also stop a running node for a confirmed desktop
+update: shutdown cancels jobs, so that confirmation is explicit. A
 per-installation file lock serializes CLI and UI updates. The desktop verifies
 downloads, stages the installer payload in a private update directory (NSIS
 `/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI

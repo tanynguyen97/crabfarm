@@ -121,6 +121,10 @@ impl Node {
             history.advance(self.running_counts());
             history.buckets.clone()
         };
+        v.push((
+            "update.idle_seconds".into(),
+            self.update_idle.idle_seconds(),
+        ));
         v.push(("running_history.count".into(), buckets.len() as u64));
         for (age, peak) in buckets.iter().rev().enumerate() {
             v.push((format!("running_history.{age}.local"), peak.local));
@@ -207,6 +211,7 @@ impl Node {
 
     /// Take one serving slot, or `None` when full. The guard frees it.
     pub fn reserve_slot(self: &Arc<Self>) -> Option<SlotGuard> {
+        let work = self.update_idle.admit(&self.shutdown)?;
         {
             let settings = lock(&self.live_settings);
             let mut history = lock(&self.running_history);
@@ -219,7 +224,10 @@ impl Node {
             history.record_peak(self.running_counts());
         }
         self.status_changed();
-        Some(SlotGuard(self.clone()))
+        Some(SlotGuard {
+            node: self.clone(),
+            _work: work,
+        })
     }
 
     pub fn peer_infos_for_status(&self) -> Vec<(PeerInfo, Option<Status>)> {
@@ -230,15 +238,18 @@ impl Node {
 }
 
 /// Frees one serving slot when dropped.
-pub struct SlotGuard(pub(super) Arc<Node>);
+pub struct SlotGuard {
+    node: Arc<Node>,
+    _work: super::update_idle::Work,
+}
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
         {
-            let mut history = lock(&self.0.running_history);
-            history.advance(self.0.running_counts());
-            self.0.serving.fetch_sub(1, Ordering::SeqCst);
+            let mut history = lock(&self.node.running_history);
+            history.advance(self.node.running_counts());
+            self.node.serving.fetch_sub(1, Ordering::SeqCst);
         }
-        self.0.status_changed();
+        self.node.status_changed();
     }
 }

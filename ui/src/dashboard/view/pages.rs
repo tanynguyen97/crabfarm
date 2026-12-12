@@ -89,6 +89,14 @@ impl Dashboard {
                 buttons(&mut b, actions);
                 b.push(Block::Chart);
                 heading(&mut b, "Since this node started");
+                note(
+                    &mut b,
+                    "Session counters for this machine · categories can overlap",
+                );
+                buttons(
+                    &mut b,
+                    vec![("View activity", Action::Tab(Tab::Activity), true)],
+                );
                 if live {
                     let local = s.snapshot.as_ref().map_or(0, |snapshot| {
                         snapshot
@@ -97,50 +105,47 @@ impl Dashboard {
                             .filter(|(name, _)| name.starts_with("local."))
                             .fold(0u64, |total, (_, count)| total.saturating_add(*count))
                     });
-                    let remote = s.counter("remote_ok");
-                    let failures = s
-                        .counter("remote_failed")
-                        .saturating_add(s.counter("remote_exit_nonzero"));
                     let hits = s
                         .counter("cache_hit_local")
                         .saturating_add(s.counter("cache_hit_farm"));
-                    let lookups = hits.saturating_add(s.counter("cache_miss"));
                     let metric = |label, value: u64, detail: &str| Metric {
                         label,
                         value: value.to_string(),
                         detail: detail.into(),
                         usage: None,
                     };
+                    heading(&mut b, "Work handled");
                     b.push(Block::MachineMetrics(vec![
-                        metric("Jobs: Local", local, "run locally"),
-                        metric("Jobs: Remote", remote, "completed successfully"),
-                        metric("Jobs: Serving", s.counter("served"), "for other machines"),
+                        metric("Local decisions", local, "includes local retries"),
                         metric(
-                            "Remote failures",
-                            failures,
-                            &if remote.saturating_add(failures) == 0 {
-                                "no remote attempts".into()
-                            } else {
-                                format!(
-                                    "{:.1}‰ of remote attempts",
-                                    failures as f64 * 1000.0
-                                        / remote.saturating_add(failures) as f64
-                                )
-                            },
+                            "Remote successes",
+                            s.counter("remote_ok"),
+                            "accepted from peers",
+                        ),
+                        metric("Served for peers", s.counter("served"), "executions here"),
+                    ]));
+                    heading(&mut b, "Remote problems");
+                    b.push(Block::MachineMetrics(vec![
+                        metric(
+                            "Remote fallbacks",
+                            s.counter("remote_failed"),
+                            "retried locally",
                         ),
                         metric(
-                            "Cache hits",
-                            hits,
-                            &if lookups == 0 {
-                                "no cache lookups".into()
-                            } else {
-                                format!(
-                                    "{:.1}% of cache lookups",
-                                    hits as f64 * 100.0 / lookups as f64
-                                )
-                            },
+                            "Remote compiler errors",
+                            s.counter("remote_exit_nonzero"),
+                            "nonzero compiler exits",
                         ),
                     ]));
+                    heading(&mut b, "Cache reuse");
+                    b.push(Block::MachineMetrics(vec![
+                        metric("Cache hits", hits, "local and farm"),
+                        metric("Cache misses", s.counter("cache_miss"), "eligible lookups"),
+                    ]));
+                    note(
+                        &mut b,
+                        "Local decisions exclude builds that bypass this node. Activity shows retained job history from the last 7 days.",
+                    );
                 } else {
                     note(&mut b, "Metrics are available when the node is connected.");
                 }
