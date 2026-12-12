@@ -19,6 +19,7 @@ pub(super) const BODY_SIZE: f32 = 14.;
 pub(super) const LABEL_SIZE: f32 = 13.;
 pub(super) const CAPTION_SIZE: f32 = 12.;
 pub(super) const HEADING_SIZE: f32 = 18.;
+pub(super) const SUBHEADING_SIZE: f32 = 16.;
 pub(super) const TITLE_SIZE: f32 = 28.;
 pub(super) const FONTS: [&[u8]; 3] = [
     include_bytes!("../../fonts/Inter-Regular.ttf"),

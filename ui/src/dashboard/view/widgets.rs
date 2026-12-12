@@ -73,7 +73,11 @@ impl Dashboard {
                         } else {
                             *size
                         })
-                        .font(if heading { style::HEADING } else { style::BODY })
+                        .font(if heading || *size == style::SUBHEADING_SIZE {
+                            style::HEADING
+                        } else {
+                            style::BODY
+                        })
                         .height(if *height == 0. {
                             Length::Shrink
                         } else {

@@ -87,15 +87,21 @@ impl Dashboard {
                     actions.push(("Invite machines", Action::Invite, enabled));
                 }
                 buttons(&mut b, actions);
+                if overview.attention {
+                    buttons(
+                        &mut b,
+                        vec![(
+                            "A connection needs attention: check setup",
+                            Action::SettingsSection(SettingsSection::CargoRouting),
+                            true,
+                        )],
+                    );
+                }
                 b.push(Block::Chart);
                 heading(&mut b, "Since this node started");
                 note(
                     &mut b,
                     "Session counters for this machine · categories can overlap",
-                );
-                buttons(
-                    &mut b,
-                    vec![("View activity", Action::Tab(Tab::Activity), true)],
                 );
                 if live {
                     let local = s.snapshot.as_ref().map_or(0, |snapshot| {
@@ -114,7 +120,7 @@ impl Dashboard {
                         detail: detail.into(),
                         usage: None,
                     };
-                    heading(&mut b, "Work handled");
+                    subheading(&mut b, "Work handled");
                     b.push(Block::MachineMetrics(vec![
                         metric("Local decisions", local, "includes local retries"),
                         metric(
@@ -124,7 +130,7 @@ impl Dashboard {
                         ),
                         metric("Served for peers", s.counter("served"), "executions here"),
                     ]));
-                    heading(&mut b, "Remote problems");
+                    subheading(&mut b, "Remote problems");
                     b.push(Block::MachineMetrics(vec![
                         metric(
                             "Remote fallbacks",
@@ -137,7 +143,7 @@ impl Dashboard {
                             "nonzero compiler exits",
                         ),
                     ]));
-                    heading(&mut b, "Cache reuse");
+                    subheading(&mut b, "Cache reuse");
                     b.push(Block::MachineMetrics(vec![
                         metric("Cache hits", hits, "local and farm"),
                         metric("Cache misses", s.counter("cache_miss"), "eligible lookups"),
@@ -149,16 +155,10 @@ impl Dashboard {
                 } else {
                     note(&mut b, "Metrics are available when the node is connected.");
                 }
-                if overview.attention {
-                    buttons(
-                        &mut b,
-                        vec![(
-                            "A connection needs attention: check setup",
-                            Action::SettingsSection(SettingsSection::CargoRouting),
-                            true,
-                        )],
-                    );
-                }
+                buttons(
+                    &mut b,
+                    vec![("View activity", Action::Tab(Tab::Activity), true)],
+                );
             }
             Tab::Machines => self.compose_machines(&mut b),
             Tab::Repositories => self.compose_projects(&mut b),
@@ -232,6 +232,15 @@ impl Dashboard {
             );
         }
     }
+}
+
+fn subheading(b: &mut Vec<Block>, value: &str) {
+    b.push(Block::Text {
+        content: text_editor::Content::with_text(value),
+        size: super::super::style::SUBHEADING_SIZE,
+        height: 0.,
+        success: false,
+    });
 }
 
 fn preserve_text(new: &mut [Block], old: &mut [Block]) {
