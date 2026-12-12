@@ -273,6 +273,9 @@ pub(super) fn classify_inner(
                 "-C" => {
                     let semantic::Codegen { key, value: val } = semantic::codegen(&tok.value);
                     match key {
+                        "no-vectorize-loops" | "no-vectorize-slp" if tok.value.contains('=') => {
+                            return Err(format!("-C {key} takes no value").into());
+                        }
                         "incremental" => {
                             if cx.opts.strip_incremental {
                                 // Dropped for the remote run; the local fallback still has it.
