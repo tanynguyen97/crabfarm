@@ -1188,3 +1188,47 @@ fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links(
         local(&v(&unsupported), &o);
     }
 }
+
+#[test]
+fn vectorization_switches_preserve_all_spellings_and_require_no_value() {
+    for key in ["no-vectorize-loops", "no-vectorize-slp"] {
+        for flags in [
+            vec!["-C".into(), key.into()],
+            vec![format!("-C{key}")],
+            vec!["--codegen".into(), key.into()],
+            vec![format!("--codegen={key}")],
+        ] {
+            let mut args = v(BASE);
+            args.extend(flags);
+            let candidate = remote(&args, &opts(false));
+            let mut expected = args.clone();
+            let out_index = expected.iter().position(|arg| arg == "--out-dir").unwrap() + 1;
+            expected[out_index] = cp(&expected[out_index]).path;
+            expected.extend(["--target".into(), WIN_HOST.into()]);
+            assert_eq!(render_args(&candidate.args, &|p| p.path.clone()), expected);
+            assert!(crate::guard::validate_args(&candidate.args, true).is_ok());
+            assert_eq!(candidate.artifacts.required.len(), 3);
+        }
+        for value in [
+            "",
+            "true",
+            "no",
+            "1",
+            "@options",
+            "/tmp/input",
+            r"C:\input",
+            "../input",
+        ] {
+            for flags in [
+                vec!["-C".into(), format!("{key}={value}")],
+                vec![format!("-C{key}={value}")],
+                vec!["--codegen".into(), format!("{key}={value}")],
+                vec![format!("--codegen={key}={value}")],
+            ] {
+                let mut args = v(BASE);
+                args.extend(flags);
+                assert!(local(&args, &opts(false)).contains(key), "{args:?}");
+            }
+        }
+    }
+}

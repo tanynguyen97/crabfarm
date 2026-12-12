@@ -12,8 +12,9 @@ pub(crate) const ALLOWED_EMIT: [&str; 3] = ["dep-info", "metadata", "link"];
 /// other key (`instrument-coverage`, `profile-generate`, `save-temps`, `ar`,
 /// `dlltool`, `llvm-args`, `remark`, `passes`, ...) keeps the job local. The
 /// path-like ones (`linker`, `link-arg(s)`, `incremental`, `target-cpu=native`)
-/// have their own rules in the classifier and in `guard`.
-pub(crate) const CODEGEN_REMOTE_OK: [&str; 23] = [
+/// have their own rules in the classifier and in `guard`. The vectorization
+/// switches accept only their bare spelling (rustc rejects even `key=`).
+pub(crate) const CODEGEN_REMOTE_OK: [&str; 25] = [
     "opt-level",
     "debuginfo",
     "debug-assertions",
@@ -37,6 +38,8 @@ pub(crate) const CODEGEN_REMOTE_OK: [&str; 23] = [
     "link-dead-code",
     "linker",
     "linker-flavor",
+    "no-vectorize-loops",
+    "no-vectorize-slp",
 ];
 
 /// True when `-C key=...` may run on a peer (see [`CODEGEN_REMOTE_OK`]).

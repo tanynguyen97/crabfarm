@@ -51,7 +51,7 @@ fn fold_component(c: &str) -> String {
     format!("\u{1}{skeleton}")
 }
 
-fn collision_key(p: &ClientPath, case_insensitive: bool) -> String {
+pub(crate) fn collision_key(p: &ClientPath, case_insensitive: bool) -> String {
     let parts = p.path.split(['/', '\\']).filter(|c| !c.is_empty());
     let mut key = format!("{:?}", p.style);
     for c in parts {

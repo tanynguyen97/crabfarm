@@ -104,11 +104,24 @@ fn link_archive_rejects_unverified_native_inputs_and_foreign_objects() {
 fn rust_rlib_rejects_native_members_and_malformed_archives() {
     let make = |member: &str| {
         let mut bytes = b"!<arch>\n".to_vec();
-        for name in ["lib.rmeta/", "lib.rmeta-link/", member] {
+        let object = plain_coff_object();
+        for (name, data) in [
+            ("lib.rmeta/", &b"xx"[..]),
+            ("lib.rmeta-link/", &b"xx"[..]),
+            (member, &object[..]),
+        ] {
             bytes.extend(
-                format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 0, 2).as_bytes(),
+                format!(
+                    "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                    0,
+                    0,
+                    0,
+                    0,
+                    data.len()
+                )
+                .as_bytes(),
             );
-            bytes.extend(b"xx");
+            bytes.extend(data);
         }
         bytes
     };
@@ -122,12 +135,23 @@ fn rust_rlib_rejects_native_members_and_malformed_archives() {
     assert!(verify_rust_rlib(b"!<thin>\n").is_err());
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
 fn ordinary_rustc_rlib_passes_member_validation() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
-    std::fs::write(&source, "pub fn value() -> u32 { 42 }").unwrap();
+    std::fs::write(
+        &source,
+        r#"
+        #[link(name = "kernel32")]
+        unsafe extern "system" { fn GetCurrentProcessId() -> u32; }
+        pub static MESSAGE: &str = "ordinary Rust data";
+        #[inline(never)] pub fn identity<T: Copy>(value: T) -> T { value }
+        pub fn value() -> u32 { identity(42) + MESSAGE.len() as u32 }
+        pub fn pid() -> u32 { unsafe { GetCurrentProcessId() } }
+    "#,
+    )
+    .unwrap();
     let output = crabfarm_platform::capture::run(
         std::process::Command::new("rustc")
             .arg(&source)
@@ -396,4 +420,91 @@ fn relocated_compiler_installation_links_identical_executables_and_detects_tool_
     );
     std::fs::remove_file(&second.linker).unwrap();
     assert!(discover(&other_rustc).is_err());
+}
+
+// A native object can be renamed to rustc's suffix; the contents must be checked.
+#[test]
+fn rust_codegen_name_cannot_hide_linker_directives_or_invalid_coff() {
+    let mut object = vec![0u8; 60];
+    object[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    object[2..4].copy_from_slice(&1u16.to_le_bytes());
+    object[20..28].copy_from_slice(b".drectve");
+    let directives = b" /DEFAULTLIB:companion.lib";
+    object[36..40].copy_from_slice(&(directives.len() as u32).to_le_bytes());
+    object[40..44].copy_from_slice(&60u32.to_le_bytes());
+    object.extend_from_slice(directives);
+    let error = verify_rust_rlib(&rlib_with_object(&object)).unwrap_err();
+    assert!(error.to_string().contains("linker directives"), "{error}");
+    assert!(verify_rust_rlib(&rlib_with_object(b"not COFF")).is_err());
+}
+
+fn rlib_with_object(object: &[u8]) -> Vec<u8> {
+    let mut bytes = b"!<arch>\n".to_vec();
+    for (name, data) in [("lib.rmeta/", &b"metadata"[..]), ("unit.rcgu.o/", object)] {
+        bytes.extend_from_slice(
+            format!(
+                "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                0,
+                0,
+                0,
+                0,
+                data.len()
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(data);
+        if !data.len().is_multiple_of(2) {
+            bytes.push(b'\n');
+        }
+    }
+    bytes
+}
+
+fn plain_coff_object() -> Vec<u8> {
+    let mut object = vec![0u8; 60];
+    object[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    object[2..4].copy_from_slice(&1u16.to_le_bytes());
+    object[20..25].copy_from_slice(b".text");
+    object
+}
+
+#[test]
+fn rust_rlib_checks_name_boundaries_duplicates_and_padding() {
+    let object = plain_coff_object();
+    let append = |bytes: &mut Vec<u8>, name: &str, data: &[u8]| {
+        bytes.extend_from_slice(
+            format!(
+                "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                0,
+                0,
+                0,
+                0,
+                data.len()
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(data);
+        if !data.len().is_multiple_of(2) {
+            bytes.push(b'\n');
+        }
+    };
+    let mut archive = b"!<arch>\n".to_vec();
+    append(&mut archive, "//", b"long-unit.rcgu.o/\n");
+    append(&mut archive, "lib.rmeta/", b"meta");
+    append(&mut archive, "/0", &object);
+    verify_rust_rlib(&archive).unwrap();
+    let mut duplicate = archive.clone();
+    append(&mut duplicate, "/0", &object);
+    assert!(verify_rust_rlib(&duplicate).is_err());
+    let mut bad_offset = archive.clone();
+    let last_header = bad_offset.len() - object.len() - 60;
+    bad_offset[last_header + 1] = b'1';
+    assert!(verify_rust_rlib(&bad_offset).is_err());
+    let mut bad_padding = archive.clone();
+    bad_padding[8 + 60 + b"long-unit.rcgu.o/\n".len()] = 0;
+    assert!(verify_rust_rlib(&bad_padding).is_err());
+    let mut empty_names = b"!<arch>\n".to_vec();
+    append(&mut empty_names, "//", b"");
+    empty_names.extend_from_slice(&archive[8..]);
+    assert!(verify_rust_rlib(&empty_names).is_err());
 }

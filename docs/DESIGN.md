@@ -1374,7 +1374,7 @@ Always local (passthrough, no node contact):
 - `--crate-type` contains `dylib`, `cdylib` or `staticlib`. Binary and test-harness invocations stay local unless their explicit emit list contains only `metadata` and/or `dep-info`, or they satisfy the opt-in executable profile below; omitted emits imply linking.
 - `--emit` contains anything besides `dep-info`, `metadata`, `link`.
 - `-C incremental=...` unless `config.toml` `remote_incremental = "strip"` (then the flag is removed for the remote run; P1 default `"local"`).
-- Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
+- Any `-C` key outside the allow-list (CF-19): `opt-level`, `debuginfo`, `debug-assertions`, `overflow-checks`, `codegen-units`, `panic`, `strip`, `lto`, `embed-bitcode`, `split-debuginfo`, `metadata`, `extra-filename`, `prefer-dynamic`, `target-feature`, `target-cpu` (not `native`), `relocation-model`, `code-model`, `force-frame-pointers`, `force-unwind-tables`, `symbol-mangling-version`, `link-dead-code`, `linker`, `linker-flavor`, `link-arg`, `link-args`, `no-vectorize-loops`, `no-vectorize-slp`. That is what cargo passes for its profiles (checked against `cargo build -v` of `tests/fixture`) plus the code-generation switches users put into `RUSTFLAGS`. `instrument-coverage`, `llvm-args`, `remark`, `passes`, `save-temps`, `ar`, `dlltool` and every future key stay local until they are added on purpose.
 - `-C target-cpu=native`, `-C profile-generate`, `-C profile-use`, `-Z` flags not on the allow list (P1 allow list: empty), `--sysroot`, unknown flags that take a path.
 - With the submitting node's `proc_macro_policy = "strict"`, any crate whose recorded dependency closure contains a proc-macro library (section 16). This check runs before cache lookup, even when caching is off.
 - Crate-type `proc-macro` or jobs with a proc-macro dependency when no same-host peer is available (the wrapper or dependency-closure preparation marks the job `needs_host = true`). The executor independently refuses a different host when the flag is set, the invocation builds a proc macro, or a shipped input has a dynamic library extension that can contain a proc macro.
@@ -1401,6 +1401,25 @@ original type, `--test`, emit flags, inputs and environment in the existing key;
 worktree sharing stays restricted to plain `lib`/`rlib` jobs. Protocol 14 prevents
 newly eligible jobs from being sent to older peers. The wire shapes and result
 cache format are unchanged.
+
+**Vectorization switches.** Ordinary library jobs may carry
+`-C no-vectorize-loops` and `-C no-vectorize-slp`, separately or together.
+These stable switches disable LLVM optimization passes without reading extra
+files, invoking another program or adding outputs. The shared argument grammar
+handles separate and attached `-C` and `--codegen` spellings, preserving their
+order and text. The classifier and executing-peer guard independently reject
+any explicit value, including an empty `key=`, as rustc 1.100 does. Mapped paths
+cannot occupy these value positions. The existing output, dependency, target,
+environment and proc-macro restrictions still apply; the controlled executable
+profile's separate allow-list is unchanged.
+
+The CF-28 authenticated two-node regression compares complete `.rlib`, `.rmeta`
+and dep-info hashes with independent local rustc runs at identical client paths
+for each switch and their combination. It checks exact replay and verifies that
+changing the switches or source forces a new peer compilation. Original flag
+spellings remain in the existing result key; no wire or cache-format change is
+needed. This evidence covers loopback Rust 1.100 on the test host; it does not
+measure performance or validate arbitrary LLVM options.
 
 **Controlled executable linking.** `remote_linking = false` is
 the default. Opting in on submitting and executing nodes enables a controlled
@@ -1430,6 +1449,33 @@ than accepted from timestamp-only caches; profile verification precedes opening
 the wrapper IPC connection. An unavailable verified linker is refused, never
 replaced by a default linker. The archive and input materialization remain inside
 the owned job directory and are cleaned up after execution.
+
+Executable artifact-contract prerequisite (Batch 3): the classifier validates
+an exact, complete, bounded output plan. The executor and submitting node each
+reconstruct that plan from the invocation, without trusting a peer output manifest
+or adding a wire field. Plans require 1–64 normalized file destinations, with
+dep-info included when requested; mixed path styles, roots, file/directory overlap
+and Windows case/normalization collisions are refused. The existing sandbox
+collision-key policy supplies conservative normalization checks. Before execution
+or receipt, outputs must lie below the invocation's output directory and must not
+collide with primary or shipped inputs.
+
+Each planned destination may be announced once. Unexpected companions and repeated
+announcements (including identical bytes) are refused before staging; aliases of
+an expected Windows filename do not authorize an extra output. The executor
+requires all planned outputs before a successful Exit. Independently, the submitter
+requires all transfers to finish and the full set to be present before offering
+any publication or artifact notice, including dep-info labeled early. Failed,
+incomplete, interrupted or ambiguous results drop their owned staging files and
+use the existing counted fallback. Publication remains wrapper-owned and atomic
+per file; a filesystem publication failure can still require a local overwrite.
+Failed-link artifact notices are discarded while diagnostic lines remain.
+Library/proc-macro pipelining remains unchanged. Regressions cover failed, incomplete,
+duplicate, case-alias and PDB/LIB/EXP results, staging cleanup and complete-set
+publication ordering, plus bounded plans and input/destination collisions.
+This is artifact-set enforcement, not a PE/PDB content validator: debug/export
+profiles remain local, executable result caching stays disabled, and TLS, process
+ownership, cancellation and timeouts are unchanged.
 
 Debug/companion investigation (Rust 1.100.0, LLVM 23.1.5):
 `pwsh -NoProfile -File scripts/probe-msvc-debug-companions.ps1` independently
@@ -1463,7 +1509,17 @@ records fall back locally; a proc macro anywhere in the closure stays local rega
 of the general proc-macro policy. During materialization the executor inspects bounded
 rlib archives and admits only metadata (`lib.rmeta`/`lib.rmeta-link`), archive indexes/name tables and Rust codegen-unit
 objects (`.rcgu.o`), rejecting bundled native objects/archives, thin archives and unknown
-formats. Dependency hashes authorize only `.rlib` linker inputs, never `.lib` inputs.
+formats. The compiler library structurally checks each codegen object as standard
+AMD64 COFF: at most 256 MiB, 4096 sections, one million symbol slots and one
+million relocations, and a 16 MiB string table, with bounded names,
+section/symbol/relocation ranges and auxiliary symbol counts. Headers and file-backed ranges must not overlap; missing data,
+invalid relocation references and nonempty `.drectve` payloads are refused, even
+when the section name comes from the string table. Bigobj/import objects, PE
+images, extended relocation counts and obsolete line records stay local. Archive
+name boundaries, duplicate members and padding are checked within the existing
+archive budgets. These checks establish structure, not the origin of a renamed
+object or completeness of its native dependencies. Dependency hashes authorize
+only `.rlib` linker inputs, never `.lib` inputs.
 Source-level native link attributes still require libraries from the verified installation.
 No wire fields or protocol version change is needed: existing hashed inputs carry the closure.
 
@@ -1484,11 +1540,12 @@ Its links succeed, the worker links fail, and rustc dep-info does not name the
 companion. `-RequireReady` deliberately fails this readiness gate. The executable
 rlib guard still rejects both plain and directive-bearing native members; the
 regression is mutation-tested against admitting `native.obj`. Supporting even a
-narrow COFF subset requires structural validation of machine/type, sections and
-directives (including directives requesting other libraries/files), complete
-content-addressed input planning, and provenance checks for extracted members in
-the reproduction archive. A filename or sandbox location alone establishes none
-of these. No native archive/search flag, proc-macro or debug-companion admission,
+narrow COFF subset still requires complete content-addressed input planning and
+provenance checks for bundled/extracted members in the reproduction archive.
+The bounded standard-AMD64 structural check above is an implemented prerequisite;
+it refuses all nonempty directives rather than resolving requested libraries or
+files. It does not validate broader COFF variants or complete native closure.
+A filename or sandbox location alone establishes none of these. No native archive/search flag, proc-macro or debug-companion admission,
 cache policy or protocol changes are made. The authenticated loopback chain
 additionally calls `GetCurrentProcessId` via a source-level `kernel32` import;
 this exercises the existing verified SDK profile, not user-supplied libraries.
@@ -1521,9 +1578,12 @@ requests or attempts to borrow the executable profile. An authenticated two-node
 loopback regression delegates a Rust dependency but keeps archive assembly local
 on clean rebuilds, with no unused remote attempt and result caching disabled.
 
-Admission requires a bounded structural archive/COFF/directive validator and
-content-addressed provenance for all bundled/extracted members and transitive
-native inputs, an explicit archive-assembly/tool/environment profile (not merely
+The executable rlib guard now supplies a bounded archive/standard-AMD64 COFF
+structural prerequisite and rejects nonempty directives, including renamed
+`.rcgu.o` members. It does not validate staticlib assembly or admit native members.
+Staticlib admission still requires validation for its declared archive/COFF
+profile and content-addressed provenance for all bundled/extracted members and
+transitive native inputs, an explicit archive-assembly/tool/environment profile (not merely
 the final-link reproduction contract), complete bounded artifact publication,
 diagnostic/path equivalence, and independent local consumer tests using the
 declared native library set/SDK and supported driver. Unsupported directives,

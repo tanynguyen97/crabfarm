@@ -4,6 +4,8 @@ use anyhow::{Context, Result, ensure};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+mod coff;
+
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
 const MAX_FILES: usize = 4096;
 const MAX_FILE: u64 = 512 * 1024 * 1024;
@@ -438,13 +440,16 @@ pub fn is_rust_dependency(path: &crate::proto::ClientPath) -> bool {
 
 /// Reject bundled native objects/archives, thin archives and unfamiliar member
 /// formats. Ordinary rustc rlibs contain metadata and Rust codegen-unit objects.
-/// This is a conservative format check, not a way to trust unrecorded artifacts.
+/// Codegen objects must be bounded standard AMD64 COFF without nonempty linker
+/// directives. This does not establish provenance or a complete native closure.
 pub fn verify_rust_rlib(bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() as u64 <= MAX_FILE, "rlib exceeds size limit");
     ensure!(bytes.starts_with(b"!<arch>\n"), "unsupported Rust archive");
     let mut offset = 8usize;
     let mut names = &b""[..];
     let mut metadata = false;
+    let mut names_seen = false;
+    let mut members = std::collections::HashSet::new();
     let mut count = 0;
     while offset < bytes.len() {
         count += 1;
@@ -453,22 +458,32 @@ pub fn verify_rust_rlib(bytes: &[u8]) -> Result<()> {
             .get(offset..offset + 60)
             .context("truncated rlib header")?;
         ensure!(&header[58..] == b"`\n", "invalid rlib header");
-        let size: usize = std::str::from_utf8(&header[48..58])?.trim().parse()?;
+        let size_field = std::str::from_utf8(&header[48..58])?.trim();
+        ensure!(
+            !size_field.is_empty() && size_field.bytes().all(|b| b.is_ascii_digit()),
+            "invalid rlib member size"
+        );
+        let size: usize = size_field.parse()?;
         offset += 60;
         let end = offset.checked_add(size).context("rlib size overflow")?;
         let data = bytes.get(offset..end).context("truncated rlib member")?;
         let raw = std::str::from_utf8(&header[..16])?.trim();
         if raw == "//" {
-            ensure!(
-                names.is_empty() && size <= 1024 * 1024,
-                "invalid rlib names"
-            );
+            ensure!(!names_seen && size <= 1024 * 1024, "invalid rlib names");
+            names_seen = true;
             names = data;
         } else if !matches!(raw, "/" | "/SYM64/") {
             let name = if let Some(index) = raw.strip_prefix('/') {
                 let index: usize = index.parse()?;
+                ensure!(
+                    index == 0
+                        || names.get(index.wrapping_sub(1)) == Some(&0)
+                        || (index >= 2 && names.get(index - 2..index) == Some(b"/\n")),
+                    "invalid rlib name boundary"
+                );
                 let tail = names.get(index..).context("invalid rlib name offset")?;
                 // COFF long names are NUL-terminated; GNU archives use `/\n`.
+                let tail = &tail[..tail.len().min(4098)];
                 let length = tail
                     .iter()
                     .position(|b| *b == 0)
@@ -478,7 +493,15 @@ pub fn verify_rust_rlib(bytes: &[u8]) -> Result<()> {
             } else {
                 raw.strip_suffix('/').unwrap_or(raw)
             };
-            ensure!(!name.contains(['/', '\\']), "invalid rlib member path");
+            ensure!(
+                !name.is_empty()
+                    && name.len() <= 4096
+                    && !name.contains(['/', '\\', '\0'])
+                    && name != "."
+                    && name != "..",
+                "invalid rlib member path"
+            );
+            ensure!(members.insert(name), "duplicate rlib member");
             if name == "lib.rmeta" {
                 ensure!(!metadata, "duplicate rlib metadata");
                 metadata = true;
@@ -487,10 +510,15 @@ pub fn verify_rust_rlib(bytes: &[u8]) -> Result<()> {
                     name.ends_with(".rcgu.o"),
                     "bundled native or unsupported rlib member"
                 );
+                coff::verify(data)?;
             }
         }
         offset = end.checked_add(size % 2).context("rlib size overflow")?;
         ensure!(offset <= bytes.len(), "truncated rlib padding");
+        ensure!(
+            size.is_multiple_of(2) || bytes.get(end) == Some(&b'\n'),
+            "invalid rlib padding"
+        );
     }
     ensure!(metadata, "missing rlib metadata");
     Ok(())

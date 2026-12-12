@@ -132,8 +132,15 @@ build scripts are outside the observed rustc history. See
 - Implemented: CLI/UI fallback guidance explains the existing incremental-strip
   option as an explicit choice and warns about its local incremental reuse cost.
   Remaining measurement: quantify the loss of local incremental reuse.
-- Expand supported flags only with argument parsing, peer guard checks and
-  equivalence evidence for each addition.
+- Implemented: ordinary libraries accept the stable `-C no-vectorize-loops`
+  and `-C no-vectorize-slp` switches, independently or together. Complete short/
+  long argument parsing preserves spelling and order; classifier and peer guard
+  reject explicit values and forged paths. An authenticated loopback fixture
+  compares rlib, metadata and dep-info with independent local compilation and
+  checks exact replay plus flag/source invalidation. See
+  [DESIGN.md section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
+- Expand further supported flags only with argument parsing, peer guard checks
+  and equivalence evidence for each addition.
 
 Acceptance: representative workspace/debug and generated-input fixtures newly
 run remotely, changed inputs invalidate reuse, and missing or changed dependency
@@ -227,6 +234,21 @@ runtime behavior is expanded. The script retains manifests/files for debugger
 inspection and bounds each owned child to 120 seconds. It is an independent
 single-machine probe, not a farm/Cargo/debugger equivalence test.
 
+Implemented bounded prerequisite: executable artifact plans are now exact,
+complete and limited to 64 normalized destinations. The classifier rejects
+colliding destinations; executor and submitter reconstruct the plan independently
+and reject input/output overlap. Duplicate announcements, aliases, missing files
+and unexpected PDB/LIB/EXP companions cannot publish a result. The submitter holds
+all link artifact notices (including early dep-info) until every required transfer
+has finished successfully; rejected results clean up owned staging files and
+failed links discard artifact notices while retaining diagnostics. A new
+receiver regression failed on the old missing-output acceptance and passes on the
+fix, with complete-result publication ordering and rejection cases. Plan tests
+cover size limits and Windows case/normalization and file/directory collisions.
+This implements safe artifact-set handling for the existing no-debug profile;
+it does not admit debug or export flags or validate PE/PDB contents. Existing
+`-o` and explicit emit-path restrictions remain local, and link caches stay off.
+
 Exact blocker: no demonstrated canonicalization of the linker's physical and
 random temporary debug records, nor structural PE/PDB identity and local
 source-debugging validation. Do not copy the proc-macro PDB/EXP exemptions into
@@ -247,8 +269,16 @@ archive member listings, reproduction archives and diagnostics. A real-object
 regression fails if `native.obj` is naively allowed, and the authenticated chain
 fixture exercises an existing-profile SDK import (`GetCurrentProcessId`).
 
-Exact blocker: no structural, bounded COFF/directive validator or complete
-hashed native-input contract/provenance for members extracted by rustc. Do not
+Implemented prerequisite: the compiler library now checks `.rcgu.o` contents as
+bounded standard AMD64 COFF, including section/symbol/relocation ranges, auxiliary
+symbol counts and long section names. Nonempty `.drectve` payloads are rejected;
+renaming a directive-bearing object to rustc's suffix cannot bypass this check.
+Archive names, duplicate members and padding are also checked. Synthetic malformed
+fixtures and a compiler-produced Rust rlib cover the accepted structural subset;
+the renamed-object regression fails on the prior suffix-only guard.
+
+Exact blocker: no complete hashed native-input contract/provenance for bundled or
+extracted members, directive closure, or validated broader COFF profile. Do not
 admit arbitrary `.obj`/`.o` names, trust location in the sandbox as provenance,
 or treat a successful plain-object run as coverage. Keep native bundling, unknown
 inputs, proc macros and debug companions local and executable caching disabled.
@@ -317,8 +347,11 @@ consumer fails. `-RequireReady` intentionally fails. Keep production staticlib
 classification/peer guards and cache restrictions unchanged. Mutation-tested
 regressions reject borrowing the executable profile; authenticated loopback
 clean builds delegate only the Rust dependency, never the staticlib attempt.
-Next acceptance requires bounded archive/COFF/directive validation, complete
-hashed native/member provenance and consumer closure, a verified archive assembly
+The bounded archive/standard-AMD64 COFF checks in Batch 3 are an implemented
+prerequisite in the executable rlib guard, with nonempty directives refused. They
+do not validate staticlib assembly or expand native admission. Next acceptance
+still requires validation of the declared archive/COFF profile, complete hashed
+native/member provenance and consumer closure, a verified archive assembly
 tool/environment contract, complete artifact planning/publication and supported
 local consumer/diagnostic equivalence. Unknown native inputs, debug/LTO variants
 and unsupported profiles stay local. See DESIGN section 5 for the precise gate.
