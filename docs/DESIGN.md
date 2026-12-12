@@ -609,13 +609,13 @@ instantaneous samples, which can miss short jobs. Hovering a nonempty bar shows
 that interval's Local, Delegated and Serving peaks (or legacy samples), omitting
 zero-count series. Zero-count baselines, missing samples and gaps show no tooltip.
 Counts cover this node's work, not farm-wide utilization. Below the chart,
-Overview groups counters since node start into local routing decisions, accepted
-remote successes and jobs served for peers; remote fallbacks and nonzero remote
+Overview groups counters since node start within a single session card: local
+routing decisions, accepted remote successes and jobs served for peers; remote fallbacks and nonzero remote
 compiler exits; and cache hits and misses. Local decisions include retries and
 do not cover wrappers that bypass the node; served jobs include unsuccessful
 executions. Cache counts cover eligible lookups, and the groups may overlap, so
-they are not a total of unique jobs. A View activity button opens Activity even
-when live counters are unavailable. Activity history covers retained jobs from
+they are not a total of unique jobs. A View activity button at the bottom of
+the card opens Activity even when live counters are unavailable. Activity history covers retained jobs from
 the last seven days and can therefore differ from these session counters.
 Machines, Activity and the Settings subtabs carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,

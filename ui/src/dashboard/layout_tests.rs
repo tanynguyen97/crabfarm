@@ -1494,3 +1494,78 @@ fn back_to_top_appears_after_scrolling_and_can_be_clicked() {
         "back-to-top should hide after activation"
     );
 }
+
+#[test]
+fn overview_session_is_one_card_with_activity_last() {
+    let mut ui = fixture();
+    let snapshot = ui.state.snapshot.as_mut().unwrap();
+    snapshot.in_farm = true;
+    snapshot.running = true;
+    snapshot.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([0; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    let peer_id = crabfarm::proto::NodeId([1; 16]);
+    snapshot.peers.push((
+        crabfarm::proto::PeerInfo {
+            node_id: peer_id,
+            node_name: "peer".into(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        snapshot.local.clone(),
+    ));
+    snapshot.counters.push((
+        format!("reach.{}", peer_id.to_hex()),
+        crabfarm::node::Reach::Failing.code(),
+    ));
+    ui.rebuild();
+    let start = ui.blocks.iter().position(|block| matches!(block, Block::Text { content, .. } if content.text() == "Since this node started")).unwrap();
+    let activity = ui.blocks.iter().position(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "View activity" && matches!(action, Action::Tab(Tab::Activity)) && *enabled))).unwrap();
+    let attention = ui.blocks.iter().position(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::SettingsSection(SettingsSection::CargoRouting))))).unwrap();
+    assert!(
+        attention < start,
+        "connection guidance belongs with readiness"
+    );
+    assert_eq!(
+        activity + 1,
+        ui.blocks.len(),
+        "Activity is the final action"
+    );
+    let last_metric = ui
+        .blocks
+        .iter()
+        .rposition(|block| matches!(block, Block::MachineMetrics(_)))
+        .unwrap();
+    let renderer = styled_renderer();
+    let mut element = ui.render_blocks(&ui.blocks, false);
+    let mut tree = Tree::new(element.as_widget());
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, iced::Size::new(640., 2000.)),
+    );
+    assert_eq!(
+        node.children().len(),
+        5,
+        "title, description, readiness, chart, and a single session card"
+    );
+    assert!(
+        activity > last_metric,
+        "Activity belongs after the session metrics"
+    );
+    assert!(
+        ui.blocks[start + 1..activity]
+            .iter()
+            .all(|block| !matches!(block, Block::Text { size, .. } if *size == 20.)),
+        "subheadings must stay within the session card"
+    );
+}
