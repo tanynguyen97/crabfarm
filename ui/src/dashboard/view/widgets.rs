@@ -336,7 +336,7 @@ impl Dashboard {
                                 .style(style::card)
                                 .into()
                             } else {
-                                control.into()
+                                control
                             };
                         items = items.push(control);
                     }
