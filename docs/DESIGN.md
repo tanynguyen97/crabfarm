@@ -589,7 +589,7 @@ only pending worker/tray notifications or due status/cache/invitation deadlines
 wake iced. This avoids unchanged-tick widget rebuilds/redraws while preserving
 three-second status polling regardless of focus, inactive status-message/invitation
 expiry and prompt tray actions/worker replies. Window/key subscriptions forward only handled lifecycle
-events and Tab/Escape shortcuts. Activity pages contain up to 25 data rows to
+events and Tab/Escape shortcuts. Activity pages contain up to 500 data rows to
 bound selectable-editor layout/event work; paging still reaches all retained jobs.
 Disabled buttons are excluded from traversal. While a dialog is open, the entire
 background subtree, including selectable metadata, is excluded from keyboard
@@ -700,7 +700,8 @@ Normal page refreshes preserve selection in unchanged job metadata by identity.
 Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply
-to all retained history before pagination. The Per page selector offers 20, 50,
+to all retained history before pagination. Separate from the filters, the Per page selector
+appears with the pagination controls and offers 20, 50,
 100, 200 or 500 rows, defaulting to 20; changing it or a filter returns to the
 newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at
