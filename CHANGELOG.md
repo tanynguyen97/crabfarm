@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 1.1.6
+
+- Verify ordinary Rust dependency closures for remote MSVC linking:
+  explicitly mapped, content-addressed rlibs from the verified closure may
+  extend the linker library allow-list, while jobs carrying proc-macro
+  libraries remain ineligible for the executable linking profile.
+
+- Add a remembered Repositories tab to companion Settings: a machine-local
+  inventory that imports existing CLI routing opt-ins and runs explicit,
+  bounded Cargo check probes; probes never change routing, start a node or
+  install a compiler.
+
+- Start the node after every successful desktop update, even when it was
+  stopped beforehand; a failed replacement still attempts to restart a node
+  that was running.
+
+- Improve Overview metrics with separate local, remote and serving job
+  counts, remote failure and cache hit rates, move the connection test
+  explanation to a tooltip, and improve the appearance color palette layout.
+
+- Add a bounded physical-machine MSVC validation gate and probe scripts for
+  native link inputs, cdylib/dylib/staticlib artifacts, debug companions,
+  custom targets and the clippy driver, plus roadmap investigations of
+  learned placement, shared cache identity and batch input costs.
+
 ## 1.1.5
 
 - Interoperate with audited peer protocols 12 through 15 in both
