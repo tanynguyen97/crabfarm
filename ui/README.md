@@ -106,7 +106,11 @@ UI and return immediately to your terminal. Repeating the command restores the
 existing window, including one hidden in the desktop tray. Direct `crabfarm-ui`
 launches use the same singleton guard. Each executable/data-home pair has one
 instance; separate worktree builds or explicit `CRABFARM_HOME` values stay
-independent. Opening the UI does not start a node or change startup settings.
+independent. Opening the UI, including restoring it from the tray or launching it
+again, requests the companion daemon if a farm identity exists and the node is
+stopped. The UI checks readiness and reports a failed or unconfirmed start.
+Stopping the node does not cause status polling to restart it. Opening the UI
+does not change sign-in startup settings.
 
 ### Crash diagnostics
 
@@ -319,13 +323,14 @@ the x86-64 setup; ARM64 portable archives remain manual.
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
   show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
-   `activity.json` in the node data directory; the UI shows 25 jobs per page in
+   `activity.json` in the node data directory; the UI defaults to 20 jobs per page,
+   with 50, 100, 200 and 500 also available through Per page, in
    a compact, column-aligned table that fits the card without horizontal scrolling
    (narrow cells truncate and long local reasons use a smaller size).
    Crate-name search, destination/status dropdowns and Clear filters share one
    row (scroll horizontally in narrow windows). Search is case-insensitive; filters apply
    to all retained jobs before pagination. Changing filters returns to the newest
-   matching page; Clear filters restores the full history.
+   matching page; changing Per page also returns to the first page. Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
   A grouped horizontal bar chart compares Remote (sent to peers), Local (own
   compiles) and Serving (compiled here for peers) on one seconds-per-job scale.
@@ -383,8 +388,9 @@ the x86-64 setup; ARM64 portable archives remain manual.
   the node first, enter a code from the destination farm's creator, then confirm
   **Leave and join**. The old identity is backed up under `left-farms`; if joining
   fails it is not restored automatically. Leaving the creator also removes its
-  ability to issue invitations for the old farm. Startup settings are unchanged,
-  and the node is not started automatically.
+  ability to issue invitations for the old farm. Startup settings are unchanged.
+  Creating or joining a farm does not start the node; opening the UI later
+  requests it when it is stopped.
   Invitations are available in Machines and emphasized in Overview while no remote
   machines are connected. The dialog explains setup/creator requirements rather
   than disabling its entry button. Codes can be generated before starting the

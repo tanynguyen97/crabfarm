@@ -10,8 +10,7 @@ use iced::{
 };
 use zeroize::Zeroizing;
 
-// Bound layout/event work for selectable cells; all retained jobs remain pageable.
-pub(super) const ACTIVITY_PAGE_SIZE: usize = 25;
+const ACTIVITY_PAGE_SIZES: [usize; 5] = [20, 50, 100, 200, 500];
 
 impl Dashboard {
     pub(super) fn activity_filters(&self, interactive: bool) -> Element<'_, Message> {
@@ -52,6 +51,20 @@ impl Dashboard {
         .width(150)
         .style(style::dropdown)
         .menu_style(style::dropdown_menu);
+        let page_sizes = if interactive {
+            &ACTIVITY_PAGE_SIZES[..]
+        } else {
+            &[]
+        };
+        let page_size = pick_list(page_sizes, Some(self.activity_page_size), |size| {
+            Message::Act(Action::ActivityPageSize(size))
+        })
+        .text_size(style::BODY_SIZE)
+        .font(style::BODY)
+        .padding([10, 12])
+        .width(100)
+        .style(style::dropdown)
+        .menu_style(style::dropdown_menu);
         let message = interactive.then_some(Message::Act(Action::ClearFilters));
         let clear = button(
             text("Clear filters")
@@ -66,6 +79,8 @@ impl Dashboard {
                 search,
                 destination,
                 status,
+                text("Per page").size(style::BODY_SIZE).font(style::BODY),
+                page_size,
                 super::super::keyboard_button::wrap(
                     clear,
                     "clear-activity-filters".into(),
@@ -93,7 +108,7 @@ impl Dashboard {
         {
             b.push(Block::ActivityFilters);
             let filtered = self.filters.apply(jobs, &self.search);
-            let pages = filtered.len().div_ceil(ACTIVITY_PAGE_SIZE).max(1);
+            let pages = filtered.len().div_ceil(self.activity_page_size).max(1);
             let index = self.activity_page.min(pages - 1);
             note(
                 b,
@@ -141,8 +156,8 @@ impl Dashboard {
             let now_unix_ms = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
             for job in filtered
                 .into_iter()
-                .skip(index * ACTIVITY_PAGE_SIZE)
-                .take(ACTIVITY_PAGE_SIZE)
+                .skip(index * self.activity_page_size)
+                .take(self.activity_page_size)
             {
                 let destination = match job.destination {
                     Some(
