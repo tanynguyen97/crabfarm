@@ -227,6 +227,21 @@ runtime behavior is expanded. The script retains manifests/files for debugger
 inspection and bounds each owned child to 120 seconds. It is an independent
 single-machine probe, not a farm/Cargo/debugger equivalence test.
 
+Implemented bounded prerequisite: executable artifact plans are now exact,
+complete and limited to 64 normalized destinations. The classifier rejects
+colliding destinations; executor and submitter reconstruct the plan independently
+and reject input/output overlap. Duplicate announcements, aliases, missing files
+and unexpected PDB/LIB/EXP companions cannot publish a result. The submitter holds
+all link artifact notices (including early dep-info) until every required transfer
+has finished successfully; rejected results clean up owned staging files and
+failed links discard artifact notices while retaining diagnostics. A new
+receiver regression failed on the old missing-output acceptance and passes on the
+fix, with complete-result publication ordering and rejection cases. Plan tests
+cover size limits and Windows case/normalization and file/directory collisions.
+This implements safe artifact-set handling for the existing no-debug profile;
+it does not admit debug or export flags or validate PE/PDB contents. Existing
+`-o` and explicit emit-path restrictions remain local, and link caches stay off.
+
 Exact blocker: no demonstrated canonicalization of the linker's physical and
 random temporary debug records, nor structural PE/PDB identity and local
 source-debugging validation. Do not copy the proc-macro PDB/EXP exemptions into

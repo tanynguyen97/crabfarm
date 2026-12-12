@@ -21,6 +21,7 @@ pub use environment::{
     APPLE_DEPLOYMENT_VARS, MAX_BUILD_ENV, MAX_BUILD_ENV_NAME, build_env_name_ok, design_env,
     env_name_eq, env_name_key, extra_env_name_ok, validate_env,
 };
+pub(crate) use limits::collision_key;
 pub use limits::{MAX_DIRS, MAX_INPUT_FILES, MAX_MATERIALIZED_BYTES, check_caps, check_collisions};
 
 /// What the executing node decides on its own, never what the job says.
