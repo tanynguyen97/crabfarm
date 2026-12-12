@@ -275,6 +275,9 @@ impl Dashboard {
                             _ => false,
                         };
                         let role = match action {
+                            Action::Confirm(Confirmation::RepositoryTest(_, _)) => {
+                                style::Role::Secondary
+                            }
                             Action::Theme(_)
                             | Action::Accent(_)
                             | Action::CacheMode(_)

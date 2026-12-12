@@ -295,6 +295,13 @@ Management persists checked Git repositories in a private machine-home inventory
 deduplicated by canonical Git common directory, and imports existing CLI routing
 registrations. Disabled entries remain remembered; unavailable paths are labeled
 without silently changing their registrations. The inventory refreshes with status.
+The tab presents repository-name cards with selectable readable absolute paths,
+availability/routing badges, selection and per-repository probe results. Windows
+verbatim drive/UNC prefixes are normalized for display and the folder/selection
+input only; canonical persisted identities are unchanged. Repository selection
+and routing controls precede machine-wide maintenance and dispatcher settings.
+Inventory counts distinguish enabled registrations from unavailable locations;
+disabled probe controls explain how to enable routing or select an existing path.
 Each available enabled repository offers explicit confirmed Cargo checks
 and a tiny no-std demo in a temporary detached, no-checkout Git worktree. Probes
 use the companion `crabfarm cargo`, fresh temporary outputs, offline dependencies,

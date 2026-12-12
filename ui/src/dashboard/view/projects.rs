@@ -1,8 +1,9 @@
 //! Cargo routing, project setup and diagnostic metadata.
 
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Block, Dashboard, Input};
-use super::pages::buttons;
+use super::super::{Action, Badge, Block, Dashboard, Input};
+use super::machines::Tone;
+use super::pages::{buttons, display_path};
 use crate::state::Confirmation;
 
 impl Dashboard {
@@ -10,34 +11,72 @@ impl Dashboard {
         let s = &self.state;
         let enabled = !s.busy;
         if matches!(s.tab, crate::model::Tab::Repositories) {
-            heading(b, "Remembered repositories");
+            heading(b, "Repository inventory");
             note(
                 b,
-                "Valid repositories checked here and existing enabled repositories are remembered on this machine. Test actions may run trusted build scripts and use fresh, temporary outputs (120-second limit). Local fallback is allowed and is not reported as remote success.",
+                "Repositories are remembered on this machine. Enable routing per repository, then run an explicit compile check when you need to verify it.",
             );
             if let Some(snapshot) = &s.snapshot {
                 if snapshot.repositories.is_empty() {
                     note(
                         b,
-                        "No remembered repositories yet. Choose a repository below to check it.",
+                        "No repositories remembered yet. Choose a trusted repository or worktree below to add one.",
+                    );
+                } else {
+                    let total = snapshot.repositories.len();
+                    let enabled_count = snapshot.repositories.iter().filter(|r| r.enabled).count();
+                    let unavailable = snapshot
+                        .repositories
+                        .iter()
+                        .filter(|r| !r.available)
+                        .count();
+                    note(
+                        b,
+                        format!(
+                            "{total} remembered · {enabled_count} enabled · {unavailable} unavailable"
+                        ),
                     );
                 }
                 for (index, repository) in snapshot.repositories.iter().enumerate() {
-                    heading(b, &repository.path.display().to_string());
+                    let name = repository
+                        .path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("Repository");
+                    heading(b, name);
+                    note(b, display_path(&repository.path));
+                    if self.selected_repository().is_some_and(|selected| {
+                        display_path(&selected) == display_path(&repository.path)
+                    }) {
+                        b.push(Block::Badges(vec![Badge::Local("Selected")]));
+                    }
+                    let (label, tone) = if !repository.available {
+                        ("Unavailable", Tone::Attention)
+                    } else if repository.enabled {
+                        ("Routing enabled", Tone::Success)
+                    } else {
+                        ("Routing disabled", Tone::Neutral)
+                    };
+                    b.push(Block::Badges(vec![Badge::Status(label, tone)]));
                     note(
                         b,
                         if !repository.available {
-                            "Unavailable · choose an existing worktree to check again"
+                            "Unavailable · choose an existing repository or worktree to check again"
                         } else if repository.enabled {
                             "Enabled for Cargo routing"
                         } else {
-                            "Checked Git repository · routing disabled"
+                            "Enable routing to run compile tests. Select this repository to manage routing below."
                         },
                     );
                     buttons(
                         b,
                         vec![
-                            ("Manage", Action::SelectRepository(index), enabled),
+                            (
+                                "Select repository",
+                                Action::SelectRepository(index),
+                                enabled,
+                            ),
                             (
                                 "Test repository…",
                                 Action::Confirm(Confirmation::RepositoryTest(index, false)),
@@ -54,6 +93,10 @@ impl Dashboard {
                         note(b, *message);
                     }
                 }
+                note(
+                    b,
+                    "Compile tests use fresh temporary outputs with a 120-second limit and may run trusted build scripts. Local fallback is allowed; a passing test is not proof of remote execution. See Activity for actual routing.",
+                );
             } else {
                 note(
                     b,
@@ -66,87 +109,12 @@ impl Dashboard {
             .iter()
             .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
             .count();
-        let route_attention = self.selected_repository().is_some()
-            && s.routing.as_ref().is_some_and(|r| {
-                !r.installed || !r.on_path || !r.registered || r.bypassed || r.common_dir.is_none()
-            });
-        heading(
-            b,
-            if !s.checked {
-                "Keep your setup ready"
-            } else if issues > 0 || route_attention {
-                "Setup needs attention"
-            } else {
-                "Checks passed"
-            },
-        );
-        note(
-            b,
-            if s.maintenance_message.is_empty() {
-                "Check setup, apply supported fixes and verify the result in one step."
-            } else {
-                &s.maintenance_message
-            },
-        );
-        buttons(
-            b,
-            vec![(
-                if s.busy {
-                    "Working…"
-                } else if self.selected_repository().is_some() {
-                    "Set up & repair"
-                } else {
-                    "Run maintenance"
-                },
-                Action::Maintenance,
-                enabled,
-            )],
-        );
-        note(
-            b,
-            "Starts the farm node if needed and clears temporary connection delays.",
-        );
-        if s.snapshot
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.in_farm)
-        {
-            note(b, "Create or join a farm to finish setup.");
-            buttons(b, vec![("Create or join farm…", Action::Setup, enabled)]);
-        }
-        heading(b, "Cargo dispatcher");
-        note(
-            b,
-            "The dispatcher connects Cargo to Crabfarm on this machine. Repositories opt in separately below. Removing it stops dispatcher routing for all repositories but keeps their registrations saved.",
-        );
-        buttons(
-            b,
-            vec![
-                (
-                    "Install dispatcher…",
-                    Action::Confirm(Confirmation::RouteInstall(true)),
-                    enabled,
-                ),
-                (
-                    "Remove dispatcher…",
-                    Action::Confirm(Confirmation::RouteInstall(false)),
-                    enabled,
-                ),
-            ],
-        );
-        note(
-            b,
-            if cfg!(windows) {
-                "Installation updates user PATH. Restart terminals and this app afterward."
-            } else {
-                "After installation, add the dispatcher to your shell PATH using the printed instructions."
-            },
-        );
-        heading(b, "Repository");
+        heading(b, "Choose a repository");
         b.push(Block::Input(Input::Project, "Repository or worktree path"));
         buttons(b, vec![("Choose folder…", Action::Browse, enabled)]);
         note(
             b,
-            "Choose a trusted Git repository or worktree. This setting covers all its current and future worktrees on this machine. No project files change.",
+            "Choose a trusted Git repository or worktree. Checking remembers it; enabling routing covers all its current and future worktrees on this machine. No project files change.",
         );
         if self.selected_repository().is_some() {
             match &s.routing {
@@ -210,16 +178,7 @@ impl Dashboard {
                 "Optional: choose a repository to view or change its routing status.",
             );
         }
-        if self.selected_repository().is_some() {
-            note(
-                b,
-                if cfg!(windows) {
-                    "Updates user PATH if installation is needed. Restart terminals and this app afterward."
-                } else {
-                    "If installation is needed, add the Cargo dispatcher to your shell PATH (see details)."
-                },
-            );
-        }
+        self.compose_repository_setup(b, issues);
         heading(b, "Setup checks");
         if s.checked {
             note(
@@ -295,5 +254,85 @@ impl Dashboard {
                 "Run crabfarm route install in your terminal to see the PATH line for your shell profile.",
             );
         }
+    }
+
+    fn compose_repository_setup(&self, b: &mut Vec<Block>, issues: usize) {
+        let s = &self.state;
+        let enabled = !s.busy;
+        let route_attention = self.selected_repository().is_some()
+            && s.routing.as_ref().is_some_and(|r| {
+                !r.installed || !r.on_path || !r.registered || r.bypassed || r.common_dir.is_none()
+            });
+        heading(
+            b,
+            if !s.checked {
+                "Keep your setup ready"
+            } else if issues > 0 || route_attention {
+                "Setup needs attention"
+            } else {
+                "Checks passed"
+            },
+        );
+        note(
+            b,
+            if s.maintenance_message.is_empty() {
+                "Check setup, apply supported fixes and verify the result in one step."
+            } else {
+                &s.maintenance_message
+            },
+        );
+        buttons(
+            b,
+            vec![(
+                if s.busy {
+                    "Working…"
+                } else if self.selected_repository().is_some() {
+                    "Set up & repair"
+                } else {
+                    "Run maintenance"
+                },
+                Action::Maintenance,
+                enabled,
+            )],
+        );
+        note(
+            b,
+            "Starts the farm node if needed and clears temporary connection delays.",
+        );
+        if s.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.in_farm)
+        {
+            note(b, "Create or join a farm to finish setup.");
+            buttons(b, vec![("Create or join farm…", Action::Setup, enabled)]);
+        }
+        heading(b, "Cargo dispatcher");
+        note(
+            b,
+            "Machine-wide Cargo integration. Repositories opt in separately above. Removing the dispatcher stops routing for all repositories but keeps their registrations saved.",
+        );
+        buttons(
+            b,
+            vec![
+                (
+                    "Install dispatcher…",
+                    Action::Confirm(Confirmation::RouteInstall(true)),
+                    enabled,
+                ),
+                (
+                    "Remove dispatcher…",
+                    Action::Confirm(Confirmation::RouteInstall(false)),
+                    enabled,
+                ),
+            ],
+        );
+        note(
+            b,
+            if cfg!(windows) {
+                "Installation updates user PATH. Restart terminals and this app afterward."
+            } else {
+                "After installation, add the dispatcher to your shell PATH using the printed instructions."
+            },
+        );
     }
 }
