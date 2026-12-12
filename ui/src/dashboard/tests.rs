@@ -47,6 +47,113 @@ fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing()
     ));
 }
 
+#[test]
+fn repositories_show_names_readable_paths_and_selection_before_machine_setup() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let mut saved = snapshot();
+    let path = if cfg!(windows) {
+        std::path::PathBuf::from(r"\\?\O:\CodingRepos\claude-code-mux")
+    } else {
+        std::path::PathBuf::from("/work/claude-code-mux")
+    };
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: path.clone(),
+        enabled: true,
+        available: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(ui.blocks.iter().any(|block| matches!(block,
+        Block::Text { content, size: 20., .. } if content.text() == "claude-code-mux"
+    )));
+    assert!(text.contains(&view::display_path(&path)));
+    if cfg!(windows) {
+        assert!(!text.contains(r"\\?\"));
+    }
+    assert!(text.find("Choose a repository").unwrap() < text.find("Cargo dispatcher").unwrap());
+    let _ = ui.update(Message::Act(Action::SelectRepository(0)));
+    assert_eq!(ui.project, view::display_path(&path));
+    assert!(page_text(&ui).contains("Selected"));
+    assert!(
+        requests.try_recv().is_err(),
+        "selection only schedules a read-only check"
+    );
+}
+
+#[test]
+fn repository_inventory_explains_disabled_tests_and_unknown_status() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Repositories;
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Repository inventory is unavailable"));
+    let mut saved = snapshot();
+    for (name, available, enabled) in [
+        ("disabled", true, false),
+        ("missing", false, true),
+        ("ready", true, true),
+    ] {
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: std::path::absolute(name).unwrap(),
+            available,
+            enabled,
+        });
+    }
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(text.contains("3 remembered · 2 enabled · 1 unavailable"));
+    assert!(text.contains("Enable routing to run compile tests"));
+    assert!(text.contains("choose an existing repository or worktree"));
+    for busy in [false, true] {
+        ui.state.busy = busy;
+        ui.rebuild();
+        let tests: Vec<_> = ui
+            .blocks
+            .iter()
+            .flat_map(|block| match block {
+                Block::Buttons(actions) => actions
+                    .iter()
+                    .filter_map(|(_, action, enabled)| {
+                        if let Action::Confirm(Confirmation::RepositoryTest(index, _)) = action {
+                            Some((*index, *enabled))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+                _ => vec![],
+            })
+            .collect();
+        assert_eq!(tests.len(), 6);
+        assert!(
+            tests
+                .iter()
+                .all(|(index, enabled)| *enabled == (*index == 2 && !busy))
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn repository_folder_selection_displays_readable_local_and_unc_paths() {
+    for (raw, readable) in [
+        (
+            r"\\?\O:\CodingRepos\claude-code-mux",
+            r"O:\CodingRepos\claude-code-mux",
+        ),
+        (
+            r"\\?\UNC\server\share\repository",
+            r"\\server\share\repository",
+        ),
+    ] {
+        let (mut ui, _) = fixture();
+        let _ = ui.update(Message::Folder(Some(raw.into())));
+        assert_eq!(ui.project, readable);
+    }
+}
+
 fn page_text(ui: &Dashboard) -> String {
     ui.blocks
         .iter()
@@ -695,7 +802,7 @@ fn changing_repository_clears_previous_readiness_and_findings() {
 }
 
 #[test]
-fn dispatcher_controls_are_visible_in_their_own_section_before_repository() {
+fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
     ui.settings_section = SettingsSection::CargoRouting;
@@ -715,6 +822,16 @@ fn dispatcher_controls_are_visible_in_their_own_section_before_repository() {
         .iter()
         .position(|block| matches!(block, Block::Input(Input::Project, _)))
         .unwrap();
+    let checks = ui
+        .blocks
+        .iter()
+        .position(|block| {
+            matches!(block,
+                Block::Text { content, .. } if content.text() == "Setup checks"
+            )
+        })
+        .unwrap();
+    assert!(repository < dispatcher);
     for install in [true, false] {
         let (index, enabled) = ui.blocks.iter().enumerate().find_map(|(index, block)| match block {
             Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
@@ -722,7 +839,7 @@ fn dispatcher_controls_are_visible_in_their_own_section_before_repository() {
             }),
             _ => None,
         }).expect("both dispatcher actions must always be visible");
-        assert!(index > dispatcher && index < repository);
+        assert!(index > dispatcher && index < checks);
         assert!(enabled);
     }
     assert!(requests.try_recv().is_err());
