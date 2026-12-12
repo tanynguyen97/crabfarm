@@ -84,6 +84,9 @@ impl Node {
         peer: NodeId,
         reverse: bool,
     ) {
+        let Some(_work) = self.update_idle.admit(&self.shutdown) else {
+            return;
+        };
         let started = Instant::now();
         let outcome = if let Ok(_permit) = self.machine_test_sem.try_acquire() {
             tokio::select! {

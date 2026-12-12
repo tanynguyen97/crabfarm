@@ -301,9 +301,10 @@ suffix. All other builds show `dev`, even with `--release`; missing Git metadata
 also defaults to `dev`. The channel is captured at build time.
 
 **Settings → Updates** checks stable releases automatically on complete stable
-builds using the sign-in data home, including portable and Cargo locations. Finish all builds and stop the node before installing an available
-update. You can install explicitly or opt in to automatic installation and UI
-restart when the node is stopped during the current session. Updates verify the
+builds using the sign-in data home, including portable and Cargo locations. You
+can install explicitly or opt in to automatic installation and UI restart when
+the node is stopped or has been idle for five minutes during the current session.
+The node checks for new work again before stopping. Updates verify the
 download, stage and replace the complete installation, and attempt to restore
 the previous files on failure. Portable builds replace the four Crabfarm binaries
 in their current folder without changing installer registration or unrelated files.

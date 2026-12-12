@@ -198,7 +198,7 @@ impl Dashboard {
             "Stable releases are checked automatically. Installing an update stops the node after you confirm, then restarts the node and UI when the update finishes. Update all farm machines when protocol versions change.",
         );
         b.push(Block::Checkbox {
-            label: "Automatically install when the node is stopped (this session)",
+            label: "Automatically install when the node is stopped or idle for 5 minutes (this session)",
             checked: self.updates.auto_install(),
             action: Action::AutoInstallUpdate(!self.updates.auto_install()),
             enabled: !self.updates.installing() && !self.updates.restart(),

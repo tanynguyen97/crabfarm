@@ -436,11 +436,17 @@ impl Dashboard {
                 }
                 if self.updates.auto_install()
                     && self.updates.can_install()
+                    && self.updates.auto_retry_ready()
                     && !self.state.busy
                     && self.state.dialog.is_none()
-                    && self.state.snapshot.as_ref().is_some_and(|s| !s.running)
+                    && self.state.snapshot.as_ref().is_some_and(|s| {
+                        !s.running
+                            || (s.local.is_some()
+                                && s.counter("update.idle_seconds")
+                                    >= crabfarm::proto::AUTO_UPDATE_IDLE_SECS)
+                    })
                 {
-                    self.updates.install(false);
+                    self.updates.install_automatic();
                     self.rebuild();
                 } else if changed
                     || (self.state.tab == Tab::Settings

@@ -104,6 +104,7 @@ pub async fn run(
     };
     let node = Arc::new(Node {
         tasks: crate::tasks::Tasks::new(shutdown.clone()),
+        update_idle: Arc::new(super::update_idle::UpdateIdle::new()),
         cleanup,
         ccache: std::sync::RwLock::new(ccache.map(Arc::new)),
         cache_ask_sem: Arc::new(Semaphore::new(crate::submitter::CACHE_ASK_CONCURRENCY)),

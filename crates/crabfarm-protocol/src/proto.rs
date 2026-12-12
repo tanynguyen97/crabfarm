@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
 pub const PROTO_VERSION: u16 = 15;
+/// Continuous node inactivity required before an automatic desktop update.
+pub const AUTO_UPDATE_IDLE_SECS: u64 = 5 * 60;
 /// Oldest audited peer execution contract (result ownership and diagnostics).
 pub const MIN_PEER_PROTO_VERSION: u16 = 12;
 
@@ -597,6 +599,8 @@ pub enum Message {
         path: ClientPath,
     },
     LocalArtifactChecked,
+    /// Authenticated local IPC: stop only after the automatic-update idle period.
+    ShutdownIfIdle,
 }
 
 /// Limits for metadata sent by the local-only library wrapper.
@@ -931,6 +935,7 @@ impl std::fmt::Debug for Message {
                 .finish(),
             Message::LocalArtifact { .. } => f.write_str("LocalArtifact"),
             Message::LocalArtifactChecked => f.write_str("LocalArtifactChecked"),
+            Message::ShutdownIfIdle => f.write_str("ShutdownIfIdle"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,
