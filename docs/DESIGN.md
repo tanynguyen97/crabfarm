@@ -981,9 +981,15 @@ installations. Last checked shows the relative time since the latest automatic o
 manual check, including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit
-installation or session-only opt-in installation when the node is stopped.
-The updater can stop a running node for a confirmed desktop update: shutdown
-cancels jobs, so the confirmation is explicit and an idle snapshot is not a sufficient drain guarantee. A
+installation or session-only opt-in installation when the node is stopped or has
+been idle for five minutes. The node tracks admitted local compiler sessions,
+remote reservations and machine tests, including queued and preparing work, and
+reports its continuous idle time. After staging, the automatic updater requests
+an authenticated idle shutdown; the node checks the five-minute interval and
+closes work admission atomically with shutdown. If work arrived during staging,
+the update is deferred and retried. Older nodes without this capability require a
+manual stop. The updater can also stop a running node for a confirmed desktop
+update: shutdown cancels jobs, so that confirmation is explicit. A
 per-installation file lock serializes CLI and UI updates. The desktop verifies
 downloads, stages the installer payload in a private update directory (NSIS
 `/STAGEDESKTOP` or `install.sh` into a staging bin directory), validates the CLI

@@ -63,6 +63,7 @@ pub(super) struct Updates {
     auto_install: bool,
     auto_restart: bool,
     supported: bool,
+    retry_auto_at: Instant,
 }
 
 impl Default for Updates {
@@ -78,6 +79,7 @@ impl Default for Updates {
             auto_install: false,
             auto_restart: false,
             supported: Self::supported(),
+            retry_auto_at: Instant::now(),
         }
     }
 }
@@ -105,6 +107,10 @@ impl Updates {
 
     pub(super) fn set_auto_install(&mut self, enabled: bool) {
         self.auto_install = enabled && self.supported;
+    }
+
+    pub(super) fn auto_retry_ready(&self) -> bool {
+        Instant::now() >= self.retry_auto_at
     }
 
     pub(super) fn can_install(&self) -> bool {
@@ -142,6 +148,14 @@ impl Updates {
     }
 
     pub(super) fn install(&mut self, stop_running_node: bool) {
+        self.start_install(stop_running_node, false);
+    }
+
+    pub(super) fn install_automatic(&mut self) {
+        self.start_install(false, true);
+    }
+
+    fn start_install(&mut self, stop_running_node: bool, automatic: bool) {
         if !self.supported || !self.can_install() {
             return;
         }
@@ -149,14 +163,22 @@ impl Updates {
             return;
         };
         self.message = "Preparing update…".into();
+        if automatic {
+            self.release = Some(release.clone());
+        }
         self.installing = true;
         self.auto_restart = true;
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
         std::thread::spawn(move || {
-            let result = update::apply_desktop(&release, stop_running_node, |p| {
+            let progress = |p| {
                 let _ = sender.send(Event::Progress(p));
-            });
+            };
+            let result = if automatic {
+                update::apply_desktop_automatic(&release, progress)
+            } else {
+                update::apply_desktop(&release, stop_running_node, progress)
+            };
             let _ = sender.send(Event::Installed(result));
         });
     }
@@ -201,8 +223,15 @@ impl Updates {
                 Ok(Event::Installed(result)) => {
                     self.receiver = None;
                     self.installing = false;
-                    self.auto_install = false;
+                    if !matches!(&result, Ok(UpdateOutcome::Deferred)) {
+                        self.auto_install = false;
+                        self.release = None;
+                    }
                     self.message = match result {
+                        Ok(UpdateOutcome::Deferred) => {
+                            self.retry_auto_at = Instant::now() + Duration::from_secs(30);
+                            "Update waiting for the node to be idle.".into()
+                        }
                         Ok(UpdateOutcome::Installed) => {
                             self.restart = true;
                             "Update installed. Restart crabfarm to use the new version.".into()

@@ -196,6 +196,8 @@ pub fn check_desktop() -> anyhow::Result<Option<Release>> {
 pub enum UpdateOutcome {
     Installed,
     NodeNotReady,
+    /// Work arrived during staging; retry once the node is idle again.
+    Deferred,
 }
 
 pub fn apply_desktop(
@@ -210,7 +212,39 @@ pub fn apply_desktop(
         bail!("desktop update is not supported");
     }
     desktop_assets(release)?;
-    apply_release(release, &this_install()?, true, stop_running_node, progress)
+    apply_release(
+        release,
+        &this_install()?,
+        true,
+        if stop_running_node {
+            StopPolicy::Confirmed
+        } else {
+            StopPolicy::Stopped
+        },
+        progress,
+    )
+}
+
+/// Automatic updates may stop the node only after a verified idle interval.
+pub fn apply_desktop_automatic(
+    release: &Release,
+    progress: impl FnMut(UpdateProgress),
+) -> anyhow::Result<UpdateOutcome> {
+    if !desktop_supported()
+        || release.version <= current_version()
+        || release.version.is_prerelease()
+    {
+        bail!("desktop update is not supported");
+    }
+    desktop_assets(release)?;
+    apply_release(release, &this_install()?, true, StopPolicy::Idle, progress)
+}
+
+#[derive(Clone, Copy)]
+enum StopPolicy {
+    Stopped,
+    Confirmed,
+    Idle,
 }
 
 fn this_update_directory() -> anyhow::Result<PathBuf> {
@@ -237,7 +271,7 @@ fn apply_release(
     release: &Release,
     kind: &InstallKind,
     desktop: bool,
-    stop_running_node: bool,
+    stop_policy: StopPolicy,
     mut progress: impl FnMut(UpdateProgress),
 ) -> anyhow::Result<UpdateOutcome> {
     let dir = this_update_directory()?;
@@ -263,7 +297,7 @@ fn apply_release(
         &data_dir,
         &work,
         desktop,
-        stop_running_node,
+        stop_policy,
         &mut progress,
     );
     // Preserve recovery files if installation failed.
@@ -314,11 +348,17 @@ pub fn run(opts: Options) -> anyhow::Result<i32> {
         dir.display()
     );
 
-    let outcome = apply_release(&rel, &kind, true, false, |stage| match stage {
-        UpdateProgress::Installing => println!("Installing update ..."),
-        UpdateProgress::Restarting => println!("Restarting node ..."),
-        _ => {}
-    })?;
+    let outcome = apply_release(
+        &rel,
+        &kind,
+        true,
+        StopPolicy::Stopped,
+        |stage| match stage {
+            UpdateProgress::Installing => println!("Installing update ..."),
+            UpdateProgress::Restarting => println!("Restarting node ..."),
+            _ => {}
+        },
+    )?;
     if outcome == UpdateOutcome::NodeNotReady {
         println!(
             "The update completed, but node startup was not confirmed. Check node status or run crabfarm doctor."
@@ -341,7 +381,7 @@ fn install(
     data_dir: &Path,
     work: &Path,
     desktop: bool,
-    stop_running_node: bool,
+    stop_policy: StopPolicy,
     progress: &mut impl FnMut(UpdateProgress),
 ) -> anyhow::Result<UpdateOutcome> {
     let sums_raw = get(
@@ -452,22 +492,43 @@ fn install(
         if cli_version(&staged, work)? != rel.version {
             bail!("staged CLI version does not match the release");
         }
-        let was_running = stop_running_node && crate::daemon::node_running(data_dir);
+        let was_running = crate::daemon::node_running(data_dir);
         if was_running {
-            crate::daemon::stop_node(data_dir, crate::daemon::STOP_TIMEOUT)?;
+            match stop_policy {
+                StopPolicy::Confirmed => {
+                    crate::daemon::stop_node(data_dir, crate::daemon::STOP_TIMEOUT)?;
+                }
+                StopPolicy::Idle => {
+                    if !crate::daemon::stop_node_if_idle(data_dir, crate::daemon::STOP_TIMEOUT)? {
+                        return Ok(UpdateOutcome::Deferred);
+                    }
+                }
+                StopPolicy::Stopped => {}
+            }
         }
         let result = (|| {
-            let _idle_guard = crabfarm_platform::node_lock::NodeLock::acquire(data_dir).context(
-                "stop the node after current builds finish before installing the update",
-            )?;
+            let _idle_guard =
+                match crabfarm_platform::node_lock::NodeLock::acquire(data_dir) {
+                    Ok(guard) => guard,
+                    Err(_) if matches!(stop_policy, StopPolicy::Idle) => {
+                        return Ok(UpdateOutcome::Deferred);
+                    }
+                    Err(error) => return Err(error).context(
+                        "stop the node after current builds finish before installing the update",
+                    ),
+                };
             progress(UpdateProgress::Installing);
             let backup = backup_files(dir, work, &names)?;
             install_files(dir, &staged, &backup, &names, || {
                 record_version(kind, &rel.version)
-            })
+            })?;
+            Ok(UpdateOutcome::Installed)
         })();
+        if matches!(result, Ok(UpdateOutcome::Deferred)) {
+            return result;
+        }
         if result.is_err() {
-            if was_running {
+            if was_running && !matches!(stop_policy, StopPolicy::Stopped) {
                 progress(UpdateProgress::Restarting);
                 let _ = crate::daemon::request_start(data_dir, &daemon);
             }
