@@ -454,6 +454,12 @@ pub(super) fn classify_inner(
             && !(o_path.is_some() && emits.len() != 1),
     };
 
+    if links_executable {
+        crate::artifacts::ExactOutputContract::new(&artifact_plan).map_err(|_| {
+            LocalClassification::new(LocalReason::Linking, "invalid executable output plan")
+        })?;
+    }
+
     Ok(RemoteCandidate {
         args: out,
         crate_name,

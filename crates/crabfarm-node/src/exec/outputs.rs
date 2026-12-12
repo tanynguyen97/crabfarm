@@ -109,6 +109,7 @@ pub(super) fn contains_bytes(hay: &[u8], needle: &[u8]) -> bool {
 pub(super) struct Emitter<'a> {
     pub(super) diagnostics: crabfarm_compiler::artifacts::DiagnosticBudget,
     pub(super) output_bytes: u64,
+    pub(super) contract: Option<crabfarm_compiler::artifacts::ExactOutputContract>,
     pub(super) cancel: &'a tokio_util::sync::CancellationToken,
     pub(super) deadline: tokio::time::Instant,
     pub(super) ctx: &'a ExecContext<'a>,
@@ -149,22 +150,8 @@ impl Emitter<'_> {
         path: ClientPath,
         mut data: Vec<u8>,
     ) -> anyhow::Result<()> {
-        if self.spec.link_profile.is_some() {
-            let args = crate::rustc_args::render_args(&self.spec.args, &|p| p.path.clone());
-            let candidate = crate::rustc_args::classify_typed(
-                &args,
-                &crate::rustc_args::ClassifyOptions {
-                    host_triple: &self.spec.toolchain.host,
-                    cwd: &self.spec.cwd.to_local(),
-                    style: self.spec.cwd.style,
-                    strip_incremental: false,
-                },
-            )
-            .map_err(|_| anyhow::anyhow!("invalid executable output plan"))?;
-            anyhow::ensure!(
-                candidate.artifacts.required.contains(&path),
-                "unexpected executable companion output"
-            );
+        if let Some(contract) = &mut self.contract {
+            contract.announce(&path)?;
         }
         self.output_bytes = self.output_bytes.saturating_add(data.len() as u64);
         anyhow::ensure!(
