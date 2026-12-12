@@ -300,6 +300,13 @@ Management persists checked Git repositories in a private machine-home inventory
 deduplicated by canonical Git common directory, and imports existing CLI routing
 registrations. Disabled entries remain remembered; unavailable paths are labeled
 without silently changing their registrations. The inventory refreshes with status.
+The tab presents repository-name cards with selectable readable absolute paths,
+availability/routing badges, selection and per-repository probe results. Windows
+verbatim drive/UNC prefixes are normalized for display and the folder/selection
+input only; canonical persisted identities are unchanged. Repository selection
+and routing controls precede machine-wide maintenance and dispatcher settings.
+Inventory counts distinguish enabled registrations from unavailable locations;
+disabled probe controls explain how to enable routing or select an existing path.
 Each available enabled repository offers explicit confirmed Cargo checks
 and a tiny no-std demo in a temporary detached, no-checkout Git worktree. Probes
 use the companion `crabfarm cargo`, fresh temporary outputs, offline dependencies,
@@ -1814,6 +1821,12 @@ A compiler identity and its target must match within the same installation. Reso
       directory boundary. Only the listed files are added; existing dep-info,
       sandbox-output validation and strict macro policy still apply.
    5. Native libraries: for each `-l [static=]name`, the file `name.lib` (msvc) or `libname.a` (others) found in `-L native=`/`-L all=`/`-L` directories.
+- **Input size accounting**: the 256 MiB per-file and 2 GiB total limits apply to
+  unique client paths staged in a job. A path found both by package/generated-input
+  collection and by the verified dependency closure counts once, not twice;
+  different paths still count separately even when their contents have the same
+  blob hash. Deduplication never bypasses dependency-record verification or the
+  per-file limit, and an input whose size changes while hashing is rejected.
 - The submitting node caches file hashes by (path, size, mtime) so unchanged files cost no hashing.
 - **Have/need**: the submitter sends the manifest (path, hash, size, executable); the peer answers `NeedBlobs [hash]` for blobs not in its store; the submitter streams those. Outputs a peer produced stay in its store (encrypted with the submitter's key), so dependency rlibs are almost never uploaded.
 - **Input reuse accounting**: on the submitter, each remote attempt tracks the unique input hash/size set and the union of `NeedBlobs` requests. Conflicting sizes or unknown requests fail closed. Only the first `Started` publishes the attempt atomically: `input_jobs_started`, `input_jobs_reused`, `input_blobs_reused`, `input_bytes_reused`, `input_blobs_requested`, `input_bytes_requested`. Requested/reused bytes are uncompressed unique content, never an estimate of compressed traffic or of time saved. An upload that never reaches rustc Started contributes nothing; a compilation that later fails or retries still avoided that upload and counts. Keepalives, local runs and compile-cache replays do not count. `input_reuse_supported = 1` is always present, including at zero jobs; older nodes lacking it report unavailable. All counters reset with the node. Status, watch and cache stats show these separately from compiled-result hits; watch deltas reset on counter decreases. The companion shows both groups on Settings > Cache.

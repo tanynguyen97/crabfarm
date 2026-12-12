@@ -748,7 +748,7 @@ impl Dashboard {
                     && !self.state.busy
                     && let Some(path) = path
                 {
-                    self.project = path;
+                    self.project = view::display_path(std::path::Path::new(&path));
                     self.state.select_repository(self.selected_repository());
                 }
                 Task::none()
@@ -1150,7 +1150,7 @@ impl Dashboard {
                     .as_ref()
                     .and_then(|snapshot| snapshot.repositories.get(index))
                 {
-                    self.project = repository.path.display().to_string();
+                    self.project = view::display_path(&repository.path);
                     self.state.select_repository(self.selected_repository());
                 }
             }

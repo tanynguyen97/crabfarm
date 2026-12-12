@@ -460,7 +460,7 @@ fn dispatcher_controls_have_a_visible_card_without_disclosure_controls() {
                 .iter()
                 .position(|block| {
                     matches!(block,
-                        Block::Text { content, .. } if content.text() == "Repository"
+                        Block::Text { content, .. } if content.text() == "Setup checks"
                     )
                 })
                 .unwrap();
