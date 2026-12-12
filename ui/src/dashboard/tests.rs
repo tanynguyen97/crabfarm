@@ -511,7 +511,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
         ),
     }));
     let mut ui = Dashboard::with_state(state, window::Id::unique());
-    for (page, count) in [(0, 25), (1, 25), (2, 10)] {
+    for (page, count) in [(0, 20), (1, 20), (2, 20)] {
         ui.activity_page = page;
         ui.rebuild();
         let rows: Vec<_> = ui
@@ -526,7 +526,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             })
             .collect();
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
-        assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 25));
+        assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 20));
         assert_eq!(rows[1][1].text(), "Serving · 02020202");
         assert_eq!(rows[0][3].text(), "Start time");
         assert!(rows[1][3].text().ends_with(" ago"));
@@ -535,6 +535,19 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             Block::JobRow { id: Some(_), started_at: Some(timestamp), .. }
                 if timestamp.contains("UTC") && !timestamp.ends_with(" ago")
         )));
+    }
+    for (size, count) in [(20, 20), (50, 50), (100, 60), (200, 60), (500, 60)] {
+        ui.activity_page = 2;
+        let _ = ui.update(Message::Act(Action::ActivityPageSize(size)));
+        assert_eq!(ui.activity_page, 0);
+        assert_eq!(ui.activity_page_size, size);
+        assert_eq!(
+            ui.blocks
+                .iter()
+                .filter(|b| matches!(b, Block::JobRow { .. }))
+                .count(),
+            count + 1
+        );
     }
     ui.filters.destination = DestinationFilter::Serving;
     ui.rebuild();

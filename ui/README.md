@@ -323,13 +323,14 @@ the x86-64 setup; ARM64 portable archives remain manual.
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
   show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
-   `activity.json` in the node data directory; the UI shows 25 jobs per page in
+   `activity.json` in the node data directory; the UI defaults to 20 jobs per page,
+   with 50, 100, 200 and 500 also available through Per page, in
    a compact, column-aligned table that fits the card without horizontal scrolling
    (narrow cells truncate and long local reasons use a smaller size).
    Crate-name search, destination/status dropdowns and Clear filters share one
    row (scroll horizontally in narrow windows). Search is case-insensitive; filters apply
    to all retained jobs before pagination. Changing filters returns to the newest
-   matching page; Clear filters restores the full history.
+   matching page; changing Per page also returns to the first page. Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.
   A grouped horizontal bar chart compares Remote (sent to peers), Local (own
   compiles) and Serving (compiled here for peers) on one seconds-per-job scale.

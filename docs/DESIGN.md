@@ -681,8 +681,9 @@ Normal page refreshes preserve selection in unchanged job metadata by identity.
 Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply
-to all retained history before pagination (25 rows per page); changing a filter
-returns to the newest matching page. Compact left/right chevron buttons page
+to all retained history before pagination. The Per page selector offers 20, 50,
+100, 200 or 500 rows, defaulting to 20; changing it or a filter returns to the
+newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at
 the first and last pages. Filters are presentation-only and do not affect retention
 or node-wide summary counters. Search remains editable during
