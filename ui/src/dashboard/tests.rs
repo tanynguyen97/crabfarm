@@ -916,6 +916,27 @@ fn appearance_saves_keep_start_stop_and_restart_available() {
 }
 
 #[test]
+fn appearance_explanations_live_on_controls_not_standalone_text() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::Appearance;
+    ui.rebuild();
+    for expected in ["System follows your OS", "Orange is the default"] {
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::ButtonsWithTooltip(_, help) if help.contains(expected)
+        )));
+        assert!(!ui.blocks.iter().any(|block| matches!(block,
+            Block::Text { content, .. } if content.text().contains(expected)
+        )));
+    }
+    #[cfg(windows)]
+    assert!(ui.blocks.iter().any(|block| matches!(block,
+        Block::CheckboxWithTooltip { label: "Minimize to tray", tooltip, .. }
+            if tooltip.contains("Off by default") && tooltip.contains("saved for next time")
+    )));
+}
+
+#[test]
 fn appearance_colors_are_grouped_into_compact_rows() {
     let (mut ui, _) = fixture();
     ui.state.tab = Tab::Settings;
@@ -924,7 +945,7 @@ fn appearance_colors_are_grouped_into_compact_rows() {
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Buttons(actions)
+            Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _)
                 if actions
                     .iter()
                     .all(|(_, action, _)| matches!(action, Action::Accent(_)))
@@ -951,7 +972,7 @@ fn accent_selection_updates_the_theme_and_respects_dialog_isolation() {
     ui.rebuild();
     for accent in AccentChoice::ALL {
         assert!(ui.blocks.iter().any(|block| matches!(block,
-            Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
+            Block::ButtonsWithTooltip(actions, _) if actions.iter().any(|(_, action, enabled)|
                 *enabled && matches!(action, Action::Accent(choice) if *choice == accent))
         )));
         ui.state.busy = true;
@@ -1053,9 +1074,12 @@ fn assert_apply_enabled(ui: &mut Dashboard, section: SettingsSection, expected: 
     ui.settings_section = section;
     ui.rebuild();
     let enabled = ui.blocks.iter().find_map(|block| match block {
-        Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
-            matches!(action, Action::ApplyCapacity | Action::ApplyCacheSettings).then_some(*enabled)
-        }),
+        Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _) => {
+            actions.iter().find_map(|(_, action, enabled)| {
+                matches!(action, Action::ApplyCapacity | Action::ApplyCacheSettings)
+                    .then_some(*enabled)
+            })
+        }
         _ => None,
     });
     assert_eq!(enabled, Some(expected));
@@ -1241,7 +1265,7 @@ fn capacity_edits_wait_for_apply_and_invalid_local_slots_cannot_be_sent() {
     ));
     let _ = ui.update(Message::Act(Action::ApplyCapacity));
     assert!(requests.try_recv().is_err());
-    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::ApplyCapacity) && !enabled))));
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::ButtonsWithTooltip(actions, _) if actions.iter().any(|(_, action, enabled)| matches!(action, Action::ApplyCapacity) && !enabled))));
 }
 
 #[test]
@@ -1328,7 +1352,7 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     assert!(!ui.state.minimize_to_tray);
     assert!(ui.blocks.iter().any(|block| matches!(
         block,
-        Block::Checkbox {
+        Block::CheckboxWithTooltip {
             label: "Minimize to tray",
             checked: false,
             ..
@@ -1340,7 +1364,7 @@ fn minimize_to_tray_checkbox_defaults_off_and_changes_while_busy() {
     assert!(ui.state.minimize_to_tray);
     assert!(ui.blocks.iter().any(|block| matches!(
         block,
-        Block::Checkbox {
+        Block::CheckboxWithTooltip {
             label: "Minimize to tray",
             checked: true,
             ..
@@ -2282,4 +2306,77 @@ fn changing_or_clearing_the_repository_invalidates_coverage_and_queries_manageme
     assert!(repository_routing_button(&ui).is_none());
     let _ = ui.update(Message::Tick);
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn overview_session_groups_counters_and_links_to_activity() {
+    let (mut ui, requests) = fixture();
+    let mut snapshot = snapshot();
+    snapshot.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([0; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    snapshot.counters = vec![
+        ("local.RemoteFailed".into(), 2),
+        ("local.Incremental".into(), 3),
+        ("remote_ok".into(), 10),
+        ("remote_failed".into(), 2),
+        ("remote_exit_nonzero".into(), 1),
+        ("served".into(), 4),
+        ("cache_hit_local".into(), 3),
+        ("cache_hit_farm".into(), 2),
+        ("cache_miss".into(), 6),
+    ];
+    ui.state.snapshot = Some(Box::new(snapshot));
+    ui.rebuild();
+    let groups: Vec<_> = ui
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::MachineMetrics(metrics) => Some(
+                metrics
+                    .iter()
+                    .map(|m| (m.label, m.value.as_str()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        vec![
+            vec![
+                ("Local decisions", "5"),
+                ("Remote successes", "10"),
+                ("Served for peers", "4")
+            ],
+            vec![("Remote fallbacks", "2"), ("Remote compiler errors", "1")],
+            vec![("Cache hits", "5"), ("Cache misses", "6")],
+        ]
+    );
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "View activity" && matches!(action, Action::Tab(Tab::Activity)) && *enabled))));
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Activity)));
+    assert!(ui.state.tab == Tab::Activity);
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn overview_activity_link_remains_available_without_a_live_node() {
+    let (mut ui, _) = fixture();
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Metrics are available when the node is connected."));
+    assert!(ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "View activity" && matches!(action, Action::Tab(Tab::Activity)) && *enabled))));
+    assert!(
+        !ui.blocks
+            .iter()
+            .any(|b| matches!(b, Block::MachineMetrics(_)))
+    );
 }

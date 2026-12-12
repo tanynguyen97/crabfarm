@@ -16,6 +16,10 @@ actions, selected navigation, choices, input highlights and keyboard focus. The
 crab retains its folded shading, eyes and green seedling in both themes. Both the
 main color and System/Light/Dark choice apply immediately and are saved for next time in the
 current data home's `ui-appearance.conf`, separately from node configuration.
+Appearance and minimize-to-tray explanations are attached to their controls as
+hover tooltips instead of standalone paragraphs. Cache Apply/reuse/clear and
+capacity/scheduling controls also carry explanatory tooltips; current values,
+unavailable states, security warnings and destructive-policy caveats remain visible.
 Instances sharing a data home share the saved preference; an open instance keeps
 its current selection. System follows OS theme changes. Typography remains
 28 px page titles, 18 px section headings, 14 px body text and
@@ -318,7 +322,10 @@ the x86-64 setup; ARM64 portable archives remain manual.
   peaks may occur at different times; serving includes reserved slots. The node
   keeps 60 intervals in memory until it restarts. Older nodes show labelled
   instantaneous samples that can miss short jobs. Hover a nonempty group to see
-  its values; missing intervals stay blank.
+  its values; missing intervals stay blank. Session counters group local routing
+  decisions, remote results, work served for peers and cache lookups. They may
+  overlap and do not include wrappers that bypass the node. View activity opens
+  Activity, where the retained seven-day job history is available with live status.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
 - Activity: recent submitted and served jobs with local/remote destination, cache reuse,
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
