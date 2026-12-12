@@ -116,6 +116,37 @@ fn same_path(a: &ClientPath, b: &ClientPath) -> bool {
     a.starts_with(b) && b.starts_with(a)
 }
 
+/// Bound staged inputs by client path, not by the number of collection sources.
+#[derive(Default)]
+struct InputBudget {
+    seen: HashSet<ClientPath>,
+    total: u64,
+}
+
+impl InputBudget {
+    fn add(&mut self, path: &ClientPath, size: u64) -> Result<bool, CollectError> {
+        if size > inputs::MAX_FILE {
+            return Err(CollectError::FileTooLarge {
+                size,
+                limit: inputs::MAX_FILE,
+            });
+        }
+        if self.seen.contains(path) {
+            return Ok(false);
+        }
+        let total = self.total.saturating_add(size);
+        if total > inputs::MAX_TOTAL {
+            return Err(CollectError::TotalTooLarge {
+                size: total,
+                limit: inputs::MAX_TOTAL,
+            });
+        }
+        self.total = total;
+        self.seen.insert(path.clone());
+        Ok(true)
+    }
+}
+
 /// Resolve the operator's exact package match. Do not allow a declaration to
 /// follow aliases or to override a policy on either spelling of a file.
 fn declared_files(
@@ -286,14 +317,25 @@ fn build_inputs(
         .cloned()
         .collect();
 
-    let mut seen: HashSet<ClientPath> = HashSet::new();
+    let mut budget = InputBudget::default();
     let mut inputs_out: Vec<InputFile> = Vec::new();
     let mut files: HashMap<BlobHash, PathBuf> = HashMap::new();
-    let mut total = collected.total;
-    let mut add = |path: PathBuf, executable: bool, collected_size: u64| -> Result<(), PrepError> {
+    let mut add = |path: PathBuf,
+                   executable: bool,
+                   collected_size: u64,
+                   dependency: bool|
+     -> Result<(), PrepError> {
         let client = ClientPath::from_local(&path, std::path::Path::new("."))
             .ok_or(PrepError::Local(LocalReason::NotEligible))?;
-        if !seen.insert(client.clone()) {
+        let unique = budget.add(&client, collected_size).map_err(|error| {
+            tracing::info!(
+                crate_name = spec.crate_name.as_str(),
+                dependency,
+                "running locally: {error}"
+            );
+            PrepError::Local(LocalReason::TooLarge)
+        })?;
+        if !unique {
             return Ok(());
         }
         let (hash, size) = if declared.iter().any(|p| same_path(p, &client)) {
@@ -315,33 +357,14 @@ fn build_inputs(
         Ok(())
     };
     for (path, size, exec) in collected.files {
-        add(path, exec, size)?;
+        add(path, exec, size, false)?;
     }
     for c in closure {
         let local = c.to_local();
         let size = std::fs::metadata(&local)
             .map(|m| m.len())
             .map_err(|_| PrepError::UnknownDep(crate::depgraph::Unknown::Changed(c.clone())))?;
-        if size > inputs::MAX_FILE {
-            tracing::info!(
-                crate_name = spec.crate_name.as_str(),
-                size_bytes = size,
-                limit_bytes = inputs::MAX_FILE,
-                "running locally: single dependency input exceeds per-file size cap"
-            );
-            return Err(PrepError::Local(LocalReason::TooLarge));
-        }
-        total = total.saturating_add(size);
-        if total > inputs::MAX_TOTAL {
-            tracing::info!(
-                crate_name = spec.crate_name.as_str(),
-                size_bytes = total,
-                limit_bytes = inputs::MAX_TOTAL,
-                "running locally: total job inputs including dependencies exceed total size cap"
-            );
-            return Err(PrepError::Local(LocalReason::TooLarge));
-        }
-        add(local, false, size)?;
+        add(local, false, size, true)?;
     }
     let mut macros: Vec<BlobHash> = inputs_out
         .iter()
