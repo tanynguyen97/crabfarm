@@ -7,10 +7,13 @@ pub struct Maintenance {
     pub routing: Option<crate::route::Status>,
     pub repaired: usize,
     pub failed: usize,
+    /// An install conflict stopped maintenance before any changes were made.
+    pub blocked: bool,
 }
 
 /// Repair local runtime issues and, only when a repository is supplied, opt that
-/// repository into Cargo routing. Startup settings remain an independent opt-in.
+/// repository into Cargo routing. A different CLI on PATH blocks all changes.
+/// Startup settings remain an independent opt-in.
 pub fn maintain(
     data_dir: &Path,
     repository: Option<&Path>,
@@ -101,6 +104,23 @@ fn maintain_with(host: &mut impl Host) -> anyhow::Result<Maintenance> {
     // Reject invalid input before any installation, registration or node start.
     host.validate()?;
     let before = host.gather()?;
+    if super::diagnosis::install_conflict(&before).is_some() {
+        let mut findings = diagnose(&before);
+        findings.push(
+            super::f(
+                Level::Problem,
+                "Maintenance stopped: another crabfarm install is on PATH. No changes made.",
+            )
+            .hint("Open the UI from the install you want to use, align PATH with that install, then restart the app and retry."),
+        );
+        return Ok(Maintenance {
+            findings,
+            routing: before.routing,
+            repaired: 0,
+            failed: 0,
+            blocked: true,
+        });
+    }
     let setup = host.setup_repository();
     let mut repaired = setup.repaired;
     let mut failures = Vec::new();
@@ -164,6 +184,7 @@ fn maintain_with(host: &mut impl Host) -> anyhow::Result<Maintenance> {
         routing: after.routing,
         repaired,
         failed,
+        blocked: false,
     })
 }
 

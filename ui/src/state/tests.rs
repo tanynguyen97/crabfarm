@@ -293,6 +293,7 @@ fn maintenance_completion_retains_report_and_refreshes_snapshot_once() {
             routing: Some(Default::default()),
             repaired: 2,
             failed: 1,
+            blocked: false,
         })))
         .unwrap();
     assert!(state.tick(false, false));
@@ -317,6 +318,39 @@ fn maintenance_failure_clears_stale_success_and_running_message() {
     assert!(state.tick(false, false));
     assert!(!state.busy && !state.checked);
     assert!(state.maintenance_message.contains("Could not finish"));
+}
+
+#[test]
+fn blocked_maintenance_preserves_checks_and_reports_no_changes_without_refresh() {
+    let (mut state, requests, replies) = State::for_test();
+    state.send(Request::Maintenance(None));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Maintenance(None))
+    ));
+    replies
+        .send(Ok(Reply::Maintenance(crabfarm::doctor::Maintenance {
+            findings: vec![crabfarm::doctor::Finding {
+                level: crabfarm::doctor::Level::Warn,
+                text: "The `crabfarm` on PATH is another install: release (this one is dev)."
+                    .into(),
+                hint: Some("Choose an install and restart the app.".into()),
+                fix: None,
+            }],
+            routing: Some(Default::default()),
+            repaired: 0,
+            failed: 0,
+            blocked: true,
+        })))
+        .unwrap();
+    assert!(state.tick(false, false));
+    assert!(!state.busy);
+    assert!(state.checked && state.routing.is_some());
+    assert_eq!(state.findings.len(), 1);
+    assert!(state.maintenance_message.contains("Maintenance stopped"));
+    assert!(state.maintenance_message.contains("no changes made"));
+    assert!(!state.maintenance_message.contains("complete"));
+    assert!(requests.try_recv().is_err());
 }
 
 #[test]
@@ -559,6 +593,7 @@ fn every_status_reply_and_error_has_an_expiry() {
             routing: None,
             repaired: 0,
             failed: 0,
+            blocked: false,
         }),
     ];
     for reply in notices {

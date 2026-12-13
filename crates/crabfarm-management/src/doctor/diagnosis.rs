@@ -27,6 +27,29 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 // ------------------------------------------------------------------ findings
 
+pub(super) fn install_conflict(x: &Facts) -> Option<Finding> {
+    let p = x.on_path.as_ref()?;
+    if same_file(p, &x.exe) {
+        return None;
+    }
+    Some(
+        f(
+            Level::Warn,
+            format!(
+                "The `crabfarm` on PATH is another install: {} (this one is {}).",
+                p.display(),
+                x.exe.display()
+            ),
+        )
+        .hint(if cfg!(windows) {
+            "Keep one install: uninstall the other, or run `crabfarm path add` from the install you want \
+             (it moves that folder to the front of user PATH), then open a new terminal."
+        } else {
+            "Keep one install: uninstall the other, or run the one you want by its full path."
+        }),
+    )
+}
+
 pub fn diagnose(x: &Facts) -> Vec<Finding> {
     let mut out = Vec::new();
     if let Some(status) = &x.routing {
@@ -152,25 +175,11 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
                 "Run `crabfarm path add` for the line to put into your shell profile."
             }),
         ),
-        Some(p) if !same_file(p, &x.exe) => out.push(
-            f(
-                Level::Warn,
-                format!(
-                    "The `crabfarm` on PATH is another install: {} (this one is {}).",
-                    p.display(),
-                    x.exe.display()
-                ),
-            )
-            .hint(
-                if cfg!(windows) {
-                    "Keep one install: uninstall the other, or run `crabfarm path add` from the install you want \
-                     (it moves that folder to the front of user PATH), then open a new terminal."
-                } else {
-                    "Keep one install: uninstall the other, or run the one you want by its full path."
-                },
-            ),
-        ),
-        Some(_) => {}
+        Some(_) => {
+            if let Some(conflict) = install_conflict(x) {
+                out.push(conflict);
+            }
+        }
     }
 
     // A wrapper in the environment wins over every config file.

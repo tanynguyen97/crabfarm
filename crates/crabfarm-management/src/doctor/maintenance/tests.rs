@@ -9,6 +9,8 @@ struct Fake {
     already_running: bool,
     in_farm: bool,
     marker: bool,
+    other_install: bool,
+    missing_on_path: bool,
 }
 impl Host for Fake {
     fn validate(&self) -> anyhow::Result<()> {
@@ -25,6 +27,12 @@ impl Host for Fake {
         facts.in_farm = self.in_farm;
         facts.unresponsive = self.marker;
         facts.autostart.as_mut().unwrap().stale = true;
+        if self.other_install {
+            facts.on_path = Some(facts.exe.with_file_name("other-crabfarm"));
+        }
+        if self.missing_on_path {
+            facts.on_path = None;
+        }
         Ok(facts)
     }
     fn setup_repository(&mut self) -> RepositorySetup {
@@ -59,6 +67,8 @@ fn fixture() -> Fake {
         already_running: false,
         in_farm: true,
         marker: false,
+        other_install: false,
+        missing_on_path: false,
     }
 }
 #[test]
@@ -77,6 +87,7 @@ fn maintenance_repairs_then_reports_fresh_findings_without_changing_startup() {
     assert_eq!(host.gathers, 2);
     assert_eq!(result.repaired, 2);
     assert_eq!(result.failed, 0);
+    assert!(!result.blocked);
     assert!(
         !result
             .findings
@@ -122,6 +133,37 @@ fn running_node_is_not_started_again() {
     let result = maintain_with(&mut host).unwrap();
     assert_eq!(host.calls, ["setup"]);
     assert_eq!(result.repaired, 1);
+}
+
+#[test]
+fn another_install_on_path_blocks_setup_and_all_runtime_repairs() {
+    for already_running in [false, true] {
+        let mut host = fixture();
+        host.other_install = true;
+        host.already_running = already_running;
+        host.marker = true;
+        let result = maintain_with(&mut host).unwrap();
+        assert!(host.calls.is_empty(), "mutations: {:?}", host.calls);
+        assert_eq!(host.gathers, 1);
+        assert_eq!(result.repaired, 0);
+        assert_eq!(result.failed, 0);
+        assert!(result.blocked);
+        let report = super::super::render(&result.findings);
+        assert!(
+            report.contains("The `crabfarm` on PATH is another install"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn missing_cli_on_path_does_not_block_maintenance() {
+    let mut host = fixture();
+    host.missing_on_path = true;
+    let result = maintain_with(&mut host).unwrap();
+    assert!(!result.blocked);
+    assert_eq!(host.calls, ["setup", "start"]);
+    assert_eq!(result.repaired, 2);
 }
 #[test]
 fn missing_farm_is_reported_without_creating_or_starting_one() {

@@ -20,7 +20,9 @@ pub(super) fn maintain(
     repository: Option<&std::path::Path>,
 ) -> anyhow::Result<Reply> {
     let result = doctor::maintain(dir, repository, &super::cli_executable()?)?;
-    if let Some(path) = repository.filter(|path| crabfarm::route::common_dir(path).is_some()) {
+    if !result.blocked
+        && let Some(path) = repository.filter(|path| crabfarm::route::common_dir(path).is_some())
+    {
         crabfarm::repositories::remember(dir, path)?;
     }
     Ok(Reply::Maintenance(result))

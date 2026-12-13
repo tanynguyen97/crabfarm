@@ -554,12 +554,17 @@ impl State {
                     self.findings = result.findings;
                     self.routing = result.routing;
                     self.checked = true;
-                    self.maintenance_message = format!(
-                        "Maintenance complete · {} fixes applied · {} repairs failed",
-                        result.repaired, result.failed
-                    );
-                    self.set_message(self.maintenance_message.clone(), now);
-                    self.send(Request::Snapshot);
+                    if result.blocked {
+                        self.maintenance_message = "Maintenance stopped · another Crabfarm install is on PATH · no changes made. See setup details.".into();
+                        self.set_error_message(self.maintenance_message.clone(), now);
+                    } else {
+                        self.maintenance_message = format!(
+                            "Maintenance complete · {} fixes applied · {} repairs failed",
+                            result.repaired, result.failed
+                        );
+                        self.set_message(self.maintenance_message.clone(), now);
+                        self.send(Request::Snapshot);
+                    }
                 }
                 Ok(Reply::Invite(code)) => {
                     if accept_invite && matches!(self.dialog, Some(Dialog::Invite)) {

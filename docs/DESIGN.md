@@ -514,7 +514,13 @@ Selecting a repository changes the action to Set up & repair: that explicit opt-
 also installs a missing Cargo dispatcher and enables the selected Git repository
 and all its worktrees. The page explains these changes before the action, including
 Windows user PATH changes and required terminal/app restarts. Invalid repository
-input is rejected before any mutation. Opening a page and status polling are read-only.
+input is rejected before any mutation. If the CLI on PATH is a different install
+from the UI's sibling CLI, maintenance stops before dispatcher installation,
+repository registration/inventory updates or runtime repairs. It retains the
+read-only findings (including both executable paths) and
+reports that no changes were made; the user must choose an install, align PATH,
+and restart the app before retrying. A missing CLI on PATH remains a warning,
+not an install conflict. Opening a page and status polling are read-only.
 Maintenance never creates or joins a farm, stops an unresponsive node, changes
 startup settings, rewrites project configuration, or clears compile caches.
 Missing farm membership links to the existing create/join dialog. Startup controls
