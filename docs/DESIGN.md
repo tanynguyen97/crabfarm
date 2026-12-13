@@ -532,9 +532,10 @@ Maintenance never creates or joins a farm, stops an unresponsive node, changes
 startup settings, rewrites project configuration, or clears compile caches.
 Missing farm membership links to the existing create/join dialog. Startup controls
 remain under Settings, including repair of a stale startup entry.
-The page shows an unchecked state until checks complete, then a compact summary,
-repair counts and remaining problems/warnings. Healthy checks and detailed repair
-hints expand under Show details. The Repository section keeps the selected path,
+The Diagnostics card stays hidden until a check or maintenance run starts. It
+shows progress, then the outcome and any remaining problems or warnings. Show
+details expands healthy checks and repair hints within the same card. Choosing
+another folder clears the report. The Repository section keeps the selected path,
 registration status and confirmed enable/disable action together. Only enabled
 repositories show Disable repository; unregistered repositories show Enable
 repository. Unknown or invalid repository status does not offer a mutation.

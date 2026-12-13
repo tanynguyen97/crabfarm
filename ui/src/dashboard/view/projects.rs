@@ -93,33 +93,63 @@ impl Dashboard {
             self.compose_inventory(b);
         }
         self.compose_repository_setup(b, issues);
-        heading(b, "Setup checks");
-        if s.checked {
+        self.compose_diagnostics(b, issues);
+    }
+
+    fn compose_diagnostics(&self, b: &mut Vec<Block>, issues: usize) {
+        use crabfarm::doctor::Level;
+        let s = &self.state;
+        let progress = s.check_progress();
+        if progress.is_none() && !s.checked && s.maintenance_message.is_empty() {
+            return;
+        }
+        heading(b, "Diagnostics");
+        if let Some(message) = progress {
+            note(b, message);
+            return;
+        }
+        if !s.maintenance_message.is_empty() {
+            note(b, &s.maintenance_message);
+        }
+        if !s.checked {
+            return;
+        }
+        note(
+            b,
+            format!(
+                "Last checks: {} findings · {issues} need attention",
+                s.findings.len()
+            ),
+        );
+        let mut findings: Vec<_> = s
+            .findings
+            .iter()
+            .filter(|f| self.diagnostic_details || f.level >= Level::Warn)
+            .collect();
+        findings.sort_by_key(|f| std::cmp::Reverse(f.level));
+        for f in findings {
+            let label = match f.level {
+                Level::Problem => "Problem",
+                Level::Warn => "Warning",
+                Level::Note => "Note",
+                Level::Ok => "OK",
+            };
+            note(b, format!("{label}: {}", f.text));
+            if self.diagnostic_details
+                && let Some(hint) = &f.hint
+            {
+                note(b, hint);
+            }
+        }
+        if self.diagnostic_details {
             note(
                 b,
-                format!(
-                    "Last checks: {} findings · {issues} need attention",
-                    s.findings.len()
-                ),
+                "Checks use this app's PATH. Terminal aliases and IDE Cargo paths may differ. Share a secret-free report with crabfarm doctor --dump. Startup controls are under Settings.",
             );
-            let mut findings: Vec<_> = s
-                .findings
-                .iter()
-                .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
-                .collect();
-            findings.sort_by_key(|f| std::cmp::Reverse(f.level));
-            for f in findings {
+            if !cfg!(windows) {
                 note(
                     b,
-                    format!(
-                        "{}: {}",
-                        if f.level == crabfarm::doctor::Level::Problem {
-                            "Problem"
-                        } else {
-                            "Warning"
-                        },
-                        f.text
-                    ),
+                    "Run crabfarm route install in your terminal to see the PATH line for your shell profile.",
                 );
             }
         }
@@ -135,36 +165,6 @@ impl Dashboard {
                 true,
             )],
         );
-        if self.diagnostic_details {
-            heading(b, "Diagnostic details");
-            if !s.checked {
-                note(b, "Run a check above to see results.");
-            }
-            let mut findings: Vec<_> = s.findings.iter().collect();
-            findings.sort_by_key(|f| std::cmp::Reverse(f.level));
-            for f in findings {
-                let label = match f.level {
-                    crabfarm::doctor::Level::Problem => "Problem",
-                    crabfarm::doctor::Level::Warn => "Warning",
-                    crabfarm::doctor::Level::Note => "Note",
-                    crabfarm::doctor::Level::Ok => "OK",
-                };
-                note(b, format!("{label}: {}", f.text));
-                if let Some(hint) = &f.hint {
-                    note(b, hint);
-                }
-            }
-            note(
-                b,
-                "Checks use this app's PATH. Terminal aliases and IDE Cargo paths may differ. Share a secret-free report with crabfarm doctor --dump. Startup controls are under Settings.",
-            );
-        }
-        if self.diagnostic_details && !cfg!(windows) {
-            note(
-                b,
-                "Run crabfarm route install in your terminal to see the PATH line for your shell profile.",
-            );
-        }
     }
 
     fn compose_inventory(&self, b: &mut Vec<Block>) {
@@ -331,7 +331,9 @@ impl Dashboard {
             });
         heading(
             b,
-            if !s.checked {
+            if s.check_progress().is_some() {
+                "Checks running"
+            } else if !s.checked {
                 "Keep your setup ready"
             } else if issues > 0 || route_attention {
                 "Setup needs attention"
@@ -341,14 +343,10 @@ impl Dashboard {
         );
         note(
             b,
-            if s.maintenance_message.is_empty() {
-                if self.selected_repository().is_some() {
-                    "Repair enables the folder above and all its worktrees. It installs a missing dispatcher, updating user PATH on Windows. Only repair repositories you trust."
-                } else {
-                    "Run maintenance to apply supported fixes and verify machine setup."
-                }
+            if self.selected_repository().is_some() {
+                "Repair enables the folder above and all its worktrees. It installs a missing dispatcher, updating user PATH on Windows. Only repair repositories you trust."
             } else {
-                &s.maintenance_message
+                "Run maintenance to apply supported fixes and verify machine setup."
             },
         );
         buttons(

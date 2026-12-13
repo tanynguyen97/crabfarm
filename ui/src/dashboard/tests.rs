@@ -226,6 +226,7 @@ fn repository_row_checks_and_repairs_use_the_clicked_path() {
         }
         assert_eq!(ui.project, view::display_path(&path));
         assert!(!ui.state.checked && ui.state.routing.is_none());
+        assert!(page_text(&ui).contains("Diagnostics"));
         assert!(ui.state.busy);
         let _ = ui.update(Message::Act(action));
         assert!(
@@ -584,6 +585,7 @@ fn diagnostics_restore_attention_summary_and_human_severity_labels() {
     let text = page_text(&ui);
     assert!(text.contains("3 findings · 2 need attention"));
     assert!(text.contains("Warning: Needs setup") && text.contains("OK: Healthy"));
+    assert_eq!(text.matches("Warning: Needs setup").count(), 1);
     assert!(
         text.find("Problem: Unavailable").unwrap() < text.find("Warning: Needs setup").unwrap()
     );
@@ -1029,6 +1031,8 @@ fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
     ui.rebuild();
     let text = page_text(&ui);
     assert!(!text.contains("Healthy internal check"));
+    assert!(!text.contains("Diagnostics"));
+    assert!(!ui.blocks.iter().any(|b| matches!(b, Block::Buttons(actions) if actions.iter().any(|(_, a, _)| matches!(a, Action::DiagnosticDetails)))));
     assert!(!text.contains("1 · Install"));
     let checks = ui
         .blocks
@@ -1082,6 +1086,7 @@ fn changing_repository_clears_previous_readiness_and_findings() {
 fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
+    ui.state.checked = true;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.rebuild();
     assert!(!page_text(&ui).contains("Advanced controls"));
@@ -1104,7 +1109,7 @@ fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
         .iter()
         .position(|block| {
             matches!(block,
-                Block::Text { content, .. } if content.text() == "Setup checks"
+                Block::Text { content, .. } if content.text() == "Diagnostics"
             )
         })
         .unwrap();
@@ -1126,6 +1131,7 @@ fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
 fn diagnostic_details_expand_without_hiding_dispatcher_controls_or_backend_operations() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
+    ui.state.checked = true;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.rebuild();
     let routing_controls = |ui: &Dashboard| {
@@ -1136,7 +1142,8 @@ fn diagnostic_details_expand_without_hiding_dispatcher_controls_or_backend_opera
     assert!(routing_controls(&ui));
     let _ = ui.update(Message::Act(Action::DiagnosticDetails));
     assert!(ui.diagnostic_details);
-    assert!(page_text(&ui).contains("Diagnostic details"));
+    assert!(page_text(&ui).contains("Checks use this app's PATH"));
+    assert!(!page_text(&ui).contains("Diagnostic details"));
     assert!(routing_controls(&ui));
     let _ = ui.update(Message::Act(Action::DiagnosticDetails));
     assert!(!ui.diagnostic_details);
@@ -2432,6 +2439,7 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
 fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
+    ui.state.checked = true;
     ui.settings_section = SettingsSection::CargoRouting;
     ui.project = "fixture-repository".into();
     for registered in [false, true] {
@@ -2471,7 +2479,7 @@ fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
                 .position(|block| {
                     matches!(
                         block,
-                        Block::Text { content, .. } if content.text() == "Setup checks"
+                        Block::Text { content, .. } if content.text() == "Diagnostics"
                     )
                 })
                 .unwrap();
