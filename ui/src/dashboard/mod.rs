@@ -1147,9 +1147,7 @@ impl Dashboard {
             Action::Start => self.state.send(Request::Start),
             Action::Maintenance => {
                 let path = self.selected_repository();
-                if self.state.try_send(Request::Maintenance(path)) {
-                    self.state.maintenance_message = "Running maintenance…".into();
-                }
+                self.state.send(Request::Maintenance(path));
             }
             Action::Stop | Action::Restart => {
                 if matches!(self.state.dialog, Some(Dialog::NodeControl))
@@ -1236,12 +1234,8 @@ impl Dashboard {
                 }
             }
             Action::Diagnostics => {
-                if self
-                    .state
-                    .try_send(Request::Diagnostics(self.selected_repository()))
-                {
-                    self.state.maintenance_message = "Checking setup…".into();
-                }
+                self.state
+                    .send(Request::Diagnostics(self.selected_repository()));
             }
             Action::UseInviteAddress(index) => {
                 if matches!(self.state.dialog, Some(Dialog::Invite))

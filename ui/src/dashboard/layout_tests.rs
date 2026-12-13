@@ -439,6 +439,7 @@ fn longest_local_reason_fits_its_column() {
 fn dispatcher_controls_have_a_visible_card_without_disclosure_controls() {
     let mut ui = fixture();
     ui.state.tab = Tab::Repositories;
+    ui.state.checked = true;
     ui.settings_section = SettingsSection::CargoRouting;
     let renderer = styled_renderer();
     for details in [false, true] {
@@ -460,7 +461,7 @@ fn dispatcher_controls_have_a_visible_card_without_disclosure_controls() {
                 .iter()
                 .position(|block| {
                     matches!(block,
-                        Block::Text { content, .. } if content.text() == "Setup checks"
+                        Block::Text { content, .. } if content.text() == "Diagnostics"
                     )
                 })
                 .unwrap();

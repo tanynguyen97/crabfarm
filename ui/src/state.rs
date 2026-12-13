@@ -41,6 +41,7 @@ pub enum Confirmation {
 #[derive(Clone, Copy)]
 enum RequestContext {
     Foreground { invite_generation: Option<u64> },
+    SetupCheck(&'static str),
     Status,
     Cache,
     AppearanceSave,
@@ -224,6 +225,13 @@ impl State {
         self.routing_pending || self.routing_poll
     }
 
+    pub fn check_progress(&self) -> Option<&'static str> {
+        self.requests.iter().find_map(|context| match context {
+            RequestContext::SetupCheck(message) => Some(*message),
+            _ => None,
+        })
+    }
+
     pub fn select_repository(&mut self, path: Option<std::path::PathBuf>) {
         self.reset_checks();
         self.routing_repository = path;
@@ -288,6 +296,11 @@ impl State {
         );
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
+        let check_progress = match request {
+            Request::Diagnostics(_) => Some("Checking setup…"),
+            Request::Maintenance(_) => Some("Running maintenance…"),
+            _ => None,
+        };
         let appearance_save = matches!(request, Request::SaveAppearance(_));
         let repository_test = match &request {
             Request::RepositoryTest { path, .. } => Some(path.clone()),
@@ -311,8 +324,12 @@ impl State {
                 } else {
                     self.busy = true;
                     self.enabling_routing = enabling_routing;
-                    RequestContext::Foreground {
-                        invite_generation: invite.then_some(self.dialog_generation),
+                    if let Some(progress) = check_progress {
+                        RequestContext::SetupCheck(progress)
+                    } else {
+                        RequestContext::Foreground {
+                            invite_generation: invite.then_some(self.dialog_generation),
+                        }
                     }
                 };
                 self.requests.push_back(context);

@@ -10,8 +10,8 @@ for joining a farm and verifying which peer actually compiled a job.
 
 ## Check setup without installing anything
 
-Run `crabfarm doctor` on the Mac. The companion's **Settings → Cargo routing →
-Check only** uses the same diagnostics; expand **Diagnostic details** to see the
+Run `crabfarm doctor` on the Mac. In the companion's **Repositories** tab,
+**Check machine** uses the same diagnostics; choose **Show details** in the **Diagnostics** card to see the
 informational findings. `crabfarm doctor --dump` includes them in its report.
 
 Doctor separates worker setup from optional Windows build tools:
