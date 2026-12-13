@@ -71,7 +71,18 @@ passing the gate for each milestone.
 
 ### 1. Validate the coordinator and build environment
 
-**Tracking status: Done.** The gate result has not been verified in this checkout.
+**Status: Done. Gate verified 2026-12-13.** The Acer submitted `remote check`
+to a temporary Legion coordinator with Remote Build disabled, then to an
+enabled coordinator with a mismatched client environment pin. An approved input
+was deliberately missing: both commands reported the specific refusal before
+trying to read it, started no client children and left no remote build directory.
+The `tests/remote_build.rs` loopback test also passed for an unavailable peer
+and an older authenticated peer that received only the capability probe.
+
+All seven `remote_coordinator::tests` passed on the Legion. The process-tree
+test exercised the coordinator runner's cancellation and deadline paths with a
+live child and descendant, verifying both exited while an unrelated process
+survived. The queue tests also verified slot release and deadline handling.
 
 Before transferring project data or starting Cargo, negotiate an explicit
 Remote Build capability and verify that the selected coordinator can provide
