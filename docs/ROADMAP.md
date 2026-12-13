@@ -154,6 +154,9 @@ Windows Job Object lifetime accounting counted one process (the CLI itself)
 for every `remote` command, including syntax-error and peer-refusal cases.
 The interrupted-sync probe used the authenticated protocol directly. These are
 loopback correctness results, not physical Acer/Legion performance measurements.
+Retention tests also cover age and byte-budget eviction, active workspace
+protection and repeated-digest manifest limits. The dependency-download cache
+is private, but the current offline profile has no registry-download gate.
 See [retention and cleanup limits](DESIGN.md#retained-remote-build-profile-2).
 
 Give each client/worktree a stable, private workspace on the coordinator. Apply

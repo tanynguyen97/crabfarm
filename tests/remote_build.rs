@@ -270,6 +270,23 @@ async fn complete_remote_cargo_session() {
     crabfarm_management::farm_admin::join(&client, "client", &invite)
         .await
         .unwrap();
+    // An old file-list approval still selects the disposable profile, even on
+    // a host capable of retention. Turning off retention must refuse rather
+    // than silently uploading the file list under a different policy.
+    cfg.remote_workspaces[0].retain = false;
+    save(&client, &cfg);
+    let (code, stderr) = remote(&client, &member, &["check"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!server.join("remote-workspaces").exists());
+    cfg.remote_workspaces[0].retain = true;
+    cfg.retain_blobs = false;
+    save(&client, &cfg);
+    let (code, stderr) = remote(&client, &member, &["check"]);
+    assert_ne!(code, 0);
+    assert!(stderr.contains("requires retain_blobs"), "{stderr}");
+    assert!(!server.join("remote-workspaces").exists());
+    cfg.retain_blobs = true;
+    save(&client, &cfg);
     let args = ["build", "--release", "--bin", "sample"];
     let (code, stderr) = remote(&client, &member, &args);
     assert_eq!(code, 0, "{stderr}");
