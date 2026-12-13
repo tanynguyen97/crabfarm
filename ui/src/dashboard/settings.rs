@@ -400,19 +400,23 @@ impl Dashboard {
             "Removes results on this machine only. Future builds repopulate it. Usage refreshes automatically while this page is open.",
         ));
         heading(b, "Input reuse");
-        note(
-            b,
-            if s.snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.local.is_some())
-            {
-                crabfarm::status::input_reuse_line(&s.snapshot.as_ref().unwrap().counters)
-                    .trim()
-                    .to_string()
+        if s.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.local.is_some())
+        {
+            let line = crabfarm::status::input_reuse_line(&s.snapshot.as_ref().unwrap().counters);
+            if let Some((reuse, requested)) = line.trim().split_once("; ") {
+                note(b, reuse);
+                b.push(Block::NoteWithTooltip(
+                        requested.to_string(),
+                        "Unique input data requested by peers for remote compilation attempts that started, measured before compression. This is not network traffic.",
+                    ));
             } else {
-                "Input reuse: unavailable while the node is stopped.".into()
-            },
-        );
+                note(b, line.trim());
+            }
+        } else {
+            note(b, "Input reuse: unavailable while the node is stopped.");
+        }
         note(
             b,
             "Input sizes are uncompressed; network traffic is measured separately.",
