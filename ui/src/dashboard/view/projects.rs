@@ -235,7 +235,14 @@ impl Dashboard {
                 .and_then(|name| name.to_str())
                 .filter(|name| !name.is_empty())
                 .unwrap_or("Repository");
-            heading(b, name);
+            b.push(Block::RepositoryRow {
+                index,
+                expanded: self.expanded_repository.as_ref() == Some(&repository.path),
+            });
+            note(b, name);
+            if let Some(Block::Text { size, .. }) = b.last_mut() {
+                *size = super::super::style::SUBHEADING_SIZE;
+            }
 
             let (label, tone) = if !repository.available {
                 (

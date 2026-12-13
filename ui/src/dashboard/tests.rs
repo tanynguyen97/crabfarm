@@ -132,7 +132,7 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
     ui.rebuild();
     let text = page_text(&ui);
     assert!(ui.blocks.iter().any(|block| matches!(block,
-        Block::Text { content, size: 20., .. } if content.text() == "claude-code-mux"
+        Block::Text { content, size: style::SUBHEADING_SIZE, .. } if content.text() == "claude-code-mux"
     )));
     assert!(text.contains(&view::display_path(&path)));
     if cfg!(windows) {
@@ -143,7 +143,7 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
             .iter()
             .position(|block| {
                 matches!(block,
-                    Block::Text { content, size: 20., .. } if content.text() == title
+                    Block::Text { content, .. } if content.text() == title
                 )
             })
             .unwrap()
@@ -155,7 +155,7 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
     assert!(requests.try_recv().is_err());
 }
 
-fn repository_card_action(ui: &Dashboard, index: usize, label: &str) -> (Action, bool) {
+fn repository_row_action(ui: &Dashboard, index: usize, label: &str) -> (Action, bool) {
     ui.blocks
         .iter()
         .find_map(|block| {
@@ -169,7 +169,7 @@ fn repository_card_action(ui: &Dashboard, index: usize, label: &str) -> (Action,
                 (card && *text == label).then_some((*action, *enabled))
             })
         })
-        .expect("repository card action must exist")
+        .expect("repository row action must exist")
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn filtered_repository_actions_keep_their_inventory_index() {
     )));
     assert!(!page_text(&ui).contains("hidden-folder"));
     assert!(page_text(&ui).contains("visible-folder"));
-    let (action, _) = repository_card_action(&ui, 1, "Check only");
+    let (action, _) = repository_row_action(&ui, 1, "Check only");
     let _ = ui.update(Message::Act(action));
     assert!(
         matches!(requests.try_recv(), Ok(Request::Diagnostics(Some(path))) if path.ends_with("visible-folder"))
@@ -199,7 +199,7 @@ fn filtered_repository_actions_keep_their_inventory_index() {
 }
 
 #[test]
-fn repository_card_checks_and_repairs_use_the_clicked_path() {
+fn repository_row_checks_and_repairs_use_the_clicked_path() {
     for label in ["Check only", "Set up & repair"] {
         let (mut ui, requests) = fixture();
         ui.state.tab = Tab::Repositories;
@@ -215,7 +215,7 @@ fn repository_card_checks_and_repairs_use_the_clicked_path() {
         ui.state.checked = true;
         ui.state.routing = Some(repository_status(true));
         ui.rebuild();
-        let (action, enabled) = repository_card_action(&ui, 0, label);
+        let (action, enabled) = repository_row_action(&ui, 0, label);
         assert!(enabled);
         let _ = ui.update(Message::Act(action));
         let request = requests.try_recv().unwrap();
@@ -232,12 +232,12 @@ fn repository_card_checks_and_repairs_use_the_clicked_path() {
             requests.try_recv().is_err(),
             "busy actions cannot run twice"
         );
-        assert!(!repository_card_action(&ui, 0, label).1);
+        assert!(!repository_row_action(&ui, 0, label).1);
     }
 }
 
 #[test]
-fn repository_card_routing_is_confirmed_and_keeps_the_clicked_path() {
+fn repository_row_routing_is_confirmed_and_keeps_the_clicked_path() {
     for enabled in [false, true] {
         let (mut ui, requests) = fixture();
         ui.state.tab = Tab::Repositories;
@@ -256,7 +256,7 @@ fn repository_card_routing_is_confirmed_and_keeps_the_clicked_path() {
         } else {
             "Enable repository…"
         };
-        let (action, actionable) = repository_card_action(&ui, 0, label);
+        let (action, actionable) = repository_row_action(&ui, 0, label);
         assert!(actionable);
         let _ = ui.update(Message::Act(action));
         assert!(matches!(ui.state.dialog, Some(Dialog::RouteEnable(value)) if value != enabled));
@@ -284,7 +284,7 @@ fn repository_card_routing_is_confirmed_and_keeps_the_clicked_path() {
 }
 
 #[test]
-fn repository_card_routing_result_updates_its_actions_without_waiting_for_status() {
+fn repository_row_routing_result_updates_its_actions_without_waiting_for_status() {
     for enabled in [false, true] {
         let (state, requests, replies) = State::for_test();
         let mut ui = Dashboard::with_state(state, window::Id::unique());
@@ -303,7 +303,7 @@ fn repository_card_routing_result_updates_its_actions_without_waiting_for_status
         } else {
             "Enable repository…"
         };
-        let (action, _) = repository_card_action(&ui, 0, label);
+        let (action, _) = repository_row_action(&ui, 0, label);
         let _ = ui.update(Message::Act(action));
         let _ = ui.update(Message::Act(Action::Submit));
         assert!(matches!(
@@ -326,16 +326,16 @@ fn repository_card_routing_result_updates_its_actions_without_waiting_for_status
         } else {
             "Disable repository…"
         };
-        assert!(repository_card_action(&ui, 0, next_label).1);
+        assert!(repository_row_action(&ui, 0, next_label).1);
         assert_eq!(
-            repository_card_action(&ui, 0, "Test repository…").1,
+            repository_row_action(&ui, 0, "Test repository…").1,
             !enabled
         );
     }
 }
 
 #[test]
-fn unavailable_and_busy_repository_cards_cannot_run_actions() {
+fn unavailable_and_busy_repository_rows_cannot_run_actions() {
     for (available, busy) in [(false, false), (true, true)] {
         let (mut ui, requests) = fixture();
         ui.state.tab = Tab::Repositories;
@@ -349,7 +349,7 @@ fn unavailable_and_busy_repository_cards_cannot_run_actions() {
         ui.state.busy = busy;
         ui.rebuild();
         for label in ["Disable repository…", "Check only", "Set up & repair"] {
-            let (action, enabled) = repository_card_action(&ui, 0, label);
+            let (action, enabled) = repository_row_action(&ui, 0, label);
             assert!(!enabled);
             let _ = ui.update(Message::Act(action));
             assert!(ui.state.dialog.is_none());

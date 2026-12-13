@@ -304,14 +304,15 @@ The folder picker comes first. Check & remember (or Enter with a path) runs
 repository diagnostics; an empty path offers a machine check instead. Saved
 repositories can be filtered by registration or availability. Unavailable paths
 retain their enabled/disabled status, and filtered actions use the original
-inventory index. The tab presents repository-name cards with selectable readable absolute paths,
-availability/routing badges and per-repository probe results. Each card offers
+inventory index. One shared list shows selectable names and absolute paths,
+availability/routing badges and per-repository probe results. Actions expands
+one row at a time, tracked by path across refreshes. Each row offers
 Enable/Disable repository (with confirmation), Check only, Set up & repair and
 both compile-test actions directly; there is no Select repository button or
-Selected badge. Card actions bind the shared repository context to that card's
+Selected badge. Row actions bind the shared repository context to that row's
 path before checking, repairing or opening a confirmation, so no separate
-selection step is needed. Unavailable repositories cannot run card actions;
-all card actions are disabled while foreground work is busy. Set up & repair has
+selection step is needed. Unavailable repositories cannot run row actions;
+all row actions are disabled while foreground work is busy. Set up & repair has
 the same dispatcher/PATH and repository-registration effects explained below.
 Windows verbatim drive/UNC prefixes are normalized for display and the folder/selection
 input only; canonical persisted identities are unchanged. Repository selection

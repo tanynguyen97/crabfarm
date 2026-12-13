@@ -71,9 +71,9 @@ of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
 claimed without native profiling.
 
-The **Repositories** tab gives every remembered repository its own
+The **Repositories** tab lists remembered repositories together. Expand **Actions** on a row for its
 **Enable repository…** / **Disable repository…**, **Check only**, **Set up & repair**,
-**Test repository…** and **Test demo worktree…** buttons. Actions use that card's
+**Test repository…** and **Test demo worktree…** buttons. Actions use that row's
 path directly, without a Select repository button or Selected badge. Routing
 changes and compile tests keep their confirmations. Unavailable repositories
 cannot run these actions; all card actions are disabled during foreground work.

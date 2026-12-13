@@ -1569,3 +1569,41 @@ fn overview_session_is_one_card_with_activity_last() {
         "subheadings must stay within the session card"
     );
 }
+
+#[test]
+fn saved_repositories_share_one_section_at_compact_and_desktop_widths() {
+    let mut ui = fixture();
+    ui.state.tab = Tab::Repositories;
+    for name in ["first", "second"] {
+        ui.state
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .repositories
+            .push(crabfarm::repositories::Repository {
+                path: std::path::absolute(name).unwrap(),
+                enabled: true,
+                available: true,
+            });
+    }
+    ui.rebuild();
+    let start = ui
+        .blocks
+        .iter()
+        .position(
+            |b| matches!(b, Block::Text { content, .. } if content.text() == "Saved repositories"),
+        )
+        .unwrap();
+    let end = ui.blocks.iter().position(|b| matches!(b, Block::Text { content, .. } if content.text() == "Keep your setup ready")).unwrap();
+    let renderer = styled_renderer();
+    for width in [392., 920.] {
+        let mut element = ui.render_blocks_at(&ui.blocks[start..end], false, start);
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 2000.)),
+        );
+        assert_eq!(node.children().len(), 1, "one shared inventory section");
+    }
+}

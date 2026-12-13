@@ -36,7 +36,9 @@ impl Dashboard {
         let mut section_len = 0;
         let mut section_role = None;
         let mut table = None;
-        let mut repository_title = None;
+        let mut row_header = None;
+        let mut repository_name: Option<Element<'a, Message>> = None;
+        let mut repository_open = true;
         for (offset, block) in blocks.iter().enumerate() {
             // Split Settings header/body views still address the original metadata blocks.
             let index = first_index + offset;
@@ -44,6 +46,11 @@ impl Dashboard {
                 && let Some(rows) = table.take()
             {
                 section = section.push(rows);
+            }
+            if matches!(block, Block::Buttons(actions) if matches!(actions.first(), Some((_,Action::Repository(..),_))))
+                && !repository_open
+            {
+                continue;
             }
             let heading = matches!(block, Block::Text { size, .. } if *size == 20.);
             if !dialog && index > 0 && (heading || matches!(block, Block::Chart)) && section_len > 0
@@ -169,6 +176,30 @@ impl Dashboard {
                         ));
                     }
                     tabs.wrap().vertical_spacing(8).into()
+                }
+                Block::RepositoryRow {
+                    index: repo,
+                    expanded,
+                } => {
+                    repository_open = *expanded;
+                    let message =
+                        interactive.then_some(Message::Act(Action::ToggleRepository(*repo)));
+                    let mut control = button(
+                        text(if *expanded { "Close" } else { "Actions" })
+                            .size(style::LABEL_SIZE)
+                            .font(style::LABEL),
+                    )
+                    .padding([6, 10])
+                    .style(|theme, status| style::control(theme, status, style::Role::Secondary));
+                    if let Some(action) = &message {
+                        control = control.on_press(action.clone());
+                    }
+                    row_header = Some(super::super::keyboard_button::wrap(
+                        control,
+                        format!("repository-actions-{repo}"),
+                        message,
+                    ));
+                    widget::rule::horizontal(1).into()
                 }
                 Block::Badges(labels) => {
                     let mut badges = row![].spacing(8);
@@ -827,18 +858,16 @@ impl Dashboard {
                     continue;
                 }
             };
-            // Share the header line while preserving selectable names and block indices.
-            if !dialog
-                && self.state.tab == Tab::Repositories
-                && heading
-                && matches!(blocks.get(offset + 1), Some(Block::Badges(_)))
-            {
-                repository_title = Some(element);
+            // Keep the name selectable and let it wrap independently of the controls.
+            if row_header.is_some() && matches!(block, Block::Text { .. }) {
+                repository_name = Some(element);
                 continue;
             }
-            let element = if let Some(title) = repository_title.take() {
-                row![container(title).width(Length::Fill), element]
-                    .spacing(10)
+            let element = if matches!(block, Block::Badges(_))
+                && let (Some(name), Some(control)) = (repository_name.take(), row_header.take())
+            {
+                row![container(name).width(Length::Fill), element, control]
+                    .spacing(8)
                     .align_y(iced::Alignment::Center)
                     .into()
             } else {

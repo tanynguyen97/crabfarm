@@ -62,6 +62,7 @@ pub(super) enum Action {
     EnableRepositoryRouting,
     Maintenance,
     RepositoryFilter(RepositoryFilter),
+    ToggleRepository(usize),
     DiagnosticDetails,
     Browse,
     Repository(usize, RepositoryAction),
@@ -185,6 +186,10 @@ impl Badge {
 }
 
 pub(super) enum Block {
+    RepositoryRow {
+        index: usize,
+        expanded: bool,
+    },
     Text {
         content: text_editor::Content,
         size: f32,
@@ -243,6 +248,7 @@ pub(crate) struct Dashboard {
     project: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
+    expanded_repository: Option<std::path::PathBuf>,
     repository_filter: RepositoryFilter,
     diagnostic_details: bool,
     search: String,
@@ -323,6 +329,7 @@ impl Dashboard {
             project: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
+            expanded_repository: None,
             repository_filter: RepositoryFilter::All,
             diagnostic_details: false,
             search: String::new(),
@@ -937,6 +944,7 @@ impl Dashboard {
                     | Action::CopyInvite
                     | Action::Theme(_)
                     | Action::Accent(_)
+                    | Action::ToggleRepository(_)
                     | Action::RepositoryFilter(_)
                     | Action::DiagnosticDetails
                     | Action::PeerDetails(_)
@@ -1154,7 +1162,22 @@ impl Dashboard {
                     self.close_dialog();
                 }
             }
-            Action::RepositoryFilter(filter) => self.repository_filter = filter,
+            Action::RepositoryFilter(filter) => {
+                self.repository_filter = filter;
+                self.expanded_repository = None;
+            }
+            Action::ToggleRepository(index) => {
+                if let Some(repo) = self
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.repositories.get(index))
+                {
+                    self.expanded_repository = (self.expanded_repository.as_ref()
+                        != Some(&repo.path))
+                    .then(|| repo.path.clone());
+                }
+            }
             Action::DiagnosticDetails => self.diagnostic_details = !self.diagnostic_details,
             Action::Browse => {
                 return Task::perform(
