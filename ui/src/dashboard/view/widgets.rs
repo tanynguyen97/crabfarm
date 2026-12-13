@@ -394,6 +394,75 @@ impl Dashboard {
                         control
                     }
                 }
+                Block::CapacityInputs => {
+                    static CPU_COUNTS: std::sync::OnceLock<(Option<usize>, usize)> =
+                        std::sync::OnceLock::new();
+                    let (cores, threads) = CPU_COUNTS.get_or_init(|| {
+                        let mut system = sysinfo::System::new();
+                        system.refresh_cpu_all();
+                        (system.physical_core_count(), system.cpus().len())
+                    });
+                    let cores = cores.map_or_else(|| "unknown".to_string(), |n| n.to_string());
+                    let count = format!("System: {cores} cores · {threads} threads");
+                    let help = "Recommended serving and local slots: available logical CPU threads ÷ 2, rounded down (minimum 1, maximum 128).";
+                    let slots = [
+                        (Input::ServingSlots, "Serving slots", "serving-slots"),
+                        (Input::LocalSlots, "Local slots", "local-slots"),
+                    ];
+                    let mut inputs = row![].spacing(12);
+                    for (input, label, id) in slots {
+                        let snapshot = self.state.snapshot.as_ref();
+                        let default = snapshot
+                            .map(|s| {
+                                if matches!(input, Input::ServingSlots) {
+                                    s.settings.slots
+                                } else {
+                                    s.settings.local_slots
+                                }
+                            })
+                            .unwrap_or_default()
+                            .to_string();
+                        let value = if matches!(input, Input::ServingSlots) {
+                            self.serving_slots.as_deref()
+                        } else {
+                            self.local_slots.as_deref()
+                        }
+                        .unwrap_or(&default);
+                        let mut editor = text_input(input.placeholder(label), value)
+                            .size(style::BODY_SIZE)
+                            .padding([10, 12])
+                            .style(style::input)
+                            .id(iced::widget::Id::from(id));
+                        if !self.state.busy && interactive {
+                            editor =
+                                editor.on_input(move |s| Message::Input(input, Zeroizing::new(s)));
+                        }
+                        inputs = inputs.push(
+                            column![
+                                text(label).size(style::CAPTION_SIZE).style(|theme| {
+                                    widget::text::Style {
+                                        color: Some(style::colors(theme).muted),
+                                    }
+                                }),
+                                editor
+                            ]
+                            .spacing(6)
+                            .width(Length::Fill),
+                        );
+                    }
+                    column![
+                        tooltip(
+                            text(count).size(style::CAPTION_SIZE),
+                            text(help).size(style::CAPTION_SIZE),
+                            tooltip::Position::Bottom
+                        )
+                        .padding(8)
+                        .style(style::card),
+                        inputs
+                    ]
+                    .spacing(12)
+                    .into()
+                }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
                         Input::CacheResultsLimit => (

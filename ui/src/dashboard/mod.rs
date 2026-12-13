@@ -199,6 +199,7 @@ pub(super) enum Block {
     ActivityPageSize,
     LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     Input(Input, &'static str),
+    CapacityInputs,
     Chart,
     CompileChart(view::compile_chart::CompileChart),
     Secret,

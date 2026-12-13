@@ -14,6 +14,7 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 tokio = { version = "1", features = ["time"] }
 zeroize = "1"
 time = { version = "0.3", features = ["local-offset"] }
+sysinfo.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

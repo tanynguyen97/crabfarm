@@ -261,8 +261,7 @@ impl Dashboard {
                     snapshot.settings.accept_remote_jobs
                 ),
             );
-            b.push(Block::Input(Input::ServingSlots, "Serving slots"));
-            b.push(Block::Input(Input::LocalSlots, "Local slots"));
+            b.push(Block::CapacityInputs);
             let accepting = self
                 .accepting
                 .unwrap_or(snapshot.settings.accept_remote_jobs);

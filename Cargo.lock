@@ -992,6 +992,7 @@ dependencies = [
  "ksni",
  "raw-window-handle",
  "rfd",
+ "sysinfo",
  "time",
  "tiny-skia",
  "tokio",

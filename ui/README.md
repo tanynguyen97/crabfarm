@@ -538,7 +538,8 @@ by launching these tests or merely opening the UI.
 Boolean settings use single-row checkboxes with the label beside the tick box,
 including **Minimize to tray** and **Startup at sign-in**.
 Settings > Builds allows editing **Serving slots**, **Local slots**, and the
-**Accept remote jobs** checkbox.
+**Accept remote jobs** checkbox. Node capacity shows system cores and threads;
+hover over the counts for the recommended slot calculation.
 Press **Apply** to save and update the running node. Increases admit waiting jobs;
 decreases let active jobs finish and delay new starts. Serving slots range from 0 to 128; local slots range from 1 to 128. Build-mode buttons apply immediately as well.
 **Proc-macro inputs** offers **Sandbox** (default) and **Strict**. Strict keeps
