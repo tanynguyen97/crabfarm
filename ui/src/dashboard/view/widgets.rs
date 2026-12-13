@@ -108,6 +108,12 @@ impl Dashboard {
                         editor.into()
                     }
                 }
+                Block::NoteWithTooltip(label, explanation) => tooltip(
+                    text(label).size(style::BODY_SIZE).font(style::BODY),
+                    text(*explanation).size(style::BODY_SIZE),
+                    tooltip::Position::Bottom,
+                )
+                .into(),
                 Block::InviteAddresses(addresses) => {
                     let mut items = widget::Column::new().spacing(6);
                     for (choice, address) in addresses.iter().enumerate() {
@@ -210,7 +216,20 @@ impl Dashboard {
                     badges.wrap().vertical_spacing(6).into()
                 }
                 Block::ActivityFilters => self.activity_filters(interactive),
-                Block::ActivityPageSize => self.activity_page_size(interactive),
+                Block::ActivityPagination(summary) => {
+                    let mut editor = text_editor(summary)
+                        .size(style::BODY_SIZE)
+                        .font(style::BODY)
+                        .height(Length::Shrink)
+                        .style(style::metadata);
+                    if interactive {
+                        editor = editor.on_action(move |action| Message::Text(index, action));
+                    }
+                    row![editor, self.activity_page_size(interactive)]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                }
                 Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _) => {
                     let tooltip_text = match block {
                         Block::ButtonsWithTooltip(_, tooltip) => Some(*tooltip),
@@ -295,14 +314,23 @@ impl Dashboard {
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
-                            Action::Confirm(_) | Action::RouteEnable(false) | Action::JoinFarm => {
-                                style::Role::Danger
-                            }
+                            Action::Confirm(_)
+                            | Action::RouteEnable(false)
+                            | Action::Repository(
+                                _,
+                                super::super::RepositoryAction::RouteEnable(false),
+                            )
+                            | Action::JoinFarm => style::Role::Danger,
                             Action::Maintenance
                             | Action::GenerateInvite
                             | Action::ApplyCapacity
                             | Action::ApplyCacheSettings
                             | Action::RouteEnable(true)
+                            | Action::Repository(
+                                _,
+                                super::super::RepositoryAction::RouteEnable(true)
+                                | super::super::RepositoryAction::Maintenance,
+                            )
                             | Action::Invite => style::Role::Primary,
                             _ => style::Role::Secondary,
                         };

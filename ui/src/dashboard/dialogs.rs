@@ -11,7 +11,7 @@ impl Dashboard {
             else {
                 return Task::none();
             };
-            self.project = repository.path.display().to_string();
+            self.project = view::display_path(&repository.path);
             self.state.select_repository(self.selected_repository());
         }
         if matches!(dialog, Dialog::Setup | Dialog::JoinFarm) {

@@ -312,8 +312,7 @@ impl Dashboard {
                 b,
                 format!("Input policy: {:?}", snapshot.settings.proc_macro_policy),
             );
-            buttons(
-                b,
+            b.push(Block::ButtonsWithTooltip(
                 vec![
                     (
                         "Sandbox",
@@ -326,20 +325,8 @@ impl Dashboard {
                         enabled,
                     ),
                 ],
-            );
-            note(
-                b,
-                "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage.",
-            );
-            note(
-                b,
-                "Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
-            );
-            heading(b, "Build reports");
-            note(
-                b,
-                "Cargo build reports are on by default. Saved aggregate reports expire after 7 days, with a 1 MiB / 1,000-report cap; history is pruned when the next report is saved.",
-            );
+                "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage. Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
+            ));
         } else {
             note(
                 b,
@@ -412,19 +399,23 @@ impl Dashboard {
             "Removes results on this machine only. Future builds repopulate it. Usage refreshes automatically while this page is open.",
         ));
         heading(b, "Input reuse");
-        note(
-            b,
-            if s.snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.local.is_some())
-            {
-                crabfarm::status::input_reuse_line(&s.snapshot.as_ref().unwrap().counters)
-                    .trim()
-                    .to_string()
+        if s.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.local.is_some())
+        {
+            let line = crabfarm::status::input_reuse_line(&s.snapshot.as_ref().unwrap().counters);
+            if let Some((reuse, requested)) = line.trim().split_once("; ") {
+                note(b, reuse);
+                b.push(Block::NoteWithTooltip(
+                        requested.to_string(),
+                        "Unique input data requested by peers for remote compilation attempts that started, measured before compression. This is not network traffic.",
+                    ));
             } else {
-                "Input reuse: unavailable while the node is stopped.".into()
-            },
-        );
+                note(b, line.trim());
+            }
+        } else {
+            note(b, "Input reuse: unavailable while the node is stopped.");
+        }
         note(
             b,
             "Input sizes are uncompressed; network traffic is measured separately.",

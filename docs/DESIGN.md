@@ -301,8 +301,15 @@ deduplicated by canonical Git common directory, and imports existing CLI routing
 registrations. Disabled entries remain remembered; unavailable paths are labeled
 without silently changing their registrations. The inventory refreshes with status.
 The tab presents repository-name cards with selectable readable absolute paths,
-availability/routing badges, selection and per-repository probe results. Windows
-verbatim drive/UNC prefixes are normalized for display and the folder/selection
+availability/routing badges and per-repository probe results. Each card offers
+Enable/Disable repository (with confirmation), Check only, Set up & repair and
+both compile-test actions directly; there is no Select repository button or
+Selected badge. Card actions bind the shared repository context to that card's
+path before checking, repairing or opening a confirmation, so no separate
+selection step is needed. Unavailable repositories cannot run card actions;
+all card actions are disabled while foreground work is busy. Set up & repair has
+the same dispatcher/PATH and repository-registration effects explained below.
+Windows verbatim drive/UNC prefixes are normalized for display and the folder/selection
 input only; canonical persisted identities are unchanged. Repository selection
 and routing controls precede machine-wide maintenance and dispatcher settings.
 Inventory counts distinguish enabled registrations from unavailable locations;
@@ -701,7 +708,7 @@ Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply
 to all retained history before pagination. Separate from the filters, the Per page selector
-appears with the pagination controls and offers 20, 50,
+appears to the right of the pagination summary and offers 20, 50,
 100, 200 or 500 rows, defaulting to 20; changing it or a filter returns to the
 newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at
@@ -1890,7 +1897,7 @@ A compiler identity and its target must match within the same installation. Reso
   per-file limit, and an input whose size changes while hashing is rejected.
 - The submitting node caches file hashes by (path, size, mtime) so unchanged files cost no hashing.
 - **Have/need**: the submitter sends the manifest (path, hash, size, executable); the peer answers `NeedBlobs [hash]` for blobs not in its store; the submitter streams those. Outputs a peer produced stay in its store (encrypted with the submitter's key), so dependency rlibs are almost never uploaded.
-- **Input reuse accounting**: on the submitter, each remote attempt tracks the unique input hash/size set and the union of `NeedBlobs` requests. Conflicting sizes or unknown requests fail closed. Only the first `Started` publishes the attempt atomically: `input_jobs_started`, `input_jobs_reused`, `input_blobs_reused`, `input_bytes_reused`, `input_blobs_requested`, `input_bytes_requested`. Requested/reused bytes are uncompressed unique content, never an estimate of compressed traffic or of time saved. An upload that never reaches rustc Started contributes nothing; a compilation that later fails or retries still avoided that upload and counts. Keepalives, local runs and compile-cache replays do not count. `input_reuse_supported = 1` is always present, including at zero jobs; older nodes lacking it report unavailable. All counters reset with the node. Status, watch and cache stats show these separately from compiled-result hits; watch deltas reset on counter decreases. The companion shows both groups on Settings > Cache.
+- **Input reuse accounting**: on the submitter, each remote attempt tracks the unique input hash/size set and the union of `NeedBlobs` requests. Conflicting sizes or unknown requests fail closed. Only the first `Started` publishes the attempt atomically: `input_jobs_started`, `input_jobs_reused`, `input_blobs_reused`, `input_bytes_reused`, `input_blobs_requested`, `input_bytes_requested`. Requested/reused bytes are uncompressed unique content, never an estimate of compressed traffic or of time saved. An upload that never reaches rustc Started contributes nothing; a compilation that later fails or retries still avoided that upload and counts. Keepalives, local runs and compile-cache replays do not count. `input_reuse_supported = 1` is always present, including at zero jobs; older nodes lacking it report unavailable. All counters reset with the node. Status, watch and cache stats show these separately from compiled-result hits; watch deltas reset on counter decreases. The companion shows both groups on Settings > Cache, with requested inputs on a separate row and an explanatory tooltip. Input quantities scale to GiB and TiB for large values.
 
 - **Store**: `cache/<first 2 hex>/<hash hex>`, encrypted (section 3). LRU eviction above `cache_max_gb` (default 20). The input blobs of a running job are pinned from the moment its `JobRequest` arrives until it ends: `evict` skips them and a `remove` (the `no_retain` cleanup of another job) is deferred until the last pin is released. Pin admission and physical deletion share synchronization; eviction rechecks candidates under that synchronization immediately before deletion.
 

@@ -47,8 +47,74 @@ fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing()
     ));
 }
 
+#[cfg(windows)]
 #[test]
-fn repositories_show_names_readable_paths_and_selection_before_machine_setup() {
+fn repository_test_dialog_and_result_use_readable_matching_paths() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: r"\\?\O:\CodingRepos\claude-code-mux".into(),
+        enabled: true,
+        available: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
+        0, true,
+    ))));
+    let dialog = ui.compose_dialog();
+    assert!(dialog.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text() == r"O:\CodingRepos\claude-code-mux")));
+    ui.close_dialog();
+    ui.state
+        .repository_tests
+        .insert(r"O:\CodingRepos\claude-code-mux".into(), "Demo passed");
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Latest compile test result"));
+    assert!(page_text(&ui).contains("Demo passed"));
+}
+
+#[test]
+fn repositories_offer_direct_actions_without_a_selection_step() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let mut saved = snapshot();
+    for (name, enabled) in [("enabled-repository", true), ("disabled-repository", false)] {
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: std::path::absolute(name).unwrap(),
+            enabled,
+            available: true,
+        });
+    }
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.rebuild();
+    for (index, routing_label) in [(0, "Disable repository…"), (1, "Enable repository…")] {
+        let actions = ui.blocks.iter().find_map(|block| match block {
+            Block::Buttons(actions) if actions.iter().any(|(_, action, _)| {
+                matches!(action, Action::Confirm(Confirmation::RepositoryTest(i, false)) if *i == index)
+            }) => Some(actions),
+            _ => None,
+        }).expect("each repository needs its own actions");
+        assert_eq!(
+            actions
+                .iter()
+                .map(|(label, _, _)| *label)
+                .collect::<Vec<_>>(),
+            vec![
+                routing_label,
+                "Check only",
+                "Set up & repair",
+                "Test repository…",
+                "Test demo worktree…"
+            ],
+            "repository actions must be available directly instead of through Select repository"
+        );
+    }
+    assert!(ui.project.is_empty());
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn repositories_show_names_and_readable_paths_before_machine_setup() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
     let mut saved = snapshot();
@@ -72,14 +138,198 @@ fn repositories_show_names_readable_paths_and_selection_before_machine_setup() {
     if cfg!(windows) {
         assert!(!text.contains(r"\\?\"));
     }
-    assert!(text.find("Choose a repository").unwrap() < text.find("Cargo dispatcher").unwrap());
-    let _ = ui.update(Message::Act(Action::SelectRepository(0)));
-    assert_eq!(ui.project, view::display_path(&path));
-    assert!(page_text(&ui).contains("Selected"));
-    assert!(
-        requests.try_recv().is_err(),
-        "selection only schedules a read-only check"
-    );
+    let heading_index = |title: &str| {
+        ui.blocks
+            .iter()
+            .position(|block| {
+                matches!(block,
+                    Block::Text { content, size: 20., .. } if content.text() == title
+                )
+            })
+            .unwrap()
+    };
+    assert!(heading_index("Choose a repository") < heading_index("Cargo dispatcher"));
+    assert!(ui.project.is_empty());
+    assert!(!page_text(&ui).contains("Selected"));
+    assert!(requests.try_recv().is_err());
+}
+
+fn repository_card_action(ui: &Dashboard, index: usize, label: &str) -> (Action, bool) {
+    ui.blocks
+        .iter()
+        .find_map(|block| {
+            let Block::Buttons(actions) = block else {
+                return None;
+            };
+            let card = actions.iter().any(|(_, action, _)| {
+                matches!(action, Action::Confirm(Confirmation::RepositoryTest(i, false)) if *i == index)
+            });
+            actions.iter().find_map(|(text, action, enabled)| {
+                (card && *text == label).then_some((*action, *enabled))
+            })
+        })
+        .expect("repository card action must exist")
+}
+
+#[test]
+fn repository_card_checks_and_repairs_use_the_clicked_path() {
+    for label in ["Check only", "Set up & repair"] {
+        let (mut ui, requests) = fixture();
+        ui.state.tab = Tab::Repositories;
+        let mut saved = snapshot();
+        let path = std::path::absolute("clicked-repository").unwrap();
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: path.clone(),
+            enabled: false,
+            available: true,
+        });
+        ui.state.snapshot = Some(Box::new(saved));
+        ui.project = "different-repository".into();
+        ui.state.checked = true;
+        ui.state.routing = Some(repository_status(true));
+        ui.rebuild();
+        let (action, enabled) = repository_card_action(&ui, 0, label);
+        assert!(enabled);
+        let _ = ui.update(Message::Act(action));
+        let request = requests.try_recv().unwrap();
+        match (label, request) {
+            ("Check only", Request::Diagnostics(Some(actual)))
+            | ("Set up & repair", Request::Maintenance(Some(actual))) => assert_eq!(actual, path),
+            _ => panic!("card action queued the wrong request"),
+        }
+        assert_eq!(ui.project, view::display_path(&path));
+        assert!(!ui.state.checked && ui.state.routing.is_none());
+        assert!(ui.state.busy);
+        let _ = ui.update(Message::Act(action));
+        assert!(
+            requests.try_recv().is_err(),
+            "busy actions cannot run twice"
+        );
+        assert!(!repository_card_action(&ui, 0, label).1);
+    }
+}
+
+#[test]
+fn repository_card_routing_is_confirmed_and_keeps_the_clicked_path() {
+    for enabled in [false, true] {
+        let (mut ui, requests) = fixture();
+        ui.state.tab = Tab::Repositories;
+        let path = std::path::absolute("clicked-repository").unwrap();
+        let mut saved = snapshot();
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: path.clone(),
+            enabled,
+            available: true,
+        });
+        ui.state.snapshot = Some(Box::new(saved));
+        ui.project = "different-repository".into();
+        ui.rebuild();
+        let label = if enabled {
+            "Disable repository…"
+        } else {
+            "Enable repository…"
+        };
+        let (action, actionable) = repository_card_action(&ui, 0, label);
+        assert!(actionable);
+        let _ = ui.update(Message::Act(action));
+        assert!(matches!(ui.state.dialog, Some(Dialog::RouteEnable(value)) if value != enabled));
+        assert!(
+            requests.try_recv().is_err(),
+            "confirmation must not mutate routing"
+        );
+        assert!(ui.compose_dialog().iter().any(|block| matches!(block,
+            Block::Text { content, .. } if content.text() == view::display_path(&path)
+        )));
+        let _ = ui.update(Message::Act(Action::CloseDialog));
+        assert!(
+            requests.try_recv().is_err(),
+            "cancel must not mutate routing"
+        );
+        let _ = ui.update(Message::Act(action));
+        // A refreshed inventory must not retarget an already-open confirmation.
+        ui.state.snapshot.as_mut().unwrap().repositories[0].path =
+            std::path::absolute("replacement").unwrap();
+        let _ = ui.update(Message::Act(Action::Submit));
+        assert!(
+            matches!(requests.try_recv(), Ok(Request::RouteEnable { path: actual, enabled: value }) if actual == path && value != enabled)
+        );
+    }
+}
+
+#[test]
+fn repository_card_routing_result_updates_its_actions_without_waiting_for_status() {
+    for enabled in [false, true] {
+        let (state, requests, replies) = State::for_test();
+        let mut ui = Dashboard::with_state(state, window::Id::unique());
+        ui.state.tab = Tab::Repositories;
+        let mut saved = snapshot();
+        let path = std::path::absolute("clicked-repository").unwrap();
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: path.clone(),
+            enabled,
+            available: true,
+        });
+        ui.state.snapshot = Some(Box::new(saved));
+        ui.rebuild();
+        let label = if enabled {
+            "Disable repository…"
+        } else {
+            "Enable repository…"
+        };
+        let (action, _) = repository_card_action(&ui, 0, label);
+        let _ = ui.update(Message::Act(action));
+        let _ = ui.update(Message::Act(Action::Submit));
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(Request::RouteEnable { .. })
+        ));
+        replies
+            .send(Ok(backend::Reply::Route(crabfarm::route::Status {
+                common_dir: Some(path.join(".git")),
+                ..repository_status(!enabled)
+            })))
+            .unwrap();
+        let _ = ui.update(Message::Tick);
+        assert_eq!(
+            ui.state.snapshot.as_ref().unwrap().repositories[0].enabled,
+            !enabled
+        );
+        let next_label = if enabled {
+            "Enable repository…"
+        } else {
+            "Disable repository…"
+        };
+        assert!(repository_card_action(&ui, 0, next_label).1);
+        assert_eq!(
+            repository_card_action(&ui, 0, "Test repository…").1,
+            !enabled
+        );
+    }
+}
+
+#[test]
+fn unavailable_and_busy_repository_cards_cannot_run_actions() {
+    for (available, busy) in [(false, false), (true, true)] {
+        let (mut ui, requests) = fixture();
+        ui.state.tab = Tab::Repositories;
+        let mut saved = snapshot();
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: std::path::absolute("blocked-repository").unwrap(),
+            enabled: true,
+            available,
+        });
+        ui.state.snapshot = Some(Box::new(saved));
+        ui.state.busy = busy;
+        ui.rebuild();
+        for label in ["Disable repository…", "Check only", "Set up & repair"] {
+            let (action, enabled) = repository_card_action(&ui, 0, label);
+            assert!(!enabled);
+            let _ = ui.update(Message::Act(action));
+            assert!(ui.state.dialog.is_none());
+            assert!(ui.project.is_empty());
+            assert!(requests.try_recv().is_err());
+        }
+    }
 }
 
 #[test]
@@ -1948,13 +2198,23 @@ fn builds_settings_offer_strict_macro_policy_with_its_tradeoff() {
     ui.settings_section = SettingsSection::Builds;
     let mut blocks = Vec::new();
     ui.compose_settings(&mut blocks);
+    assert!(blocks.iter().any(
+        |block| matches!(block, Block::ButtonsWithTooltip(actions, help)
+        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)
+            && help.contains("Sandbox permits remote proc-macro consumers")
+            && help.contains("Strict keeps these consumers local")
+            && help.contains("Selecting a policy saves it")
+            && help.contains("Cargo freshness and the inner compiler cache still apply"))
+    ));
     assert!(
-        blocks
+        !blocks
             .iter()
-            .any(|block| matches!(block, Block::Buttons(actions)
-        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)))
+            .any(|block| matches!(block, Block::Text { content, .. }
+        if content.text().contains("Strict keeps these consumers local")
+            || content.text().contains("Selecting a policy saves it")
+            || content.text().contains("Build reports")
+            || content.text().contains("Cargo build reports are on by default")))
     );
-    assert!(blocks.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text().contains("Strict keeps these consumers local"))));
     assert!(requests.try_recv().is_err());
 }
 

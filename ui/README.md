@@ -71,7 +71,17 @@ of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
 claimed without native profiling.
 
-Cargo routing includes one primary **Run maintenance** action: check setup, apply
+The **Repositories** tab gives every remembered repository its own
+**Enable repository…** / **Disable repository…**, **Check only**, **Set up & repair**,
+**Test repository…** and **Test demo worktree…** buttons. Actions use that card's
+path directly, without a Select repository button or Selected badge. Routing
+changes and compile tests keep their confirmations. Unavailable repositories
+cannot run these actions; all card actions are disabled during foreground work.
+**Set up & repair** may install the Cargo dispatcher (updating user PATH on Windows)
+and enable the repository and all its worktrees. Only use it for trusted repositories;
+restart terminals and this app after PATH changes.
+
+Cargo routing also includes a shared **Run maintenance** action: check setup, apply
 supported node/connection fixes, and recheck. Select a trusted repository to use
 **Set up & repair**, which also installs missing Cargo routing and enables that
 repository and its worktrees. The page states PATH changes before this opt-in.
@@ -571,7 +581,10 @@ Cache statistics distinguish retained **input reuse** (unique uncompressed blobs
 not uploaded to peers) from **compiled-result reuse** (compiler outputs restored
 without running rustc). Both reset at node restart. Input reuse counts remote
 attempts reaching rustc Started, including compiles that later fail; a cache hit
-is not another input-reuse event. Unsupported telemetry displays unavailable.
+is not another input-reuse event. The requested input amount appears separately
+with a tooltip: it is unique content requested by peers before compression, not
+measured network traffic. Large input amounts use GiB or TiB. Unsupported
+telemetry displays unavailable.
 
 Worktree sharing is on by default (`cache_worktrees = true`) for eligible registry
 libraries on Windows x86-64 MSVC with Rust 1.100+. Stable compiler paths can
