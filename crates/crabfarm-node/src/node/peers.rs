@@ -12,6 +12,8 @@ use tokio::sync::Semaphore;
 pub struct PeerState {
     pub info: PeerInfo,
     pub host_triple: String,
+    /// Last version advertised directly by this peer; never learned from gossip.
+    version: Option<String>,
     pub status: Option<Status>,
     pub(crate) farm_host: Option<bool>,
     /// Earliest next optional role query, shared by live control connections.
@@ -99,6 +101,7 @@ impl PeerState {
         PeerState {
             info,
             host_triple: String::new(),
+            version: None,
             status: None,
             farm_host: None,
             farm_role_retry_at: None,
@@ -204,11 +207,19 @@ impl PeerRegistry {
             .collect()
     }
 
-    pub(crate) fn status_counters(&self) -> Vec<(NodeId, Option<bool>, Reach)> {
-        lock(&self.0)
-            .iter()
-            .map(|(id, p)| (*id, if p.conns > 0 { p.farm_host } else { None }, p.reach))
-            .collect()
+    pub(crate) fn append_status_counters(&self, counters: &mut Vec<(String, u64)>) {
+        use crabfarm_protocol::status::{append_node_version, append_peer_farm_host};
+        for (&id, p) in lock(&self.0).iter() {
+            if p.conns > 0
+                && let Some(host) = p.farm_host
+            {
+                append_peer_farm_host(counters, id, host);
+            }
+            if let Some(version) = &p.version {
+                append_node_version(counters, Some(id), version);
+            }
+            counters.push((format!("reach.{}", id.to_hex()), p.reach.code()));
+        }
     }
 
     pub(crate) fn connection_snapshot(
@@ -550,12 +561,13 @@ impl PeerRegistry {
         peer: NodeId,
         name: &str,
         host: &str,
+        version: &str,
         tx: tokio::sync::mpsc::Sender<Message>,
     ) -> ControlGuard {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.peer_connected(peer, name, host, Some((id, tx)));
+        self.peer_connected(peer, name, host, version, Some((id, tx)));
         ControlGuard {
             registry: self.clone(),
             peer,
@@ -567,6 +579,7 @@ impl PeerRegistry {
         id: NodeId,
         name: &str,
         host: &str,
+        version: &str,
         control: Option<(u64, tokio::sync::mpsc::Sender<Message>)>,
     ) {
         let mut peers = lock(&self.0);
@@ -584,6 +597,7 @@ impl PeerRegistry {
         e.info.node_name = name.to_string();
         e.info.last_seen = unix_now();
         e.host_triple = host.to_string();
+        e.version = crabfarm_protocol::status::valid_node_version(version).then(|| version.into());
         // A reconnect after being offline means the network may have recovered
         // (CF-40); duplicate control connections do not reset an active pause.
         if was_offline {

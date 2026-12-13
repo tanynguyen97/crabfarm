@@ -354,7 +354,14 @@ bars; local queue and delegated work stay separate. Unknown local slot limits sh
 a dash. This machine stays visible while stopped, with node and build-settings
 actions. **Connection & toolchains** reveals each remote machine's node ID and
 addresses even while offline, and its job connection and installed compilers and
-targets when online. Offline peers retain their last-seen timestamp.
+targets when online. Offline peers retain their last-seen timestamp. Individual
+cards (not map tiles) show the reported crabfarm package version. The local
+node reports its own binary version and learns peer versions from authenticated
+control handshakes, keeping the last reported version in memory while a peer is
+offline. The existing IPC status counters carry this metadata as
+`node_version.local.<version>` and `node_version.<node-id>.<version>`, with
+value 1. Missing metadata displays as unavailable; the companion's own version
+is not used as a substitute.
 A farm host is
 the member holding the invitation CA key; it is also a compilation node, not a
 central scheduler. Remote roles are discovered on a dedicated authenticated

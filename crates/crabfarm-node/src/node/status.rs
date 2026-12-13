@@ -131,12 +131,8 @@ impl Node {
             v.push((format!("running_history.{age}.remote"), peak.remote));
             v.push((format!("running_history.{age}.serving"), peak.serving));
         }
-        for (id, host, reach) in self.peers.status_counters() {
-            if let Some(host) = host {
-                crabfarm_protocol::status::append_peer_farm_host(&mut v, id, host);
-            }
-            v.push((format!("reach.{}", id.to_hex()), reach.code()));
-        }
+        crabfarm_protocol::status::append_node_version(&mut v, None, env!("CARGO_PKG_VERSION"));
+        self.peers.append_status_counters(&mut v);
         v
     }
 

@@ -61,6 +61,43 @@ fn summary_leads_with_capacity_and_shows_the_map_by_default() {
 }
 
 #[test]
+fn versions_are_shown_on_individual_cards_with_or_without_the_map() {
+    let mut ui = fixture();
+    let snapshot = ui.state.snapshot.as_mut().unwrap();
+    snapshot.counters = vec![
+        ("node_version.local.1.2.3".into(), 1),
+        (
+            format!("node_version.{}.2.3.4-rc.1", NodeId([7; 16]).to_hex()),
+            1,
+        ),
+    ];
+    snapshot.peers.push((
+        PeerInfo {
+            node_id: NodeId([8; 16]),
+            node_name: "Unknown version PC".into(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        None,
+    ));
+    for map_visible in [true, false] {
+        ui.farm_map = map_visible;
+        ui.rebuild();
+        assert_eq!(
+            ui.blocks.iter().any(|b| matches!(b, Block::FarmMap(_))),
+            map_visible
+        );
+        let page = text(&ui);
+        let (_, cards) = page.split_once("Garden PC\n").unwrap();
+        let (local, remote) = cards.split_once("Offline desktop\n").unwrap();
+        let (remote, unknown) = remote.split_once("Unknown version PC\n").unwrap();
+        assert!(local.contains("crabfarm 1.2.3"));
+        assert!(remote.contains("crabfarm 2.3.4-rc.1"));
+        assert!(unknown.contains("crabfarm version unavailable"));
+    }
+}
+
+#[test]
 fn offline_machine_details_remain_accessible() {
     let mut ui = fixture();
     let id = NodeId([7; 16]);
