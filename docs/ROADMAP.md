@@ -85,7 +85,25 @@ that cancellation and timeout terminate only coordinator-owned processes.
 
 ### 2. One client, one coordinator, one complete build
 
-**Implementation status:** the four items below are implemented; the physical two-machine gate remains open.
+**Status: Done.** The physical two-machine gate passed on 2026-12-13.
+
+**Physical run:** The Acer submitted a fixture whose executable prints a value
+set by `build.rs`. A temporary profile-1 coordinator on the Legion ran Rust
+1.100.0 for Windows x64 MSVC. The authenticated Crabfarm session used an SSH
+port forward over Tailscale; the installed farm daemon remained online.
+
+| Acer command | Result | CLI CPU time | CLI peak working set |
+| --- | --- | ---: | ---: |
+| `remote --peer legion-5-pro check` | Exit 0 | 46.88 ms | 9.23 MiB |
+| `remote --peer legion-5-pro build --release` | Exit 0; returned binary matched a direct Legion build in stdout and exit code | 31.25 ms | 9.77 MiB |
+| `check` after a syntax error | Exit 101; diagnostic named the Acer's `src/main.rs:2:9` | 0 ms recorded | 9.22 MiB |
+| `check` against the older installed daemon | Exit 1 during negotiation, before source transfer | 125 ms | 8.99 MiB |
+
+For each invocation the client was started suspended in a Windows Job Object
+before execution. Lifetime accounting counted only the CLI: zero children,
+including short-lived build tools. Resource figures cover that CLI invocation
+only; they exclude the SSH tunnel and existing daemon. The full CCM workspace
+and whole-client measurements remain part of product acceptance below.
 
 `tests/remote_build.rs` exercises the real CLI and coordinator over authenticated
 loopback on one Windows host. It compares the returned program's output and exit
