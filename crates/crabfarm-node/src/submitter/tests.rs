@@ -8,6 +8,54 @@ fn running_history_test_node(slots: u32) -> (tempfile::TempDir, Arc<Node>) {
     (dir, node)
 }
 
+#[tokio::test]
+async fn tracked_local_library_disconnect_discards_record_and_counts_loss() {
+    use crate::transport::FramedConn;
+
+    let (dir, node) = running_history_test_node(1);
+    let output = ClientPath::from_local(&dir.path().join("libexample.rmeta"), dir.path()).unwrap();
+    let (client, server) = tokio::io::duplex(4096);
+    let handler = tokio::spawn(node.clone().handle_ipc(Link::new(FramedConn::new(server))));
+    let mut client = FramedConn::new(client);
+    client
+        .send(&Message::TrackLocalLibrary {
+            job_id: crate::proto::JobId([1; 16]),
+            crate_name: "example".into(),
+            produces: vec![output.clone()],
+            externs: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let exchange = async {
+        assert!(matches!(
+            client.recv().await.unwrap(),
+            Some(Message::RunLocal { .. })
+        ));
+        std::fs::write(output.to_local(), b"metadata").unwrap();
+        client
+            .send(&Message::LocalArtifact {
+                path: output.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            client.recv().await.unwrap(),
+            Some(Message::LocalArtifactChecked)
+        ));
+        assert_eq!(lock(&node.depgraph).state_of(&output), Some(true));
+        drop(client);
+        handler.await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(5), exchange)
+        .await
+        .unwrap();
+    assert_eq!(lock(&node.depgraph).state_of(&output), None);
+    assert!(
+        node.counters_snapshot()
+            .contains(&("local_library.tracking_disconnected".into(), 1))
+    );
+}
+
 fn assert_running_history(node: &Node, expected: &[(u64, u64, u64)]) {
     let Message::FarmStatus { counters, .. } = node.farm_status() else {
         panic!("expected FarmStatus");

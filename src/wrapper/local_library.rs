@@ -3,6 +3,7 @@
 use super::{close_ipc, local_command_with_policy};
 use crate::proto::{ClientPath, JobId, Message};
 use crate::rustc_args::{self, ClassifyOptions};
+use crate::transport::FramedConn;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -106,14 +107,11 @@ pub(super) fn track(
                         && let Some(i) = expected.iter().position(|p| p == &path)
                     {
                         let path = expected.swap_remove(i);
-                        let checked = rt.block_on(async {
-                            tokio::time::timeout(NOTICE_WAIT, async {
-                                link.send(&Message::LocalArtifact { path }).await.ok()?;
-                                link.recv().await.ok().flatten()
-                            })
-                            .await
-                        });
-                        if !matches!(checked, Ok(Some(Message::LocalArtifactChecked))) {
+                        if let Err(reason) = rt.block_on(report_artifact(link, path)) {
+                            if std::env::var_os("CRABFARM_LOG").is_some() {
+                                eprintln!("crabfarm: local library tracking stopped: {reason}");
+                            }
+                            // Don't reuse a connection after a partial frame or timeout.
                             conn.take();
                         }
                     }
@@ -147,3 +145,32 @@ pub(super) fn track(
     }
     Some(code)
 }
+
+async fn report_artifact<S>(link: &mut FramedConn<S>, path: ClientPath) -> Result<(), &'static str>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
+{
+    tokio::time::timeout(NOTICE_WAIT, link.send(&Message::LocalArtifact { path }))
+        .await
+        .map_err(|_| "timed out sending artifact notice")?
+        .map_err(|_| "could not send artifact notice")?;
+
+    // Unlike the send, this waits for the node to read and hash a file. Give
+    // verification the normal node silence budget, not the IPC write budget.
+    // A keepalive queued before RunLocal isn't an artifact acknowledgement.
+    tokio::time::timeout(crate::ipc::NODE_SILENCE_LIMIT, async {
+        loop {
+            match link.recv().await {
+                Ok(Some(Message::LocalArtifactChecked)) => return Ok(()),
+                Ok(Some(Message::Keepalive)) => continue,
+                Ok(Some(_)) => return Err("unexpected reply to artifact notice"),
+                Ok(None) | Err(_) => return Err("node connection lost during artifact check"),
+            }
+        }
+    })
+    .await
+    .map_err(|_| "timed out waiting for artifact check")?
+}
+
+#[cfg(test)]
+mod tests;

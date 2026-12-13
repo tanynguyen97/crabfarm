@@ -1341,8 +1341,12 @@ A pending entry from this path cannot satisfy a dependency until the wrapper
 reports the matching rustc artifact notice. The node verifies that the file is
 nonempty, within the per-file transfer cap and has a different stamp from the
 pre-compilation file, and records its content hash before acknowledging. The
-wrapper then delivers the original notice to Cargo. A missing acknowledgement
-is bounded and disables tracking without altering the compiler exit status.
+wrapper then delivers the original notice to Cargo. Sending the notice is bounded
+by the two-second IPC write timeout; verification has a separate 30-second
+deadline. Keepalives are not acknowledgements and do not extend that deadline.
+A missing acknowledgement disables tracking without altering the compiler exit
+status. The wrapper explains this with `CRABFARM_LOG` set; the node counts tracked
+sessions that disconnect before compiler status as `local_library.tracking_disconnected`.
 Once verified, pending metadata can satisfy a pipelined consumer; success
 retains the verified record. Failure, disconnect or a changed artifact invalidates
 the record. Completion and repeated notices cannot establish a new baseline from

@@ -28,6 +28,11 @@ pub(super) fn valid_plan(produces: &[ClientPath], externs: &[ClientPath]) -> boo
 }
 
 impl Node {
+    pub(super) fn note_local_tracking_disconnect(&self, live: &Liveness) {
+        self.count("local_library.tracking_disconnected", 1);
+        tracing::debug!(job_id = ?*lock(&live.job), "local library tracking ended before compiler status");
+    }
+
     pub(super) async fn handle_local_compiler(
         self: &Arc<Self>,
         link: &mut Link,

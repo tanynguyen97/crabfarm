@@ -129,3 +129,4 @@ libc = "0.2.191"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tokio = { workspace = true, features = ["test-util"] }

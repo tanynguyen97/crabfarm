@@ -662,11 +662,17 @@ impl Node {
                             .await;
                     }
                     if wrapper.send(Message::LocalArtifactChecked).await.is_err() {
+                        self.note_local_tracking_disconnect(live);
                         break None;
                     }
                 }
                 Some(_) => continue,
-                None => break None,
+                None => {
+                    if live.track_local_artifacts {
+                        self.note_local_tracking_disconnect(live);
+                    }
+                    break None;
+                }
             }
         };
         let ok = elapsed.is_some();
