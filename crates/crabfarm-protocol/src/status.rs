@@ -171,6 +171,38 @@ pub fn append_peer_farm_host(counters: &mut Vec<(String, u64)>, peer: NodeId, ho
     );
 }
 
+/// Display metadata carried in the existing IPC status counters. Do not infer
+/// the package version from the wire protocol version.
+pub fn node_version(counters: &[(String, u64)], peer: Option<NodeId>) -> Option<&str> {
+    let prefix = version_prefix(peer);
+    let mut values = counters
+        .iter()
+        .filter_map(|(name, value)| name.strip_prefix(&prefix).map(|version| (version, *value)));
+    let (version, value) = values.next()?;
+    (value == 1 && valid_node_version(version) && values.next().is_none()).then_some(version)
+}
+
+pub fn append_node_version(counters: &mut Vec<(String, u64)>, peer: Option<NodeId>, version: &str) {
+    if valid_node_version(version) {
+        counters.push((format!("{}{version}", version_prefix(peer)), 1));
+    }
+}
+
+fn version_prefix(peer: Option<NodeId>) -> String {
+    match peer {
+        Some(peer) => format!("node_version.{}.", peer.to_hex()),
+        None => "node_version.local.".into(),
+    }
+}
+
+pub fn valid_node_version(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 96
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
 fn append(counters: &mut Vec<(String, u64)>, key: &str, value: Option<u64>) {
     // A settings/capability value has one producer, independent of metrics.
     counters.retain(|(name, _)| name != key);

@@ -49,7 +49,8 @@ impl Node {
 
     #[cfg(test)]
     pub(super) fn peer_connected(&self, id: NodeId, name: &str, host: &str) {
-        self.peer_registry().peer_connected(id, name, host, None);
+        self.peer_registry()
+            .peer_connected(id, name, host, "", None);
     }
     #[cfg(test)]
     pub(super) fn peer_disconnected(&self, id: NodeId) {
@@ -68,14 +69,19 @@ impl Node {
         let Message::Hello {
             node_name,
             host_triple,
+            crabfarm_version,
             ..
         } = &hello
         else {
             return;
         };
-        let _control = self
-            .peer_registry()
-            .register(peer, node_name, host_triple, link.tx.clone());
+        let _control = self.peer_registry().register(
+            peer,
+            node_name,
+            host_triple,
+            crabfarm_version,
+            link.tx.clone(),
+        );
         self.start_machine_role_discovery(peer);
         if let Err(e) = self.control_loop(peer, &mut link, first).await {
             tracing::debug!("control connection ended: {e:#}");

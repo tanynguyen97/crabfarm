@@ -99,8 +99,9 @@ Machines opens with connected peers, compatible available remote slots, serving
 jobs and offline peers, followed by the farm map by default. **Hide farm map**
 collapses the map. Its node tiles have equal heights; the owner has a soft accent
 background and border. Hover a node name to see its full text.
-Machine cards show role, connection and work-admission badges plus capacity metrics
-and slot utilization bars. This machine remains visible while stopped, with node
+Machine cards show the node's reported crabfarm version, role, connection and
+work-admission badges, capacity metrics, and slot utilization bars. Versions are
+not shown on the farm map. This machine remains visible while stopped, with node
 and build-settings shortcuts. **Connection & toolchains** reveals peer addresses
 and node IDs even while offline, plus installed toolchains when online. The two
 direction panels explain why a test is ready or blocked and retain separate last

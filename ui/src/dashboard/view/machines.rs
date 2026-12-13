@@ -189,6 +189,7 @@ impl Dashboard {
             badges.push(admission(local));
         }
         b.push(Block::Badges(badges));
+        node_version(b, snapshot, None);
         if let Some(local) = local {
             note(b, &local.host_triple);
             b.push(Block::MachineMetrics(vec![
@@ -261,6 +262,7 @@ impl Dashboard {
                 badges.push(admission(status));
             }
             b.push(Block::Badges(badges));
+            node_version(b, snapshot, Some(info.node_id));
             if let Some(status) = status {
                 note(b, &status.host_triple);
                 b.push(Block::MachineMetrics(vec![
@@ -412,6 +414,16 @@ impl Dashboard {
             buttons(b, vec![("Join another farm…", Action::JoinFarm, !s.busy)]);
         }
     }
+}
+
+fn node_version(b: &mut Vec<Block>, snapshot: &Snapshot, peer: Option<crabfarm::proto::NodeId>) {
+    note(
+        b,
+        crabfarm::status::node_version(&snapshot.counters, peer).map_or_else(
+            || "crabfarm version unavailable".into(),
+            |version| format!("crabfarm {version}"),
+        ),
+    );
 }
 
 fn local_connection(snapshot: &Snapshot) -> &'static str {

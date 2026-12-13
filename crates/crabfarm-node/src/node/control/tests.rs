@@ -10,6 +10,10 @@ async fn status_updates_recover_unknown_owner_role_after_addresses_arrive() {
     let (owner_id, worker_id) = test_farm_identities(&dir_owner, "legion-5-pro", "worker");
     let owner = make_test_node(&dir_owner, owner_id, 1);
     let worker = make_test_node(&dir_worker, worker_id, 1);
+    assert_eq!(
+        crabfarm_protocol::status::node_version(&worker.counters_snapshot(), None),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
     let peer_id = owner.id.node_id;
     worker.peer_connected(peer_id, &owner.id.node_name, &owner.host_triple);
     // Initial discovery happens before gossip has supplied a usable address.
