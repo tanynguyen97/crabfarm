@@ -708,7 +708,7 @@ Crate-name search, destination and status dropdowns, and Clear filters share
 one horizontal row, which scrolls in narrow windows. Case-insensitive search
 and destination/status filters apply
 to all retained history before pagination. Separate from the filters, the Per page selector
-appears with the pagination controls and offers 20, 50,
+appears to the right of the pagination summary and offers 20, 50,
 100, 200 or 500 rows, defaulting to 20; changing it or a filter returns to the
 newest matching page. Compact left/right chevron buttons page
 through history, with Previous page/Next page tooltips and disabled controls at

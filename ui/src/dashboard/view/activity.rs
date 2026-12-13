@@ -118,16 +118,14 @@ impl Dashboard {
             let filtered = self.filters.apply(jobs, &self.search);
             let pages = filtered.len().div_ceil(self.activity_page_size).max(1);
             let index = self.activity_page.min(pages - 1);
-            note(
-                b,
-                format!(
+            b.push(Block::ActivityPagination(text_editor::Content::with_text(
+                &format!(
                     "Page {} of {pages} · {} of {} jobs · last 7 days · newest first",
                     index + 1,
                     filtered.len(),
                     jobs.len()
                 ),
-            );
-            b.push(Block::ActivityPageSize);
+            )));
             buttons(
                 b,
                 vec![
