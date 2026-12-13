@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- Harden remote MSVC executable linking with complete artifact contracts
+  and bounded AMD64 COFF validation of executable rlib members. Allow bare
+  `-C no-vectorize-loops` and `-C no-vectorize-slp` switches for library
+  delegation, and stop double-counting dependency inputs in the transfer
+  budget.
+
+- Defer automatic desktop updates until the node has been idle for five
+  minutes (work arriving during staging defers and retries the update),
+  show the release changelog from Software Updates, and start a stopped
+  node when the UI is opened again.
+
+- Block desktop maintenance when the CLI on PATH belongs to a different
+  install than the UI's sibling CLI, retaining the read-only findings and
+  reporting that no changes were made.
+
+- Overhaul the Repositories tab: saved repositories in one grouped list
+  with inline expandable direct card actions, filterable cards with folder
+  checks first, and human-readable input-reuse sizes. Fix the repository
+  test path and result display, and simplify build settings guidance.
+
+- Redesign the Overview session card and activity summary, separate the
+  activity table page-size control from the filters and move it to the
+  summary row, show system CPU capacity in Settings, and move setting
+  explanations into tooltips.
+
 ## 1.1.6
 
 - Verify ordinary Rust dependency closures for remote MSVC linking:
