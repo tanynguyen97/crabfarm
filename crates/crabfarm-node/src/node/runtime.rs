@@ -137,6 +137,7 @@ pub async fn run(
         machine_test_sem: Semaphore::new(1),
         remote_build_sem: Arc::new(Semaphore::new(if cfg.remote_build_retain { 2 } else { 1 })),
         workspace_leases: Default::default(),
+        build_history: Default::default(),
         status_tx,
         shutdown: shutdown.clone(),
         listen_addr,

@@ -27,7 +27,7 @@ fn remote(home: &Path, member: &Path, args: &[&str]) -> (i32, String) {
         .args(["remote", "--peer", "coordinator"])
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(log.try_clone().unwrap())
         .stderr(log.try_clone().unwrap());
     // CREATE_NO_WINDOW allocates a hidden console (and a conhost process).
     // This client needs only its redirected streams, so request no console.
@@ -61,6 +61,259 @@ fn remote(home: &Path, member: &Path, args: &[&str]) -> (i32, String) {
 fn save(home: &Path, cfg: &Config) {
     fs::create_dir_all(home).unwrap();
     fs::write(home.join("config.toml"), toml::to_string(cfg).unwrap()).unwrap();
+}
+
+fn workflows(client: &Path, root: &Path, rustc: &Path, cfg: &mut Config) {
+    let member = root.join("app");
+    let sibling = root.with_file_name("derive_answer");
+    fs::create_dir_all(sibling.join("src")).unwrap();
+    fs::write(
+        sibling.join("Cargo.toml"),
+        "[package]\nname='derive_answer'\nversion='0.1.0'\nedition='2024'\n[lib]\nproc-macro=true",
+    )
+    .unwrap();
+    fs::write(sibling.join("src/lib.rs"),r#"extern crate proc_macro;
+        #[proc_macro] pub fn answer(_:proc_macro::TokenStream)->proc_macro::TokenStream { "42".parse().unwrap() }"#).unwrap();
+    fs::write(member.join("Cargo.toml"),"[package]\nname='sample'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nderive_answer={path='../../derive_answer'}").unwrap();
+    fs::write(
+        member.join("native.cpp"),
+        r#"#include <stdint.h>
+        extern "C" __declspec(dllexport) int32_t native_answer() {return 42;}"#,
+    )
+    .unwrap();
+    fs::write(member.join("build.rs"),r#"fn main(){
+        let out=std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let profile=out.ancestors().find(|p|p.ends_with("debug")).unwrap();
+        let src=std::env::current_dir().unwrap().join("native.cpp");
+        assert!(std::process::Command::new("cl.exe").current_dir(&out).args(["/nologo","/LD"]).arg(src).status().unwrap().success());
+        std::fs::copy(out.join("native.dll"),profile.join("native.dll")).unwrap();
+        println!("cargo:rustc-link-search=native={}",out.display());
+        println!("cargo:rustc-link-lib=dylib=native");
+    }"#).unwrap();
+    let main = member.join("src/main.rs");
+    fs::write(&main,r#"unsafe extern "C" {fn native_answer()->i32;}
+        fn main(){let value=unsafe{native_answer()};assert_eq!(value,derive_answer::answer!());println!("{value}");}
+        #[test] fn broken(){panic!("intentional failure");}"#).unwrap();
+    cfg.remote_workspaces[0].files.push("app/native.cpp".into());
+    save(client, cfg);
+    assert!(
+        remote(client, &member, &["build"])
+            .1
+            .contains("outside workspace")
+    );
+    cfg.remote_workspaces[0].external_files = vec![
+        "derive_answer/Cargo.toml".into(),
+        "derive_answer/src/lib.rs".into(),
+    ];
+    save(client, cfg);
+    let direct = root.with_file_name("reference");
+    let reference = |args: &[&str]| {
+        let mut cmd = Command::new(rustc.with_file_name("cargo.exe"));
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        cmd.env_clear()
+            .env("SystemRoot", &system)
+            .env("TMP", root)
+            .env("TEMP", root)
+            .current_dir(&member)
+            .args(args)
+            .args(["--offline", "-j2", "--color=never"])
+            .env("RUSTC", rustc)
+            .env("CARGO_HOME", direct.join("home"))
+            .env("CARGO_TARGET_DIR", &direct);
+        let profile = crabfarm_compiler::msvc_linking::discover(rustc).unwrap();
+        profile.configure(&mut cmd).unwrap();
+        cmd.env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", profile.linker);
+        crabfarm_compiler::remote_workspace::configure_native(&mut cmd, rustc, &system).unwrap();
+        capture::run(&mut cmd, WAIT, 1 << 20).unwrap()
+    };
+    let (code, log) = remote(
+        client,
+        &member,
+        &["build", "--symbols", "--runtime", "native.dll"],
+    );
+    assert_eq!(code, 0, "{log}");
+    let built = reference(&["build"]);
+    assert_eq!(
+        built.status.code(),
+        Some(code),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = |dir: &Path| {
+        capture::run(
+            Command::new(dir.join("debug/sample.exe")).current_dir(dir),
+            WAIT,
+            4096,
+        )
+        .unwrap()
+    };
+    let actual = run(&root.join("target"));
+    assert!(actual.status.success());
+    assert_eq!(actual.stdout, run(&direct).stdout);
+    let pdb = fs::read(root.join("target/debug/sample.pdb")).unwrap();
+    let source = main.to_string_lossy().replace('/', "\\");
+    assert!(
+        pdb.windows(source.len())
+            .any(|s| s.eq_ignore_ascii_case(source.as_bytes())),
+        "missing client path in PDB"
+    );
+    let id = log
+        .lines()
+        .find_map(|l| l.strip_prefix("Remote Build ID: "))
+        .unwrap();
+    assert!(
+        remote(client, &member, &["status", id])
+            .1
+            .contains("Finished(0)")
+    );
+    let failed = reference(&["test"]);
+    let (code, log) = remote(client, &member, &["test"]);
+    assert_eq!(failed.status.code(), Some(101));
+    assert_eq!(code, 101, "{log}");
+    assert!(
+        log.contains("intentional failure")
+            && String::from_utf8_lossy(&failed.stdout).contains("intentional failure"),
+        "{log}"
+    );
+    fs::write(main, "#![deny(clippy::eq_op)]\nfn main(){assert!(1==1);}").unwrap();
+    let lint = reference(&["clippy", "--message-format=json"]);
+    let (code, log) = remote(client, &member, &["clippy", "--json"]);
+    assert_eq!(code, 101, "{log}");
+    assert_eq!(lint.status.code(), Some(code));
+    let diagnostic = |text: &str| {
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|v| v["message"]["code"]["code"] == "clippy::eq_op")
+            .map(|v| v["message"]["message"].clone())
+    };
+    assert!(diagnostic(&log).is_some(), "{log}");
+    assert_eq!(
+        diagnostic(&log),
+        diagnostic(&String::from_utf8_lossy(&lint.stdout))
+    );
+}
+
+fn registry(client: &Path, root: &Path, cfg: &mut Config, server_tree: &Path) {
+    let member = root.join("app");
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname='sample'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nitoa='=1.0.19'",
+    )
+    .unwrap();
+    fs::write(
+        member.join("src/main.rs"),
+        r#"fn main(){println!("{}",itoa::Buffer::new().format(42));}"#,
+    )
+    .unwrap();
+    let policy = &mut cfg.remote_workspaces[0];
+    policy.external_files.clear();
+    policy.files.retain(|p| !p.ends_with("build.rs"));
+    save(client, cfg);
+    assert_ne!(remote(client, &member, &["check"]).0, 0);
+    cfg.remote_workspaces[0].registry = true;
+    save(client, cfg);
+    assert!(
+        remote(client, &member, &["check"])
+            .1
+            .contains("approved Cargo.lock")
+    );
+    fs::write(
+        root.join("Cargo.lock"),
+        r#"version = 4
+[[package]]
+name = "sample"
+version = "0.1.0"
+dependencies = ["itoa"]
+[[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+"#,
+    )
+    .unwrap();
+    cfg.remote_workspaces[0].files.push("Cargo.lock".into());
+    save(client, cfg);
+    if std::env::var_os("CRABFARM_TEST_REGISTRY").is_some() {
+        let (code, log) = remote(client, &member, &["check"]);
+        assert_eq!(code, 0, "{log}");
+        assert!(server_tree.join("cargo-home/registry/cache").is_dir());
+        let (code, log) = remote(client, &member, &["check"]);
+        assert_eq!(code, 0, "{log}");
+        assert!(log.contains("Fresh itoa"), "{log}");
+    }
+}
+
+async fn cancel_running(client: &Path, member: &Path, addr: &str) {
+    let id = farm::load(client).unwrap().unwrap();
+    let mut tls = transport::TlsContext::new(&id).unwrap();
+    tls.host_triple = "x86_64-pc-windows-msvc".into();
+    let (_, _, mut conn) = transport::connect(&tls, &id, addr).await.unwrap();
+    conn.send(&Message::RemoteBuildProbe {
+        profile: REMOTE_CARGO,
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        conn.recv().await.unwrap(),
+        Some(Message::RemoteBuildReady { .. })
+    ));
+    for (relative, bytes) in [
+        (
+            "Cargo.toml",
+            "[package]\nname='waiter'\nversion='0.1.0'\nedition='2024'",
+        ),
+        (
+            "src/main.rs",
+            r#"fn main(){} #[test] fn slow(){std::thread::sleep(std::time::Duration::from_secs(45));}"#,
+        ),
+    ] {
+        conn.send(&Message::RemoteBuildFile {
+            relative: relative.into(),
+            contents: bytes.as_bytes().to_vec(),
+        })
+        .await
+        .unwrap();
+    }
+    conn.send(&Message::RemoteCargo(CargoRequest {
+        dir: String::new(),
+        project: String::new(),
+        action: CargoAction::Test,
+        release: false,
+        bin: None,
+        json: false,
+        registry: false,
+        symbol_root: None,
+        runtime: vec![],
+    }))
+    .await
+    .unwrap();
+    let Some(Message::RemoteStarted { id }) = conn.recv().await.unwrap() else {
+        panic!("missing ID")
+    };
+    let id = format!("{id:032x}");
+    loop {
+        match conn.recv().await.unwrap().unwrap() {
+            Message::Stdout { line } if line.contains("running 1 test") => break,
+            Message::Stdout { .. } | Message::Stderr { .. } => (),
+            _ => panic!("test failed to start"),
+        }
+    }
+    assert!(
+        remote(client, member, &["status", &id])
+            .1
+            .contains("Running")
+    );
+    assert_eq!(remote(client, member, &["cancel", &id]).0, 0);
+    assert!(matches!(
+        conn.recv().await.unwrap(),
+        Some(Message::Error { .. })
+    ));
+    assert!(
+        remote(client, member, &["status", &id])
+            .1
+            .contains("Cancelled")
+    );
 }
 
 async fn retained_connection(
@@ -221,6 +474,8 @@ async fn complete_remote_cargo_session() {
     fs::write(member.join("obsolete.txt"), "first snapshot only").unwrap();
     let mut cfg = Config {
         remote_workspaces: vec![RemoteWorkspace {
+            external_files: vec![],
+            registry: false,
             root: root.clone(),
             retain: true,
             environment: None,
@@ -247,6 +502,7 @@ async fn complete_remote_cargo_session() {
             auto_install: false,
             remote_build: true,
             remote_build_retain: true,
+            remote_build_registry: true,
             ..Config::default()
         },
     );
@@ -334,7 +590,7 @@ async fn complete_remote_cargo_session() {
         .args(["build", "--release", "--offline"])
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
-        .env("RUSTC", rustc)
+        .env("RUSTC", &rustc)
         .env("CARGO_TARGET_DIR", tmp.path().join("direct"));
     let reference = capture::run(&mut cmd, WAIT, 1 << 20).unwrap();
     assert!(
@@ -360,6 +616,8 @@ async fn complete_remote_cargo_session() {
     assert!(stderr.contains("sent 0 source blobs (0 bytes)"), "{stderr}");
     assert!(!server_tree.join("workspace/app/obsolete.txt").exists());
     concurrent_worktrees(&client, &root, &server, &mut cfg);
+    let (code, log) = remote(&client, &member, &["test"]);
+    assert_eq!(code, 0, "{log}");
     fs::write(member.join("src/main.rs"), "fn main() {\n let x = ;\n}\n").unwrap();
     let (code, stderr) = remote(&client, &member, &["check"]);
     assert_eq!(code, 101, "{stderr}");
@@ -386,6 +644,14 @@ async fn complete_remote_cargo_session() {
     );
     cfg.sensitive.clear();
     save(&client, &cfg);
+    workflows(&client, &root, &rustc, &mut cfg);
+    registry(&client, &root, &mut cfg, &server_tree);
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        cancel_running(&client, &member, addr.trim()),
+    )
+    .await
+    .unwrap();
     server_job.kill();
     server_child.wait().unwrap();
     let (code, stderr) = remote(&client, &member, &["check"]);
@@ -415,6 +681,7 @@ async fn complete_remote_cargo_session() {
                 .await
                 .is_err()
         );
+        (listener, owner)
     });
     let (code, stderr) = remote(&client, &member, &["check"]);
     assert_ne!(code, 0);
@@ -422,5 +689,48 @@ async fn complete_remote_cargo_session() {
         stderr.contains("update") || stderr.contains("closed"),
         "{stderr}"
     );
-    older.await.unwrap();
+    let (listener, owner) = older.await.unwrap();
+    let dest = root.join("target/debug/sample.exe");
+    let before = fs::read(&dest).unwrap();
+    let interrupted = tokio::spawn(async move {
+        let mut tls = transport::TlsContext::new(&owner).unwrap();
+        tls.host_triple = "x86_64-pc-windows-msvc".into();
+        let (tcp, _) = listener.accept().await.unwrap();
+        let transport::Accepted::Peer { mut conn, .. } =
+            transport::accept(&tls, &owner, tcp).await.unwrap()
+        else {
+            panic!()
+        };
+        let Some(Message::RemoteBuildProbe { profile }) = conn.recv().await.unwrap() else {
+            panic!()
+        };
+        conn.send(&Message::RemoteBuildReady {
+            profile,
+            environment: BlobHash::of(b"test"),
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            conn.recv().await.unwrap(),
+            Some(Message::RemoteBuildManifest { .. })
+        ));
+        conn.send(&Message::RemoteBuildMissing { hashes: vec![] })
+            .await
+            .unwrap();
+        assert!(matches!(
+            conn.recv().await.unwrap(),
+            Some(Message::RemoteCargo(_))
+        ));
+        conn.send(&Message::RemoteStarted { id: 1 }).await.unwrap();
+        conn.send(&Message::RemoteOutput {
+            name: "sample.exe".into(),
+            hash: BlobHash::of(b"partial"),
+            contents: b"partial".to_vec(),
+        })
+        .await
+        .unwrap();
+    });
+    assert_ne!(remote(&client, &member, &["build"]).0, 0);
+    interrupted.await.unwrap();
+    assert_eq!(before, fs::read(dest).unwrap());
 }

@@ -7,6 +7,43 @@ use std::{collections::BTreeMap, io::Read, path::Path};
 
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
 pub const RELEASE: &str = "1.100.0";
+
+pub fn configure_native(
+    command: &mut std::process::Command,
+    rustc: &Path,
+    system: &Path,
+) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let tool =
+            find_msvc_tools::find_tool(TARGET, "cl.exe").context("install x64 MSVC C++ tools")?;
+        let bin = tool.path().parent().context("MSVC bin directory")?;
+        ensure!(
+            bin.is_absolute() && bin.join("lib.exe").is_file(),
+            "missing native tools"
+        );
+        let includes = tool
+            .env()
+            .into_iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("INCLUDE"))
+            .context("MSVC headers unavailable")?;
+        let paths: Vec<_> = std::env::split_paths(&includes.1)
+            .filter(|path| path.is_absolute())
+            .collect();
+        ensure!(!paths.is_empty(), "missing MSVC include directories");
+        command.env("INCLUDE", std::env::join_paths(paths)?).env(
+            "PATH",
+            std::env::join_paths([
+                rustc.parent().context("toolchain bin")?,
+                bin,
+                &system.join("System32"),
+            ])?,
+        );
+    }
+    #[cfg(not(windows))]
+    let _ = (command, rustc, system);
+    Ok(())
+}
 pub fn supported_host() -> bool {
     cfg!(all(
         target_os = "windows",
@@ -128,15 +165,54 @@ impl Snapshot {
     /// The initial profile supports standalone packages and literal workspace members,
     /// with only in-tree path dependencies. Reject unknown Cargo path-bearing syntax.
     pub fn validate(&self, dir: &str) -> Result<Option<String>> {
+        self.validate_project("", dir, false)
+    }
+
+    pub fn validate_project(
+        &self,
+        project: &str,
+        dir: &str,
+        registry: bool,
+    ) -> Result<Option<String>> {
         ensure!(dir.is_empty() || relative(dir), "invalid working directory");
         ensure!(
-            self.files.contains_key("Cargo.toml"),
+            project.is_empty() || (relative(project) && !project.contains('/')),
+            "invalid project root"
+        );
+        let prefix = if project.is_empty() {
+            String::new()
+        } else {
+            format!("{project}/")
+        };
+        if registry {
+            let lock = self
+                .files
+                .get(&format!("{prefix}Cargo.lock"))
+                .context("registry requires approved Cargo.lock")?;
+            let lock: toml::Table = std::str::from_utf8(lock)?.parse()?;
+            for package in lock
+                .get("package")
+                .and_then(|p| p.as_array())
+                .context("invalid Cargo.lock")?
+            {
+                if let Some(source) = package.get("source") {
+                    ensure!(
+                        source.as_str()
+                            == Some("registry+https://github.com/rust-lang/crates.io-index")
+                            && package.get("checksum").and_then(|c| c.as_str()).is_some(),
+                        "only checksummed crates.io dependencies supported"
+                    );
+                }
+            }
+        }
+        ensure!(
+            self.files.contains_key(&format!("{prefix}Cargo.toml")),
             "approve the root Cargo.toml"
         );
         let requested = if dir.is_empty() {
-            "Cargo.toml".into()
+            format!("{prefix}Cargo.toml")
         } else {
-            format!("{dir}/Cargo.toml")
+            format!("{prefix}{dir}/Cargo.toml")
         };
         ensure!(
             self.files.contains_key(&requested),
@@ -244,6 +320,9 @@ impl Snapshot {
             for field in ["dependencies", "dev-dependencies", "build-dependencies"] {
                 if let Some(deps) = manifest.get(field) {
                     for dep in deps.as_table().context("invalid dependencies")?.values() {
+                        if registry && dep.is_str() {
+                            continue;
+                        }
                         let dep = dep
                             .as_table()
                             .context("only self-contained path dependencies are supported")?;
@@ -258,6 +337,12 @@ impl Snapshot {
                                 "optional",
                             ],
                         )?;
+                        if registry
+                            && !dep.contains_key("path")
+                            && dep.get("version").is_some_and(toml::Value::is_str)
+                        {
+                            continue;
+                        }
                         check_manifest(
                             dep.get("path")
                                 .and_then(|v| v.as_str())
@@ -300,6 +385,43 @@ impl Snapshot {
         }
         Ok(default_bin)
     }
+}
+
+/// Wire order doubles as publication order: dependencies before the executable.
+pub fn outputs(req: &CargoRequest) -> Result<Vec<String>> {
+    ensure!(
+        req.bin.as_deref().is_none_or(bin_name),
+        "invalid binary name"
+    );
+    if req.action != CargoAction::Build {
+        ensure!(
+            req.runtime.is_empty() && req.symbol_root.is_none(),
+            "only build delivers files"
+        );
+        return Ok(vec![]);
+    }
+    let bin = req.bin.as_deref().context("select --bin")?;
+    ensure!(req.runtime.len() <= 4, "at most four runtime DLLs");
+    let mut names = std::collections::HashSet::new();
+    for name in &req.runtime {
+        ensure!(
+            name.strip_suffix(".dll").is_some_and(bin_name)
+                && names.insert(name.to_ascii_lowercase()),
+            "invalid or duplicate runtime DLL"
+        );
+    }
+    let mut files = req.runtime.clone();
+    if let Some(root) = &req.symbol_root {
+        ensure!(
+            Path::new(root).is_absolute()
+                && root.len() <= 1024
+                && !root.contains(['=', '\x1f', '\0', '\n', '\r']),
+            "invalid symbol root"
+        );
+        files.push(format!("{}.pdb", bin.replace('-', "_")));
+    }
+    files.push(format!("{bin}.exe"));
+    Ok(files)
 }
 
 fn allowed(t: &toml::Table, keys: &[&str]) -> Result<()> {

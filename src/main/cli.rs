@@ -21,6 +21,16 @@ pub(super) enum Cmd {
         peer: String,
         #[arg(value_enum)]
         action: RemoteAction,
+        /// Build ID for status or cancel.
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Include PDB and send the local source root for debug path mapping.
+        #[arg(long)]
+        symbols: bool,
+        /// Include a named DLL from the coordinator's profile directory.
+        #[arg(long)]
+        runtime: Vec<String>,
         #[arg(long)]
         release: bool,
         #[arg(long)]
@@ -135,6 +145,10 @@ pub(super) enum Cmd {
 pub(super) enum RemoteAction {
     Check,
     Build,
+    Test,
+    Clippy,
+    Status,
+    Cancel,
 }
 
 #[derive(Subcommand)]

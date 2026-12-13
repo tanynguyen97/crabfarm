@@ -155,6 +155,7 @@ pub struct Node {
     pub(crate) machine_test_sem: Semaphore,
     pub(crate) remote_build_sem: Arc<Semaphore>,
     workspace_leases: retained::Leases,
+    build_history: Mutex<std::collections::VecDeque<remote_build::Record>>,
     status_tx: watch::Sender<u64>,
     pub shutdown: CancellationToken,
     pub listen_addr: SocketAddr,

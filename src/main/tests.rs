@@ -14,7 +14,8 @@ fn explicit_remote_is_a_separate_command() {
         ])
         .is_ok()
     );
-    assert!(Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "test"]).is_err());
+    assert!(Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "test"]).is_ok());
+    assert!(Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "run"]).is_err());
 }
 
 #[test]

@@ -81,14 +81,45 @@ fn real_main() -> anyhow::Result<i32> {
         Cmd::Remote {
             peer,
             action,
+            id,
+            json,
+            symbols,
+            runtime: dlls,
             release,
             bin,
-        } => runtime()?.block_on(crabfarm_management::remote_build::run(
-            &peer,
-            matches!(action, cli::RemoteAction::Build),
-            release,
-            bin,
-        )),
+        } => {
+            use cli::RemoteAction::*;
+            use crabfarm_management::{proto::CargoAction, remote_build};
+            let action = match action {
+                Check => CargoAction::Check,
+                Build => CargoAction::Build,
+                Test => CargoAction::Test,
+                Clippy => CargoAction::Clippy,
+                Status | Cancel => {
+                    anyhow::ensure!(
+                        !release && !json && !symbols && bin.is_none() && dlls.is_empty(),
+                        "unexpected build options"
+                    );
+                    return runtime()?.block_on(remote_build::query(
+                        &peer,
+                        &id.context("provide build ID")?,
+                        matches!(action, Cancel),
+                    ));
+                }
+            };
+            anyhow::ensure!(id.is_none(), "unexpected build ID");
+            runtime()?.block_on(remote_build::submit(
+                &peer,
+                remote_build::Options {
+                    action,
+                    release,
+                    bin,
+                    json,
+                    symbols,
+                    runtime: dlls,
+                },
+            ))
+        }
         Cmd::Ui => {
             crabfarm_management::ui::launch(&std::env::current_exe()?)?;
             Ok(0)

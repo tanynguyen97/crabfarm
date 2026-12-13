@@ -172,6 +172,22 @@ no stale files, partial snapshots or shared writable target directories.
 
 ### 4. Support everyday Cargo workflows
 
+**Windows x64 MSVC loopback evidence** (`cargo test --locked -p crabfarm
+--test remote_build`, profiles 3/4; set `CRABFARM_TEST_REGISTRY=1` for live
+crates.io access). The fixture uses throwaway farm identities and counts one
+process per CLI invocation with Windows Job Object lifetime accounting.
+
+| Gate | Observed result |
+| --- | --- |
+| Debug and release | Direct Cargo and returned programs agreed. The debug executable loaded its selected C++ DLL and compared the result with an approved sibling proc macro. Undeclared sibling traversal failed. |
+| Symbols | The returned PDB contained the absolute client `app/src/main.rs` path. This checks the source record, not interactive debugger stepping. |
+| Diagnostics | Direct and remote failing tests reported `intentional failure` and exit 101. A denied `clippy::eq_op` matched Cargo JSON diagnostic text and exit 101. Short syntax errors retained client file and line. |
+| Cancellation and reconnect | Separate authenticated connections recovered Running, Cancelled and Finished(0) by ID. Cancellation interrupted a live test. Closing after a valid output frame before Exit left the previous executable untouched. |
+| Registry | The gate rejects unapproved dependencies and missing lock approval. The live probe checks private coordinator cache creation and `Fresh itoa` on repeat. |
+
+See [Cargo workflows](DESIGN.md#cargo-workflows-profiles-3-disposable-and-4-retained)
+for limits on paths, downloads, status lifetime and publication.
+
 Cover debug and release builds, native C/C++ dependencies, proc macros,
 approved external path dependencies, `cargo test` and `cargo clippy`. Keep
 registry access, generated files, test execution and compiler intermediates on

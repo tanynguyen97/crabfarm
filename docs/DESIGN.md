@@ -155,6 +155,57 @@ finish before its state is reclaimed. Client approval changes affect future
 submissions; to erase previous state immediately, stop that coordinator and
 remove its `remote-workspaces` directory. Do not remove an active workspace.
 
+### Cargo workflows (profiles 3 disposable and 4 retained)
+
+The current CLI negotiates these profiles before uploading. Profiles 1 and 2
+remain available to older clients. New frames append to the protocol enum;
+older coordinators must be upgraded. Approval, environment pin, retention,
+snapshot limits, owned process tree and no-client-build rules still apply.
+
+```text
+crabfarm remote --peer NAME check|test|clippy [--release] [--bin NAME] [--json]
+crabfarm remote --peer NAME build [--release] [--bin NAME] [--symbols] [--runtime native.dll]
+crabfarm remote --peer NAME status|cancel ID
+```
+
+The coordinator runs direct Cargo, including build scripts, proc macros, tests
+and installed Clippy, with MSVC x64 tools and discovered INCLUDE directories.
+The existing installation pin covers Rust binaries, linker and library profile,
+not native headers or all native tool versions. Short human diagnostics use
+client paths for known workspace files. `--json` forwards Cargo stdout verbatim
+by line (including coordinator paths and any non-JSON test output); stderr
+remains separate. This does not install or run tools on the client.
+
+Optional `external_files = ['shared/Cargo.toml', 'shared/src/lib.rs']` in the
+workspace approval lists exact paths **relative to the project's parent**.
+The snapshot mirrors only the approved project and sibling files. Manifests
+may use relative paths within this layout. Protected paths and link restrictions
+apply to both sets. Absolute dependencies and traversal above the layout fail.
+
+Cargo runs offline unless the workspace explicitly sets `registry = true`
+and the coordinator enables `remote_build_registry = true` on startup. Include
+the root Cargo.lock in approved files. Cargo uses `--locked`, a private Cargo
+home and checksummed crates.io dependencies only; no git, custom registry,
+credential or client cache forwarding. This controls Cargo options, not network
+access by arbitrary trusted build scripts or tests.
+
+Only build requests return files. Repeat `--runtime` for up to four named DLLs
+placed beside the binary by the project. `--symbols` explicitly sends the local
+source root (parent for siblings), enables Rust debug info and remaps source
+prefixes for the PDB. Each file is limited to 12 MiB. The client verifies the
+ordered selection and BLAKE3 digests, waits for success, stages and rereads all
+files, then renames each into the client profile directory, executable last.
+An interrupted transfer publishes nothing. Renames are individually atomic;
+a local publication error may leave some sidecars updated and fails the CLI.
+
+The node assigns a random ID before launching Cargo. Status and cancellation
+are separate authenticated requests restricted to the submitting identity.
+The node holds up to 256 records in memory, evicting oldest completed entries.
+Cancel requests signal the owned process tree; query again for terminal state.
+Disconnect during execution interrupts the build. Finished(code) records Cargo
+exit, not download success. Reconnection neither replays outputs nor launches
+another build. Node restart clears history.
+
 ## Crate architecture
 
 The project is a nine-crate workspace: the existing `crabfarm` application and

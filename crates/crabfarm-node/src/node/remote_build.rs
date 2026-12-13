@@ -13,8 +13,31 @@ use std::{
     time::Duration,
 };
 use tokio::time::{Instant, timeout_at};
+use tokio_util::sync::CancellationToken;
+
+pub(super) struct Record {
+    owner: NodeId,
+    id: u128,
+    cancel: CancellationToken,
+    state: BuildState,
+}
 
 impl Node {
+    pub(super) fn build_query(&self, owner: NodeId, id: u128, cancel: bool) -> Message {
+        let history = super::lock(&self.build_history);
+        let Some(record) = history.iter().find(|r| r.id == id && r.owner == owner) else {
+            return Message::Error {
+                message: "unknown build ID".into(),
+            };
+        };
+        if cancel && record.state == BuildState::Running {
+            record.cancel.cancel();
+        }
+        Message::RemoteState {
+            state: record.state,
+        }
+    }
+
     pub(super) async fn serve_remote_build(
         &self,
         mut link: Link,
@@ -25,7 +48,7 @@ impl Node {
         let result = self
             .remote_session(&mut link, profile, compatible, client)
             .await;
-        if profile == REMOTE_BUILD_RETAINED {
+        if matches!(profile, REMOTE_BUILD_RETAINED | REMOTE_CARGO_RETAINED) {
             self.cache_maintenance.notify_one();
         }
         if let Err(error) = result {
@@ -48,9 +71,12 @@ impl Node {
         compatible: bool,
         client: NodeId,
     ) -> Result<()> {
-        let warm = profile == REMOTE_BUILD_RETAINED;
+        let warm = matches!(profile, REMOTE_BUILD_RETAINED | REMOTE_CARGO_RETAINED);
+        let modern = matches!(profile, REMOTE_CARGO | REMOTE_CARGO_RETAINED);
         ensure!(
-            compatible && (profile == REMOTE_BUILD_PROFILE || warm) && ws::supported_host(),
+            compatible
+                && (profile == REMOTE_BUILD_PROFILE || warm || modern)
+                && ws::supported_host(),
             "incompatible platform/protocol; update the Windows x64 MSVC coordinator"
         );
         let _permit = self.admit_remote_build(link).await?;
@@ -154,20 +180,36 @@ impl Node {
                 }
             }
         };
-        let Message::RemoteBuildRun {
-            dir,
-            build,
-            release,
-            bin,
-        } = run
-        else {
-            bail!("expected Remote Build run request")
+        let request = match run {
+            Message::RemoteCargo(req) if modern => req,
+            Message::RemoteBuildRun {
+                dir,
+                build,
+                release,
+                bin,
+            } if !modern => CargoRequest {
+                dir,
+                project: String::new(),
+                action: if build {
+                    CargoAction::Build
+                } else {
+                    CargoAction::Check
+                },
+                release,
+                bin,
+                json: false,
+                registry: false,
+                symbol_root: None,
+                runtime: vec![],
+            },
+            _ => bail!("expected Remote Build run request"),
         };
-        snapshot.validate(&dir)?;
         ensure!(
-            (!build || bin.is_some()) && bin.as_deref().is_none_or(ws::bin_name),
-            "invalid requested binary"
+            !request.registry || self.cfg.remote_build_registry,
+            "coordinator registry downloads disabled"
         );
+        snapshot.validate_project(&request.project, &request.dir, request.registry)?;
+        let outputs = ws::outputs(&request)?;
         let root = job.join("workspace");
         for parent in job.ancestors() {
             ensure!(
@@ -194,41 +236,120 @@ impl Node {
             }
         }
         let mut cmd = env.command(&job, warm)?;
-        if warm {
+        if modern {
+            ws::configure_native(&mut cmd, &env.rustc, &env.system)?;
+        }
+        if warm && !request.json {
             cmd.arg("--verbose");
         }
-        cmd.current_dir(root.join(&dir))
-            .arg(if build { "build" } else { "check" })
+        let project = root.join(&request.project);
+        cmd.current_dir(project.join(&request.dir))
+            .arg(match request.action {
+                CargoAction::Build => "build",
+                CargoAction::Check => "check",
+                CargoAction::Test => "test",
+                CargoAction::Clippy => {
+                    ensure!(
+                        env.rustc.with_file_name("cargo-clippy.exe").is_file()
+                            && env.rustc.with_file_name("clippy-driver.exe").is_file(),
+                        "install Clippy on the coordinator"
+                    );
+                    "clippy"
+                }
+            })
             .args([
-                "--offline",
-                "--message-format=short",
+                if request.registry {
+                    "--locked"
+                } else {
+                    "--offline"
+                },
+                if request.json {
+                    "--message-format=json"
+                } else {
+                    "--message-format=short"
+                },
                 "--color=never",
                 "-j2",
             ]);
-        if release {
+        if let Some(local) = &request.symbol_root {
+            let remote = root.to_str().context("invalid debug source path")?;
+            let ordinary = remote.trim_start_matches(r"\\?\");
+            cmd.env("CARGO_ENCODED_RUSTFLAGS",format!("-Cdebuginfo=2\x1f--remap-path-prefix={remote}={local}\x1f--remap-path-prefix={ordinary}={local}"));
+        }
+        if request.release {
             cmd.arg("--release");
         }
-        if let Some(name) = &bin {
+        if let Some(name) = &request.bin {
             cmd.arg("--bin").arg(name);
         }
-        let code = self.stream_cargo(link, cmd, deadline, &root).await?;
-        if code == 0 && build {
-            let rel = format!(
-                "output/{}/{}.exe",
-                if release { "release" } else { "debug" },
-                bin.unwrap()
-            );
-            // Cargo hard-links the public executable to its copy in deps/.
-            let bytes = ws::bounded_read(&job, &rel, ws::FileKind::BuiltExecutable)
-                .context("requested executable unavailable, aliased or oversized")?;
-            timeout_at(
+        let id = rand::random();
+        let token = self.shutdown.child_token();
+        if modern {
+            let mut history = super::lock(&self.build_history);
+            if history.len() >= 256 {
+                let pos = history
+                    .iter()
+                    .position(|r| r.state != BuildState::Running)
+                    .context("build history full")?;
+                history.remove(pos);
+            }
+            history.push_back(Record {
+                owner: client,
+                id,
+                cancel: token.clone(),
+                state: BuildState::Running,
+            });
+        }
+        let result = async {
+            if modern {
+                timeout_at(deadline, link.send(Message::RemoteStarted { id })).await??;
+            }
+            self.stream_cargo(
+                link,
+                cmd,
                 deadline,
-                link.send(Message::RemoteBuildBinary {
-                    hash: BlobHash::of(&bytes),
-                    contents: bytes,
-                }),
+                (!request.json).then_some(project.as_path()),
+                &token,
             )
-            .await??;
+            .await
+        }
+        .await;
+        if modern
+            && let Some(record) = super::lock(&self.build_history)
+                .iter_mut()
+                .find(|r| r.id == id)
+        {
+            record.state = match result {
+                Ok(code) => BuildState::Finished(code),
+                Err(_) if token.is_cancelled() => BuildState::Cancelled,
+                Err(_) => BuildState::Interrupted,
+            };
+        }
+        let code = result?;
+        if code == 0 {
+            for name in outputs {
+                let rel = format!(
+                    "output/{}/{name}",
+                    if request.release { "release" } else { "debug" }
+                );
+                // Cargo hard-links the public executable to its copy in deps/.
+                let bytes = ws::bounded_read(&job, &rel, ws::FileKind::BuiltExecutable)
+                    .context("requested executable unavailable, aliased or oversized")?;
+                let hash = BlobHash::of(&bytes);
+                let message = if modern {
+                    Message::RemoteOutput {
+                        name,
+                        hash,
+                        contents: bytes,
+                    }
+                } else {
+                    Message::RemoteBuildBinary {
+                        hash,
+                        contents: bytes,
+                    }
+                };
+                timeout_at(deadline, link.send(message)).await??;
+            }
         }
         timeout_at(
             deadline,
@@ -250,9 +371,10 @@ impl Node {
         link: &mut Link,
         cmd: Command,
         deadline: Instant,
-        root: &Path,
+        root: Option<&Path>,
+        cancel: &CancellationToken,
     ) -> Result<i32> {
-        let token = self.shutdown.child_token();
+        let token = cancel.child_token();
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let duration = deadline
             .checked_duration_since(Instant::now())
@@ -260,12 +382,15 @@ impl Node {
         let runner = run_cargo(cmd, &token, duration, tx);
         let sender = link.tx.clone();
         let forward = async {
-            let root = root.to_string_lossy();
             while let Some((stderr, line)) = rx.recv().await {
                 // Cargo can use either a verbatim or ordinary absolute workspace path.
-                let line = line
-                    .replace(&format!("{}\\", root), "")
-                    .replace(&format!("{}\\", root.trim_start_matches(r"\\?\")), "");
+                let line = if let Some(root) = root {
+                    let root = root.to_string_lossy();
+                    line.replace(&format!("{}\\", root), "")
+                        .replace(&format!("{}\\", root.trim_start_matches(r"\\?\")), "")
+                } else {
+                    line
+                };
                 sender
                     .send(if stderr {
                         Message::Stderr { line }
@@ -282,7 +407,7 @@ impl Node {
             let result = tokio::select! {
               biased;
               _ = link.recv() => Err(anyhow::anyhow!("client disconnected or cancelled build")),
-              _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("coordinator stopping")),
+              _ = cancel.cancelled() => Err(anyhow::anyhow!("remote build cancelled")),
               _ = tokio::time::sleep_until(deadline) => Err(anyhow::anyhow!("coordinator build deadline elapsed")),
               result = forward => result,
             };

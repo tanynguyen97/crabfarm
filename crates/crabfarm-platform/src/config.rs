@@ -17,6 +17,7 @@ pub struct Config {
     pub remote_build: bool,
     /// Separate from ephemeral hosting: approve retained Remote Build workspaces.
     pub remote_build_retain: bool,
+    pub remote_build_registry: bool,
     pub peers: Vec<String>,
     pub auto_install: bool,
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
@@ -82,6 +83,11 @@ pub struct ExtraInputs {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteWorkspace {
+    #[serde(default)]
+    pub registry: bool,
+    /// Exact sibling paths relative to the parent of root.
+    #[serde(default)]
+    pub external_files: Vec<String>,
     pub root: PathBuf,
     pub files: Vec<String>,
     /// Allow this approved snapshot and derived Cargo state to persist on the peer.
@@ -121,6 +127,7 @@ impl Default for Config {
             accept_remote_jobs: true,
             remote_build: false,
             remote_build_retain: false,
+            remote_build_registry: false,
             peers: Vec::new(),
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,

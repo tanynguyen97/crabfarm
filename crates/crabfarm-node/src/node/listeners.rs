@@ -90,6 +90,12 @@ impl Node {
                     .await
                     .context("peer sent nothing after Hello")?;
                 match first {
+                    Some(Message::RemoteQuery { id, cancel }) => {
+                        let reply = self.build_query(node_id, id, cancel);
+                        link.send_flushed(reply, Duration::from_secs(3)).await?;
+                        link.close().await;
+                        Ok(())
+                    }
                     Some(Message::RemoteBuildProbe { profile }) => {
                         let compatible = matches!(hello, Message::Hello { proto: crate::proto::PROTO_VERSION, ref host_triple, .. } if host_triple == crabfarm_compiler::remote_workspace::TARGET);
                         let node = self.clone();

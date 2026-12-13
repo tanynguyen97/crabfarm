@@ -635,11 +635,58 @@ pub enum Message {
         hash: BlobHash,
         contents: Vec<u8>,
     },
+    RemoteCargo(CargoRequest),
+    RemoteStarted {
+        id: u128,
+    },
+    RemoteQuery {
+        id: u128,
+        cancel: bool,
+    },
+    RemoteState {
+        state: BuildState,
+    },
+    RemoteOutput {
+        name: String,
+        hash: BlobHash,
+        contents: Vec<u8>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildState {
+    Running,
+    Cancelled,
+    Interrupted,
+    Finished(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CargoAction {
+    Check,
+    Build,
+    Test,
+    Clippy,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CargoRequest {
+    pub dir: String,
+    pub project: String,
+    pub action: CargoAction,
+    pub release: bool,
+    pub bin: Option<String>,
+    pub json: bool,
+    pub registry: bool,
+    pub symbol_root: Option<String>,
+    pub runtime: Vec<String>,
 }
 
 /// Installed Rust 1.100.0 / x86_64-pc-windows-msvc, bundled linker, verified local SDK.
 pub const REMOTE_BUILD_PROFILE: u16 = 1;
 pub const REMOTE_BUILD_RETAINED: u16 = 2;
+pub const REMOTE_CARGO: u16 = 3;
+pub const REMOTE_CARGO_RETAINED: u16 = 4;
 pub const REMOTE_BUILD_MAX_FILES: usize = 1024;
 pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
 pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
@@ -986,6 +1033,11 @@ impl std::fmt::Debug for Message {
             Message::RemoteBuildManifest { .. } => f.write_str("RemoteBuildManifest"),
             Message::RemoteBuildMissing { .. } => f.write_str("RemoteBuildMissing"),
             Message::RemoteBuildBlob { .. } => f.write_str("RemoteBuildBlob"),
+            Message::RemoteCargo(_) => f.write_str("RemoteCargo"),
+            Message::RemoteStarted { .. } => f.write_str("RemoteStarted"),
+            Message::RemoteQuery { .. } => f.write_str("RemoteQuery"),
+            Message::RemoteState { .. } => f.write_str("RemoteState"),
+            Message::RemoteOutput { .. } => f.write_str("RemoteOutput"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

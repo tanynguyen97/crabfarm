@@ -106,6 +106,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         machine_test_sem: Semaphore::new(1),
         remote_build_sem: Arc::new(Semaphore::new(1)),
         workspace_leases: Default::default(),
+        build_history: Default::default(),
         status_tx,
         shutdown,
         listen_addr: "127.0.0.1:0".parse().unwrap(),

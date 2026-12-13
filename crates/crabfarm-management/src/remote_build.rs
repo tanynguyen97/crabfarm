@@ -17,6 +17,64 @@ use std::{
 };
 
 pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) -> Result<i32> {
+    submit(
+        peer,
+        Options {
+            action: if build {
+                CargoAction::Build
+            } else {
+                CargoAction::Check
+            },
+            release,
+            bin,
+            json: false,
+            symbols: false,
+            runtime: vec![],
+        },
+    )
+    .await
+}
+
+pub struct Options {
+    pub action: CargoAction,
+    pub release: bool,
+    pub bin: Option<String>,
+    pub json: bool,
+    pub symbols: bool,
+    pub runtime: Vec<String>,
+}
+
+pub async fn query(peer: &str, id: &str, cancel: bool) -> Result<i32> {
+    ensure!(
+        id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid build ID"
+    );
+    let id = u128::from_str_radix(id, 16)?;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut conn = connect(&config::data_dir()?, peer).await?;
+        conn.send(&Message::RemoteQuery { id, cancel }).await?;
+        match conn.recv_max(4096).await? {
+            Some(Message::RemoteState { state }) => {
+                println!("{id:032x} {state:?}");
+                Ok(0)
+            }
+            _ => bail!("unknown or expired build ID"),
+        }
+    })
+    .await
+    .context("build query timed out")?
+}
+
+pub async fn submit(peer: &str, options: Options) -> Result<i32> {
+    let Options {
+        action,
+        release,
+        bin,
+        json,
+        symbols,
+        runtime,
+    } = options;
+    let build = action == CargoAction::Build;
     ensure!(
         ws::supported_host(),
         "Remote Build profile 1 requires Windows x64 MSVC"
@@ -30,9 +88,9 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
             cfg.retain_blobs && cfg.cache_worktrees,
             "retained Remote Build requires retain_blobs and cache_worktrees"
         );
-        REMOTE_BUILD_RETAINED
+        REMOTE_CARGO_RETAINED
     } else {
-        REMOTE_BUILD_PROFILE
+        REMOTE_CARGO
     };
     deny_protected(&cfg, &root)?;
     let dir = cwd
@@ -72,8 +130,16 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
         Some(Message::Error { message }) => bail!("coordinator refused: {}", log_safe(&message)),
         _ => bail!("peer does not support Remote Build profile {profile}; update the coordinator"),
     }
-    let snapshot = collect(&cfg, &root, policy)?;
-    let default_bin = snapshot.validate(&dir)?;
+    let project = if policy.external_files.is_empty() {
+        String::new()
+    } else {
+        root.file_name()
+            .and_then(|v| v.to_str())
+            .context("invalid project directory")?
+            .to_owned()
+    };
+    let snapshot = collect(&cfg, &root, policy, &project)?;
+    let default_bin = snapshot.validate_project(&project, &dir, policy.registry)?;
     let bin = if build {
         Some(
             bin.or(default_bin)
@@ -86,7 +152,46 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
         bin.as_deref().is_none_or(ws::bin_name),
         "invalid binary name"
     );
-    let paths: Vec<_> = snapshot.files.keys().cloned().collect();
+    let source = if project.is_empty() {
+        root.as_path()
+    } else {
+        root.parent().unwrap()
+    };
+    let symbol_root = if symbols {
+        Some(
+            source
+                .to_str()
+                .context("invalid symbol source path")?
+                .trim_start_matches(r"\\?\")
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+    let request = CargoRequest {
+        dir,
+        project,
+        action,
+        release,
+        bin,
+        json,
+        registry: policy.registry,
+        symbol_root,
+        runtime,
+    };
+    let expected = ws::outputs(&request)?;
+    let paths: Vec<_> = snapshot
+        .files
+        .keys()
+        .filter_map(|path| {
+            if request.project.is_empty() {
+                Some(path.clone())
+            } else {
+                path.strip_prefix(&format!("{}/", request.project))
+                    .map(str::to_owned)
+            }
+        })
+        .collect();
     let exchange = async {
         if policy.retain {
             let worktree = BlobHash::of(root.as_os_str().as_encoded_bytes());
@@ -97,14 +202,9 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
                     .await?;
             }
         }
-        conn.send(&Message::RemoteBuildRun {
-            dir,
-            build,
-            release,
-            bin: bin.clone(),
-        })
-        .await?;
-        let mut artifact = None;
+        conn.send(&Message::RemoteCargo(request)).await?;
+        let mut artifacts = Vec::new();
+        let mut started = false;
         let mut budget = DiagnosticBudget::default();
         loop {
             match conn
@@ -112,34 +212,41 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
                 .await?
                 .context("coordinator disconnected; no local retry")?
             {
+                Message::RemoteStarted { id } if !started => {
+                    started = true;
+                    eprintln!("Remote Build ID: {id:032x}");
+                }
                 Message::Stderr { line } => {
                     budget.admit(line.len())?;
                     eprintln!("{}", diagnostic(&root, &paths, &line));
                 }
                 Message::Stdout { line } => {
                     budget.admit(line.len())?;
-                    println!("{}", diagnostic(&root, &paths, &line));
+                    println!("{line}");
                 }
-                Message::RemoteBuildBinary { hash, contents } => {
+                Message::RemoteOutput {
+                    name,
+                    hash,
+                    contents,
+                } => {
                     ensure!(
-                        build
-                            && artifact.is_none()
+                        started
+                            && expected.get(artifacts.len()) == Some(&name)
                             && !contents.is_empty()
                             && contents.len() <= REMOTE_BUILD_MAX_BINARY
                             && BlobHash::of(&contents) == hash,
                         "invalid binary delivery"
                     );
-                    artifact = Some(contents);
+                    artifacts.push((name, contents));
                 }
                 Message::Exit { code } => {
+                    ensure!(started, "missing build ID");
                     if code == 0 && build {
-                        let out = publish(
-                            &root,
-                            release,
-                            bin.as_deref().unwrap(),
-                            artifact.context("coordinator did not return requested binary")?,
-                        )?;
-                        eprintln!("Remote Build: {}", out.display());
+                        ensure!(
+                            artifacts.len() == expected.len(),
+                            "incomplete output delivery"
+                        );
+                        publish(&root, release, artifacts)?;
                     }
                     return Ok(code);
                 }
@@ -286,9 +393,9 @@ fn deny_protected(cfg: &Config, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect(cfg: &Config, root: &Path, policy: &RemoteWorkspace) -> Result<Snapshot> {
+fn collect(cfg: &Config, root: &Path, policy: &RemoteWorkspace, project: &str) -> Result<Snapshot> {
     ensure!(
-        policy.files.len() <= REMOTE_BUILD_MAX_FILES,
+        policy.files.len() + policy.external_files.len() <= REMOTE_BUILD_MAX_FILES,
         "too many approved files"
     );
     let mut snapshot = Snapshot::default();
@@ -296,8 +403,27 @@ fn collect(cfg: &Config, root: &Path, policy: &RemoteWorkspace) -> Result<Snapsh
         ensure!(ws::relative(path), "invalid approved path");
         deny_protected(cfg, &root.join(path))?;
         snapshot.insert(
-            path.clone(),
+            if project.is_empty() {
+                path.clone()
+            } else {
+                format!("{project}/{path}")
+            },
             ws::bounded_read(root, path, ws::FileKind::ApprovedInput)?,
+        )?;
+    }
+    for path in &policy.external_files {
+        ensure!(
+            ws::relative(path)
+                && path
+                    .split_once('/')
+                    .is_some_and(|(s, _)| !s.eq_ignore_ascii_case(project)),
+            "expected sibling file"
+        );
+        let parent = root.parent().context("missing project parent")?;
+        deny_protected(cfg, &parent.join(path))?;
+        snapshot.insert(
+            path.clone(),
+            ws::bounded_read(parent, path, ws::FileKind::ApprovedInput)?,
         )?;
     }
     Ok(snapshot)
@@ -315,7 +441,7 @@ fn diagnostic(root: &Path, paths: &[String], line: &str) -> String {
     line.into()
 }
 
-fn publish(root: &Path, release: bool, bin: &str, bytes: Vec<u8>) -> Result<PathBuf> {
+fn publish(root: &Path, release: bool, artifacts: Vec<(String, Vec<u8>)>) -> Result<()> {
     let mut dir = root.to_owned();
     for part in ["target", if release { "release" } else { "debug" }] {
         dir.push(part);
@@ -325,18 +451,26 @@ fn publish(root: &Path, release: bool, bin: &str, bytes: Vec<u8>) -> Result<Path
         }
         ensure!(ws::plain(&dir)?.is_dir(), "invalid output directory");
     }
-    let dest = dir.join(format!("{bin}.exe"));
-    let temp = dir.join(format!(".crabfarm-{:032x}.tmp", rand::random::<u128>()));
-    let mut f = crate::secfile::create_new_private(&temp)?;
+    let stage = dir.join(format!("crabfarm-{:032x}", rand::random::<u128>()));
+    crate::secfile::create_private_dir(&stage)?;
     let result = (|| {
-        f.write_all(&bytes)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&temp, &dest)
+        for (name, bytes) in &artifacts {
+            let mut f = crate::secfile::create_new_private(&stage.join(name))?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            drop(f);
+            ensure!(
+                ws::bounded_read(&stage, name, ws::FileKind::BuiltExecutable)? == *bytes,
+                "output verification failed"
+            );
+        }
+        for (name, _) in artifacts {
+            let dest = dir.join(&name);
+            std::fs::rename(stage.join(name), &dest)?;
+            eprintln!("Remote Build: {}", dest.display());
+        }
+        Ok(())
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result?;
-    Ok(dest)
+    let _ = std::fs::remove_dir_all(stage);
+    result
 }
