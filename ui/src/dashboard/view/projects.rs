@@ -101,7 +101,12 @@ impl Dashboard {
                             ),
                         ],
                     );
-                    if let Some(message) = s.repository_tests.get(&repository.path) {
+                    if let Some((_, message)) = s
+                        .repository_tests
+                        .iter()
+                        .find(|(path, _)| display_path(path) == display_path(&repository.path))
+                    {
+                        heading(b, "Latest compile test result");
                         note(b, *message);
                     }
                 }

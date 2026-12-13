@@ -200,6 +200,7 @@ pub(super) enum Block {
     MachineTest(view::machines::CompileTest),
     Buttons(Vec<(&'static str, Action, bool)>),
     ButtonsWithTooltip(Vec<(&'static str, Action, bool)>, &'static str),
+    NoteWithTooltip(String, &'static str),
     InviteAddresses(Vec<String>),
     SettingsNavigation,
     ActivityFilters,

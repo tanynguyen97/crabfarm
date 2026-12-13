@@ -108,6 +108,12 @@ impl Dashboard {
                         editor.into()
                     }
                 }
+                Block::NoteWithTooltip(label, explanation) => tooltip(
+                    text(label).size(style::BODY_SIZE).font(style::BODY),
+                    text(*explanation).size(style::BODY_SIZE),
+                    tooltip::Position::Bottom,
+                )
+                .into(),
                 Block::InviteAddresses(addresses) => {
                     let mut items = widget::Column::new().spacing(6);
                     for (choice, address) in addresses.iter().enumerate() {

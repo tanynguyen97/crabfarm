@@ -47,6 +47,32 @@ fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing()
     ));
 }
 
+#[cfg(windows)]
+#[test]
+fn repository_test_dialog_and_result_use_readable_matching_paths() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: r"\\?\O:\CodingRepos\claude-code-mux".into(),
+        enabled: true,
+        available: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
+        0, true,
+    ))));
+    let dialog = ui.compose_dialog();
+    assert!(dialog.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text() == r"O:\CodingRepos\claude-code-mux")));
+    ui.close_dialog();
+    ui.state
+        .repository_tests
+        .insert(r"O:\CodingRepos\claude-code-mux".into(), "Demo passed");
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Latest compile test result"));
+    assert!(page_text(&ui).contains("Demo passed"));
+}
+
 #[test]
 fn repositories_offer_direct_actions_without_a_selection_step() {
     let (mut ui, requests) = fixture();
@@ -2172,13 +2198,23 @@ fn builds_settings_offer_strict_macro_policy_with_its_tradeoff() {
     ui.settings_section = SettingsSection::Builds;
     let mut blocks = Vec::new();
     ui.compose_settings(&mut blocks);
+    assert!(blocks.iter().any(
+        |block| matches!(block, Block::ButtonsWithTooltip(actions, help)
+        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)
+            && help.contains("Sandbox permits remote proc-macro consumers")
+            && help.contains("Strict keeps these consumers local")
+            && help.contains("Selecting a policy saves it")
+            && help.contains("Cargo freshness and the inner compiler cache still apply"))
+    ));
     assert!(
-        blocks
+        !blocks
             .iter()
-            .any(|block| matches!(block, Block::Buttons(actions)
-        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)))
+            .any(|block| matches!(block, Block::Text { content, .. }
+        if content.text().contains("Strict keeps these consumers local")
+            || content.text().contains("Selecting a policy saves it")
+            || content.text().contains("Build reports")
+            || content.text().contains("Cargo build reports are on by default")))
     );
-    assert!(blocks.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text().contains("Strict keeps these consumers local"))));
     assert!(requests.try_recv().is_err());
 }
 

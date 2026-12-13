@@ -580,7 +580,10 @@ Cache statistics distinguish retained **input reuse** (unique uncompressed blobs
 not uploaded to peers) from **compiled-result reuse** (compiler outputs restored
 without running rustc). Both reset at node restart. Input reuse counts remote
 attempts reaching rustc Started, including compiles that later fail; a cache hit
-is not another input-reuse event. Unsupported telemetry displays unavailable.
+is not another input-reuse event. The requested input amount appears separately
+with a tooltip: it is unique content requested by peers before compression, not
+measured network traffic. Large input amounts use GiB or TiB. Unsupported
+telemetry displays unavailable.
 
 Worktree sharing is on by default (`cache_worktrees = true`) for eligible registry
 libraries on Windows x86-64 MSVC with Rust 1.100+. Stable compiler paths can
