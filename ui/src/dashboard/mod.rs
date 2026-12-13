@@ -25,6 +25,15 @@ use iced::widget::text_editor;
 use iced::{Subscription, Task, Theme, window};
 use zeroize::{Zeroize, Zeroizing};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum RepositoryFilter {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Unavailable,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     CheckUpdate,
@@ -52,6 +61,7 @@ pub(super) enum Action {
     RouteEnable(bool),
     EnableRepositoryRouting,
     Maintenance,
+    RepositoryFilter(RepositoryFilter),
     DiagnosticDetails,
     Browse,
     Repository(usize, RepositoryAction),
@@ -233,6 +243,7 @@ pub(crate) struct Dashboard {
     project: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
+    repository_filter: RepositoryFilter,
     diagnostic_details: bool,
     search: String,
     name: String,
@@ -312,6 +323,7 @@ impl Dashboard {
             project: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
+            repository_filter: RepositoryFilter::All,
             diagnostic_details: false,
             search: String::new(),
             name: String::new(),
@@ -925,6 +937,7 @@ impl Dashboard {
                     | Action::CopyInvite
                     | Action::Theme(_)
                     | Action::Accent(_)
+                    | Action::RepositoryFilter(_)
                     | Action::DiagnosticDetails
                     | Action::PeerDetails(_)
                     | Action::FarmMap
@@ -1141,6 +1154,7 @@ impl Dashboard {
                     self.close_dialog();
                 }
             }
+            Action::RepositoryFilter(filter) => self.repository_filter = filter,
             Action::DiagnosticDetails => self.diagnostic_details = !self.diagnostic_details,
             Action::Browse => {
                 return Task::perform(

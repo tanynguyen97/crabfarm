@@ -148,7 +148,8 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
             })
             .unwrap()
     };
-    assert!(heading_index("Choose a repository") < heading_index("Cargo dispatcher"));
+    assert!(heading_index("Choose a repository") < heading_index("claude-code-mux"));
+    assert!(heading_index("claude-code-mux") < heading_index("Cargo dispatcher"));
     assert!(ui.project.is_empty());
     assert!(!page_text(&ui).contains("Selected"));
     assert!(requests.try_recv().is_err());
@@ -169,6 +170,32 @@ fn repository_card_action(ui: &Dashboard, index: usize, label: &str) -> (Action,
             })
         })
         .expect("repository card action must exist")
+}
+
+#[test]
+fn filtered_repository_actions_keep_their_inventory_index() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let mut saved = snapshot();
+    for (name, enabled) in [("hidden-folder", false), ("visible-folder", true)] {
+        saved.repositories.push(crabfarm::repositories::Repository {
+            path: std::path::absolute(name).unwrap(),
+            enabled,
+            available: true,
+        });
+    }
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.rebuild();
+    let _ = ui.update(Message::Act(Action::RepositoryFilter(
+        RepositoryFilter::Enabled,
+    )));
+    assert!(!page_text(&ui).contains("hidden-folder"));
+    assert!(page_text(&ui).contains("visible-folder"));
+    let (action, _) = repository_card_action(&ui, 1, "Check only");
+    let _ = ui.update(Message::Act(action));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::Diagnostics(Some(path))) if path.ends_with("visible-folder"))
+    );
 }
 
 #[test]

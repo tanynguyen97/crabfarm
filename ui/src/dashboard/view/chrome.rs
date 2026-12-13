@@ -424,7 +424,9 @@ pub(super) fn page_description(tab: Tab) -> &'static str {
     match tab {
         Tab::Overview => "Your build farm, at a glance.",
         Tab::Machines => "Your machines, available capacity and connections.",
-        Tab::Repositories => "Remembered repositories, Cargo routing and compile tests.",
+        Tab::Repositories => {
+            "Manage Cargo routing for all worktrees of each repository on this machine."
+        }
         Tab::Activity => "Follow builds, destinations and recent results.",
         Tab::Settings => "Appearance, builds, cache and startup.",
     }

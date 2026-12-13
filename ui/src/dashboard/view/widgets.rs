@@ -36,6 +36,7 @@ impl Dashboard {
         let mut section_len = 0;
         let mut section_role = None;
         let mut table = None;
+        let mut repository_title = None;
         for (offset, block) in blocks.iter().enumerate() {
             // Split Settings header/body views still address the original metadata blocks.
             let index = first_index + offset;
@@ -287,6 +288,7 @@ impl Dashboard {
                             control = control.width(36).height(36).padding(0);
                         }
                         let selected = match action {
+                            Action::RepositoryFilter(filter) => *filter == self.repository_filter,
                             Action::Theme(choice) => *choice == self.state.theme,
                             Action::Accent(choice) => *choice == self.state.accent,
                             Action::CacheMode(mode) => *mode == self.cache_mode,
@@ -306,7 +308,8 @@ impl Dashboard {
                             Action::Confirm(Confirmation::RepositoryTest(_, _)) => {
                                 style::Role::Secondary
                             }
-                            Action::Theme(_)
+                            Action::RepositoryFilter(_)
+                            | Action::Theme(_)
                             | Action::Accent(_)
                             | Action::CacheMode(_)
                             | Action::BuildMode(_)
@@ -321,6 +324,9 @@ impl Dashboard {
                                 super::super::RepositoryAction::RouteEnable(false),
                             )
                             | Action::JoinFarm => style::Role::Danger,
+                            Action::Diagnostics if self.selected_repository().is_some() => {
+                                style::Role::Primary
+                            }
                             Action::Maintenance
                             | Action::GenerateInvite
                             | Action::ApplyCapacity
@@ -328,8 +334,7 @@ impl Dashboard {
                             | Action::RouteEnable(true)
                             | Action::Repository(
                                 _,
-                                super::super::RepositoryAction::RouteEnable(true)
-                                | super::super::RepositoryAction::Maintenance,
+                                super::super::RepositoryAction::RouteEnable(true),
                             )
                             | Action::Invite => style::Role::Primary,
                             _ => style::Role::Secondary,
@@ -563,7 +568,9 @@ impl Dashboard {
                         && (dialog || self.state.dialog.is_none())
                     {
                         editor = editor.on_input(move |s| Message::Input(input, Zeroizing::new(s)));
-                        if matches!(input, Input::Name | Input::Code) {
+                        if matches!(input, Input::Project) && self.selected_repository().is_some() {
+                            editor = editor.on_submit(Message::Act(Action::Diagnostics));
+                        } else if matches!(input, Input::Name | Input::Code) {
                             editor = editor.on_submit(Message::Act(Action::Submit));
                         }
                     }
@@ -819,6 +826,23 @@ impl Dashboard {
                     section_len += 1;
                     continue;
                 }
+            };
+            // Share the header line while preserving selectable names and block indices.
+            if !dialog
+                && self.state.tab == Tab::Repositories
+                && heading
+                && matches!(blocks.get(offset + 1), Some(Block::Badges(_)))
+            {
+                repository_title = Some(element);
+                continue;
+            }
+            let element = if let Some(title) = repository_title.take() {
+                row![container(title).width(Length::Fill), element]
+                    .spacing(10)
+                    .align_y(iced::Alignment::Center)
+                    .into()
+            } else {
+                element
             };
             if index == 0 {
                 content = content.push(element);
