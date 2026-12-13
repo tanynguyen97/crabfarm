@@ -601,7 +601,36 @@ pub enum Message {
     LocalArtifactChecked,
     /// Authenticated local IPC: stop only after the automatic-update idle period.
     ShutdownIfIdle,
+    /// Dedicated mutually authenticated connection. No workspace metadata until Ready.
+    RemoteBuildProbe {
+        profile: u16,
+    },
+    RemoteBuildReady {
+        profile: u16,
+        environment: BlobHash,
+    },
+    RemoteBuildFile {
+        relative: String,
+        contents: Vec<u8>,
+    },
+    RemoteBuildRun {
+        dir: String,
+        build: bool,
+        release: bool,
+        bin: Option<String>,
+    },
+    RemoteBuildBinary {
+        hash: BlobHash,
+        contents: Vec<u8>,
+    },
 }
+
+/// Installed Rust 1.100.0 / x86_64-pc-windows-msvc, bundled linker, verified local SDK.
+pub const REMOTE_BUILD_PROFILE: u16 = 1;
+pub const REMOTE_BUILD_MAX_FILES: usize = 1024;
+pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
+pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
+pub const REMOTE_BUILD_MAX_BINARY: usize = 12 << 20;
 
 /// Limits for metadata sent by the local-only library wrapper.
 pub const MAX_TRACKED_LOCAL_OUTPUTS: usize = 2;
@@ -936,6 +965,11 @@ impl std::fmt::Debug for Message {
             Message::LocalArtifact { .. } => f.write_str("LocalArtifact"),
             Message::LocalArtifactChecked => f.write_str("LocalArtifactChecked"),
             Message::ShutdownIfIdle => f.write_str("ShutdownIfIdle"),
+            Message::RemoteBuildProbe { .. } => f.write_str("RemoteBuildProbe"),
+            Message::RemoteBuildReady { .. } => f.write_str("RemoteBuildReady"),
+            Message::RemoteBuildFile { .. } => f.write_str("RemoteBuildFile"),
+            Message::RemoteBuildRun { .. } => f.write_str("RemoteBuildRun"),
+            Message::RemoteBuildBinary { .. } => f.write_str("RemoteBuildBinary"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

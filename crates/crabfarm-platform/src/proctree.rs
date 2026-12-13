@@ -60,8 +60,9 @@ mod imp {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
         GetProcessId, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
@@ -116,6 +117,26 @@ mod imp {
             // SAFETY: the handle is valid until `drop`.
             unsafe {
                 TerminateJobObject(self.0, 1);
+            }
+        }
+
+        pub fn accounting(&self) -> std::io::Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: the live job handle is owned by this Tree. `info` has
+            // the documented layout/size for this query and outlives it.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.0,
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut info).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(info)
             }
         }
 
@@ -272,6 +293,20 @@ impl ProcessTree {
     /// End every process of the tree now.
     pub fn kill(&self) {
         self.0.kill();
+    }
+
+    /// Job termination is asynchronous. Check this build's kernel job object
+    /// before cleaning its workspace, even if the root has already exited.
+    #[cfg(windows)]
+    pub fn is_empty(&self) -> std::io::Result<bool> {
+        Ok(self.0.accounting()?.ActiveProcesses == 0)
+    }
+
+    /// All processes ever assigned to this job, including its root and
+    /// short-lived descendants that exited before this query.
+    #[cfg(windows)]
+    pub fn total_processes(&self) -> anyhow::Result<u32> {
+        Ok(self.0.accounting()?.TotalProcesses)
     }
 
     /// The root process exited normally and was reaped.

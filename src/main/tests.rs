@@ -2,6 +2,22 @@ use super::*;
 use std::time::Duration;
 
 #[test]
+fn explicit_remote_is_a_separate_command() {
+    assert!(
+        Cli::try_parse_from([
+            "crabfarm",
+            "remote",
+            "--peer",
+            "worker",
+            "build",
+            "--release"
+        ])
+        .is_ok()
+    );
+    assert!(Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "test"]).is_err());
+}
+
+#[test]
 fn status_watch_cli_flags_parse_and_validate() {
     let plain = Cli::try_parse_from(["crabfarm", "status"]).unwrap();
     assert!(matches!(

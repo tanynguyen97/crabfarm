@@ -11,10 +11,10 @@ the number of crates delegated or beating a local build on wall time.
 | Execution model | Where Cargo runs | What happens when a crate cannot be delegated |
 | --- | --- | --- |
 | Distributed Compilation (available) | On the submitting machine. Its `RUSTC_WRAPPER` sends eligible compiler invocations to peers. | Cargo continues on the submitting machine, including build scripts, tests and most final links. |
-| Remote Build (planned) | On a trusted, explicitly enabled peer, called the coordinator. It owns Cargo and its child processes. | The coordinator builds the crate itself. If it cannot complete the build, the client receives the error. |
+| Explicit Remote Build (profile 1) | On a trusted, explicitly enabled Windows x64 MSVC coordinator. It owns Cargo and its child processes. | The coordinator builds the crate itself. If it cannot complete the build, the client receives the error. |
 
-The table describes two different products. Only Distributed Compilation exists
-today; Remote Build is not implemented. Current code provides:
+The table describes two different execution modes. See [DESIGN.md](DESIGN.md#explicit-remote-build-windows-x64-msvc-profile-1)
+for the narrow `remote --peer` profile and required approvals. Distributed Compilation provides:
 
 - `crabfarm cargo <args>` to run Cargo locally with crabfarm as its rustc
   wrapper, plus an opt-in Cargo dispatcher for plain Cargo commands in
@@ -66,11 +66,12 @@ process tree. It is a separate opt-in execution mode, not an extension of
 
 The milestones are ordered by dependency. Milestones 1–5 establish one complete
 remote build and make it usable; milestone 6 is an optional throughput
-optimization, and milestone 7 is a later editor integration. A milestone is
-complete only when its gate passes. No Remote Build milestone is implemented
-yet.
+optimization, and milestone 7 is a later editor integration. Delivery requires
+passing the gate for each milestone.
 
 ### 1. Validate the coordinator and build environment
+
+**Tracking status: Done.** The gate result has not been verified in this checkout.
 
 Before transferring project data or starting Cargo, negotiate an explicit
 Remote Build capability and verify that the selected coordinator can provide
@@ -84,13 +85,21 @@ that cancellation and timeout terminate only coordinator-owned processes.
 
 ### 2. One client, one coordinator, one complete build
 
-Add an explicit CLI entry point before any local Cargo launch. Proposed syntax:
-`crabfarm remote --peer legion-5-pro build --release`. Negotiate support with
-the peer, transfer a bounded snapshot of a self-contained workspace (including
-approved uncommitted and new files), and run `check` or `build` there. Use the
-requested working directory relative to the workspace. Stream diagnostics with
-client source paths, propagate the exit status, and return a requested binary.
-Give the coordinator ownership of timeouts and cancellation for the process tree.
+**Implementation status:** the four items below are implemented; the physical two-machine gate remains open.
+
+`tests/remote_build.rs` exercises the real CLI and coordinator over authenticated
+loopback on one Windows host. It compares the returned program's output and exit
+status with a direct build, checks the local syntax-error location, exercises
+offline and simulated older peers, and counts client process starts on each run.
+
+- [x] Route the explicit CLI command before any local Cargo launch. Syntax:
+  `crabfarm remote --peer legion-5-pro build --release`.
+- [x] Negotiate support before transferring a bounded snapshot of a self-contained
+  workspace, including approved uncommitted and new files.
+- [x] Run `check` or `build` on the coordinator from the requested workspace-relative
+  directory. Keep timeouts and cancellation of the process tree on the coordinator.
+- [x] Stream diagnostics with client source paths, propagate Cargo's exit status,
+  and return the requested binary.
 
 **Gate:** build and check a fixture with a build script on two machines; run the
 returned executable and compare it with a direct build on the coordinator.

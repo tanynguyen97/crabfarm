@@ -1,0 +1,229 @@
+use super::*;
+
+#[tokio::test]
+async fn default_node_refuses_before_reserving() {
+    let cfg: crate::config::Config = toml::from_str("accept_remote_jobs = true").unwrap();
+    let slots = Arc::new(Semaphore::new(1));
+    let (_tx, mut rx) = mpsc::channel(1);
+    let error = reserve(cfg.remote_build, &slots, &mut rx, &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("remote_build = true"));
+    assert_eq!(slots.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn busy_request_waits_until_release_or_coordinator_deadline() {
+    let slots = Arc::new(Semaphore::new(1));
+    let held = slots.clone().acquire_owned().await.unwrap();
+    let (_tx, mut rx) = mpsc::channel(1);
+    let shutdown = CancellationToken::new();
+    let start = tokio::time::Instant::now();
+    let error = reserve(true, &slots, &mut rx, &shutdown).await.unwrap_err();
+    assert!(error.to_string().contains("queue deadline"));
+    assert_eq!(start.elapsed(), QUEUE_WAIT);
+
+    let request = reserve(true, &slots, &mut rx, &shutdown);
+    tokio::pin!(request);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), &mut request)
+            .await
+            .is_err()
+    );
+    drop(held);
+    assert!(request.await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queue_observes_cancel_disconnect_and_shutdown_without_taking_slot() {
+    for event in ["cancel", "disconnect", "shutdown"] {
+        let slots = Arc::new(Semaphore::new(1));
+        let held = slots.clone().acquire_owned().await.unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let shutdown = CancellationToken::new();
+        let request = reserve(true, &slots, &mut rx, &shutdown);
+        tokio::pin!(request);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), &mut request)
+                .await
+                .is_err()
+        );
+        match event {
+            "cancel" => tx.send(Message::Cancel).await.unwrap(),
+            "disconnect" => drop(tx),
+            _ => shutdown.cancel(),
+        }
+        drop(held); // Cancellation wins even when both branches are ready.
+        assert!(request.await.unwrap_err().to_string().contains(event));
+        assert_eq!(slots.available_permits(), 1);
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[tokio::test]
+async fn reports_exit_code_and_both_pipes() {
+    let (tx, mut rx) = mpsc::channel(2);
+    let mut cmd = Command::new("cmd.exe");
+    use std::os::windows::process::CommandExt;
+    cmd.args(["/D", "/C"])
+        .raw_arg("(echo out)&(1>&2 echo err)&exit /B 17");
+    let code = run_cargo(cmd, &CancellationToken::new(), Duration::from_secs(10), tx)
+        .await
+        .unwrap();
+    assert_eq!(code, 17);
+    let mut lines = Vec::new();
+    while let Some(line) = rx.recv().await {
+        lines.push(line);
+    }
+    lines.sort();
+    assert_eq!(lines, [(false, "out".into()), (true, "err".into())]);
+}
+
+// Run this same harness as a tiny, bounded process-tree fixture. The root and
+// descendant hold stdout open as a real build script and its helper might.
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+const FIXTURE: &str = "remote_coordinator::tests::build_process_fixture";
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+fn fixture_command(dir: &std::path::Path, role: &str) -> Command {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", FIXTURE, "--nocapture"])
+        .env("CRABFARM_TEST_TREE_ROLE", role)
+        .current_dir(dir);
+    cmd
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn build_process_fixture() {
+    let Ok(role) = std::env::var("CRABFARM_TEST_TREE_ROLE") else {
+        return;
+    };
+    if role == "root" {
+        let child = fixture_command(std::path::Path::new("."), "leaf")
+            .spawn()
+            .unwrap();
+        std::fs::write("root", std::process::id().to_string()).unwrap();
+        // The tests own the process tree, including the leaf after root exits.
+        drop(child);
+    } else if role == "giant-line" {
+        use std::io::Write;
+        let _ = std::io::stdout().write_all(&vec![
+            b'x';
+            crabfarm_compiler::artifacts::MAX_DIAGNOSTIC_LINE
+                + 1
+        ]);
+        return;
+    } else {
+        std::fs::write(&role, std::process::id().to_string()).unwrap();
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    while std::time::Instant::now() < end {
+        if role == "root" && std::path::Path::new("finish-root").exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+async fn process_handle(dir: &std::path::Path, role: &str) -> std::os::windows::io::OwnedHandle {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+    let pid = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(dir.join(role))
+                .ok()
+                .and_then(|s| s.parse().ok())
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("fixture did not report readiness");
+    // SAFETY: open a wait-only handle to the actual fixture; retain its identity
+    // rather than looking up a potentially recycled PID after cleanup.
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        assert!(!h.is_null());
+        OwnedHandle::from_raw_handle(h)
+    }
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[tokio::test]
+async fn timeout_cancel_and_normal_exit_clean_only_the_owned_tree() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    let dir = tempfile::tempdir().unwrap();
+    let mut unrelated = tokio::process::Command::from(fixture_command(dir.path(), "other"))
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for event in ["cancel", "deadline", "finish-root", "abort-task"] {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = fixture_command(dir.path(), "root");
+        let token = CancellationToken::new();
+        let cancel = token.clone();
+        let (tx, _rx) = mpsc::channel(32);
+        let work =
+            tokio::spawn(async move { run_cargo(cmd, &cancel, Duration::from_secs(20), tx).await });
+        let root = process_handle(dir.path(), "root").await;
+        let leaf = process_handle(dir.path(), "leaf").await;
+        match event {
+            "cancel" => token.cancel(),
+            "deadline" => {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(20)).await;
+                tokio::time::resume();
+            }
+            "finish-root" => std::fs::write(dir.path().join(event), "").unwrap(),
+            _ => work.abort(),
+        }
+        let result = tokio::time::timeout(Duration::from_secs(4), work)
+            .await
+            .unwrap();
+        match event {
+            "finish-root" => assert_eq!(result.unwrap().unwrap(), 0),
+            "abort-task" => assert!(result.unwrap_err().is_cancelled()),
+            _ => assert!(result.unwrap().unwrap_err().to_string().contains(event)),
+        }
+        for handle in [root, leaf] {
+            // SAFETY: owned handles remain valid for the wait.
+            assert_eq!(
+                unsafe { WaitForSingleObject(handle.as_raw_handle(), 2000) },
+                WAIT_OBJECT_0,
+                "surviving owned process on {event}"
+            );
+        }
+        assert!(
+            unrelated.try_wait().unwrap().is_none(),
+            "unrelated process killed on {event}"
+        );
+    }
+    unrelated.kill().await.unwrap();
+}
+
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[tokio::test]
+async fn rejects_unterminated_oversized_diagnostic() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, _rx) = mpsc::channel(8);
+    let result = run_cargo(
+        fixture_command(dir.path(), "giant-line"),
+        &CancellationToken::new(),
+        Duration::from_secs(10),
+        tx,
+    )
+    .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("line exceeds budget")
+    );
+}

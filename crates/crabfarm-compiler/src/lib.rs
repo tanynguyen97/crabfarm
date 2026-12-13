@@ -11,3 +11,4 @@ pub mod toolchain;
 
 pub mod cache_paths;
 pub mod msvc_linking;
+pub mod remote_workspace;

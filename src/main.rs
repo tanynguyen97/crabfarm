@@ -78,6 +78,17 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 fn real_main() -> anyhow::Result<i32> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Remote {
+            peer,
+            action,
+            release,
+            bin,
+        } => runtime()?.block_on(crabfarm_management::remote_build::run(
+            &peer,
+            matches!(action, cli::RemoteAction::Build),
+            release,
+            bin,
+        )),
         Cmd::Ui => {
             crabfarm_management::ui::launch(&std::env::current_exe()?)?;
             Ok(0)

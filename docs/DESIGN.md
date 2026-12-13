@@ -40,6 +40,76 @@ The private status/activity observer retains its protocol-7 through -14 support.
 New protocol changes must audit these contracts and legacy fixtures rather than
 merely widening the supported range or silently dropping required fields.
 
+## Explicit Remote Build (Windows x64 MSVC, profile 1)
+
+From an approved workspace root or member directory, use `crabfarm remote --peer
+legion-5-pro check` or `crabfarm remote --peer legion-5-pro build --release --bin app`.
+This CLI reads farm identity and the peer book directly. It never launches a
+subprocess, probes a local toolchain, starts a local daemon, or retries locally.
+`crabfarm cargo`, ordinary Cargo dispatch and wrapper fallback remain separate.
+
+**Coordinator opt-in:** set `remote_build = true` in its machine `config.toml`
+and restart the node. This allows trusted farm members to run Cargo **and arbitrary
+build-script code as the node's OS account**. The temporary directory and process
+tree are for isolation between builds and cleanup, not a security sandbox. Use a
+dedicated account for this role. Profile 1 requires installed Rust 1.100.0 for
+`x86_64-pc-windows-msvc`, the toolchain's direct Cargo/rustc and bundled rust-lld,
+and a discoverable x64 MSVC/Windows SDK library installation. No auto-install.
+
+**Client approval:** add an exact file list in the client's machine `config.toml`,
+outside the submitted project. For example:
+
+```toml
+[[remote_workspaces]]
+root = 'C:\work\demo'
+files = ['Cargo.toml', 'Cargo.lock', 'app/Cargo.toml', 'app/build.rs',
+         'app/src/main.rs', 'app/message.txt']
+# environment = '<approved 64-character lowercase installation fingerprint>'
+```
+
+The file list defines the build inputs. It reads current contents, independent of
+Git status: include new and edited files needed by the build and remove deleted
+entries. No recursive checkout scan, home directory copy, Cargo config, client
+environment forwarding, or Git/Cargo invocation. Protected `local_only` **or**
+`sensitive` inputs refuse the whole build. Use a single non-overlapping absolute
+workspace root, portable ASCII relative file names with `/`, no dot-prefixed
+components, `target`, device paths, links or reparse points. The initial manifest
+subset supports standalone packages, literal workspace members and in-tree path
+dependencies. Registry/Git dependencies, external path dependencies and other
+unsupported manifest keys are refused. Build scripts must be self-contained.
+The declared profile, not the client's ambient Cargo/Rustup configuration, defines
+the build. Run builds needing a different environment through another workflow.
+
+**Session order:** resolve a unique known peer name or full node ID and connect
+directly using mutual TLS 1.3. Check the certificate ID (and certificate name
+for name-based selection), authenticated Hello protocol and host triple. Optional
+appended protocol-15 frames on this dedicated connection leave existing frames
+unchanged. A capability probe carries only a profile number. The coordinator
+checks opt-in, queues at most 30 seconds for its one complete-build slot, and
+verifies the toolchain, linker and native library roots. Ready binds the profile
+and installation fingerprint. Pin `environment` to require an exact match;
+otherwise the selected peer's verified profile-1 installation is accepted. An
+old peer closing this probe, a busy/offline peer, or a mismatched profile fails
+the command before any workspace files are sent.
+
+Both ends bound a snapshot to 1,024 files, 4 MiB per file and 32 MiB total.
+The coordinator validates it before materializing it in a fresh job directory.
+It runs offline Cargo with two jobs, a fresh Cargo home, target directory and
+temp directory, verified linker environment, and no rustc wrapper. Working
+directory is relative to the approved root. The coordinator owns the session
+deadline (`job_timeout_min`, clamped to 1–60 minutes); disconnect, cancellation
+or shutdown terminates its private Windows Job Object and drains/reaps the
+owned tree. The job directory is removed or handed to the node's cleanup worker.
+
+Cargo's short diagnostics stream to the client. Known workspace source locations
+are rendered against the client root; command status is Cargo's exit code after
+a completed execution. `check` returns no file. `build` selects `--bin NAME`,
+or the package's `default-run`/name; specify `--bin` at a virtual workspace root.
+Only that executable (at most 12 MiB) is returned. After checking the BLAKE3
+digest and receiving success, the client stages and renames it into
+`<root>/target/{debug,release}/NAME.exe`. No target cache, symbols or DLL delivery
+in this profile. A transport or publication failure reports an error.
+
 ## Crate architecture
 
 The project is a nine-crate workspace: the existing `crabfarm` application and

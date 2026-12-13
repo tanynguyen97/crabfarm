@@ -166,3 +166,40 @@ fn current_user_acl() -> std::io::Result<Vec<u32>> {
 
 #[cfg(test)]
 mod tests;
+
+/// Open a regular input or directory without following reparse points or permitting replacement.
+#[cfg(windows)]
+pub fn open_plain(
+    path: &Path,
+    directory: bool,
+    reject_hard_links: bool,
+) -> anyhow::Result<std::fs::File> {
+    use std::os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ, GetFileInformationByHandle,
+    };
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    anyhow::ensure!(
+        meta.file_attributes() & 0x400 == 0 && meta.is_dir() == directory,
+        "aliased or unexpected workspace input"
+    );
+    if !directory && reject_hard_links {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: file owns the live handle; info has the Win32 layout.
+        anyhow::ensure!(
+            unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0
+                && info.nNumberOfLinks == 1,
+            "hard-linked or unreadable workspace input"
+        );
+    }
+    Ok(file)
+}

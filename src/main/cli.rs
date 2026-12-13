@@ -15,6 +15,17 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Cmd {
+    /// Run Cargo exclusively on an opted-in coordinator using approved workspace files.
+    Remote {
+        #[arg(long)]
+        peer: String,
+        #[arg(value_enum)]
+        action: RemoteAction,
+        #[arg(long)]
+        release: bool,
+        #[arg(long)]
+        bin: Option<String>,
+    },
     /// Open the desktop companion in a detached process (one instance per install/home).
     Ui,
     /// Route plain Cargo for opted-in Git repositories and all their worktrees.
@@ -118,6 +129,12 @@ pub(super) enum Cmd {
         #[command(subcommand)]
         cmd: CacheCmd,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum RemoteAction {
+    Check,
+    Build,
 }
 
 #[derive(Subcommand)]

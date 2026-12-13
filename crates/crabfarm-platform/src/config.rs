@@ -13,6 +13,8 @@ pub struct Config {
     pub listen: String,
     pub slots: u32,
     pub accept_remote_jobs: bool,
+    /// Host complete Remote Builds from authenticated peers. Requires a node restart.
+    pub remote_build: bool,
     pub peers: Vec<String>,
     pub auto_install: bool,
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
@@ -27,6 +29,8 @@ pub struct Config {
     pub sensitive: Vec<String>,
     /// Operator-approved extra files for exact package directories.
     pub extra_inputs: Vec<ExtraInputs>,
+    /// Exact file allow-lists for whole-workspace submission. Machine-owned; no globs.
+    pub remote_workspaces: Vec<RemoteWorkspace>,
     pub retain_blobs: bool,
     pub cache_max_gb: u64,
     /// The compile cache (DESIGN section 16, CF-28): store every successful
@@ -73,6 +77,15 @@ pub struct ExtraInputs {
     pub files: Vec<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteWorkspace {
+    pub root: PathBuf,
+    pub files: Vec<String>,
+    /// Optional pin of the coordinator's verified installation fingerprint.
+    pub environment: Option<String>,
+}
+
 pub use crabfarm_protocol::status::{BuildMode, ProcMacroPolicy};
 
 /// Canonical serialized spelling and closest legacy preference for a build mode.
@@ -101,6 +114,7 @@ impl Default for Config {
             listen: format!("0.0.0.0:{}", crate::proto::DEFAULT_PORT),
             slots,
             accept_remote_jobs: true,
+            remote_build: false,
             peers: Vec::new(),
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,
@@ -110,6 +124,7 @@ impl Default for Config {
             local_only: Vec::new(),
             sensitive: Vec::new(),
             extra_inputs: Vec::new(),
+            remote_workspaces: Vec::new(),
             retain_blobs: true,
             cache_max_gb: 20,
             cache: true,

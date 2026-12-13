@@ -90,6 +90,17 @@ impl Node {
                     .await
                     .context("peer sent nothing after Hello")?;
                 match first {
+                    Some(Message::RemoteBuildProbe { profile }) => {
+                        let compatible = matches!(hello, Message::Hello { proto: crate::proto::PROTO_VERSION, ref host_triple, .. } if host_triple == crabfarm_compiler::remote_workspace::TARGET);
+                        let node = self.clone();
+                        self.tasks
+                            .cooperative(async move {
+                                let _permit = permit;
+                                node.serve_remote_build(link, profile, compatible).await
+                            })
+                            .await?;
+                        Ok(())
+                    }
                     Some(m @ (Message::PeerList { .. } | Message::StatusUpdate(_))) => {
                         link.set_idle(Some(CONTROL_SILENCE));
                         self.run_control(node_id, hello, link, Some(m)).await;
