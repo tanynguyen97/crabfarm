@@ -263,7 +263,7 @@ sh scripts/verify.sh
 
 - [Design](docs/DESIGN.md): architecture, execution, configuration and protocol.
 - [Desktop companion](ui/README.md): UI features, builds and development lifecycle.
-- [Roadmap](docs/ROADMAP.md): proposed delegation and performance improvements.
+- [Roadmap](docs/ROADMAP.md): plan for running whole Cargo builds on a remote machine.
 - [Changelog](CHANGELOG.md): releases and unreleased changes in this fork.
 - [Releasing](docs/RELEASING.md): version synchronization and release procedures.
 - [Network field notes](docs/FIELD-NOTES-NETWORK.md): diagnosing direct and relayed links.
