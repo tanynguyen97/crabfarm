@@ -466,6 +466,14 @@ impl State {
                     self.enabling_routing = false;
                     self.reset_checks();
                     self.set_message(status.summary(), now);
+                    if let Some(repository) = self.snapshot.as_mut().and_then(|snapshot| {
+                        snapshot.repositories.iter_mut().find(|repository| {
+                            Some(&repository.path) == self.routing_repository.as_ref()
+                        })
+                    }) {
+                        repository.enabled = status.registered;
+                        repository.available = status.common_dir.is_some();
+                    }
                     self.routing = Some(status);
                 }
                 Ok(Reply::RouteMessage(message)) => {
