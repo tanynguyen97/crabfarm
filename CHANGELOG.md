@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.7
+
 - Harden remote MSVC executable linking with complete artifact contracts
   and bounded AMD64 COFF validation of executable rlib members. Allow bare
   `-C no-vectorize-loops` and `-C no-vectorize-slp` switches for library
