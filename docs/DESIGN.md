@@ -300,7 +300,11 @@ Management persists checked Git repositories in a private machine-home inventory
 deduplicated by canonical Git common directory, and imports existing CLI routing
 registrations. Disabled entries remain remembered; unavailable paths are labeled
 without silently changing their registrations. The inventory refreshes with status.
-The tab presents repository-name cards with selectable readable absolute paths,
+The folder picker comes first. Check & remember (or Enter with a path) runs
+repository diagnostics; an empty path offers a machine check instead. Saved
+repositories can be filtered by registration or availability. Unavailable paths
+retain their enabled/disabled status, and filtered actions use the original
+inventory index. The tab presents repository-name cards with selectable readable absolute paths,
 availability/routing badges and per-repository probe results. Each card offers
 Enable/Disable repository (with confirmation), Check only, Set up & repair and
 both compile-test actions directly; there is no Select repository button or

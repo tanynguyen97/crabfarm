@@ -1,7 +1,7 @@
 //! Cargo routing, project setup and diagnostic metadata.
 
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Badge, Block, Dashboard, Input, RepositoryAction};
+use super::super::{Action, Badge, Block, Dashboard, Input, RepositoryAction, RepositoryFilter};
 use super::machines::Tone;
 use super::pages::{buttons, display_path};
 use crate::state::Confirmation;
@@ -10,121 +10,6 @@ impl Dashboard {
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
-        if matches!(s.tab, crate::model::Tab::Repositories) {
-            heading(b, "Repository inventory");
-            note(
-                b,
-                "Repositories are remembered on this machine. Enable routing per repository, then run an explicit compile check when you need to verify it.",
-            );
-            if let Some(snapshot) = &s.snapshot {
-                if snapshot.repositories.is_empty() {
-                    note(
-                        b,
-                        "No repositories remembered yet. Choose a trusted repository or worktree below to add one.",
-                    );
-                } else {
-                    let total = snapshot.repositories.len();
-                    let enabled_count = snapshot.repositories.iter().filter(|r| r.enabled).count();
-                    let unavailable = snapshot
-                        .repositories
-                        .iter()
-                        .filter(|r| !r.available)
-                        .count();
-                    note(
-                        b,
-                        format!(
-                            "{total} remembered · {enabled_count} enabled · {unavailable} unavailable"
-                        ),
-                    );
-                }
-                for (index, repository) in snapshot.repositories.iter().enumerate() {
-                    let name = repository
-                        .path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or("Repository");
-                    heading(b, name);
-                    note(b, display_path(&repository.path));
-                    let (label, tone) = if !repository.available {
-                        ("Unavailable", Tone::Attention)
-                    } else if repository.enabled {
-                        ("Routing enabled", Tone::Success)
-                    } else {
-                        ("Routing disabled", Tone::Neutral)
-                    };
-                    b.push(Block::Badges(vec![Badge::Status(label, tone)]));
-                    note(
-                        b,
-                        if !repository.available {
-                            "Unavailable · choose an existing repository or worktree to check again"
-                        } else if repository.enabled {
-                            "Enabled for Cargo routing"
-                        } else {
-                            "Enable routing to run compile tests."
-                        },
-                    );
-                    buttons(
-                        b,
-                        vec![
-                            (
-                                if repository.enabled {
-                                    "Disable repository…"
-                                } else {
-                                    "Enable repository…"
-                                },
-                                Action::Repository(
-                                    index,
-                                    RepositoryAction::RouteEnable(!repository.enabled),
-                                ),
-                                enabled && repository.available,
-                            ),
-                            (
-                                "Check only",
-                                Action::Repository(index, RepositoryAction::Diagnostics),
-                                enabled && repository.available,
-                            ),
-                            (
-                                "Set up & repair",
-                                Action::Repository(index, RepositoryAction::Maintenance),
-                                enabled && repository.available,
-                            ),
-                            (
-                                "Test repository…",
-                                Action::Confirm(Confirmation::RepositoryTest(index, false)),
-                                enabled && repository.available && repository.enabled,
-                            ),
-                            (
-                                "Test demo worktree…",
-                                Action::Confirm(Confirmation::RepositoryTest(index, true)),
-                                enabled && repository.available && repository.enabled,
-                            ),
-                        ],
-                    );
-                    if let Some((_, message)) = s
-                        .repository_tests
-                        .iter()
-                        .find(|(path, _)| display_path(path) == display_path(&repository.path))
-                    {
-                        heading(b, "Latest compile test result");
-                        note(b, *message);
-                    }
-                }
-                note(
-                    b,
-                    "Set up & repair installs a missing Cargo dispatcher and enables that repository and all its worktrees. On Windows, installation updates user PATH; restart terminals and this app afterward. Only repair repositories you trust.",
-                );
-                note(
-                    b,
-                    "Compile tests use fresh temporary outputs with a 120-second limit and may run trusted build scripts. Local fallback is allowed; a passing test is not proof of remote execution. See Activity for actual routing.",
-                );
-            } else {
-                note(
-                    b,
-                    "Repository inventory is unavailable. Waiting for status.",
-                );
-            }
-        }
         let issues = s
             .findings
             .iter()
@@ -132,10 +17,24 @@ impl Dashboard {
             .count();
         heading(b, "Choose a repository");
         b.push(Block::Input(Input::Project, "Repository or worktree path"));
-        buttons(b, vec![("Choose folder…", Action::Browse, enabled)]);
+        buttons(
+            b,
+            vec![
+                ("Choose folder…", Action::Browse, enabled),
+                (
+                    if self.selected_repository().is_some() {
+                        "Check & remember"
+                    } else {
+                        "Check machine"
+                    },
+                    Action::Diagnostics,
+                    enabled,
+                ),
+            ],
+        );
         note(
             b,
-            "Choose a trusted Git repository or worktree. Checking remembers it; enabling routing covers all its current and future worktrees on this machine. No project files change.",
+            "Choose a trusted Git folder or paste its path. Checking saves it here without changing project files.",
         );
         if self.selected_repository().is_some() {
             match &s.routing {
@@ -185,19 +84,13 @@ impl Dashboard {
                     if s.routing_loading() {
                         "Checking selected repository routing…"
                     } else {
-                        "Repository status unavailable. Use Check only to retry."
+                        "Repository status unavailable. Use Check & remember to retry."
                     },
                 ),
             }
-            note(
-                b,
-                "Set up & repair also installs a missing Cargo dispatcher and enables this repository. Only build, check, test and clippy are routed; program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile. Quitting does not disable routing.",
-            );
-        } else {
-            note(
-                b,
-                "Optional: choose a repository to view or change its routing status.",
-            );
+        }
+        if matches!(s.tab, crate::model::Tab::Repositories) {
+            self.compose_inventory(b);
         }
         self.compose_repository_setup(b, issues);
         heading(b, "Setup checks");
@@ -232,23 +125,20 @@ impl Dashboard {
         }
         buttons(
             b,
-            vec![
-                ("Check only", Action::Diagnostics, enabled),
-                (
-                    if self.diagnostic_details {
-                        "Hide details"
-                    } else {
-                        "Show details"
-                    },
-                    Action::DiagnosticDetails,
-                    true,
-                ),
-            ],
+            vec![(
+                if self.diagnostic_details {
+                    "Hide details"
+                } else {
+                    "Show details"
+                },
+                Action::DiagnosticDetails,
+                true,
+            )],
         );
         if self.diagnostic_details {
             heading(b, "Diagnostic details");
             if !s.checked {
-                note(b, "Run maintenance or Check only to see results.");
+                note(b, "Run a check above to see results.");
             }
             let mut findings: Vec<_> = s.findings.iter().collect();
             findings.sort_by_key(|f| std::cmp::Reverse(f.level));
@@ -277,6 +167,154 @@ impl Dashboard {
         }
     }
 
+    fn compose_inventory(&self, b: &mut Vec<Block>) {
+        let s = &self.state;
+        let enabled = !s.busy;
+        heading(b, "Saved repositories");
+        let Some(snapshot) = &s.snapshot else {
+            note(
+                b,
+                "Repository inventory is unavailable. Waiting for status.",
+            );
+            return;
+        };
+        let repositories = &snapshot.repositories;
+        if repositories.is_empty() {
+            note(
+                b,
+                "No repositories yet. Choose a folder above, then use Check & remember.",
+            );
+            return;
+        }
+        let total = repositories.len();
+        let enabled_count = repositories.iter().filter(|r| r.enabled).count();
+        let unavailable = repositories.iter().filter(|r| !r.available).count();
+        note(
+            b,
+            format!("{total} remembered · {enabled_count} enabled · {unavailable} unavailable"),
+        );
+        buttons(
+            b,
+            vec![
+                ("All", Action::RepositoryFilter(RepositoryFilter::All), true),
+                (
+                    "Enabled",
+                    Action::RepositoryFilter(RepositoryFilter::Enabled),
+                    true,
+                ),
+                (
+                    "Disabled",
+                    Action::RepositoryFilter(RepositoryFilter::Disabled),
+                    true,
+                ),
+                (
+                    "Unavailable",
+                    Action::RepositoryFilter(RepositoryFilter::Unavailable),
+                    true,
+                ),
+            ],
+        );
+        note(
+            b,
+            "Repair enables all worktrees and installs a missing dispatcher (updates Windows PATH). Only repair trusted folders. Tests may run locally; see Activity for routing.",
+        );
+        let start = b.len();
+        // Filter after enumeration: confirmations and backend actions use snapshot indices.
+        for (index, repository) in repositories.iter().enumerate() {
+            if !match self.repository_filter {
+                RepositoryFilter::All => true,
+                RepositoryFilter::Enabled => repository.enabled,
+                RepositoryFilter::Disabled => !repository.enabled,
+                RepositoryFilter::Unavailable => !repository.available,
+            } {
+                continue;
+            }
+            let name = repository
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Repository");
+            heading(b, name);
+
+            let (label, tone) = if !repository.available {
+                (
+                    if repository.enabled {
+                        "Unavailable · enabled"
+                    } else {
+                        "Unavailable · disabled"
+                    },
+                    Tone::Attention,
+                )
+            } else if repository.enabled {
+                ("Routing enabled", Tone::Success)
+            } else {
+                ("Routing disabled", Tone::Neutral)
+            };
+            b.push(Block::Badges(vec![Badge::Status(label, tone)]));
+            let readable = display_path(&repository.path);
+            note(b, &readable);
+            if !repository.available {
+                note(
+                    b,
+                    "Path missing: choose an existing repository or worktree above to check again.",
+                );
+            } else if !repository.enabled {
+                note(b, "Enable routing to run compile tests.");
+            }
+            buttons(
+                b,
+                vec![
+                    (
+                        if repository.enabled {
+                            "Disable repository…"
+                        } else {
+                            "Enable repository…"
+                        },
+                        Action::Repository(
+                            index,
+                            RepositoryAction::RouteEnable(!repository.enabled),
+                        ),
+                        enabled && repository.available,
+                    ),
+                    (
+                        "Check only",
+                        Action::Repository(index, RepositoryAction::Diagnostics),
+                        enabled && repository.available,
+                    ),
+                    (
+                        "Set up & repair",
+                        Action::Repository(index, RepositoryAction::Maintenance),
+                        enabled && repository.available,
+                    ),
+                    (
+                        "Test repository…",
+                        Action::Confirm(Confirmation::RepositoryTest(index, false)),
+                        enabled && repository.available && repository.enabled,
+                    ),
+                    (
+                        "Test demo worktree…",
+                        Action::Confirm(Confirmation::RepositoryTest(index, true)),
+                        enabled && repository.available && repository.enabled,
+                    ),
+                ],
+            );
+            if let Some((_, message)) = s
+                .repository_tests
+                .iter()
+                .find(|(path, _)| display_path(path) == readable)
+            {
+                note(b, format!("Latest compile test result: {message}"));
+            }
+        }
+        if b.len() == start {
+            note(
+                b,
+                "No repositories match this filter. Choose All to see every repository.",
+            );
+        }
+    }
+
     fn compose_repository_setup(&self, b: &mut Vec<Block>, issues: usize) {
         let s = &self.state;
         let enabled = !s.busy;
@@ -297,7 +335,11 @@ impl Dashboard {
         note(
             b,
             if s.maintenance_message.is_empty() {
-                "Check setup, apply supported fixes and verify the result in one step."
+                if self.selected_repository().is_some() {
+                    "Repair enables the folder above and all its worktrees. It installs a missing dispatcher, updating user PATH on Windows. Only repair repositories you trust."
+                } else {
+                    "Run maintenance to apply supported fixes and verify machine setup."
+                }
             } else {
                 &s.maintenance_message
             },
@@ -330,7 +372,7 @@ impl Dashboard {
         heading(b, "Cargo dispatcher");
         note(
             b,
-            "Machine-wide Cargo integration. Repositories opt in separately above. Removing the dispatcher stops routing for all repositories but keeps their registrations saved.",
+            "Removing the dispatcher stops Cargo routing for every repository on this machine. Your registrations stay saved.",
         );
         buttons(
             b,
