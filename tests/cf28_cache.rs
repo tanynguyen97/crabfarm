@@ -2477,8 +2477,17 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
 fn vectorization_switches_delegate_equivalent_libraries_and_invalidate_results() {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
-    let work = tmp.path().join("vectorization-library");
-    let target = tmp.path().join("target");
+    // macOS temp folders sit under the /var -> /private/var symlink and
+    // rustc reports the real cwd path, so build paths from the canonical
+    // root or the identity remap below matches nothing in the local run
+    // while the peer remaps to the logical spelling (CF-29).
+    let root = if cfg!(unix) {
+        std::fs::canonicalize(tmp.path()).unwrap()
+    } else {
+        tmp.path().to_path_buf()
+    };
+    let work = root.join("vectorization-library");
+    let target = root.join("target");
     let out = target.join("release");
     write(
         &work.join("Cargo.toml"),
@@ -2488,7 +2497,7 @@ fn vectorization_switches_delegate_equivalent_libraries_and_invalidate_results()
     // Dynamic loops and parallel operations exercise both vectorization passes.
     let original = "pub fn sum(xs: &[u32]) -> u32 { xs.iter().copied().sum() }\npub fn add(a: [u32; 4], b: [u32; 4]) -> [u32; 4] { [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]] }\n";
     write(&source, original);
-    let local_home = tmp.path().join("independent-local");
+    let local_home = root.join("independent-local");
     write(&local_home.join("config.toml"), "cache_worktrees = false\n");
     let query = crabfarm_compiler::toolchain::query(Path::new("rustc")).unwrap();
     let compile = |home: &Path, flags: &[&str]| {
@@ -2544,7 +2553,7 @@ fn vectorization_switches_delegate_equivalent_libraries_and_invalidate_results()
         wipe(&target);
     }
     let (node, _peer) = two_nodes(
-        tmp.path(),
+        &root,
         "prefer_remote = true\ncache_worktrees = false",
         "cache = false",
     );
