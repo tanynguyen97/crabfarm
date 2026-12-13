@@ -313,8 +313,7 @@ impl Dashboard {
                 b,
                 format!("Input policy: {:?}", snapshot.settings.proc_macro_policy),
             );
-            buttons(
-                b,
+            b.push(Block::ButtonsWithTooltip(
                 vec![
                     (
                         "Sandbox",
@@ -327,20 +326,8 @@ impl Dashboard {
                         enabled,
                     ),
                 ],
-            );
-            note(
-                b,
-                "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage.",
-            );
-            note(
-                b,
-                "Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
-            );
-            heading(b, "Build reports");
-            note(
-                b,
-                "Cargo build reports are on by default. Saved aggregate reports expire after 7 days, with a 1 MiB / 1,000-report cap; history is pruned when the next report is saved.",
-            );
+                "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage. Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
+            ));
         } else {
             note(
                 b,

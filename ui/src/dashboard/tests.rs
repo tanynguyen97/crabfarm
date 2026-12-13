@@ -1974,13 +1974,23 @@ fn builds_settings_offer_strict_macro_policy_with_its_tradeoff() {
     ui.settings_section = SettingsSection::Builds;
     let mut blocks = Vec::new();
     ui.compose_settings(&mut blocks);
+    assert!(blocks.iter().any(
+        |block| matches!(block, Block::ButtonsWithTooltip(actions, help)
+        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)
+            && help.contains("Sandbox permits remote proc-macro consumers")
+            && help.contains("Strict keeps these consumers local")
+            && help.contains("Selecting a policy saves it")
+            && help.contains("Cargo freshness and the inner compiler cache still apply"))
+    ));
     assert!(
-        blocks
+        !blocks
             .iter()
-            .any(|block| matches!(block, Block::Buttons(actions)
-        if actions.iter().any(|(label, _, enabled)| *label == "Strict" && *enabled)))
+            .any(|block| matches!(block, Block::Text { content, .. }
+        if content.text().contains("Strict keeps these consumers local")
+            || content.text().contains("Selecting a policy saves it")
+            || content.text().contains("Build reports")
+            || content.text().contains("Cargo build reports are on by default")))
     );
-    assert!(blocks.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text().contains("Strict keeps these consumers local"))));
     assert!(requests.try_recv().is_err());
 }
 
