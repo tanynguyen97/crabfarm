@@ -1,7 +1,7 @@
 //! Cargo routing, project setup and diagnostic metadata.
 
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Badge, Block, Dashboard, Input};
+use super::super::{Action, Badge, Block, Dashboard, Input, RepositoryAction};
 use super::machines::Tone;
 use super::pages::{buttons, display_path};
 use crate::state::Confirmation;
@@ -46,11 +46,6 @@ impl Dashboard {
                         .unwrap_or("Repository");
                     heading(b, name);
                     note(b, display_path(&repository.path));
-                    if self.selected_repository().is_some_and(|selected| {
-                        display_path(&selected) == display_path(&repository.path)
-                    }) {
-                        b.push(Block::Badges(vec![Badge::Local("Selected")]));
-                    }
                     let (label, tone) = if !repository.available {
                         ("Unavailable", Tone::Attention)
                     } else if repository.enabled {
@@ -66,16 +61,33 @@ impl Dashboard {
                         } else if repository.enabled {
                             "Enabled for Cargo routing"
                         } else {
-                            "Enable routing to run compile tests. Select this repository to manage routing below."
+                            "Enable routing to run compile tests."
                         },
                     );
                     buttons(
                         b,
                         vec![
                             (
-                                "Select repository",
-                                Action::SelectRepository(index),
-                                enabled,
+                                if repository.enabled {
+                                    "Disable repository…"
+                                } else {
+                                    "Enable repository…"
+                                },
+                                Action::Repository(
+                                    index,
+                                    RepositoryAction::RouteEnable(!repository.enabled),
+                                ),
+                                enabled && repository.available,
+                            ),
+                            (
+                                "Check only",
+                                Action::Repository(index, RepositoryAction::Diagnostics),
+                                enabled && repository.available,
+                            ),
+                            (
+                                "Set up & repair",
+                                Action::Repository(index, RepositoryAction::Maintenance),
+                                enabled && repository.available,
                             ),
                             (
                                 "Test repository…",
@@ -93,6 +105,10 @@ impl Dashboard {
                         note(b, *message);
                     }
                 }
+                note(
+                    b,
+                    "Set up & repair installs a missing Cargo dispatcher and enables that repository and all its worktrees. On Windows, installation updates user PATH; restart terminals and this app afterward. Only repair repositories you trust.",
+                );
                 note(
                     b,
                     "Compile tests use fresh temporary outputs with a 120-second limit and may run trusted build scripts. Local fallback is allowed; a passing test is not proof of remote execution. See Activity for actual routing.",

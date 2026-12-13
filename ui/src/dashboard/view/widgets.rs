@@ -295,14 +295,23 @@ impl Dashboard {
                             Action::Confirm(
                                 Confirmation::RouteInstall(true) | Confirmation::Startup(true),
                             ) => style::Role::Primary,
-                            Action::Confirm(_) | Action::RouteEnable(false) | Action::JoinFarm => {
-                                style::Role::Danger
-                            }
+                            Action::Confirm(_)
+                            | Action::RouteEnable(false)
+                            | Action::Repository(
+                                _,
+                                super::super::RepositoryAction::RouteEnable(false),
+                            )
+                            | Action::JoinFarm => style::Role::Danger,
                             Action::Maintenance
                             | Action::GenerateInvite
                             | Action::ApplyCapacity
                             | Action::ApplyCacheSettings
                             | Action::RouteEnable(true)
+                            | Action::Repository(
+                                _,
+                                super::super::RepositoryAction::RouteEnable(true)
+                                | super::super::RepositoryAction::Maintenance,
+                            )
                             | Action::Invite => style::Role::Primary,
                             _ => style::Role::Secondary,
                         };

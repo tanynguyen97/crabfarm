@@ -54,7 +54,7 @@ pub(super) enum Action {
     Maintenance,
     DiagnosticDetails,
     Browse,
-    SelectRepository(usize),
+    Repository(usize, RepositoryAction),
     OpenCache,
     ChangeCache,
     BrowseCache,
@@ -80,6 +80,13 @@ pub(super) enum Action {
     RevealInvite,
     CopyInvite,
     BackToTop,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RepositoryAction {
+    RouteEnable(bool),
+    Diagnostics,
+    Maintenance,
 }
 
 #[derive(Clone, Copy)]
@@ -1144,15 +1151,22 @@ impl Dashboard {
                     Message::Folder,
                 );
             }
-            Action::SelectRepository(index) => {
+            Action::Repository(index, operation) => {
                 if let Some(repository) = self
                     .state
                     .snapshot
                     .as_ref()
                     .and_then(|snapshot| snapshot.repositories.get(index))
+                    .filter(|repository| repository.available)
                 {
+                    let path = repository.path.clone();
                     self.project = view::display_path(&repository.path);
-                    self.state.select_repository(self.selected_repository());
+                    self.state.select_repository(Some(path));
+                    return self.act(match operation {
+                        RepositoryAction::RouteEnable(enabled) => Action::RouteEnable(enabled),
+                        RepositoryAction::Diagnostics => Action::Diagnostics,
+                        RepositoryAction::Maintenance => Action::Maintenance,
+                    });
                 }
             }
             Action::OpenCache => self.state.send(Request::OpenCache),
