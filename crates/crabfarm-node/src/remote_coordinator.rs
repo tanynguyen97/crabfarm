@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 const QUEUE_WAIT: Duration = Duration::from_secs(30);
 
-/// Keep the single coordinator slot and the node's update-idle guard until the
+/// Keep the coordinator slot and the node's update-idle guard until the
 /// session has finished cleanup. This capacity is independent of rustc slots.
 #[must_use]
 pub struct BuildPermit {

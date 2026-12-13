@@ -63,6 +63,136 @@ fn save(home: &Path, cfg: &Config) {
     fs::write(home.join("config.toml"), toml::to_string(cfg).unwrap()).unwrap();
 }
 
+async fn retained_connection(
+    home: &Path,
+    addr: &str,
+) -> transport::FramedConn<transport::ClientStream> {
+    let id = farm::load(home).unwrap().unwrap();
+    let mut tls = transport::TlsContext::new(&id).unwrap();
+    tls.host_triple = "x86_64-pc-windows-msvc".into();
+    let (_, _, mut conn) = transport::connect(&tls, &id, addr).await.unwrap();
+    conn.send(&Message::RemoteBuildProbe {
+        profile: REMOTE_BUILD_RETAINED,
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        conn.recv().await.unwrap(),
+        Some(Message::RemoteBuildReady {
+            profile: REMOTE_BUILD_RETAINED,
+            ..
+        })
+    ));
+    conn
+}
+
+async fn interrupted_sync(client: &Path, root: &Path, addr: &str, server_tree: &Path) {
+    let worktree = BlobHash::of(root.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    let bytes = b"interrupted edit";
+    let hash = BlobHash::of(bytes);
+    let manifest = Message::RemoteBuildManifest {
+        worktree,
+        files: vec![("app/message.txt".into(), hash, bytes.len() as u32)],
+    };
+    let mut first = retained_connection(client, addr).await;
+    first.send(&manifest).await.unwrap();
+    assert_eq!(
+        first.recv().await.unwrap(),
+        Some(Message::RemoteBuildMissing { hashes: vec![hash] })
+    );
+    first
+        .send(&Message::RemoteBuildBlob {
+            hash,
+            contents: bytes.to_vec(),
+        })
+        .await
+        .unwrap();
+    // Hold a second authenticated transfer for the same identity/root behind the first.
+    let mut second = retained_connection(client, addr).await;
+    second.send(&manifest).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), second.recv())
+            .await
+            .is_err()
+    );
+    drop(first); // all content sent, but no Run/commit
+    assert_eq!(
+        tokio::time::timeout(WAIT, second.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(Message::RemoteBuildMissing { hashes: vec![hash] })
+    );
+    drop(second);
+    assert_eq!(
+        fs::read(server_tree.join("workspace/app/message.txt")).unwrap(),
+        b"workspace edit"
+    );
+    assert!(server_tree.join("workspace/app/src/main.rs").is_file());
+}
+
+fn concurrent_worktrees(client: &Path, root: &Path, server: &Path, cfg: &mut Config) {
+    let other = root.with_file_name("second-worktree");
+    let script = r#"fn main() {
+        let temp = std::path::PathBuf::from(std::env::var_os("TMP").unwrap());
+        std::fs::write(temp.join("started"), []).unwrap();
+        let start = std::time::Instant::now();
+        while !temp.join("continue").exists() {
+            assert!(start.elapsed().as_secs() < 45);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("cargo:rustc-env=MSG={}",std::fs::read_to_string("message.txt").unwrap());
+    }"#;
+    fs::write(root.join("app/build.rs"), script).unwrap();
+    let mut policy = cfg.remote_workspaces[0].clone();
+    policy.root = other.clone();
+    for path in &policy.files {
+        let dest = other.join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(root.join(path), dest).unwrap();
+    }
+    fs::write(other.join("app/message.txt"), "independent").unwrap();
+    cfg.remote_workspaces.push(policy);
+    save(client, cfg);
+    std::thread::scope(|s| {
+        let handles = [root, &other]
+            .map(|tree| s.spawn(move || remote(client, &tree.join("app"), &["build"])));
+        let start = Instant::now();
+        loop {
+            let active: Vec<_> = fs::read_dir(server.join("remote-workspaces"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.join("tmp/started").exists())
+                .collect();
+            if active.len() == 2 {
+                for p in active {
+                    assert!(p.join("output/debug/build").is_dir());
+                    fs::write(p.join("tmp/continue"), []).unwrap();
+                }
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(45),
+                "independent build scripts did not overlap"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for h in handles {
+            let (code, stderr) = h.join().unwrap();
+            assert_eq!(code, 0, "{stderr}");
+        }
+    });
+    for (tree, expected) in [(root, "second edit"), (&other, "independent")] {
+        let out = capture::run(
+            &mut Command::new(tree.join("target/debug/sample.exe")),
+            WAIT,
+            4096,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn complete_remote_cargo_session() {
     let tmp = tempfile::tempdir().unwrap();
@@ -88,9 +218,11 @@ async fn complete_remote_cargo_session() {
     )
     .unwrap();
     fs::write(member.join("message.txt"), "workspace edit").unwrap();
+    fs::write(member.join("obsolete.txt"), "first snapshot only").unwrap();
     let mut cfg = Config {
         remote_workspaces: vec![RemoteWorkspace {
             root: root.clone(),
+            retain: true,
             environment: None,
             files: [
                 "Cargo.toml",
@@ -98,6 +230,7 @@ async fn complete_remote_cargo_session() {
                 "app/build.rs",
                 "app/src/main.rs",
                 "app/message.txt",
+                "app/obsolete.txt",
             ]
             .into_iter()
             .map(str::to_owned)
@@ -113,6 +246,7 @@ async fn complete_remote_cargo_session() {
             mdns: false,
             auto_install: false,
             remote_build: true,
+            remote_build_retain: true,
             ..Config::default()
         },
     );
@@ -136,8 +270,22 @@ async fn complete_remote_cargo_session() {
     crabfarm_management::farm_admin::join(&client, "client", &invite)
         .await
         .unwrap();
-    let (code, stderr) = remote(&client, &member, &["check"]);
+    let args = ["build", "--release", "--bin", "sample"];
+    let (code, stderr) = remote(&client, &member, &args);
     assert_eq!(code, 0, "{stderr}");
+    let server_tree = fs::read_dir(server.join("remote-workspaces"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    interrupted_sync(&client, &root, addr.trim(), &server_tree).await;
+    let (code, stderr) = remote(&client, &member, &args);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("sent 0 source blobs (0 bytes)") && stderr.contains("Fresh sample"),
+        "{stderr}"
+    );
     fs::write(member.join("message.txt"), "second edit").unwrap();
     let (code, stderr) = remote(&client, &member, &["build", "--release", "--bin", "sample"]);
     assert_eq!(code, 0, "{stderr}");
@@ -147,6 +295,10 @@ async fn complete_remote_cargo_session() {
         4096,
     )
     .unwrap();
+    assert!(
+        stderr.contains("sent 1 source blobs (11 bytes)"),
+        "{stderr}"
+    );
     assert!(returned.status.success());
     assert_eq!(
         String::from_utf8_lossy(&returned.stdout).trim(),
@@ -181,6 +333,16 @@ async fn complete_remote_cargo_session() {
     .unwrap();
     assert_eq!(returned.stdout, direct.stdout);
     assert_eq!(returned.status.code(), direct.status.code());
+    fs::remove_file(member.join("obsolete.txt")).unwrap();
+    cfg.remote_workspaces[0]
+        .files
+        .retain(|p| p != "app/obsolete.txt");
+    save(&client, &cfg);
+    let (code, stderr) = remote(&client, &member, &["check"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("sent 0 source blobs (0 bytes)"), "{stderr}");
+    assert!(!server_tree.join("workspace/app/obsolete.txt").exists());
+    concurrent_worktrees(&client, &root, &server, &mut cfg);
     fs::write(member.join("src/main.rs"), "fn main() {\n let x = ;\n}\n").unwrap();
     let (code, stderr) = remote(&client, &member, &["check"]);
     assert_eq!(code, 101, "{stderr}");

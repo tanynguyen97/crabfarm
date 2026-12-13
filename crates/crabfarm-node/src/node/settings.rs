@@ -68,6 +68,7 @@ impl Node {
             self.jobserver.resize(saved.slots)?;
         }
         let cache_changed = live.cache_max_gb != saved.cache_max_gb
+            || live.cache_worktrees != saved.cache_worktrees
             || live.cache_entries_max_gb != saved.cache_entries_max_gb
             || live.cache_max_age_days != saved.cache_max_age_days
             || live.retain_blobs != saved.retain_blobs;

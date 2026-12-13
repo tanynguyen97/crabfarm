@@ -34,6 +34,7 @@ mod logging;
 mod machine_tests;
 mod maintenance;
 mod peers;
+mod retained;
 mod runtime;
 mod settings;
 pub(crate) use settings::RuntimeSettings;
@@ -153,6 +154,7 @@ pub struct Node {
     pub prep_sem: Semaphore,
     pub(crate) machine_test_sem: Semaphore,
     pub(crate) remote_build_sem: Arc<Semaphore>,
+    workspace_leases: retained::Leases,
     status_tx: watch::Sender<u64>,
     pub shutdown: CancellationToken,
     pub listen_addr: SocketAddr,

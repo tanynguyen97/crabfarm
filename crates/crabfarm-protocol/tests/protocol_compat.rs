@@ -23,6 +23,8 @@ fn protocol_version_and_existing_frames_remain_compatible() {
             },
         ),
         (Message::LocalArtifactChecked, vec![51]),
+        (Message::RemoteBuildProbe { profile: 1 }, vec![53, 1]),
+        (Message::RemoteBuildMissing { hashes: vec![] }, vec![59, 0]),
         (
             Message::LocalArtifact {
                 path: ClientPath::parse(PathStyle::Posix, "/x").unwrap(),

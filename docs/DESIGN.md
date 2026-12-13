@@ -93,6 +93,7 @@ old peer closing this probe, a busy/offline peer, or a mismatched profile fails
 the command before any workspace files are sent.
 
 Both ends bound a snapshot to 1,024 files, 4 MiB per file and 32 MiB total.
+By default, the client requests ephemeral profile 1:
 The coordinator validates it before materializing it in a fresh job directory.
 It runs offline Cargo with two jobs, a fresh Cargo home, target directory and
 temp directory, verified linker environment, and no rustc wrapper. Working
@@ -109,6 +110,50 @@ Only that executable (at most 12 MiB) is returned. After checking the BLAKE3
 digest and receiving success, the client stages and renames it into
 `<root>/target/{debug,release}/NAME.exe`. No target cache, symbols or DLL delivery
 in this profile. A transport or publication failure reports an error.
+
+### Retained Remote Build (profile 2)
+
+For incremental builds, set `retain = true` in the client's approved
+`[[remote_workspaces]]` entry and `remote_build_retain = true` on the coordinator
+in addition to `remote_build = true` (restart for either hosting setting).
+Both sides must allow `retain_blobs` and `cache_worktrees`; the coordinator also
+requires positive `cache_max_gb`. Existing approvals continue to request profile 1.
+A retained request to a profile-1-only peer or a retention-disabled coordinator
+fails at negotiation. File approval, protected paths, optional environment pin,
+offline toolchain, deadline and artifact rules are the same as profile 1.
+
+After Ready, the CLI sends the hash of the canonical root and a manifest of
+approved paths, BLAKE3 hashes and lengths. A coordinator directory is keyed by
+the certificate-bound client ID, root hash and verified environment fingerprint.
+It requests only unique contents absent from that directory's verified blob set.
+The CLI reads and hashes the full approved input set even on a warm hit. Its
+reported source bytes exclude manifest, protocol, diagnostics and artifact traffic.
+Nothing is fetched from the client's Cargo home or a farm-wide content cache.
+
+A lease serializes sync through Cargo exit and binary delivery. Retention-enabled
+hosts admit up to two complete builds, with a 30-second wait for a slot or a
+busy workspace. Only a complete, validated Run publishes source. The coordinator
+stages precisely the manifest, preserves matching input mtimes, then renames the
+old and staged directories under the lease. A later apply recovers an interrupted
+rename before starting Cargo. Atomicity is with respect to build sessions, not
+arbitrary OS observers or power-loss durability. Extra files generated in the
+source tree are discarded on the next apply. Cargo home, target, fingerprints
+and incremental outputs stay private to that worktree. Changing the approved
+path set clears its target conservatively (build scripts can discover files).
+The offline profile still admits only in-tree path dependencies; no registry
+download workflow is claimed. Use the same trusted dedicated OS account as for
+profile 1; private directories and process ownership are not a code sandbox.
+
+`<node home>/remote-workspaces/` is created owner-only, including inherited
+permissions for Cargo output. Cleanup scans at startup, after a retained session,
+on retention-policy changes and every ten minutes. It keeps up to 16 recently
+used workspaces for up to three days, newest first, within a **separate** byte
+budget of `min(cache_max_gb, 4)` GiB. Active leases are skipped. This bounds
+retained state after cleanup, not peak disk consumption of running build scripts.
+Disabling coordinator retention evicts idle workspaces; an admitted build may
+finish before its state is reclaimed. Client approval changes affect future
+submissions; to erase previous state immediately, stop that coordinator and
+remove its `remote-workspaces` directory. Do not remove an active workspace.
 
 ## Crate architecture
 

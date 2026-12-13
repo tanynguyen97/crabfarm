@@ -623,10 +623,23 @@ pub enum Message {
         hash: BlobHash,
         contents: Vec<u8>,
     },
+    /// Profile 2 only. The worktree digest is scoped by the authenticated peer ID.
+    RemoteBuildManifest {
+        worktree: BlobHash,
+        files: Vec<(String, BlobHash, u32)>,
+    },
+    RemoteBuildMissing {
+        hashes: Vec<BlobHash>,
+    },
+    RemoteBuildBlob {
+        hash: BlobHash,
+        contents: Vec<u8>,
+    },
 }
 
 /// Installed Rust 1.100.0 / x86_64-pc-windows-msvc, bundled linker, verified local SDK.
 pub const REMOTE_BUILD_PROFILE: u16 = 1;
+pub const REMOTE_BUILD_RETAINED: u16 = 2;
 pub const REMOTE_BUILD_MAX_FILES: usize = 1024;
 pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
 pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
@@ -970,6 +983,9 @@ impl std::fmt::Debug for Message {
             Message::RemoteBuildFile { .. } => f.write_str("RemoteBuildFile"),
             Message::RemoteBuildRun { .. } => f.write_str("RemoteBuildRun"),
             Message::RemoteBuildBinary { .. } => f.write_str("RemoteBuildBinary"),
+            Message::RemoteBuildManifest { .. } => f.write_str("RemoteBuildManifest"),
+            Message::RemoteBuildMissing { .. } => f.write_str("RemoteBuildMissing"),
+            Message::RemoteBuildBlob { .. } => f.write_str("RemoteBuildBlob"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

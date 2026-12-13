@@ -96,7 +96,8 @@ impl Node {
                         self.tasks
                             .cooperative(async move {
                                 let _permit = permit;
-                                node.serve_remote_build(link, profile, compatible).await
+                                node.serve_remote_build(link, profile, compatible, node_id)
+                                    .await
                             })
                             .await?;
                         Ok(())

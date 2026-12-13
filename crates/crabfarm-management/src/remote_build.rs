@@ -25,6 +25,15 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
     let cfg = Config::load(&home)?;
     let cwd = std::env::current_dir()?.canonicalize()?;
     let (root, policy) = workspace(&cfg, &cwd)?;
+    let profile = if policy.retain {
+        ensure!(
+            cfg.retain_blobs && cfg.cache_worktrees,
+            "retained Remote Build requires retain_blobs and cache_worktrees"
+        );
+        REMOTE_BUILD_RETAINED
+    } else {
+        REMOTE_BUILD_PROFILE
+    };
     deny_protected(&cfg, &root)?;
     let dir = cwd
         .strip_prefix(&root)?
@@ -38,19 +47,16 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
     let mut conn = tokio::time::timeout(Duration::from_secs(30), connect(&home, peer))
         .await
         .context("coordinator connection timed out")??;
-    conn.send(&Message::RemoteBuildProbe {
-        profile: REMOTE_BUILD_PROFILE,
-    })
-    .await?;
+    conn.send(&Message::RemoteBuildProbe { profile }).await?;
     let ready = tokio::time::timeout(Duration::from_secs(120), conn.recv_max(4096))
         .await
         .context("coordinator did not admit build before deadline")?
         .context("peer closed or rejected Remote Build negotiation; update the coordinator")?;
     match ready {
         Some(Message::RemoteBuildReady {
-            profile: REMOTE_BUILD_PROFILE,
+            profile: accepted,
             environment,
-        }) => {
+        }) if profile == accepted => {
             ensure!(
                 policy
                     .environment
@@ -59,12 +65,12 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
                 "coordinator installation fingerprint differs from the approved environment"
             );
             eprintln!(
-                "Remote Build: verified profile 1 ({})",
+                "Remote Build: verified profile {profile} ({})",
                 environment.to_hex()
             );
         }
         Some(Message::Error { message }) => bail!("coordinator refused: {}", log_safe(&message)),
-        _ => bail!("peer does not support Remote Build profile 1; update the coordinator"),
+        _ => bail!("peer does not support Remote Build profile {profile}; update the coordinator"),
     }
     let snapshot = collect(&cfg, &root, policy)?;
     let default_bin = snapshot.validate(&dir)?;
@@ -82,9 +88,14 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
     );
     let paths: Vec<_> = snapshot.files.keys().cloned().collect();
     let exchange = async {
-        for (relative, contents) in snapshot.files {
-            conn.send(&Message::RemoteBuildFile { relative, contents })
-                .await?;
+        if policy.retain {
+            let worktree = BlobHash::of(root.as_os_str().as_encoded_bytes());
+            upload_missing(&mut conn, worktree, snapshot).await?;
+        } else {
+            for (relative, contents) in snapshot.files {
+                conn.send(&Message::RemoteBuildFile { relative, contents })
+                    .await?;
+            }
         }
         conn.send(&Message::RemoteBuildRun {
             dir,
@@ -140,6 +151,40 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
     tokio::time::timeout(Duration::from_secs(65 * 60), exchange)
         .await
         .context("remote build connection deadline elapsed")?
+}
+
+async fn upload_missing(
+    conn: &mut transport::FramedConn<transport::ClientStream>,
+    worktree: BlobHash,
+    snapshot: Snapshot,
+) -> Result<()> {
+    let mut blobs = std::collections::HashMap::new();
+    let mut files = Vec::with_capacity(snapshot.files.len());
+    for (path, bytes) in snapshot.files {
+        let hash = BlobHash::of(&bytes);
+        files.push((path, hash, bytes.len() as u32));
+        blobs.insert(hash, bytes);
+    }
+    conn.send(&Message::RemoteBuildManifest { worktree, files })
+        .await?;
+    let hashes = match conn.recv_max(64 << 10).await? {
+        Some(Message::RemoteBuildMissing { hashes }) => hashes,
+        Some(Message::Error { message }) => bail!("coordinator: {}", log_safe(&message)),
+        _ => bail!("coordinator did not request missing contents"),
+    };
+    let count = hashes.len();
+    ensure!(count <= blobs.len(), "invalid missing-content request");
+    let mut bytes = 0;
+    for hash in hashes {
+        let contents = blobs
+            .remove(&hash)
+            .context("unexpected or duplicate content request")?;
+        bytes += contents.len();
+        conn.send(&Message::RemoteBuildBlob { hash, contents })
+            .await?;
+    }
+    eprintln!("Remote Build: sent {count} source blobs ({bytes} bytes)");
+    Ok(())
 }
 
 async fn connect(

@@ -138,6 +138,24 @@ zero build tools in both success and failure cases.
 
 ### 3. Make the edit–build loop incremental
 
+**Status: Done. Gate verified 2026-12-13** with the real Windows x64 MSVC CLI
+and an isolated coordinator over authenticated loopback (`tests/remote_build.rs`,
+Rust 1.100.0). The coordinator and client used throwaway homes and identities.
+
+| Scenario | Observed result |
+| --- | --- |
+| Unchanged release build | 0 source blobs / 0 bytes; Cargo reported `Fresh sample`. |
+| Edit `app/message.txt` | 1 source blob / 11 bytes; the returned program printed `second edit`, matching a direct build. |
+| Delete an approved file and remove its list entry | 0 source bytes; `app/obsolete.txt` disappeared from the coordinator workspace. |
+| Disconnect after uploading content, before Run | The old message and source remained. A second session for the same worktree waited, then requested the uncommitted blob again; the next build was fresh. |
+| Concurrent independent roots | Two build scripts reached a barrier simultaneously in distinct coordinator directories with independent `output/debug/build` trees. Each returned program printed its own worktree's message. |
+
+Windows Job Object lifetime accounting counted one process (the CLI itself)
+for every `remote` command, including syntax-error and peer-refusal cases.
+The interrupted-sync probe used the authenticated protocol directly. These are
+loopback correctness results, not physical Acer/Legion performance measurements.
+See [retention and cleanup limits](DESIGN.md#retained-remote-build-profile-2).
+
 Give each client/worktree a stable, private workspace on the coordinator. Apply
 adds, edits and deletes as one snapshot before Cargo starts; retain the remote
 `target/`, Cargo fingerprints, incremental state and dependency downloads.

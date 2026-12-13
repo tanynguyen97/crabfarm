@@ -59,17 +59,60 @@ pub fn create_new_private(path: &Path) -> std::io::Result<File> {
 /// has exactly one entry, full access for the current user.
 #[cfg(windows)]
 pub fn create_new_private(path: &Path) -> std::io::Result<File> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+    private_create(path, false, |wide, sa| unsafe {
+        let handle = CreateFileW(
+            wide,
+            GENERIC_WRITE,
+            0,
+            sa,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(File::from_raw_handle(handle))
+    })
+}
+
+/// Create a directory whose descendants inherit access only for this account.
+#[cfg(windows)]
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    private_create(path, true, |wide, sa| unsafe {
+        if windows_sys::Win32::Storage::FileSystem::CreateDirectoryW(wide, sa) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(unix)]
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(windows)]
+fn private_create<T>(
+    path: &Path,
+    inherit: bool,
+    create: impl FnOnce(
+        *const u16,
+        *const windows_sys::Win32::Security::SECURITY_ATTRIBUTES,
+    ) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::{
         InitializeSecurityDescriptor, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
         SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
     };
-    use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
 
     // The DACL lives in this buffer until `CreateFileW` has returned.
-    let mut acl_buf = current_user_acl()?;
+    let mut acl_buf = current_user_acl(inherit)?;
     let wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
@@ -93,30 +136,19 @@ pub fn create_new_private(path: &Path) -> std::io::Result<File> {
             lpSecurityDescriptor: psd,
             bInheritHandle: 0,
         };
-        let handle = CreateFileW(
-            wide.as_ptr(),
-            GENERIC_WRITE,
-            0,
-            &sa,
-            CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL,
-            std::ptr::null_mut(),
-        );
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(File::from_raw_handle(handle))
+        create(wide.as_ptr(), &sa)
     }
 }
 
 /// An ACL (in a `u32` buffer, so it is aligned) with exactly one entry: full
 /// access for the user of the current process.
 #[cfg(windows)]
-fn current_user_acl() -> std::io::Result<Vec<u32>> {
+fn current_user_acl(inherit: bool) -> std::io::Result<Vec<u32>> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Security::{
-        ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, GetLengthSid,
-        GetTokenInformation, InitializeAcl, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE,
+        GetLengthSid, GetTokenInformation, InitializeAcl, OBJECT_INHERIT_ACE, TOKEN_QUERY,
+        TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -154,7 +186,12 @@ fn current_user_acl() -> std::io::Result<Vec<u32>> {
             if InitializeAcl(acl, acl_size as u32, ACL_REVISION) == 0 {
                 return Err(last());
             }
-            if AddAccessAllowedAce(acl, ACL_REVISION, FILE_ALL_ACCESS, sid) == 0 {
+            let flags = if inherit {
+                CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
+            } else {
+                0
+            };
+            if AddAccessAllowedAceEx(acl, ACL_REVISION, flags, FILE_ALL_ACCESS, sid) == 0 {
                 return Err(last());
             }
             Ok(acl_buf)

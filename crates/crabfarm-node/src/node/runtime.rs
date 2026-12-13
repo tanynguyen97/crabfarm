@@ -135,7 +135,8 @@ pub async fn run(
         invites: Mutex::new(Invites::load(&data_dir)?),
         prep_sem: Semaphore::new(8),
         machine_test_sem: Semaphore::new(1),
-        remote_build_sem: Arc::new(Semaphore::new(1)),
+        remote_build_sem: Arc::new(Semaphore::new(if cfg.remote_build_retain { 2 } else { 1 })),
+        workspace_leases: Default::default(),
         status_tx,
         shutdown: shutdown.clone(),
         listen_addr,
@@ -181,6 +182,7 @@ pub async fn run(
 
     node.start_resource_monitor();
     node.start_cache_maintenance();
+    node.cache_maintenance.notify_one();
 
     // Peers from earlier runs and from the config.
     let known = lock(&node.book).peers.clone();
