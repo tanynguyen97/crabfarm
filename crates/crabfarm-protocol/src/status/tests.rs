@@ -1,5 +1,28 @@
 use super::*;
 
+#[test]
+fn node_versions_preserve_suffixes_and_reject_invalid_or_ambiguous_metadata() {
+    let peer = Some(NodeId([7; 16]));
+    let mut counters = vec![];
+    assert_eq!(node_version(&counters, None), None);
+    append_node_version(&mut counters, None, "1.2.3");
+    append_node_version(&mut counters, peer, "2.0.0-rc.1+build");
+    assert_eq!(node_version(&counters, None), Some("1.2.3"));
+    assert_eq!(node_version(&counters, peer), Some("2.0.0-rc.1+build"));
+    append_node_version(&mut counters, peer, "2.0.0\nConnected");
+    append_node_version(&mut counters, peer, &"0".repeat(97));
+    assert_eq!(counters.len(), 2);
+    append_node_version(&mut counters, peer, "2.0.0");
+    assert_eq!(node_version(&counters, peer), None);
+    for (name, value) in [
+        ("node_version.local.1.2.3", 0),
+        ("node_version.local.", 1),
+        ("node_version.local.1.2.3\nConnected", 1),
+    ] {
+        assert_eq!(node_version(&[(name.into(), value)], None), None);
+    }
+}
+
 fn local() -> Status {
     Status {
         node_id: NodeId([1; 16]),
