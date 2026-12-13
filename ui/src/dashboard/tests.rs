@@ -47,6 +47,32 @@ fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing()
     ));
 }
 
+#[cfg(windows)]
+#[test]
+fn repository_test_dialog_and_result_use_readable_matching_paths() {
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: r"\\?\O:\CodingRepos\claude-code-mux".into(),
+        enabled: true,
+        available: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
+        0, true,
+    ))));
+    let dialog = ui.compose_dialog();
+    assert!(dialog.iter().any(|block| matches!(block, Block::Text { content, .. } if content.text() == r"O:\CodingRepos\claude-code-mux")));
+    ui.close_dialog();
+    ui.state
+        .repository_tests
+        .insert(r"O:\CodingRepos\claude-code-mux".into(), "Demo passed");
+    ui.rebuild();
+    assert!(page_text(&ui).contains("Latest compile test result"));
+    assert!(page_text(&ui).contains("Demo passed"));
+}
+
 #[test]
 fn repositories_show_names_readable_paths_and_selection_before_machine_setup() {
     let (mut ui, requests) = fixture();
