@@ -196,7 +196,7 @@ pub(super) enum Block {
     InviteAddresses(Vec<String>),
     SettingsNavigation,
     ActivityFilters,
-    ActivityPageSize,
+    ActivityPagination(text_editor::Content),
     LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     Input(Input, &'static str),
     Chart,
@@ -766,7 +766,8 @@ impl Dashboard {
                 } else {
                     &mut self.blocks
                 };
-                if let Some(Block::Text { content, .. }) = blocks.get_mut(index)
+                if let Some(Block::Text { content, .. } | Block::ActivityPagination(content)) =
+                    blocks.get_mut(index)
                     && !action.is_edit()
                 {
                     content.perform(action);

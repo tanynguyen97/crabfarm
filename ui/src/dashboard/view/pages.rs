@@ -247,6 +247,7 @@ fn preserve_text(new: &mut [Block], old: &mut [Block]) {
     for (new, old) in new.iter_mut().zip(old.iter_mut()) {
         match (new, old) {
             (Block::Text { content: a, .. }, Block::Text { content: b, .. })
+            | (Block::ActivityPagination(a), Block::ActivityPagination(b))
                 if a.text() == b.text() =>
             {
                 std::mem::swap(a, b)

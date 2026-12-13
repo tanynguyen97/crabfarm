@@ -210,7 +210,20 @@ impl Dashboard {
                     badges.wrap().vertical_spacing(6).into()
                 }
                 Block::ActivityFilters => self.activity_filters(interactive),
-                Block::ActivityPageSize => self.activity_page_size(interactive),
+                Block::ActivityPagination(summary) => {
+                    let mut editor = text_editor(summary)
+                        .size(style::BODY_SIZE)
+                        .font(style::BODY)
+                        .height(Length::Shrink)
+                        .style(style::metadata);
+                    if interactive {
+                        editor = editor.on_action(move |action| Message::Text(index, action));
+                    }
+                    row![editor, self.activity_page_size(interactive)]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                }
                 Block::Buttons(actions) | Block::ButtonsWithTooltip(actions, _) => {
                     let tooltip_text = match block {
                         Block::ButtonsWithTooltip(_, tooltip) => Some(*tooltip),
