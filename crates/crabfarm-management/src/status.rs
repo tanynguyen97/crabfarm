@@ -197,8 +197,12 @@ fn input_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     } else if bytes < 1 << 20 {
         format!("{:.1} KiB", bytes as f64 / 1024.)
-    } else {
+    } else if bytes < 1 << 30 {
         mib(bytes)
+    } else if bytes < 1 << 40 {
+        format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+    } else {
+        format!("{:.1} TiB", bytes as f64 / (1u64 << 40) as f64)
     }
 }
 
