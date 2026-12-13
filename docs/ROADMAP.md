@@ -6,25 +6,45 @@ The client spends CPU and RAM on synchronizing edits, streaming diagnostics and
 receiving requested artifacts. Keeping it responsive matters more than maximizing
 the number of crates delegated or beating a local build on wall time.
 
-## Starting point
+## Current implementation
 
 | Execution model | Where Cargo runs | What happens when a crate cannot be delegated |
 | --- | --- | --- |
 | Distributed Compilation (available) | On the submitting machine. Its `RUSTC_WRAPPER` sends eligible compiler invocations to peers. | Cargo continues on the submitting machine, including build scripts, tests and most final links. |
 | Remote Build (planned) | On a trusted, explicitly enabled peer, called the coordinator. It owns Cargo and its child processes. | The coordinator builds the crate itself. If it cannot complete the build, the client receives the error. |
 
+The table describes two different products. Only Distributed Compilation exists
+today; Remote Build is not implemented. Current code provides:
+
+- `crabfarm cargo <args>` to run Cargo locally with crabfarm as its rustc
+  wrapper, plus an opt-in Cargo dispatcher for plain Cargo commands in
+  registered repositories.
+- Peer scheduling, authenticated rustc job transfer, streamed diagnostics,
+  counted local retries, and existing `local_only` / `sensitive` policies.
+- Selected remote rustc linking on Windows x64 MSVC under the verified profile;
+  Cargo orchestration, build scripts, test execution, and unsupported linking
+  remain on the submitting machine.
+
+These features distribute eligible rustc invocations; they do not satisfy the
+zero-local-build-process goal above. In particular, the dispatcher and
+`prefer_remote` setting route or prioritize wrapper jobs, not Cargo itself.
+
 The distinction matters in practice: a [435-package CCM build](FIELD-NOTES-CCM.md#4-what-it-actually-measured)
 recorded 122 successful remote jobs and 154 local jobs. Even perfect placement
 of eligible crates would leave work outside the wrapper. **Moving Cargo itself
 to one capable machine is the first milestone; a second worker is optional.**
 
-[DESIGN.md](DESIGN.md) specifies shipped behavior. All milestones below are
-planned. The [distributed compilation batch notes](DISTRIBUTED-COMPILATION-NOTES.md)
-retain the implementation history, fixed local/remote baseline command, and
-open investigations. Broader per-crate linking and scheduling optimizations
-are secondary to delivering Remote Build.
+[DESIGN.md](DESIGN.md) specifies shipped behavior. The [distributed compilation
+batch notes](DISTRIBUTED-COMPILATION-NOTES.md) track improvements to the existing
+per-rustc model; they are separate from this Remote Build roadmap. The [field
+notes](FIELD-NOTES-CCM.md#4-what-it-actually-measured) record why moving Cargo is
+the priority over further expanding per-crate delegation.
 
 ## Remote Build contract
+
+Remote Build means the coordinator runs Cargo and owns its complete child
+process tree. It is a separate opt-in execution mode, not an extension of
+`prefer_remote` and not a silent fallback path.
 
 - **No automatic client fallback.** A busy coordinator queues with a deadline;
   an unavailable or incompatible coordinator gives an actionable error. Return
@@ -42,9 +62,27 @@ are secondary to delivering Remote Build.
   or the whole client environment. Farm membership alone does not opt a peer in
   to hosting a Cargo process tree.
 
-## Delivery milestones
+## Delivery order
 
-### 1. One client, one coordinator, one complete build
+The milestones are ordered by dependency. Milestones 1–5 establish one complete
+remote build and make it usable; milestone 6 is an optional throughput
+optimization, and milestone 7 is a later editor integration. A milestone is
+complete only when its gate passes. No Remote Build milestone is implemented
+yet.
+
+### 1. Validate the coordinator and build environment
+
+Before transferring project data or starting Cargo, negotiate an explicit
+Remote Build capability and verify that the selected coordinator can provide
+the requested toolchain, target, SDK, native tools, and approved environment.
+Define refusal behavior and coordinator ownership of deadlines, cancellation,
+and child-process cleanup. Start with Windows x64 MSVC on both ends.
+
+**Gate:** incompatible, unavailable, or non-opted-in peers are refused before
+workspace transfer or process start, with an actionable client error. Verify
+that cancellation and timeout terminate only coordinator-owned processes.
+
+### 2. One client, one coordinator, one complete build
 
 Add an explicit CLI entry point before any local Cargo launch. Proposed syntax:
 `crabfarm remote --peer legion-5-pro build --release`. Negotiate support with
@@ -60,7 +98,7 @@ Introduce a syntax error and verify the local file/line and failing exit code.
 Repeat with an offline or older peer. Trace client process starts throughout:
 zero build tools in both success and failure cases.
 
-### 2. Make the edit–build loop incremental
+### 3. Make the edit–build loop incremental
 
 Give each client/worktree a stable, private workspace on the coordinator. Apply
 adds, edits and deletes as one snapshot before Cargo starts; retain the remote
@@ -73,7 +111,7 @@ outputs. A one-file edit transfers only missing content and changes the expected
 result. Test deletions, interrupted sync and two worktrees building concurrently:
 no stale files, partial snapshots or shared writable target directories.
 
-### 3. Support everyday Cargo workflows
+### 4. Support everyday Cargo workflows
 
 Cover debug and release builds, native C/C++ dependencies, proc macros,
 approved external path dependencies, `cargo test` and `cargo clippy`. Keep
@@ -88,7 +126,7 @@ the declared environment, including a failing test and a denied Clippy lint.
 Exercise cancellation and interrupted downloads. Check that the returned binary
 runs with its declared dependencies and requested symbols resolve client source.
 
-### 4. Route ordinary Cargo commands
+### 5. Route ordinary Cargo commands
 
 Let a repository opt into Remote Build in the dispatcher and desktop settings.
 Dispatch supported commands before starting real Cargo. Show the coordinator,
@@ -100,7 +138,7 @@ worktree meet the same zero-local-build-process contract as the explicit CLI.
 An unsupported build invocation is visible rather than silently run locally.
 Verify existing routing in repositories that have not opted in.
 
-### 5. Use additional farm machines from the coordinator
+### 6. Use additional farm machines from the coordinator
 
 Let the coordinator use the existing rustc wrapper for compatible jobs. Prefer
 a coordinator with the right toolchain and warm workspace when selecting one
@@ -110,7 +148,7 @@ automatically. Exclude the requesting client from worker placement for its build
 worker mid-build. Eligible work may retry on the coordinator; none lands on the
 client. Compare cold and warm timings with the single-coordinator baseline.
 
-### 6. Extend offloading to the IDE
+### 7. Extend offloading to the IDE
 
 After CLI workflows are reliable, route editor checks and investigate hosting
 rust-analyzer, proc-macro expansion and indexing beside the remote workspace.
