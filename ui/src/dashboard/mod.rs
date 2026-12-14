@@ -59,6 +59,8 @@ pub(super) enum Action {
     Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
+    SelectCoordinator(crabfarm::proto::NodeId),
+    CheckCoordinator,
     RouteRemote,
     EnableRepositoryRouting,
     Maintenance,
@@ -109,7 +111,6 @@ pub(super) enum Input {
     ServingSlots,
     LocalSlots,
     Project,
-    Coordinator,
     CachePath,
     Search,
     Name,
@@ -187,6 +188,12 @@ impl Badge {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct CoordinatorPeer {
+    id: crabfarm::proto::NodeId,
+    label: String,
+}
+
 pub(super) enum Block {
     RepositoryRow {
         index: usize,
@@ -224,6 +231,7 @@ pub(super) enum Block {
     ActivityPagination(text_editor::Content),
     LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     Input(Input, &'static str),
+    CoordinatorPicker(Vec<CoordinatorPeer>),
     CapacityInputs,
     Chart,
     CompileChart(view::compile_chart::CompileChart),
@@ -248,7 +256,6 @@ pub(crate) struct Dashboard {
     local_slots: Option<String>,
     accepting: Option<bool>,
     project: String,
-    coordinator: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
     expanded_repository: Option<std::path::PathBuf>,
@@ -330,7 +337,6 @@ impl Dashboard {
             local_slots: None,
             accepting: None,
             project: String::new(),
-            coordinator: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
             expanded_repository: None,
@@ -738,10 +744,6 @@ impl Dashboard {
                             }
                             changed = true;
                         }
-                        Input::Coordinator if self.state.dialog.is_none() => {
-                            self.coordinator = value.to_string();
-                            changed = true;
-                        }
                         Input::Project if self.state.dialog.is_none() => {
                             if self.project != value.as_str() {
                                 self.project = value.to_string();
@@ -1131,21 +1133,43 @@ impl Dashboard {
             Action::NodeControl => return self.open_dialog(Dialog::NodeControl),
             Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
             Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
+            Action::SelectCoordinator(peer) => {
+                if !self.state.busy
+                    && self.is_coordinator_peer(peer)
+                    && self.state.coordinator != Some(peer)
+                {
+                    self.state.coordinator = Some(peer);
+                    self.state.coordinator_check = None;
+                }
+            }
+            Action::CheckCoordinator => {
+                if let Some((path, peer, _)) = self.coordinator_target()
+                    && self
+                        .state
+                        .try_send(Request::CheckCoordinator { path, peer })
+                {
+                    self.state.set_progress_message(
+                        "Checking coordinator admission and toolchain (up to 150 seconds)...",
+                    );
+                }
+            }
             Action::RouteRemote => {
-                let peer = self.coordinator.trim();
-                if let Some(path) = self.selected_repository()
+                if let Some((path, peer, profile)) = self.coordinator_target()
                     && self
                         .state
                         .routing
                         .as_ref()
-                        .is_some_and(|r| r.common_dir.is_some() && r.remote_capable)
-                    && !peer.is_empty()
+                        .is_some_and(|route| route.remote_capable)
+                    && self.state.coordinator_check
+                        == Some((
+                            peer,
+                            crabfarm::remote_build::CoordinatorCheck::Ready(profile),
+                        ))
                     && self.state.try_send(Request::RouteRemote {
                         path,
-                        peer: peer.into(),
+                        peer: peer.to_hex(),
                     })
                 {
-                    self.coordinator.clear();
                     self.state
                         .set_progress_message("Saving Remote Build coordinator...");
                 }

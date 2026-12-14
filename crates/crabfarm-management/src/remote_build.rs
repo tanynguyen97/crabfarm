@@ -44,6 +44,111 @@ pub struct Options {
     pub runtime: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CargoProfile {
+    Ephemeral,
+    Retained,
+}
+
+impl CargoProfile {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ephemeral => "Cargo profile 3 (ephemeral)",
+            Self::Retained => "Cargo profile 4 (retained)",
+        }
+    }
+
+    fn wire(self) -> u16 {
+        match self {
+            Self::Ephemeral => REMOTE_CARGO,
+            Self::Retained => REMOTE_CARGO_RETAINED,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Approval {
+    Approved(CargoProfile),
+    NotApproved,
+    #[default]
+    Unavailable,
+}
+
+impl Approval {
+    /// Check the default profile even before a workspace has been approved.
+    pub fn profile(self) -> Option<CargoProfile> {
+        match self {
+            Self::Approved(profile) => Some(profile),
+            Self::NotApproved => Some(CargoProfile::Ephemeral),
+            Self::Unavailable => None,
+        }
+    }
+}
+
+pub const CARGO_TOOLCHAIN: (&str, &str) = (ws::RELEASE, ws::TARGET);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoordinatorCheck {
+    Ready(CargoProfile),
+    Unreachable,
+    NotReady(CargoProfile),
+    EnvironmentMismatch,
+    WorkspaceUnavailable,
+    UnsupportedHost,
+}
+
+pub fn supported_host() -> bool {
+    ws::supported_host()
+}
+
+pub(crate) fn approval(home: &Path, path: &Path) -> Approval {
+    workspace_check(home, path).map_or(Approval::Unavailable, |(approval, _)| approval)
+}
+
+fn workspace_check(home: &Path, path: &Path) -> Result<(Approval, Option<String>)> {
+    let cfg = Config::load(home)?;
+    let cwd = path.canonicalize()?;
+    let Some((root, policy)) = workspace_policy(&cfg, &cwd)? else {
+        return Ok((Approval::NotApproved, None));
+    };
+    deny_protected(&cfg, &root)?;
+    Ok((
+        Approval::Approved(cargo_profile(&cfg, policy)?),
+        policy.environment.clone(),
+    ))
+}
+
+/// Uses the existing admission handshake, then disconnects before uploading
+/// anything. A successful check does not reserve the build slot for later.
+pub fn check_coordinator(home: &Path, path: &Path, peer: NodeId) -> CoordinatorCheck {
+    use CoordinatorCheck::*;
+    if !supported_host() {
+        return UnsupportedHost;
+    }
+    let Ok((approval, pin)) = workspace_check(home, path) else {
+        return WorkspaceUnavailable;
+    };
+    let Some(profile) = approval.profile() else {
+        return WorkspaceUnavailable;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return Unreachable;
+    };
+    runtime.block_on(async {
+        let Ok(mut conn) = connect_with_deadline(home, &peer.to_hex()).await else {
+            return Unreachable;
+        };
+        match negotiate(&mut conn, profile, false).await {
+            Ok(environment) if environment_matches(pin.as_deref(), environment) => Ready(profile),
+            Ok(_) => EnvironmentMismatch,
+            Err(_) => NotReady(profile),
+        }
+    })
+}
+
 pub async fn query(peer: &str, id: &str, cancel: bool) -> Result<i32> {
     ensure!(
         id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -86,15 +191,7 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
     let cfg = Config::load(home)?;
     let cwd = std::env::current_dir()?.canonicalize()?;
     let (root, policy) = workspace(&cfg, &cwd)?;
-    let profile = if policy.retain {
-        ensure!(
-            cfg.retain_blobs && cfg.cache_worktrees,
-            "retained Remote Build requires retain_blobs and cache_worktrees"
-        );
-        REMOTE_CARGO_RETAINED
-    } else {
-        REMOTE_CARGO
-    };
+    let profile = cargo_profile(&cfg, policy)?;
     deny_protected(&cfg, &root)?;
     let dir = cwd
         .strip_prefix(&root)?
@@ -105,35 +202,17 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         bin.as_deref().is_none_or(ws::bin_name),
         "invalid binary name"
     );
-    let mut conn = tokio::time::timeout(Duration::from_secs(30), connect(home, peer))
-        .await
-        .context("coordinator connection timed out")??;
-    conn.send(&Message::RemoteBuildProbe { profile }).await?;
-    eprintln!("Remote Build: waiting for coordinator admission (120s deadline)");
-    let ready = tokio::time::timeout(Duration::from_secs(120), conn.recv_max(4096))
-        .await
-        .context("coordinator did not admit build before deadline")?
-        .context("peer closed or rejected Remote Build negotiation; update the coordinator")?;
-    match ready {
-        Some(Message::RemoteBuildReady {
-            profile: accepted,
-            environment,
-        }) if profile == accepted => {
-            ensure!(
-                policy
-                    .environment
-                    .as_ref()
-                    .is_none_or(|pin| *pin == environment.to_hex()),
-                "coordinator installation fingerprint differs from the approved environment"
-            );
-            eprintln!(
-                "Remote Build: verified profile {profile} ({})",
-                environment.to_hex()
-            );
-        }
-        Some(Message::Error { message }) => bail!("coordinator refused: {}", log_safe(&message)),
-        _ => bail!("peer does not support Remote Build profile {profile}; update the coordinator"),
-    }
+    let mut conn = connect_with_deadline(home, peer).await?;
+    let environment = negotiate(&mut conn, profile, true).await?;
+    ensure!(
+        environment_matches(policy.environment.as_deref(), environment),
+        "coordinator installation fingerprint differs from the approved environment"
+    );
+    eprintln!(
+        "Remote Build: verified profile {} ({})",
+        profile.wire(),
+        environment.to_hex()
+    );
     let project = if policy.external_files.is_empty() {
         String::new()
     } else {
@@ -300,6 +379,59 @@ async fn upload_missing(
     Ok(())
 }
 
+fn environment_matches(pin: Option<&str>, environment: BlobHash) -> bool {
+    pin.is_none_or(|pin| pin == environment.to_hex())
+}
+
+fn cargo_profile(cfg: &Config, policy: &RemoteWorkspace) -> Result<CargoProfile> {
+    if policy.retain {
+        ensure!(
+            cfg.retain_blobs && cfg.cache_worktrees,
+            "retained Remote Build requires retain_blobs and cache_worktrees"
+        );
+        Ok(CargoProfile::Retained)
+    } else {
+        Ok(CargoProfile::Ephemeral)
+    }
+}
+
+async fn connect_with_deadline(
+    home: &Path,
+    peer: &str,
+) -> Result<transport::FramedConn<transport::ClientStream>> {
+    tokio::time::timeout(Duration::from_secs(30), connect(home, peer))
+        .await
+        .context("coordinator connection timed out")?
+}
+
+async fn negotiate(
+    conn: &mut transport::FramedConn<transport::ClientStream>,
+    profile: CargoProfile,
+    report_progress: bool,
+) -> Result<BlobHash> {
+    let profile = profile.wire();
+    if report_progress {
+        eprintln!("Remote Build: waiting for coordinator admission (120s deadline)");
+    }
+    let ready = tokio::time::timeout(Duration::from_secs(120), async {
+        conn.send(&Message::RemoteBuildProbe { profile }).await?;
+        conn.recv_max(4096).await
+    })
+    .await
+    .context("coordinator did not admit build before deadline")??;
+    match ready {
+        Some(Message::RemoteBuildReady {
+            profile: accepted,
+            environment,
+        }) if profile == accepted => Ok(environment),
+        Some(Message::Error { message }) => bail!("coordinator refused: {}", log_safe(&message)),
+        Some(_) => {
+            bail!("peer does not support Remote Build profile {profile}; update the coordinator")
+        }
+        None => bail!("peer closed or rejected Remote Build negotiation; update the coordinator"),
+    }
+}
+
 async fn connect(
     home: &Path,
     peer: &str,
@@ -361,6 +493,15 @@ async fn connect(
 }
 
 fn workspace<'a>(cfg: &'a Config, cwd: &Path) -> Result<(PathBuf, &'a RemoteWorkspace)> {
+    workspace_policy(cfg, cwd)?.context(
+        "workspace not approved; configure [[remote_workspaces]] with root and explicit files",
+    )
+}
+
+fn workspace_policy<'a>(
+    cfg: &'a Config,
+    cwd: &Path,
+) -> Result<Option<(PathBuf, &'a RemoteWorkspace)>> {
     let mut found = None;
     for policy in &cfg.remote_workspaces {
         ensure!(
@@ -378,9 +519,7 @@ fn workspace<'a>(cfg: &'a Config, cwd: &Path) -> Result<(PathBuf, &'a RemoteWork
             found = Some((root, policy));
         }
     }
-    found.context(
-        "workspace not approved; configure [[remote_workspaces]] with root and explicit files",
-    )
+    Ok(found)
 }
 
 fn deny_protected(cfg: &Config, path: &Path) -> Result<()> {

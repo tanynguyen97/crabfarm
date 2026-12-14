@@ -111,6 +111,56 @@ fn registration_covers_current_and_future_external_worktrees_not_clones() {
         "registration must not install or change PATH"
     );
 }
+
+#[test]
+fn remote_route_is_shared_but_approval_is_read_for_each_worktree() {
+    use crate::remote_build::{Approval, CargoProfile};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("main");
+    let home = temp.path().join("home");
+    let linked = temp.path().join("linked");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    git(
+        &root,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    save_remote(&home, &root, "builder").unwrap();
+    assert_eq!(status(&home, &root).approval, Approval::NotApproved);
+    let mut cfg = crate::config::Config::default();
+    cfg.remote_workspaces.push(crate::config::RemoteWorkspace {
+        registry: false,
+        external_files: vec![],
+        root: root.clone(),
+        files: vec!["Cargo.toml".into()],
+        retain: false,
+        environment: None,
+    });
+    std::fs::write(home.join("config.toml"), toml::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(
+        status(&home, &root).approval,
+        Approval::Approved(CargoProfile::Ephemeral)
+    );
+    let other = status(&home, &linked);
+    assert_eq!(other.coordinator.as_deref(), Some("builder"));
+    assert_eq!(other.approval, Approval::NotApproved);
+    cfg.remote_workspaces.push(cfg.remote_workspaces[0].clone());
+    std::fs::write(home.join("config.toml"), toml::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(status(&home, &root).approval, Approval::Unavailable);
+}
 #[test]
 fn routes_only_builtin_compile_commands() {
     let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();

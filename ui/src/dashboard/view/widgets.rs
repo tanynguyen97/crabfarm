@@ -527,6 +527,28 @@ impl Dashboard {
                     .spacing(12)
                     .into()
                 }
+                Block::CoordinatorPicker(peers) => {
+                    let selected = peers
+                        .iter()
+                        .find(|peer| self.state.coordinator == Some(peer.id))
+                        .cloned();
+                    let options = if self.state.busy || !interactive {
+                        &[][..]
+                    } else {
+                        peers.as_slice()
+                    };
+                    widget::pick_list(options, selected, |peer| {
+                        Message::Act(Action::SelectCoordinator(peer.id))
+                    })
+                    .placeholder("Choose a farm peer")
+                    .text_size(style::BODY_SIZE)
+                    .font(style::BODY)
+                    .padding([10, 12])
+                    .width(Length::Fill)
+                    .style(style::dropdown)
+                    .menu_style(style::dropdown_menu)
+                    .into()
+                }
                 Block::Input(input, placeholder) => {
                     let (value, id) = match input {
                         Input::CacheResultsLimit => (
@@ -550,7 +572,6 @@ impl Dashboard {
                             "local-slots".into(),
                         ),
                         Input::Project => (self.project.as_str(), "project".into()),
-                        Input::Coordinator => (self.coordinator.as_str(), "coordinator".into()),
                         Input::CachePath => (self.cache_destination.as_str(), "cache-path".into()),
                         Input::Search => (self.search.as_str(), "search".into()),
                         Input::Name => (self.name.as_str(), "machine-name".into()),

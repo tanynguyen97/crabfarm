@@ -46,12 +46,18 @@ enum RequestContext {
     Cache,
     AppearanceSave,
     RoutingStatus(u64),
+    CoordinatorCheck(u64),
 }
 
 pub struct State {
     testing_repository: Option<std::path::PathBuf>,
     pub repository_tests: std::collections::HashMap<std::path::PathBuf, &'static str>,
     pub routing: Option<crabfarm::route::Status>,
+    pub coordinator: Option<crabfarm::proto::NodeId>,
+    pub coordinator_check: Option<(
+        crabfarm::proto::NodeId,
+        crabfarm::remote_build::CoordinatorCheck,
+    )>,
     pub enabling_routing: bool,
     routing_repository: Option<std::path::PathBuf>,
     routing_generation: u64,
@@ -160,6 +166,8 @@ impl State {
             testing_repository: None,
             repository_tests: Default::default(),
             routing: None,
+            coordinator: None,
+            coordinator_check: None,
             enabling_routing: false,
             routing_repository: None,
             routing_generation: 0,
@@ -234,6 +242,8 @@ impl State {
 
     pub fn select_repository(&mut self, path: Option<std::path::PathBuf>) {
         self.reset_checks();
+        self.coordinator = None;
+        self.coordinator_check = None;
         self.routing_repository = path;
         self.routing_generation = self.routing_generation.wrapping_add(1);
         self.routing_pending = self.worker_available && self.routing_repository.is_some();
@@ -296,6 +306,7 @@ impl State {
         );
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
+        let coordinator_check = matches!(request, Request::CheckCoordinator { .. });
         let check_progress = match request {
             Request::Diagnostics(_) => Some("Checking setup…"),
             Request::Maintenance(_) => Some("Running maintenance…"),
@@ -326,6 +337,9 @@ impl State {
                     self.enabling_routing = enabling_routing;
                     if let Some(progress) = check_progress {
                         RequestContext::SetupCheck(progress)
+                    } else if coordinator_check {
+                        self.coordinator_check = None;
+                        RequestContext::CoordinatorCheck(self.routing_generation)
                     } else {
                         RequestContext::Foreground {
                             invite_generation: invite.then_some(self.dialog_generation),
@@ -347,6 +361,7 @@ impl State {
     }
 
     fn worker_disconnected(&mut self, now: Instant) {
+        self.coordinator_check = None;
         self.testing_repository = None;
         self.testing_machine = None;
         self.machine_tests.clear();
@@ -479,9 +494,18 @@ impl State {
                         self.routing = Some(status);
                     }
                 }
+                Ok(Reply::CoordinatorChecked { peer, result }) => {
+                    if matches!(context, RequestContext::CoordinatorCheck(generation) if generation == self.routing_generation)
+                        && self.coordinator == Some(peer)
+                    {
+                        self.coordinator_check = Some((peer, result));
+                        self.set_message("Coordinator check complete.", now);
+                    }
+                }
                 Ok(Reply::Route(status)) => {
                     self.enabling_routing = false;
                     self.reset_checks();
+                    self.coordinator_check = None;
                     self.set_message(status.summary(), now);
                     if let Some(repository) = self.snapshot.as_mut().and_then(|snapshot| {
                         snapshot.repositories.iter_mut().find(|repository| {
@@ -489,7 +513,7 @@ impl State {
                         })
                     }) {
                         repository.enabled = status.registered;
-                        repository.remote_build = status.coordinator.is_some();
+                        repository.coordinator = status.coordinator.clone();
                         repository.available = status.common_dir.is_some();
                     }
                     self.routing = Some(status);

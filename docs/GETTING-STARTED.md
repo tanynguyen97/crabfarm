@@ -134,6 +134,14 @@ repository in the **Repository** section; enabled registration stays visible in
 green. Dispatcher install/remove actions are in **Cargo dispatcher** above Repository. The alternative wrapper
 commands and Cargo configuration options are in the [CLI reference](#cli-reference).
 
+**Remote Build** is a separate repository Cargo route, not a build placement mode
+like **Prefer remote**. On Windows x64 MSVC, choose a peer under **Repositories**,
+use **Check coordinator**, then **Apply Remote Build route** after the check
+succeeds. The route applies to all linked worktrees on this machine, but each
+needs its own workspace approval before it can build. If the coordinator fails,
+the command fails instead of rebuilding locally. See the
+[Remote Build requirements and approval example](DESIGN.md#explicit-remote-build-windows-x64-msvc-profile-1).
+
 ## 7. Work repositories
 
 crabfarm sends your project's source code to your own machines to compile it there. The traffic is encrypted and only machines in your farm can connect, but be clear about what that means:

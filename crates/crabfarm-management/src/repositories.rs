@@ -16,7 +16,7 @@ pub struct Repository {
     pub path: PathBuf,
     pub enabled: bool,
     pub available: bool,
-    pub remote_build: bool,
+    pub coordinator: Option<String>,
 }
 
 fn saved(home: &Path) -> anyhow::Result<Vec<Saved>> {
@@ -102,11 +102,15 @@ pub fn list(home: &Path) -> anyhow::Result<Vec<Repository>> {
     let mut result: Vec<_> = entries
         .into_iter()
         .map(|entry| {
-            let route = crate::route::status(home, &entry.path);
+            let available = crate::route::common_dir(&entry.path).as_ref() == Some(&entry.common);
+            let record = crate::route::registered(home, &entry.common).ok().flatten();
             Repository {
-                available: route.common_dir.as_ref() == Some(&entry.common),
-                enabled: route.registered,
-                remote_build: route.coordinator.is_some(),
+                available,
+                enabled: record.is_some(),
+                coordinator: record
+                    .as_ref()
+                    .and_then(crate::route::Registration::coordinator)
+                    .map(str::to_owned),
                 path: entry.path,
             }
         })

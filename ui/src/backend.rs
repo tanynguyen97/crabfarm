@@ -103,6 +103,10 @@ pub enum Request {
         path: std::path::PathBuf,
         peer: String,
     },
+    CheckCoordinator {
+        path: std::path::PathBuf,
+        peer: proto::NodeId,
+    },
     RouteStatus(std::path::PathBuf),
     RouteInstall(bool),
     Snapshot,
@@ -160,6 +164,10 @@ pub enum Reply {
     MachineTestUnavailable,
     Route(crabfarm::route::Status),
     RoutingStatus(crabfarm::route::Status),
+    CoordinatorChecked {
+        peer: proto::NodeId,
+        result: crabfarm::remote_build::CoordinatorCheck,
+    },
     RouteMessage(String),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
@@ -191,6 +199,10 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
             crabfarm::route::set_remote(&dir, &path, &peer)?;
             Ok(Reply::Route(crabfarm::route::status(&dir, &path)))
         }
+        Request::CheckCoordinator { path, peer } => Ok(Reply::CoordinatorChecked {
+            peer,
+            result: crabfarm::remote_build::check_coordinator(&dir, &path, peer),
+        }),
         Request::RouteStatus(path) => {
             if crabfarm::route::common_dir(&path).is_some() {
                 crabfarm::repositories::remember(&dir, &path)?;

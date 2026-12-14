@@ -31,7 +31,7 @@ fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing()
         path: std::env::temp_dir().join("trusted-repository"),
         enabled: true,
         available: true,
-        remote_build: false,
+        coordinator: None,
     });
     ui.state.snapshot = Some(Box::new(saved));
     let _ = ui.update(Message::Act(Action::Tab(Tab::Repositories)));
@@ -58,7 +58,7 @@ fn repository_test_dialog_and_result_use_readable_matching_paths() {
         path: r"\\?\O:\CodingRepos\claude-code-mux".into(),
         enabled: true,
         available: true,
-        remote_build: false,
+        coordinator: None,
     });
     ui.state.snapshot = Some(Box::new(saved));
     let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
@@ -85,7 +85,7 @@ fn repositories_offer_direct_actions_without_a_selection_step() {
             path: std::path::absolute(name).unwrap(),
             enabled,
             available: true,
-            remote_build: false,
+            coordinator: None,
         });
     }
     ui.state.snapshot = Some(Box::new(saved));
@@ -130,7 +130,7 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
         path: path.clone(),
         enabled: true,
         available: true,
-        remote_build: false,
+        coordinator: None,
     });
     ui.state.snapshot = Some(Box::new(saved));
     ui.rebuild();
@@ -186,7 +186,7 @@ fn filtered_repository_actions_keep_their_inventory_index() {
             path: std::path::absolute(name).unwrap(),
             enabled,
             available: true,
-            remote_build: false,
+            coordinator: None,
         });
     }
     ui.state.snapshot = Some(Box::new(saved));
@@ -214,7 +214,7 @@ fn repository_row_checks_and_repairs_use_the_clicked_path() {
             path: path.clone(),
             enabled: false,
             available: true,
-            remote_build: false,
+            coordinator: None,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.project = "different-repository".into();
@@ -254,7 +254,7 @@ fn repository_row_routing_is_confirmed_and_keeps_the_clicked_path() {
             path: path.clone(),
             enabled,
             available: true,
-            remote_build: false,
+            coordinator: None,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.project = "different-repository".into();
@@ -303,7 +303,7 @@ fn repository_row_routing_result_updates_its_actions_without_waiting_for_status(
             path: path.clone(),
             enabled,
             available: true,
-            remote_build: false,
+            coordinator: None,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.rebuild();
@@ -353,7 +353,7 @@ fn unavailable_and_busy_repository_rows_cannot_run_actions() {
             path: std::path::absolute("blocked-repository").unwrap(),
             enabled: true,
             available,
-            remote_build: false,
+            coordinator: None,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.state.busy = busy;
@@ -385,7 +385,7 @@ fn repository_inventory_explains_disabled_tests_and_unknown_status() {
             path: std::path::absolute(name).unwrap(),
             available,
             enabled,
-            remote_build: false,
+            coordinator: None,
         });
     }
     ui.state.snapshot = Some(Box::new(saved));
@@ -2442,18 +2442,40 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
         registered,
         coordinator: None,
         remote_capable: true,
+        approval: crabfarm::remote_build::Approval::NotApproved,
         bypassed: false,
         common_dir: Some(std::path::absolute("fixture-repository/.git").unwrap()),
     }
 }
 
 #[test]
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 fn repository_offers_remote_build_separately_from_wrapper_routing() {
-    let (mut ui, requests) = fixture();
+    use crabfarm::{
+        proto::{NodeId, PeerInfo},
+        remote_build::{CargoProfile, CoordinatorCheck},
+    };
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
     ui.state.tab = Tab::Repositories;
     ui.project = "fixture-repository".into();
     ui.state.routing = Some(repository_status(true));
+    let peer = NodeId([7; 16]);
+    let mut saved = snapshot();
+    saved.peers.push((
+        PeerInfo {
+            node_id: peer,
+            node_name: "builder".into(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        None,
+    ));
+    ui.state.snapshot = Some(Box::new(saved));
     ui.rebuild();
+    assert!(page_text(&ui).contains("Saved route: Wrapper routing"));
+    assert!(page_text(&ui).contains("Selected worktree: not approved"));
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::CoordinatorPicker(peers) if peers.len() == 1 && peers[0].id == peer)));
     assert!(ui.blocks.iter().any(|block| {
         match block {
             Block::Buttons(actions) => actions
@@ -2462,13 +2484,92 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
             _ => false,
         }
     }));
-    let _ = ui.update(Message::Input(
-        Input::Coordinator,
-        Zeroizing::new("builder".into()),
-    ));
+    let _ = ui.update(Message::Act(Action::SelectCoordinator(peer)));
     let _ = ui.update(Message::Act(Action::RouteRemote));
     assert!(
-        matches!(requests.try_recv(), Ok(Request::RouteRemote { peer, .. }) if peer == "builder")
+        requests.try_recv().is_err(),
+        "unchecked coordinator must not be saved"
+    );
+    let _ = ui.update(Message::Act(Action::CheckCoordinator));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == peer)
+    );
+    replies
+        .send(Ok(backend::Reply::CoordinatorChecked {
+            peer,
+            result: CoordinatorCheck::Unreachable,
+        }))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(page_text(&ui).contains("Could not connect to the coordinator"));
+    let _ = ui.update(Message::Act(Action::RouteRemote));
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::CheckCoordinator));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::CheckCoordinator { .. })
+    ));
+    replies
+        .send(Ok(backend::Reply::CoordinatorChecked {
+            peer,
+            result: CoordinatorCheck::Ready(CargoProfile::Ephemeral),
+        }))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(page_text(&ui).contains("verified Cargo profile 3"));
+    // A successful check does not carry over to another peer.
+    let other = NodeId([8; 16]);
+    ui.state.snapshot.as_mut().unwrap().peers.push((
+        PeerInfo {
+            node_id: other,
+            node_name: "other-builder".into(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        None,
+    ));
+    let _ = ui.update(Message::Act(Action::SelectCoordinator(other)));
+    assert!(!page_text(&ui).contains("verified Cargo profile 3"));
+    let _ = ui.update(Message::Act(Action::RouteRemote));
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::CheckCoordinator));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == other)
+    );
+
+    // Changing worktrees while the check is in flight discards its reply.
+    ui.project = "linked-worktree".into();
+    ui.state.select_repository(ui.selected_repository());
+    replies
+        .send(Ok(backend::Reply::CoordinatorChecked {
+            peer: other,
+            result: CoordinatorCheck::Ready(CargoProfile::Ephemeral),
+        }))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(ui.state.coordinator_check.is_none());
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::RouteStatus(path)) if path.ends_with("linked-worktree"))
+    );
+    replies
+        .send(Ok(backend::Reply::RoutingStatus(repository_status(true))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    let _ = ui.update(Message::Act(Action::SelectCoordinator(peer)));
+    let _ = ui.update(Message::Act(Action::CheckCoordinator));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { path, peer: id }) if id == peer && path.ends_with("linked-worktree"))
+    );
+    replies
+        .send(Ok(backend::Reply::CoordinatorChecked {
+            peer,
+            result: CoordinatorCheck::Ready(CargoProfile::Ephemeral),
+        }))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    let _ = ui.update(Message::Act(Action::RouteRemote));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::RouteRemote { path, peer: id }) if id == peer.to_hex() && path.ends_with("linked-worktree"))
     );
 }
 
@@ -2483,11 +2584,12 @@ fn remote_repository_does_not_offer_wrapper_compile_probes() {
         path,
         enabled: true,
         available: true,
-        remote_build: true,
+        coordinator: Some("builder".into()),
     });
     ui.state.snapshot = Some(Box::new(saved));
     ui.rebuild();
     assert!(page_text(&ui).contains("compile tests are wrapper-only"));
+    assert!(page_text(&ui).contains("Saved coordinator: builder"));
     for demo in [false, true] {
         assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
             matches!(action, Action::Confirm(Confirmation::RepositoryTest(0, is_demo)) if *is_demo == demo) && !enabled))));
@@ -2584,7 +2686,7 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
         SettingsSection::CargoRouting,
     )));
     assert!(ui.blocks.iter().any(|block| matches!(block,
-        Block::Text { content, success: true, .. } if content.text().contains("Repository enabled")
+        Block::Text { content, success: true, .. } if content.text().contains("Repository route enabled")
     )));
     ui.state.routing = Some(crabfarm::route::Status {
         on_path: false,
@@ -2592,10 +2694,10 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
         ..repository_status(true)
     });
     ui.rebuild();
-    assert!(page_text(&ui).contains("Repository enabled"));
+    assert!(page_text(&ui).contains("Repository route enabled"));
     assert!(page_text(&ui).contains("registration does not override a routing bypass"));
     let _ = ui.update(Message::Act(Action::RouteEnable(false)));
-    assert!(page_text(&ui).contains("Repository enabled"));
+    assert!(page_text(&ui).contains("Repository route enabled"));
     let _ = ui.update(Message::Act(Action::CloseDialog));
     assert!(
         requests.try_recv().is_err(),
@@ -2605,7 +2707,7 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
         Input::Project,
         Zeroizing::new("another-repository".into()),
     ));
-    assert!(!page_text(&ui).contains("Repository enabled"));
+    assert!(!page_text(&ui).contains("Repository route enabled"));
 }
 
 #[test]

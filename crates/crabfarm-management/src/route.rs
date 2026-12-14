@@ -21,6 +21,7 @@ pub struct Status {
     pub on_path: bool,
     pub registered: bool,
     pub coordinator: Option<String>,
+    pub approval: crate::remote_build::Approval,
     pub remote_capable: bool,
     pub bypassed: bool,
     pub common_dir: Option<PathBuf>,
@@ -161,9 +162,16 @@ impl Registration {
             Self::Wrapper(path) | Self::Remote { common: path, .. } => path,
         }
     }
+
+    pub(crate) fn coordinator(&self) -> Option<&str> {
+        match self {
+            Self::Remote { peer, .. } => Some(peer),
+            Self::Wrapper(_) => None,
+        }
+    }
 }
 
-fn registered(home: &Path, common: &Path) -> anyhow::Result<Option<Registration>> {
+pub(crate) fn registered(home: &Path, common: &Path) -> anyhow::Result<Option<Registration>> {
     let bytes = match std::fs::read(registration(home, common)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         result => result?,
@@ -249,9 +257,14 @@ pub fn status(home: &Path, cwd: &Path) -> Status {
             .first()
             .is_some_and(|p| same(p, &shim_dir(home).join(cargo_name()))),
         registered: record.is_some(),
-        coordinator: match record {
-            Some(Registration::Remote { peer, .. }) => Some(peer),
-            _ => None,
+        coordinator: record
+            .as_ref()
+            .and_then(Registration::coordinator)
+            .map(str::to_owned),
+        approval: if common.is_some() {
+            crate::remote_build::approval(home, cwd)
+        } else {
+            Default::default()
         },
         remote_capable: supports_remote(home),
         bypassed: std::env::var_os("CRABFARM_ROUTE").is_some_and(|v| v == "off"),

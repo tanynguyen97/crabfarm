@@ -1285,7 +1285,7 @@ names. No project config, Git hook or tracked file changes. A moved repository
 needs re-registration. Missing registrations mean no opt-in. Unreadable or
 malformed records refuse build dispatch rather than risking a local build.
 
-`crabfarm route remote --peer NAME_OR_ID` or **Use Remote Build** in the
+`crabfarm route remote --peer NAME_OR_ID` or **Apply Remote Build route** in the
 repository settings replaces the ordinary registration with `{common, peer}`.
 Activation requires an installed dispatcher whose installation metadata declares
 Remote Build support; refresh a legacy dispatcher with `route install` first.
@@ -1312,6 +1312,23 @@ explicitly bypasses both modes. Absolute paths to real Cargo bypass the shim.
 The desktop inventory's compile probes are wrapper-only and are disabled for
 Remote Build registrations; run ordinary `cargo check` in an approved workspace
 to verify the selected coordinator.
+
+The desktop separates **Build placement (rustc wrapper)** (Automatic, Prefer
+remote, Prefer local, Adaptive) from **Repository Cargo dispatch**. The saved
+repository inventory distinguishes Not routed, Wrapper routing and Remote Build,
+and displays the saved coordinator, including for an unavailable worktree path.
+The selected directory's approval is reported separately from the Git-common
+registration. It reflects matching local `[[remote_workspaces]]` policy, not a
+validation of the listed files. Switching worktrees invalidates a previous check.
+The peer picker shows known farm peers and saves the full node ID. **Check
+coordinator** reuses the authenticated admission handshake for Cargo profile 3
+(ephemeral, also the default before approval) or 4 (retained), verifying the
+required toolchain and checking the workspace's installation pin when present.
+The background check disconnects before sending any workspace data; it does not
+submit a build, change configuration or reserve future capacity. Applying in the
+desktop requires a successful check for the chosen peer, directory and profile;
+it does not approve any worktree. Dispatch still verifies approval and admission
+on every invocation. No scheduling mode or protocol message is added.
 
 For ordinary wrapper registrations the dispatcher routes build/b, check/c, test/t and clippy through the
 existing Crabfarm Cargo launcher only for an enabled target repository and when

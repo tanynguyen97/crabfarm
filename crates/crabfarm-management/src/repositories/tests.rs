@@ -22,10 +22,12 @@ fn checked_repositories_survive_restart_and_disabled_entries_are_retained() {
     let entries = list(&home).unwrap();
     assert_eq!(entries.len(), 1);
     assert!(!entries[0].enabled);
+    assert!(entries[0].coordinator.is_none());
     crate::route::set_enabled(&home, &repo, true).unwrap();
     remember(&home, &repo).unwrap();
     assert_eq!(list(&home).unwrap().len(), 1);
     assert!(list(&home).unwrap()[0].enabled);
+    assert!(list(&home).unwrap()[0].coordinator.is_none());
     crate::route::set_enabled(&home, &repo, false).unwrap();
     assert!(!list(&home).unwrap()[0].enabled);
 }
@@ -133,18 +135,20 @@ fn remote_registration_loads_inventory_and_refuses_wrapper_probes() {
     std::fs::create_dir(&repo).unwrap();
     git(&repo, &["init"]);
     crate::route::save_remote(&home, &repo, "builder").unwrap();
-    let inventory = list(&home);
+    let inventory = list(&home).unwrap();
+    assert_eq!(inventory.len(), 1);
+    assert!(inventory[0].enabled && inventory[0].available);
+    assert_eq!(inventory[0].coordinator.as_deref(), Some("builder"));
     let refusals = [false, true].map(|demo| {
         test(&home, &repo, Path::new("missing-cli"), demo)
             .unwrap_err()
             .to_string()
             .contains("wrapper")
     });
-    assert_eq!(
-        (
-            inventory.is_ok_and(|v| v.len() == 1 && v[0].enabled),
-            refusals
-        ),
-        (true, [true, true])
-    );
+    assert_eq!(refusals, [true, true]);
+    std::fs::rename(&repo, temp.path().join("moved")).unwrap();
+    let inventory = list(&home).unwrap();
+    assert_eq!(inventory.len(), 1);
+    assert!(!inventory[0].available);
+    assert_eq!(inventory[0].coordinator.as_deref(), Some("builder"));
 }

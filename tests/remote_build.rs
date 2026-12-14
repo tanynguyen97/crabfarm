@@ -536,6 +536,20 @@ async fn complete_remote_cargo_session() {
     // than silently uploading the file list under a different policy.
     cfg.remote_workspaces[0].retain = false;
     save(&client, &cfg);
+    let check = |client: &Path| {
+        use crabfarm_management::remote_build::check_coordinator;
+        let path = member.clone();
+        let home = client.to_owned();
+        let peer = owner.node_id;
+        tokio::task::spawn_blocking(move || check_coordinator(&home, &path, peer))
+    };
+    use crabfarm_management::remote_build::{CargoProfile, CoordinatorCheck};
+    assert_eq!(
+        check(&client).await.unwrap(),
+        CoordinatorCheck::Ready(CargoProfile::Ephemeral)
+    );
+    assert!(!root.join("target").exists());
+    assert!(!server.join("remote-workspaces").exists());
     let (code, stderr) = remote(&client, &member, &["check"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(!server.join("remote-workspaces").exists());
@@ -548,6 +562,11 @@ async fn complete_remote_cargo_session() {
     assert!(!server.join("remote-workspaces").exists());
     cfg.retain_blobs = true;
     save(&client, &cfg);
+    assert_eq!(
+        check(&client).await.unwrap(),
+        CoordinatorCheck::Ready(CargoProfile::Retained)
+    );
+    assert!(!server.join("remote-workspaces").exists());
     let args = ["build", "--release", "--bin", "sample"];
     let (code, stderr) = remote(&client, &member, &args);
     assert_eq!(code, 0, "{stderr}");

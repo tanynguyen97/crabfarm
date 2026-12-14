@@ -92,6 +92,17 @@ Enabled registration stays green rather than disappearing with the global notice
 dispatcher, PATH and bypass problems are shown separately. Installation/removal
 live in the visible **Cargo dispatcher** section above Repository, with their
 existing confirmations and an explanation of their machine-wide scope.
+
+**Build placement (rustc wrapper)** schedules eligible compiler jobs. It does
+not choose how a repository dispatches Cargo. **Repository Cargo dispatch** shows
+Not routed, Wrapper routing, or Remote Build and the saved coordinator. For
+Remote Build, choose a known peer, run **Check coordinator** to verify admission,
+toolchain and profile, then **Apply Remote Build route**. The check sends no
+workspace files and does not guarantee future availability. The route covers all
+current and future worktrees, but each needs its own `[[remote_workspaces]]`
+approval; the selected worktree's state is shown separately. Supported `build`,
+`check`, `test` and `clippy` invocations run on the coordinator and fail without
+local fallback if it cannot build. See [DESIGN](../docs/DESIGN.md#repository-scoped-cargo-routing).
 Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous check results.
 

@@ -8,7 +8,7 @@ impl Dashboard {
                 .snapshot
                 .as_ref()
                 .and_then(|snapshot| snapshot.repositories.get(index))
-                .filter(|repository| !repository.remote_build)
+                .filter(|repository| repository.coordinator.is_none())
             else {
                 return Task::none();
             };
@@ -265,7 +265,7 @@ impl Dashboard {
                 heading(
                     &mut b,
                     if enabled {
-                        "Enable repository routing?"
+                        "Enable wrapper routing?"
                     } else {
                         "Disable repository routing?"
                     },
@@ -274,7 +274,7 @@ impl Dashboard {
                 note(
                     &mut b,
                     if enabled {
-                        "Enable routing for this Git repository and all current/future worktrees on this machine. No project files change. Build, check, test and clippy are routed when the dispatcher is ready; program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile. Only enable repositories you trust."
+                        "Use wrapper routing for this Git repository and all current/future worktrees on this machine, replacing any saved Remote Build route. No project files change. Build, check, test and clippy are routed when the dispatcher is ready; program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile. Only enable repositories you trust."
                     } else {
                         "Disable routing for this Git repository and all current/future worktrees on this machine. Future builds will not use repository routing. No project files change. Other enabled repositories and the Cargo dispatcher are unaffected."
                     },

@@ -546,6 +546,7 @@ fn routing(installed: bool, on_path: bool, registered: bool) -> crate::route::St
         on_path,
         registered,
         coordinator: None,
+        approval: Default::default(),
         remote_capable: false,
         bypassed: false,
         common_dir: None,

@@ -279,10 +279,14 @@ impl Dashboard {
                 )],
                 "Apply updates the running node immediately. Active jobs finish normally; lower limits delay new starts. Serving slots: 0 to 128. Local slots: 1 to 128.",
             ));
-            heading(b, "Build scheduling");
+            heading(b, "Build placement (rustc wrapper)");
             note(
                 b,
-                format!("Build mode: {:?}", snapshot.settings.build_mode()),
+                format!("Placement mode: {:?}", snapshot.settings.build_mode()),
+            );
+            note(
+                b,
+                "These modes place eligible compiler jobs from the rustc wrapper; they do not route whole Cargo commands. Choose a repository’s Cargo route and Remote Build coordinator under Repositories.",
             );
             use crabfarm::config::BuildMode;
             b.push(Block::ButtonsWithTooltip(

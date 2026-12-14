@@ -12,9 +12,15 @@ pub(super) fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
         .as_ref()
         .map(|status| status.effective_settings(&saved))
         .unwrap_or(saved);
-    let (local, peers, counters) = status
+    let (local, mut peers, counters) = status
         .map(|s| (Some(s.local), s.peers, s.counters))
         .unwrap_or_default();
+    if local.is_none()
+        && farm::has_identity(dir)
+        && let Ok(book) = crabfarm::discovery::PeerBook::load(dir)
+    {
+        peers = book.peers.into_iter().map(|peer| (peer, None)).collect();
+    }
     let autostart =
         if service::autostart_covers_data_dir(std::env::var_os("CRABFARM_HOME").as_deref()) {
             service::current_target()

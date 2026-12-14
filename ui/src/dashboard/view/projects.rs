@@ -1,12 +1,89 @@
 //! Cargo routing, project setup and diagnostic metadata.
 
 use super::super::dialogs::{heading, note};
-use super::super::{Action, Badge, Block, Dashboard, Input, RepositoryAction, RepositoryFilter};
+use super::super::{
+    Action, Badge, Block, CoordinatorPeer, Dashboard, Input, RepositoryAction, RepositoryFilter,
+};
 use super::machines::Tone;
 use super::pages::{buttons, display_path};
 use crate::state::Confirmation;
+use crabfarm::{
+    proto::{self, NodeId},
+    remote_build::{self, Approval, CargoProfile, CoordinatorCheck},
+};
+use std::path::PathBuf;
+
+impl std::fmt::Display for CoordinatorPeer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+fn route_label(enabled: bool, coordinator: Option<&str>) -> &'static str {
+    if coordinator.is_some() {
+        "Remote Build"
+    } else if enabled {
+        "Wrapper routing"
+    } else {
+        "Not routed"
+    }
+}
 
 impl Dashboard {
+    pub(in crate::dashboard) fn coordinator_peers(&self) -> Vec<CoordinatorPeer> {
+        let Some(snapshot) = &self.state.snapshot else {
+            return vec![];
+        };
+        let mut peers: Vec<_> = snapshot
+            .peers
+            .iter()
+            .filter(|(peer, _)| {
+                snapshot
+                    .local
+                    .as_ref()
+                    .is_none_or(|local| local.node_id != peer.node_id)
+            })
+            .map(|(peer, _)| CoordinatorPeer {
+                id: peer.node_id,
+                label: format!(
+                    "{} ({})",
+                    proto::log_safe(&peer.node_name),
+                    peer.node_id.to_hex()
+                ),
+            })
+            .collect();
+        peers.sort_by(|a, b| a.label.cmp(&b.label));
+        peers
+    }
+
+    pub(in crate::dashboard) fn coordinator_target(
+        &self,
+    ) -> Option<(PathBuf, NodeId, CargoProfile)> {
+        let route = self.state.routing.as_ref()?;
+        let peer = self.state.coordinator?;
+        (remote_build::supported_host()
+            && route.common_dir.is_some()
+            && self.is_coordinator_peer(peer))
+        .then_some((self.selected_repository()?, peer, route.approval.profile()?))
+    }
+
+    pub(in crate::dashboard) fn is_coordinator_peer(&self, id: NodeId) -> bool {
+        self.state.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .local
+                .as_ref()
+                .is_none_or(|local| local.node_id != id)
+                && snapshot.peers.iter().any(|(peer, _)| peer.node_id == id)
+        })
+    }
+
+    fn coordinator_name(&self, saved: &str) -> String {
+        self.coordinator_peers()
+            .into_iter()
+            .find(|peer| peer.id.to_hex() == saved)
+            .map_or_else(|| proto::log_safe(saved), |peer| peer.label)
+    }
+
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
@@ -15,6 +92,11 @@ impl Dashboard {
             .iter()
             .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
             .count();
+        heading(b, "Repository Cargo dispatch");
+        note(
+            b,
+            "A repository route controls what ordinary Cargo does when it reaches the dispatcher. Build placement settings only schedule eligible wrapper jobs; they do not choose a Remote Build coordinator.",
+        );
         heading(b, "Choose a repository");
         b.push(Block::Input(Input::Project, "Repository or worktree path"));
         buttons(
@@ -39,10 +121,17 @@ impl Dashboard {
         if self.selected_repository().is_some() {
             match &s.routing {
                 Some(route) if route.common_dir.is_some() => {
+                    note(
+                        b,
+                        format!(
+                            "Saved route: {}",
+                            route_label(route.registered, route.coordinator.as_deref())
+                        ),
+                    );
                     if route.registered {
                         note(
                             b,
-                            "Repository enabled · This repository and all its worktrees are registered for Cargo routing.",
+                            "Repository route enabled · This repository and all its worktrees use the saved Cargo route.",
                         );
                         if let Some(Block::Text { success, .. }) = b.last_mut() {
                             *success = true;
@@ -58,6 +147,8 @@ impl Dashboard {
                         vec![(
                             if s.enabling_routing {
                                 "Enabling repository…"
+                            } else if route.coordinator.is_some() && route.registered {
+                                "Disable Remote Build."
                             } else if route.registered {
                                 "Disable repository…"
                             } else {
@@ -67,6 +158,12 @@ impl Dashboard {
                             enabled,
                         )],
                     );
+                    if route.coordinator.is_some() {
+                        buttons(
+                            b,
+                            vec![("Use wrapper routing", Action::RouteEnable(true), enabled)],
+                        );
+                    }
                     if !route.installed || !route.on_path || route.bypassed || !route.remote_capable
                     {
                         note(b, route.summary());
@@ -77,7 +174,10 @@ impl Dashboard {
                     }
                     heading(b, "Remote Build");
                     if let Some(peer) = &route.coordinator {
-                        note(b, format!("Selected coordinator: {peer}"));
+                        note(
+                            b,
+                            format!("Saved coordinator: {}", self.coordinator_name(peer)),
+                        );
                     }
                     if !route.remote_capable {
                         note(
@@ -85,22 +185,7 @@ impl Dashboard {
                             "Install or refresh the dispatcher in Set up & repair before enabling Remote Build.",
                         );
                     }
-                    note(
-                        b,
-                        "Run build, check, test and clippy on one coordinator for all worktrees. Unlike Prefer remote, this never retries locally. Each workspace needs approval. Refresh the dispatcher with crabfarm route install before use.",
-                    );
-                    b.push(Block::Input(
-                        Input::Coordinator,
-                        "Coordinator name or node ID",
-                    ));
-                    buttons(
-                        b,
-                        vec![(
-                            "Use Remote Build",
-                            Action::RouteRemote,
-                            enabled && route.remote_capable && !self.coordinator.trim().is_empty(),
-                        )],
-                    );
+                    self.compose_remote_build(b, route);
                 }
                 Some(_) => note(
                     b,
@@ -121,6 +206,80 @@ impl Dashboard {
         }
         self.compose_repository_setup(b, issues);
         self.compose_diagnostics(b, issues);
+    }
+
+    fn compose_remote_build(&self, b: &mut Vec<Block>, route: &crabfarm::route::Status) {
+        note(
+            b,
+            "One coordinator handles whole Cargo builds for this Git repository and all current and future worktrees on this machine. Each worktree still needs its own approved workspace and explicit file list.",
+        );
+        note(
+            b,
+            "Supports cargo build (b), check (c), test (t) and clippy with --release (-r), --bin NAME or --message-format=json. Informational commands and clean stay local. Unsupported invocations and coordinator failures fail without local fallback.",
+        );
+        note(b, match route.approval {
+            Approval::Approved(profile) => format!("Selected worktree: approved in config.toml ({})", profile.label()),
+            Approval::NotApproved => "Selected worktree: not approved. Add a [[remote_workspaces]] entry with its root and explicit files to this machine’s config.toml before building.".into(),
+            Approval::Unavailable => "Selected worktree: could not verify approval. Check the path, protected paths and workspace settings in config.toml.".into(),
+        });
+        let (release, triple) = remote_build::CARGO_TOOLCHAIN;
+        note(
+            b,
+            format!("Requires Windows x64 MSVC and coordinator Rust {release} ({triple})."),
+        );
+        if !remote_build::supported_host() {
+            note(b, "Remote Build is not supported from this machine.");
+            return;
+        }
+        let peers = self.coordinator_peers();
+        if peers.is_empty() {
+            note(
+                b,
+                "No known farm peers. Join the farm or let the node discover the coordinator, then refresh.",
+            );
+            return;
+        }
+        b.push(Block::CoordinatorPicker(peers));
+        note(
+            b,
+            "The check sends no workspace files and does not save the route or reserve later capacity. Applying changes the route for all worktrees; it does not approve any of them.",
+        );
+        let target = self.coordinator_target();
+        let check = self
+            .state
+            .coordinator_check
+            .filter(|(checked, _)| self.state.coordinator == Some(*checked))
+            .map(|(_, result)| result);
+        if let Some(result) = check {
+            note(b, match result {
+                CoordinatorCheck::Ready(profile) => format!("Coordinator available at check time: verified {} and Rust {release} ({triple}).", profile.label()),
+                CoordinatorCheck::Unreachable => "Could not connect to the coordinator. Check that its node is online, directly reachable, and running a compatible version.".into(),
+                CoordinatorCheck::NotReady(profile) => format!("Coordinator did not accept {}. It may be busy, not opted in, or missing the required toolchain or profile support.", profile.label()),
+                CoordinatorCheck::EnvironmentMismatch => "Coordinator installation does not match this worktree’s approved environment fingerprint.".into(),
+                CoordinatorCheck::WorkspaceUnavailable => "Could not verify the selected worktree’s approval settings. Check config.toml and refresh.".into(),
+                CoordinatorCheck::UnsupportedHost => "Remote Build is not supported from this machine.".into(),
+            });
+        }
+        let enabled = !self.state.busy;
+        buttons(
+            b,
+            vec![
+                (
+                    "Check coordinator",
+                    Action::CheckCoordinator,
+                    enabled && target.is_some(),
+                ),
+                (
+                    "Apply Remote Build route",
+                    Action::RouteRemote,
+                    enabled
+                        && route.remote_capable
+                        && target.is_some_and(|(_, _, profile)| {
+                            check == Some(CoordinatorCheck::Ready(profile))
+                        }),
+                ),
+            ],
+        );
     }
 
     fn compose_diagnostics(&self, b: &mut Vec<Block>, issues: usize) {
@@ -281,11 +440,29 @@ impl Dashboard {
                     Tone::Attention,
                 )
             } else if repository.enabled {
-                ("Routing enabled", Tone::Success)
+                (
+                    route_label(true, repository.coordinator.as_deref()),
+                    Tone::Success,
+                )
             } else {
-                ("Routing disabled", Tone::Neutral)
+                (route_label(false, None), Tone::Neutral)
             };
             b.push(Block::Badges(vec![Badge::Status(label, tone)]));
+            if !repository.available {
+                note(
+                    b,
+                    format!(
+                        "Saved route: {}",
+                        route_label(repository.enabled, repository.coordinator.as_deref())
+                    ),
+                );
+            }
+            if let Some(peer) = &repository.coordinator {
+                note(
+                    b,
+                    format!("Saved coordinator: {}", self.coordinator_name(peer)),
+                );
+            }
             let readable = display_path(&repository.path);
             note(b, &readable);
             if !repository.available {
@@ -293,7 +470,7 @@ impl Dashboard {
                     b,
                     "Path missing: choose an existing repository or worktree above to check again.",
                 );
-            } else if repository.remote_build {
+            } else if repository.coordinator.is_some() {
                 note(
                     b,
                     "These compile tests are wrapper-only. Run ordinary cargo check from an approved workspace to verify Remote Build.",
@@ -332,7 +509,7 @@ impl Dashboard {
                         enabled
                             && repository.available
                             && repository.enabled
-                            && !repository.remote_build,
+                            && repository.coordinator.is_none(),
                     ),
                     (
                         "Test demo worktree…",
@@ -340,7 +517,7 @@ impl Dashboard {
                         enabled
                             && repository.available
                             && repository.enabled
-                            && !repository.remote_build,
+                            && repository.coordinator.is_none(),
                     ),
                 ],
             );
