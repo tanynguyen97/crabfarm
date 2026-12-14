@@ -63,6 +63,8 @@ pub(super) enum Action {
     CheckCoordinator,
     RouteRemote,
     EnableRepositoryRouting,
+    CheckMachine,
+    MaintainMachine,
     Maintenance,
     RepositoryFilter(RepositoryFilter),
     ToggleRepository(usize),
@@ -261,6 +263,7 @@ pub(crate) struct Dashboard {
     expanded_repository: Option<std::path::PathBuf>,
     repository_filter: RepositoryFilter,
     diagnostic_details: bool,
+    checked_row: Option<std::path::PathBuf>,
     search: String,
     name: String,
     address: String,
@@ -285,17 +288,17 @@ pub(super) enum SettingsSection {
     #[default]
     Appearance,
     Builds,
-    // Internal shortcut target for existing diagnostic links, not a Settings subtab.
-    CargoRouting,
+    MachineSetup,
     Cache,
     Startup,
     Updates,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Builds,
+        Self::MachineSetup,
         Self::Cache,
         Self::Startup,
         Self::Updates,
@@ -305,7 +308,7 @@ impl SettingsSection {
         match self {
             Self::Appearance => "Appearance",
             Self::Builds => "Builds",
-            Self::CargoRouting => "Cargo routing",
+            Self::MachineSetup => "Machine setup",
             Self::Cache => "Cache",
             Self::Startup => "Startup",
             Self::Updates => "Updates",
@@ -342,6 +345,7 @@ impl Dashboard {
             expanded_repository: None,
             repository_filter: RepositoryFilter::All,
             diagnostic_details: false,
+            checked_row: None,
             search: String::new(),
             name: String::new(),
             address: String::new(),
@@ -996,9 +1000,6 @@ impl Dashboard {
                 }
             }
             Action::Tab(tab) => {
-                if tab == Tab::Settings && self.settings_section == SettingsSection::CargoRouting {
-                    self.settings_section = SettingsSection::Appearance;
-                }
                 if self.state.tab != tab {
                     self.show_back_to_top = false;
                 }
@@ -1008,16 +1009,8 @@ impl Dashboard {
                 if self.state.tab != Tab::Settings || self.settings_section != section {
                     self.show_back_to_top = false;
                 }
-                self.state.tab = if section == SettingsSection::CargoRouting {
-                    Tab::Repositories
-                } else {
-                    Tab::Settings
-                };
-                self.settings_section = if section == SettingsSection::CargoRouting {
-                    SettingsSection::Appearance
-                } else {
-                    section
-                };
+                self.state.tab = Tab::Settings;
+                self.settings_section = section;
             }
             Action::FarmMap => self.farm_map = !self.farm_map,
             Action::PeerDetails(id) => {
@@ -1196,9 +1189,17 @@ impl Dashboard {
                 self.submit_dialog();
             }
             Action::Start => self.state.send(Request::Start),
-            Action::Maintenance => {
-                let path = self.selected_repository();
-                self.state.send(Request::Maintenance(path));
+            Action::CheckMachine => self.state.send(Request::Diagnostics(None)),
+            Action::MaintainMachine => self.state.send(Request::Maintenance(None)),
+            Action::Maintenance | Action::Diagnostics => {
+                if let Some(path) = self.selected_repository() {
+                    self.checked_row = None;
+                    self.state.send(if matches!(action, Action::Maintenance) {
+                        Request::Maintenance(Some(path))
+                    } else {
+                        Request::Diagnostics(Some(path))
+                    });
+                }
             }
             Action::Stop | Action::Restart => {
                 if matches!(self.state.dialog, Some(Dialog::NodeControl))
@@ -1250,12 +1251,19 @@ impl Dashboard {
                 {
                     let path = repository.path.clone();
                     self.project = view::display_path(&repository.path);
-                    self.state.select_repository(Some(path));
-                    return self.act(match operation {
-                        RepositoryAction::RouteEnable(enabled) => Action::RouteEnable(enabled),
-                        RepositoryAction::Diagnostics => Action::Diagnostics,
-                        RepositoryAction::Maintenance => Action::Maintenance,
-                    });
+                    self.state.select_repository(Some(path.clone()));
+                    self.checked_row = Some(path.clone());
+                    match operation {
+                        RepositoryAction::RouteEnable(enabled) => {
+                            return self.act(Action::RouteEnable(enabled));
+                        }
+                        RepositoryAction::Diagnostics => {
+                            self.state.send(Request::Diagnostics(Some(path)))
+                        }
+                        RepositoryAction::Maintenance => {
+                            self.state.send(Request::Maintenance(Some(path)))
+                        }
+                    }
                 }
             }
             Action::OpenCache => self.state.send(Request::OpenCache),
@@ -1283,10 +1291,6 @@ impl Dashboard {
                         Message::CacheFolder,
                     );
                 }
-            }
-            Action::Diagnostics => {
-                self.state
-                    .send(Request::Diagnostics(self.selected_repository()));
             }
             Action::UseInviteAddress(index) => {
                 if matches!(self.state.dialog, Some(Dialog::Invite))

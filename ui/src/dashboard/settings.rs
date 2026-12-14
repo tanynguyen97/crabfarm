@@ -143,7 +143,7 @@ impl Dashboard {
         match self.settings_section {
             SettingsSection::Appearance => self.compose_appearance(b),
             SettingsSection::Builds => self.compose_builds(b),
-            SettingsSection::CargoRouting => self.compose_projects(b),
+            SettingsSection::MachineSetup => self.compose_machine_setup(b),
             SettingsSection::Cache => self.compose_cache(b),
             SettingsSection::Startup => self.compose_startup(b),
             SettingsSection::Updates => self.compose_updates(b),

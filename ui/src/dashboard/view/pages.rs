@@ -92,7 +92,7 @@ impl Dashboard {
                         &mut b,
                         vec![(
                             "A connection needs attention: check setup",
-                            Action::SettingsSection(SettingsSection::CargoRouting),
+                            Action::SettingsSection(SettingsSection::MachineSetup),
                             true,
                         )],
                     );
@@ -226,7 +226,7 @@ impl Dashboard {
                 b,
                 vec![(
                     "Check Cargo routing setup",
-                    Action::SettingsSection(SettingsSection::CargoRouting),
+                    Action::SettingsSection(SettingsSection::MachineSetup),
                     true,
                 )],
             );

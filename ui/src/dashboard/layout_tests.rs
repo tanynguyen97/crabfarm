@@ -438,9 +438,9 @@ fn longest_local_reason_fits_its_column() {
 #[test]
 fn dispatcher_controls_have_a_visible_card_without_disclosure_controls() {
     let mut ui = fixture();
-    ui.state.tab = Tab::Repositories;
-    ui.state.checked = true;
-    ui.settings_section = SettingsSection::CargoRouting;
+    ui.state.tab = Tab::Settings;
+    ui.state.machine_checks.checked = true;
+    ui.settings_section = SettingsSection::MachineSetup;
     let renderer = styled_renderer();
     for details in [false, true] {
         ui.diagnostic_details = details;
@@ -726,18 +726,18 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
             .filter(include)
             .map(|(tab, section)| (tab, section, None, 640, 520));
         let dialogs = [
-            (Dialog::Setup, SettingsSection::CargoRouting),
-            (Dialog::JoinFarm, SettingsSection::CargoRouting),
-            (Dialog::JoinFarmConfirm, SettingsSection::CargoRouting),
-            (Dialog::RouteEnable(true), SettingsSection::CargoRouting),
-            (Dialog::RouteEnable(false), SettingsSection::CargoRouting),
+            (Dialog::Setup, SettingsSection::MachineSetup),
+            (Dialog::JoinFarm, SettingsSection::MachineSetup),
+            (Dialog::JoinFarmConfirm, SettingsSection::MachineSetup),
+            (Dialog::RouteEnable(true), SettingsSection::MachineSetup),
+            (Dialog::RouteEnable(false), SettingsSection::MachineSetup),
             (
                 Dialog::Confirm(Confirmation::RouteInstall(true)),
-                SettingsSection::CargoRouting,
+                SettingsSection::MachineSetup,
             ),
             (
                 Dialog::Confirm(Confirmation::RouteInstall(false)),
-                SettingsSection::CargoRouting,
+                SettingsSection::MachineSetup,
             ),
             (Dialog::ChangeCache, SettingsSection::Cache),
             (Dialog::ChangeCacheConfirm, SettingsSection::Cache),
@@ -1531,7 +1531,7 @@ fn overview_session_is_one_card_with_activity_last() {
     ui.rebuild();
     let start = ui.blocks.iter().position(|block| matches!(block, Block::Text { content, .. } if content.text() == "Since this node started")).unwrap();
     let activity = ui.blocks.iter().position(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "View activity" && matches!(action, Action::Tab(Tab::Activity)) && *enabled))).unwrap();
-    let attention = ui.blocks.iter().position(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::SettingsSection(SettingsSection::CargoRouting))))).unwrap();
+    let attention = ui.blocks.iter().position(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, _)| matches!(action, Action::SettingsSection(SettingsSection::MachineSetup))))).unwrap();
     assert!(
         attention < start,
         "connection guidance belongs with readiness"
@@ -1596,7 +1596,7 @@ fn saved_repositories_share_one_section_at_compact_and_desktop_widths() {
             |b| matches!(b, Block::Text { content, .. } if content.text() == "Saved repositories"),
         )
         .unwrap();
-    let end = ui.blocks.iter().position(|b| matches!(b, Block::Text { content, .. } if content.text() == "Keep your setup ready")).unwrap();
+    let end = ui.blocks.len();
     let renderer = styled_renderer();
     for width in [392., 920.] {
         let mut element = ui.render_blocks_at(&ui.blocks[start..end], false, start);

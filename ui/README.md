@@ -81,16 +81,16 @@ cannot run these actions; all card actions are disabled during foreground work.
 and enable the repository and all its worktrees. Only use it for trusted repositories;
 restart terminals and this app after PATH changes.
 
-Cargo routing also includes a shared **Run maintenance** action: check setup, apply
-supported node/connection fixes, and recheck. Select a trusted repository to use
-**Set up & repair**, which also installs missing Cargo routing and enables that
-repository and its worktrees. The page states PATH changes before this opt-in.
+**Settings > Machine setup** offers **Check machine** and **Run maintenance**
+(check setup, apply supported node/connection fixes, and recheck). Both ignore the
+selected repository. Machine findings appear in **Diagnostics**. Repository checks
+and repairs show results inline under the folder controls or the clicked row.
 **Check only** is read-only. Healthy checks and repair hints live under **Show
 details**. The **Repository** section shows registration status and a confirmed
 **Enable repository** or **Disable repository** action, depending on current status.
 Enabled registration stays green rather than disappearing with the global notice;
 dispatcher, PATH and bypass problems are shown separately. Installation/removal
-live in the visible **Cargo dispatcher** section above Repository, with their
+live in the visible **Cargo dispatcher** section in Machine setup, with their
 existing confirmations and an explanation of their machine-wide scope.
 
 **Build placement (rustc wrapper)** schedules eligible compiler jobs. It does
@@ -104,7 +104,7 @@ approval; the selected worktree's state is shown separately. Supported `build`,
 `check`, `test` and `clippy` invocations run on the coordinator and fail without
 local fallback if it cannot build. See [DESIGN](../docs/DESIGN.md#repository-scoped-cargo-routing).
 Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
-changing the selected folder clears previous check results.
+changing the selected folder clears previous repository check results.
 
 Machines opens with connected peers, compatible available remote slots, serving
 jobs and offline peers, followed by the farm map by default. **Hide farm map**
@@ -298,13 +298,9 @@ Pages use compact theme-aware cards and quieter secondary metadata. Overview
 keeps readiness and its live chart visible at the minimum 640×520 size. Machines
 prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
-**Cargo routing**, **Cache**, and **Startup**. Appearance contains theme, main color
-and window behavior; Builds contains capacity, scheduling, proc-macro input policy and build-report retention guidance. Cargo routing and
-Cache are available only inside Settings. The sidebar and tray list Overview,
-Machines, Activity and Settings. Subtabs wrap in compact windows and remember the
-selected section and unapplied edits during the session. Cargo routing
-groups its three explicit steps with setup diagnostics, and keeps inverse actions
-beside the action they undo. A compact readiness summary and setup-check action stay
+**Machine setup**, **Cache**, **Startup**, and **Updates**. Appearance contains theme, main color
+and window behavior; Builds contains capacity, scheduling, proc-macro input policy and build-report retention guidance. Subtabs wrap in compact windows and remember the
+selected section and unapplied edits during the session. A compact readiness summary and setup-check action stay
 above the fold; verification results sit with their action, and diagnostic findings
 put problems first with severity labels and repair hints. Safety warnings and
 confirmations remain visible; unavailable cache-hit counts are shown as a dash.
@@ -388,8 +384,8 @@ the x86-64 setup; ARM64 portable archives remain manual.
   free space for the full cache, and remove the original manually only after
   confirming the new cache works. This relocates compile results, not farm data,
   sandboxes or other compiler caches.
-- Settings > Cargo routing: three steps (install dispatcher, enable a repository, check
-  routing). Choose a repository/worktree directory with the native folder picker,
+- Install the dispatcher in Settings > Machine setup. In Repositories, choose a
+  repository/worktree directory with the native folder picker,
   or type an absolute path. Install/remove and repository enable/disable require
   confirmation and run on the background worker.
   Windows install prepends user PATH; Unix prints a setup line without editing

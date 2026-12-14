@@ -297,9 +297,19 @@ fn maintenance_completion_retains_report_and_refreshes_snapshot_once() {
         })))
         .unwrap();
     assert!(state.tick(false, false));
-    assert!(state.checked && state.routing.is_some());
-    assert!(state.maintenance_message.contains("2 fixes applied"));
-    assert!(state.maintenance_message.contains("1 repairs failed"));
+    assert!(state.machine_checks.checked && state.routing.is_none());
+    assert!(
+        state
+            .machine_checks
+            .maintenance_message
+            .contains("2 fixes applied")
+    );
+    assert!(
+        state
+            .machine_checks
+            .maintenance_message
+            .contains("1 repairs failed")
+    );
     assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     assert!(requests.try_recv().is_err());
 }
@@ -307,17 +317,22 @@ fn maintenance_completion_retains_report_and_refreshes_snapshot_once() {
 #[test]
 fn maintenance_failure_clears_stale_success_and_running_message() {
     let (mut state, requests, replies) = State::for_test();
-    state.checked = true;
+    state.machine_checks.checked = true;
     state.send(Request::Maintenance(None));
     assert!(matches!(
         requests.try_recv(),
         Ok(Request::Maintenance(None))
     ));
-    state.maintenance_message = "Running maintenance…".into();
+    state.machine_checks.maintenance_message = "Running maintenance…".into();
     replies.send(Err(Failure::Maintenance)).unwrap();
     assert!(state.tick(false, false));
-    assert!(!state.busy && !state.checked);
-    assert!(state.maintenance_message.contains("Could not finish"));
+    assert!(!state.busy && !state.machine_checks.checked);
+    assert!(
+        state
+            .machine_checks
+            .maintenance_message
+            .contains("Could not finish")
+    );
 }
 
 #[test]
@@ -345,11 +360,26 @@ fn blocked_maintenance_preserves_checks_and_reports_no_changes_without_refresh()
         .unwrap();
     assert!(state.tick(false, false));
     assert!(!state.busy);
-    assert!(state.checked && state.routing.is_some());
-    assert_eq!(state.findings.len(), 1);
-    assert!(state.maintenance_message.contains("Maintenance stopped"));
-    assert!(state.maintenance_message.contains("no changes made"));
-    assert!(!state.maintenance_message.contains("complete"));
+    assert!(state.machine_checks.checked && state.routing.is_none());
+    assert_eq!(state.machine_checks.findings.len(), 1);
+    assert!(
+        state
+            .machine_checks
+            .maintenance_message
+            .contains("Maintenance stopped")
+    );
+    assert!(
+        state
+            .machine_checks
+            .maintenance_message
+            .contains("no changes made")
+    );
+    assert!(
+        !state
+            .machine_checks
+            .maintenance_message
+            .contains("complete")
+    );
     assert!(requests.try_recv().is_err());
 }
 
@@ -950,8 +980,8 @@ fn machine_test_failure_after_background_reply_clears_only_running_indicator() {
     state
         .machine_tests
         .insert(previous, (crabfarm::proto::MachineTestOutcome::Passed, 500));
-    state.checked = true;
-    state.maintenance_message = "existing checks".into();
+    state.machine_checks.checked = true;
+    state.machine_checks.maintenance_message = "existing checks".into();
     state.tick_at(true, false, now + Duration::from_secs(3));
     events.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(state.try_send(Request::MachineTest {
@@ -984,8 +1014,8 @@ fn machine_test_failure_after_background_reply_clears_only_running_indicator() {
     );
     assert!(state.snapshot.is_some());
     assert!(state.machine_tests.contains_key(&previous));
-    assert!(state.checked);
-    assert_eq!(state.maintenance_message, "existing checks");
+    assert!(state.machine_checks.checked);
+    assert_eq!(state.machine_checks.maintenance_message, "existing checks");
 }
 
 #[test]

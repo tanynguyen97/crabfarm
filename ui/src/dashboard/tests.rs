@@ -153,7 +153,7 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
             .unwrap()
     };
     assert!(heading_index("Choose a repository") < heading_index("claude-code-mux"));
-    assert!(heading_index("claude-code-mux") < heading_index("Cargo dispatcher"));
+    assert!(!page_text(&ui).contains("Cargo dispatcher"));
     assert!(ui.project.is_empty());
     assert!(!page_text(&ui).contains("Selected"));
     assert!(requests.try_recv().is_err());
@@ -218,7 +218,7 @@ fn repository_row_checks_and_repairs_use_the_clicked_path() {
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.project = "different-repository".into();
-        ui.state.checked = true;
+        ui.state.repository_checks.checked = true;
         ui.state.routing = Some(repository_status(true));
         ui.rebuild();
         let (action, enabled) = repository_row_action(&ui, 0, label);
@@ -231,8 +231,9 @@ fn repository_row_checks_and_repairs_use_the_clicked_path() {
             _ => panic!("card action queued the wrong request"),
         }
         assert_eq!(ui.project, view::display_path(&path));
-        assert!(!ui.state.checked && ui.state.routing.is_none());
-        assert!(page_text(&ui).contains("Diagnostics"));
+        assert!(!ui.state.repository_checks.checked && ui.state.routing.is_none());
+        assert!(!page_text(&ui).contains("Diagnostics"));
+        assert!(page_text(&ui).contains(ui.state.check_progress(true).unwrap()));
         assert!(ui.state.busy);
         let _ = ui.update(Message::Act(action));
         assert!(
@@ -568,10 +569,10 @@ fn diagnostics_restore_attention_summary_and_human_severity_labels() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Settings;
-    ui.settings_section = SettingsSection::CargoRouting;
-    ui.state.checked = true;
+    ui.settings_section = SettingsSection::MachineSetup;
+    ui.state.machine_checks.checked = true;
     ui.diagnostic_details = true;
-    ui.state.findings = vec![
+    ui.state.machine_checks.findings = vec![
         Finding {
             level: Level::Ok,
             text: "Healthy".into(),
@@ -650,6 +651,7 @@ fn every_page_composes_without_farm_operations() {
     let headings = [
         "Appearance",
         "Node capacity",
+        "Cargo dispatcher",
         "Cache settings",
         "Startup at sign-in",
         "Software updates",
@@ -1030,9 +1032,9 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
 fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
     use crabfarm::doctor::{Finding, Level};
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Repositories;
-    ui.settings_section = SettingsSection::CargoRouting;
-    ui.state.findings = vec![Finding {
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::MachineSetup;
+    ui.state.machine_checks.findings = vec![Finding {
         level: Level::Ok,
         text: "Healthy internal check".into(),
         hint: Some("Verbose internal hint".into()),
@@ -1052,7 +1054,7 @@ fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
             _ => None,
         })
         .flatten()
-        .filter(|(_, a, _)| matches!(a, Action::Diagnostics))
+        .filter(|(_, a, _)| matches!(a, Action::CheckMachine))
         .count();
     assert_eq!(checks, 1, "checks must not be repeated on the page");
     assert!(requests.try_recv().is_err());
@@ -1062,6 +1064,22 @@ fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
 fn maintenance_queues_one_operation_and_checks_use_the_selected_repository() {
     let (mut ui, requests) = fixture();
     ui.project = "O:/trusted-repository".into();
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::MachineSetup,
+    )));
+    let _ = ui.update(Message::Act(Action::CheckMachine));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Diagnostics(None))
+    ));
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::MaintainMachine));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::Maintenance(None))
+    ));
+    ui.state.busy = false;
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Repositories)));
     let _ = ui.update(Message::Act(Action::Maintenance));
     assert!(
         matches!(requests.try_recv(), Ok(Request::Maintenance(Some(path))) if path == std::path::Path::new("O:/trusted-repository"))
@@ -1079,25 +1097,25 @@ fn maintenance_queues_one_operation_and_checks_use_the_selected_repository() {
 #[test]
 fn changing_repository_clears_previous_readiness_and_findings() {
     let (mut ui, requests) = fixture();
-    ui.state.checked = true;
+    ui.state.repository_checks.checked = true;
     ui.state.routing = Some(Default::default());
-    ui.state.maintenance_message = "Checks passed".into();
+    ui.state.repository_checks.maintenance_message = "Checks passed".into();
     let _ = ui.update(Message::Input(
         Input::Project,
         Zeroizing::new("O:/another-repository".into()),
     ));
-    assert!(!ui.state.checked);
+    assert!(!ui.state.repository_checks.checked);
     assert!(ui.state.routing.is_none());
-    assert!(ui.state.maintenance_message.is_empty());
+    assert!(ui.state.repository_checks.maintenance_message.is_empty());
     assert!(requests.try_recv().is_err());
 }
 
 #[test]
-fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
+fn dispatcher_controls_are_visible_only_in_machine_settings() {
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Repositories;
-    ui.state.checked = true;
-    ui.settings_section = SettingsSection::CargoRouting;
+    ui.state.tab = Tab::Settings;
+    ui.state.machine_checks.checked = true;
+    ui.settings_section = SettingsSection::MachineSetup;
     ui.rebuild();
     assert!(!page_text(&ui).contains("Advanced controls"));
     let dispatcher = ui
@@ -1109,11 +1127,11 @@ fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
             )
         })
         .expect("dispatcher controls need a visible section");
-    let repository = ui
-        .blocks
-        .iter()
-        .position(|block| matches!(block, Block::Input(Input::Project, _)))
-        .unwrap();
+    assert!(
+        !ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::Input(Input::Project, _)))
+    );
     let checks = ui
         .blocks
         .iter()
@@ -1123,7 +1141,7 @@ fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
             )
         })
         .unwrap();
-    assert!(repository < dispatcher);
+    assert!(dispatcher < checks);
     for install in [true, false] {
         let (index, enabled) = ui.blocks.iter().enumerate().find_map(|(index, block)| match block {
             Block::Buttons(actions) => actions.iter().find_map(|(_, action, enabled)| {
@@ -1140,9 +1158,9 @@ fn dispatcher_controls_are_visible_in_their_own_section_after_repository() {
 #[test]
 fn diagnostic_details_expand_without_hiding_dispatcher_controls_or_backend_operations() {
     let (mut ui, requests) = fixture();
-    ui.state.tab = Tab::Repositories;
-    ui.state.checked = true;
-    ui.settings_section = SettingsSection::CargoRouting;
+    ui.state.tab = Tab::Settings;
+    ui.state.machine_checks.checked = true;
+    ui.settings_section = SettingsSection::MachineSetup;
     ui.rebuild();
     let routing_controls = |ui: &Dashboard| {
         ui.blocks.iter().any(|block| {
@@ -2605,8 +2623,7 @@ fn remote_repository_does_not_offer_wrapper_compile_probes() {
 fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
-    ui.state.checked = true;
-    ui.settings_section = SettingsSection::CargoRouting;
+    ui.state.repository_checks.checked = true;
     ui.project = "fixture-repository".into();
     for registered in [false, true] {
         for details in [false, true] {
@@ -2645,7 +2662,7 @@ fn repository_controls_are_visible_contextual_and_stay_in_repository_section() {
                 .position(|block| {
                     matches!(
                         block,
-                        Block::Text { content, .. } if content.text() == "Diagnostics"
+                        Block::Text { content, .. } if content.text() == "Saved repositories"
                     )
                 })
                 .unwrap();
@@ -2660,7 +2677,6 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
     let (state, requests, replies) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());
     ui.state.tab = Tab::Repositories;
-    ui.settings_section = SettingsSection::CargoRouting;
     ui.project = "fixture-repository".into();
     ui.state.routing = Some(repository_status(false));
     let _ = ui.update(Message::Act(Action::RouteEnable(true)));
@@ -2682,9 +2698,7 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
     let _ = ui.update(Message::Act(Action::SettingsSection(
         SettingsSection::Appearance,
     )));
-    let _ = ui.update(Message::Act(Action::SettingsSection(
-        SettingsSection::CargoRouting,
-    )));
+    let _ = ui.update(Message::Act(Action::Tab(Tab::Repositories)));
     assert!(ui.blocks.iter().any(|block| matches!(block,
         Block::Text { content, success: true, .. } if content.text().contains("Repository route enabled")
     )));
@@ -2714,7 +2728,6 @@ fn confirmed_repository_enable_keeps_green_status_without_a_global_notice() {
 fn repository_controls_require_known_status_and_are_disabled_while_busy() {
     let (mut ui, _) = fixture();
     ui.state.tab = Tab::Repositories;
-    ui.settings_section = SettingsSection::CargoRouting;
     ui.project = "fixture-repository".into();
     for status in [None, Some(Default::default())] {
         ui.state.routing = status;
@@ -2735,11 +2748,10 @@ fn repository_controls_require_known_status_and_are_disabled_while_busy() {
 
 #[test]
 fn repository_routing_warning_follows_repository_coverage_on_status_pages() {
-    for tab in [Tab::Overview, Tab::Activity, Tab::Settings] {
+    for tab in [Tab::Overview, Tab::Activity, Tab::Repositories] {
         let (mut ui, _requests) = fixture();
         ui.project = "fixture-repository".into();
         ui.state.tab = tab;
-        ui.settings_section = SettingsSection::CargoRouting;
         for registered in [true, false] {
             ui.state.routing = Some(repository_status(registered));
             ui.rebuild();
@@ -2748,12 +2760,6 @@ fn repository_routing_warning_follows_repository_coverage_on_status_pages() {
                 !registered,
                 "coverage warning must reflect registration"
             );
-            if tab == Tab::Settings {
-                assert!(
-                    matches!(ui.blocks[1], Block::SettingsNavigation),
-                    "repository notices must follow the pinned settings navigation"
-                );
-            }
         }
     }
 }

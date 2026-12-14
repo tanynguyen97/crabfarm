@@ -87,11 +87,6 @@ impl Dashboard {
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
-        let issues = s
-            .findings
-            .iter()
-            .filter(|f| f.level >= crabfarm::doctor::Level::Warn)
-            .count();
         heading(b, "Repository Cargo dispatch");
         note(
             b,
@@ -104,13 +99,9 @@ impl Dashboard {
             vec![
                 ("Choose folder…", Action::Browse, enabled),
                 (
-                    if self.selected_repository().is_some() {
-                        "Check & remember"
-                    } else {
-                        "Check machine"
-                    },
+                    "Check & remember",
                     Action::Diagnostics,
-                    enabled,
+                    enabled && self.selected_repository().is_some(),
                 ),
             ],
         );
@@ -119,6 +110,14 @@ impl Dashboard {
             "Choose a trusted Git folder or paste its path. Checking saves it here without changing project files.",
         );
         if self.selected_repository().is_some() {
+            buttons(b, vec![("Set up & repair", Action::Maintenance, enabled)]);
+            note(
+                b,
+                "Repair enables this repository and all its worktrees and installs a missing dispatcher, updating user PATH on Windows. Only repair trusted folders.",
+            );
+            if self.checked_row.is_none() {
+                self.compose_check_results(b, true);
+            }
             match &s.routing {
                 Some(route) if route.common_dir.is_some() => {
                     note(
@@ -201,11 +200,7 @@ impl Dashboard {
                 ),
             }
         }
-        if matches!(s.tab, crate::model::Tab::Repositories) {
-            self.compose_inventory(b);
-        }
-        self.compose_repository_setup(b, issues);
-        self.compose_diagnostics(b, issues);
+        self.compose_inventory(b);
     }
 
     fn compose_remote_build(&self, b: &mut Vec<Block>, route: &crabfarm::route::Status) {
@@ -282,19 +277,23 @@ impl Dashboard {
         );
     }
 
-    fn compose_diagnostics(&self, b: &mut Vec<Block>, issues: usize) {
+    fn compose_check_results(&self, b: &mut Vec<Block>, repository: bool) {
         use crabfarm::doctor::Level;
-        let s = &self.state;
-        let progress = s.check_progress();
+        let s = if repository {
+            &self.state.repository_checks
+        } else {
+            &self.state.machine_checks
+        };
+        let progress = self.state.check_progress(repository);
         if progress.is_none() && !s.checked && s.maintenance_message.is_empty() {
             return;
         }
-        heading(b, "Diagnostics");
+        let issues = s.issues();
         if let Some(message) = progress {
             note(b, message);
             return;
         }
-        if !s.maintenance_message.is_empty() {
+        if repository && !s.maintenance_message.is_empty() {
             note(b, &s.maintenance_message);
         }
         if !s.checked {
@@ -327,7 +326,7 @@ impl Dashboard {
                 note(b, hint);
             }
         }
-        if self.diagnostic_details {
+        if self.diagnostic_details && !repository {
             note(
                 b,
                 "Checks use this app's PATH. Terminal aliases and IDE Cargo paths may differ. Share a secret-free report with crabfarm doctor --dump. Startup controls are under Settings.",
@@ -521,6 +520,9 @@ impl Dashboard {
                     ),
                 ],
             );
+            if self.checked_row.as_ref() == Some(&repository.path) {
+                self.compose_check_results(b, true);
+            }
             if let Some((_, message)) = s
                 .repository_tests
                 .iter()
@@ -537,20 +539,17 @@ impl Dashboard {
         }
     }
 
-    fn compose_repository_setup(&self, b: &mut Vec<Block>, issues: usize) {
+    pub(in crate::dashboard) fn compose_machine_setup(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
-        let route_attention = self.selected_repository().is_some()
-            && s.routing.as_ref().is_some_and(|r| {
-                !r.installed || !r.on_path || !r.registered || r.bypassed || r.common_dir.is_none()
-            });
+        let checks = &s.machine_checks;
         heading(
             b,
-            if s.check_progress().is_some() {
+            if s.check_progress(false).is_some() {
                 "Checks running"
-            } else if !s.checked {
+            } else if !checks.checked {
                 "Keep your setup ready"
-            } else if issues > 0 || route_attention {
+            } else if checks.issues() > 0 {
                 "Setup needs attention"
             } else {
                 "Checks passed"
@@ -558,30 +557,20 @@ impl Dashboard {
         );
         note(
             b,
-            if self.selected_repository().is_some() {
-                "Repair enables the folder above and all its worktrees. It installs a missing dispatcher, updating user PATH on Windows. Only repair repositories you trust."
-            } else {
-                "Run maintenance to apply supported fixes and verify machine setup."
-            },
+            "Check this machine without making changes. Maintenance also starts the farm node if needed and clears temporary connection delays.",
         );
         buttons(
             b,
-            vec![(
-                if s.busy {
-                    "Working…"
-                } else if self.selected_repository().is_some() {
-                    "Set up & repair"
-                } else {
-                    "Run maintenance"
-                },
-                Action::Maintenance,
-                enabled,
-            )],
+            vec![
+                ("Check machine", Action::CheckMachine, enabled),
+                ("Run maintenance", Action::MaintainMachine, enabled),
+            ],
         );
-        note(
-            b,
-            "Starts the farm node if needed and clears temporary connection delays.",
-        );
+        if let Some(progress) = s.check_progress(false) {
+            note(b, progress);
+        } else if !checks.maintenance_message.is_empty() {
+            note(b, &checks.maintenance_message);
+        }
         if s.snapshot
             .as_ref()
             .is_some_and(|snapshot| !snapshot.in_farm)
@@ -609,6 +598,9 @@ impl Dashboard {
                 ),
             ],
         );
+        if !s.dispatcher_message.is_empty() {
+            note(b, &s.dispatcher_message);
+        }
         note(
             b,
             if cfg!(windows) {
@@ -617,5 +609,9 @@ impl Dashboard {
                 "After installation, add the dispatcher to your shell PATH using the printed instructions."
             },
         );
+        if checks.checked && s.check_progress(false).is_none() {
+            heading(b, "Diagnostics");
+            self.compose_check_results(b, false);
+        }
     }
 }

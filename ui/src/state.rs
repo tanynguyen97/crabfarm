@@ -40,13 +40,35 @@ pub enum Confirmation {
 
 #[derive(Clone, Copy)]
 enum RequestContext {
-    Foreground { invite_generation: Option<u64> },
-    SetupCheck(&'static str),
+    Foreground {
+        invite_generation: Option<u64>,
+    },
+    SetupCheck {
+        message: &'static str,
+        repository: bool,
+    },
+    Dispatcher,
     Status,
     Cache,
     AppearanceSave,
     RoutingStatus(u64),
     CoordinatorCheck(u64),
+}
+
+#[derive(Default)]
+pub struct CheckReport {
+    pub findings: Vec<crabfarm::doctor::Finding>,
+    pub checked: bool,
+    pub maintenance_message: String,
+}
+
+impl CheckReport {
+    pub fn issues(&self) -> usize {
+        self.findings
+            .iter()
+            .filter(|finding| finding.level >= crabfarm::doctor::Level::Warn)
+            .count()
+    }
 }
 
 pub struct State {
@@ -74,9 +96,9 @@ pub struct State {
     /// When the cache was last scanned; `None` means never, so opening the
     /// page measures it at once instead of waiting for the next interval.
     cache_sampled_at: Option<Instant>,
-    pub findings: Vec<crabfarm::doctor::Finding>,
-    pub checked: bool,
-    pub maintenance_message: String,
+    pub machine_checks: CheckReport,
+    pub repository_checks: CheckReport,
+    pub dispatcher_message: String,
     pub busy: bool,
     pub message: String,
     status_expires: Option<Instant>,
@@ -182,9 +204,9 @@ impl State {
             snapshot: None,
             cache: None,
             cache_sampled_at: None,
-            findings: vec![],
-            checked: false,
-            maintenance_message: String::new(),
+            machine_checks: CheckReport::default(),
+            repository_checks: CheckReport::default(),
+            dispatcher_message: String::new(),
             busy: false,
             message: String::new(),
             status_expires: None,
@@ -233,9 +255,12 @@ impl State {
         self.routing_pending || self.routing_poll
     }
 
-    pub fn check_progress(&self) -> Option<&'static str> {
+    pub fn check_progress(&self, for_repository: bool) -> Option<&'static str> {
         self.requests.iter().find_map(|context| match context {
-            RequestContext::SetupCheck(message) => Some(*message),
+            RequestContext::SetupCheck {
+                message,
+                repository,
+            } if *repository == for_repository => Some(*message),
             _ => None,
         })
     }
@@ -249,11 +274,9 @@ impl State {
         self.routing_pending = self.worker_available && self.routing_repository.is_some();
     }
 
-    pub fn reset_checks(&mut self) {
-        self.checked = false;
+    fn reset_checks(&mut self) {
         self.routing = None;
-        self.findings.clear();
-        self.maintenance_message.clear();
+        self.repository_checks = CheckReport::default();
     }
 
     pub(crate) fn set_message(&mut self, message: impl Into<String>, now: Instant) {
@@ -307,6 +330,11 @@ impl State {
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
         let coordinator_check = matches!(request, Request::CheckCoordinator { .. });
+        let dispatcher = matches!(request, Request::RouteInstall(_));
+        let repository = matches!(
+            request,
+            Request::Diagnostics(Some(_)) | Request::Maintenance(Some(_))
+        );
         let check_progress = match request {
             Request::Diagnostics(_) => Some("Checking setup…"),
             Request::Maintenance(_) => Some("Running maintenance…"),
@@ -336,7 +364,13 @@ impl State {
                     self.busy = true;
                     self.enabling_routing = enabling_routing;
                     if let Some(progress) = check_progress {
-                        RequestContext::SetupCheck(progress)
+                        RequestContext::SetupCheck {
+                            message: progress,
+                            repository,
+                        }
+                    } else if dispatcher {
+                        self.dispatcher_message = "Updating dispatcher…".into();
+                        RequestContext::Dispatcher
                     } else if coordinator_check {
                         self.coordinator_check = None;
                         RequestContext::CoordinatorCheck(self.routing_generation)
@@ -446,6 +480,18 @@ impl State {
                 self.last_poll = now;
             }
             let accept_invite = matches!(context, RequestContext::Foreground { invite_generation: Some(generation) } if generation == self.dialog_generation);
+            let repository_check = matches!(
+                context,
+                RequestContext::SetupCheck {
+                    repository: true,
+                    ..
+                }
+            );
+            let report = if repository_check {
+                &mut self.repository_checks
+            } else {
+                &mut self.machine_checks
+            };
             match reply {
                 Err(Failure::RepositoryTest) => {
                     let message = "Repository test failed, timed out, or could not clean up. Check the installed compiler, library target, offline dependencies and node status. No remote success was recorded.";
@@ -520,8 +566,10 @@ impl State {
                 }
                 Ok(Reply::RouteMessage(message)) => {
                     self.reset_checks();
+                    self.machine_checks = CheckReport::default();
+                    self.dispatcher_message.clone_from(&message);
                     self.set_message(message, now);
-                    self.routing = None;
+                    self.routing_pending = self.routing_repository.is_some();
                 }
                 Ok(Reply::Snapshot(s)) => {
                     let try_start = self.auto_start_node && !self.busy && self.dialog.is_none();
@@ -587,24 +635,30 @@ impl State {
                 }
                 Ok(Reply::Message(message)) => self.set_message(message, now),
                 Ok(Reply::Diagnostics { findings, routing }) => {
-                    self.findings = findings;
-                    self.routing = routing;
-                    self.checked = true;
-                    self.maintenance_message = "Checks complete. No changes made.".into();
+                    report.findings = findings;
+                    if repository_check {
+                        self.routing = routing;
+                    }
+                    report.checked = true;
+                    report.maintenance_message = "Checks complete. No changes made.".into();
                 }
                 Ok(Reply::Maintenance(result)) => {
-                    self.findings = result.findings;
-                    self.routing = result.routing;
-                    self.checked = true;
+                    report.findings = result.findings;
+                    if repository_check {
+                        self.routing = result.routing;
+                    }
+                    report.checked = true;
                     if result.blocked {
-                        self.maintenance_message = "Maintenance stopped · another Crabfarm install is on PATH · no changes made. See setup details.".into();
-                        self.set_error_message(self.maintenance_message.clone(), now);
+                        report.maintenance_message = "Maintenance stopped · another Crabfarm install is on PATH · no changes made. See setup details.".into();
+                        let message = report.maintenance_message.clone();
+                        self.set_error_message(message, now);
                     } else {
-                        self.maintenance_message = format!(
+                        report.maintenance_message = format!(
                             "Maintenance complete · {} fixes applied · {} repairs failed",
                             result.repaired, result.failed
                         );
-                        self.set_message(self.maintenance_message.clone(), now);
+                        let message = report.maintenance_message.clone();
+                        self.set_message(message, now);
                         self.send(Request::Snapshot);
                     }
                 }
@@ -658,10 +712,29 @@ impl State {
                 }
                 Err(Failure::RouteEnable) => {
                     self.enabling_routing = false;
-                    self.set_error_message(
-                        "Could not update repository routing. Check that the repository is available and Crabfarm's data folder is writable, then retry.",
-                        now,
-                    );
+                    let message = "Could not update repository routing. Check that the repository is available and Crabfarm's data folder is writable, then retry.";
+                    self.repository_checks = CheckReport {
+                        maintenance_message: message.into(),
+                        ..Default::default()
+                    };
+                    self.set_error_message(message, now);
+                }
+                Err(Failure::Maintenance | Failure::Diagnostics) => {
+                    *report = CheckReport::default();
+                    if repository_check {
+                        self.routing = None;
+                    }
+                    report.maintenance_message = if repository_check {
+                        "Could not finish. Check the repository folder and Crabfarm installation, then retry."
+                    } else {
+                        "Could not finish. Check the Crabfarm installation, then retry."
+                    }.into();
+                    let message = report.maintenance_message.clone();
+                    self.set_error_message(message, now);
+                }
+                Err(_) if matches!(context, RequestContext::Dispatcher) => {
+                    self.dispatcher_message = "Could not update the Cargo dispatcher. Check the Crabfarm installation and retry.".into();
+                    self.set_error_message(self.dispatcher_message.clone(), now);
                 }
                 Err(failure) => {
                     if cache_poll {
@@ -685,11 +758,6 @@ impl State {
                     );
                     if matches!(failure, Failure::CacheLocation) {
                         self.set_error_message("Cache folder change failed. Stop the node and choose an empty, writable folder outside the current cache and node data. The original cache and saved location are unchanged; the destination may contain a verified copy.", now);
-                    }
-                    if matches!(failure, Failure::Maintenance | Failure::Diagnostics) {
-                        self.reset_checks();
-                        self.maintenance_message = "Could not finish. Check the repository folder and Crabfarm installation, then retry.".into();
-                        self.set_error_message(self.maintenance_message.clone(), now);
                     }
                     if matches!(failure, Failure::JoinFarm) {
                         self.snapshot = None;

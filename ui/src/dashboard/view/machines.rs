@@ -65,7 +65,7 @@ impl Dashboard {
                 b,
                 vec![(
                     "Check setup",
-                    Action::SettingsSection(SettingsSection::CargoRouting),
+                    Action::SettingsSection(SettingsSection::MachineSetup),
                     true,
                 )],
             );

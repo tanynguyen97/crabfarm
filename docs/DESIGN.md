@@ -461,13 +461,13 @@ self-host compiler routing; it does not cache successful gates or skip tests.
 ## Desktop companion (development)
 
 Repositories is a top-level tab immediately after Machines; repository selection,
-maintenance, dispatcher controls and setup checks live there rather than Settings.
+routing, checks and repair live there. Machine-wide controls live in Settings > Machine setup.
 Management persists checked Git repositories in a private machine-home inventory,
 deduplicated by canonical Git common directory, and imports existing CLI routing
 registrations. Disabled entries remain remembered; unavailable paths are labeled
 without silently changing their registrations. The inventory refreshes with status.
 The folder picker comes first. Check & remember (or Enter with a path) runs
-repository diagnostics; an empty path offers a machine check instead. Saved
+repository diagnostics; an empty path disables Check & remember. Saved
 repositories can be filtered by registration or availability. Unavailable paths
 retain their enabled/disabled status, and filtered actions use the original
 inventory index. One shared list shows selectable names and absolute paths,
@@ -482,7 +482,7 @@ all row actions are disabled while foreground work is busy. Set up & repair has
 the same dispatcher/PATH and repository-registration effects explained below.
 Windows verbatim drive/UNC prefixes are normalized for display and the folder/selection
 input only; canonical persisted identities are unchanged. Repository selection
-and routing controls precede machine-wide maintenance and dispatcher settings.
+and routing controls precede the saved inventory.
 Inventory counts distinguish enabled registrations from unavailable locations;
 disabled probe controls explain how to enable routing or select an existing path.
 Each available enabled repository offers explicit confirmed Cargo checks
@@ -671,7 +671,7 @@ in the file manager; unavailable live hit counts show a dash rather than a
 fabricated zero. The main navigation and tray expose only Overview, Machines,
 Activity and Settings. Settings has a wrapping subtab navigation beneath its heading:
 Appearance (theme, main color and window behavior), Builds (capacity and scheduling),
-Cargo routing (maintenance and optional repository setup), Cache (policy, storage,
+Machine setup (checks, maintenance and Cargo dispatcher), Cache (policy, storage,
 reuse and clearing), and Startup (sign-in controls). Appearance is the initial
 subtab; the selected subtab and unapplied edits survive navigation within the session.
 The Settings heading and subtab navigation stay fixed above the scrolling section
@@ -679,11 +679,11 @@ content, so switching between sections of different heights does not move them.
 Subtabs follow the heading directly, without a description line, to keep the header compact.
 Status refreshes preserve the section content's scroll position. Subtab navigation
 stays available while work is busy and is blocked by modal dialogs.
-Overview's setup shortcut opens Settings > Cargo routing directly.
-Cargo routing has a single primary Run maintenance action that gathers checks,
+Overview's setup shortcut opens Settings > Machine setup directly.
+Check machine and Run maintenance ignore the repository selection. Run maintenance gathers checks,
 starts a stopped farm node when an identity exists, clears a temporary unresponsive
 marker only when the node answers, and gathers fresh checks after repairs.
-Selecting a repository changes the action to Set up & repair: that explicit opt-in
+Repositories offers Set up & repair for a selected folder or saved row: that explicit opt-in
 also installs a missing Cargo dispatcher and enables the selected Git repository
 and all its worktrees. The page explains these changes before the action, including
 Windows user PATH changes and required terminal/app restarts. Invalid repository
@@ -698,27 +698,25 @@ Maintenance never creates or joins a farm, stops an unresponsive node, changes
 startup settings, rewrites project configuration, or clears compile caches.
 Missing farm membership links to the existing create/join dialog. Startup controls
 remain under Settings, including repair of a stale startup entry.
-The Diagnostics card stays hidden until a check or maintenance run starts. It
-shows progress, then the outcome and any remaining problems or warnings. Show
-details expands healthy checks and repair hints within the same card. Choosing
-another folder clears the report. The Repository section keeps the selected path,
+Machine setup shows progress and outcomes beside the initiating controls. Its
+Diagnostics card shows findings after a machine check or maintenance run.
+Repository checks and repairs show progress, outcomes and findings inline under
+the folder controls or the clicked row. Show details expands healthy checks and
+repair hints. Changing folders clears only repository results.
+The Repository section keeps the selected path,
 registration status and confirmed enable/disable action together. Only enabled
 repositories show Disable repository; unregistered repositories show Enable
 repository. Unknown or invalid repository status does not offer a mutation.
 Enabled registration remains visible in green after confirmation and navigation,
 independently of the expiring global notice; dispatcher/PATH/bypass warnings remain
 separate so registration never falsely implies that routing is active.
-Changing the selected folder clears the old repository status. Check results are
-grouped separately below the repository controls. Only dispatcher installation
-and removal live in a visible Cargo dispatcher section between maintenance and
-Repository. Both buttons remain available without expanding controls and retain
+Changing the selected folder clears the old repository status. Dispatcher installation
+and removal live in the Cargo dispatcher card in Machine setup. Both buttons remain available without expanding controls and retain
 their existing confirmations. The section explains that dispatcher installation
 is machine-wide, while repository registration is separate, and removing the
 dispatcher leaves repository registrations saved. There is no Advanced controls
 section.
-Check only performs the same selected-project diagnosis without repairs. Diagnostics
-are part of this page, not a separate navigation or tray tab. Changing the selected
-folder invalidates prior results. Failed maintenance clears stale readiness and
+Check only performs the same selected-project diagnosis without repairs. Failed maintenance clears stale readiness and
 reports a classified retry message; individual repair failures remain in the fresh
 report without exposing backend error text. Backend maintenance belongs to
 `crabfarm-management::doctor`, with injectable orchestration tests.
