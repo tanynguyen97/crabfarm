@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.0
+
 - Route ordinary Cargo build, check, test and clippy commands to a chosen
   Remote Build coordinator per repository, with no local build fallback.
 - Give local incremental library artifact verification time to finish under
