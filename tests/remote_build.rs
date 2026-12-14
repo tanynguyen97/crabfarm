@@ -156,7 +156,9 @@ fn workflows(client: &Path, root: &Path, rustc: &Path, cfg: &mut Config) {
     assert!(actual.status.success());
     assert_eq!(actual.stdout, run(&direct).stdout);
     let pdb = fs::read(root.join("target/debug/sample.pdb")).unwrap();
-    let source = main.to_string_lossy().replace('/', "\\");
+    let source = fs::canonicalize(&main).unwrap();
+    let source = source.to_string_lossy().replace('/', "\\");
+    let source = source.strip_prefix(r"\\?\").unwrap_or(&source).to_owned();
     assert!(
         pdb.windows(source.len())
             .any(|s| s.eq_ignore_ascii_case(source.as_bytes())),
@@ -685,11 +687,17 @@ async fn complete_remote_cargo_session() {
     fs::write(member.join("src/main.rs"), "fn main() {\n let x = ;\n}\n").unwrap();
     let (code, stderr) = remote(&client, &member, &["check"]);
     assert_eq!(code, 101, "{stderr}");
+    let expected = fs::canonicalize(member.join("src").join("main.rs")).unwrap();
+    let expected = expected.to_string_lossy().replace('/', "\\");
+    let expected = expected
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&expected)
+        .to_owned();
     assert!(
-        stderr.replace('/', "\\").contains(&format!(
-            "{}:2:",
-            member.join("src").join("main.rs").display()
-        )),
+        stderr
+            .replace('/', "\\")
+            .to_lowercase()
+            .contains(&format!("{}:2:", expected.to_lowercase())),
         "{stderr}"
     );
     cfg.local_only.push(member.to_str().unwrap().into());
