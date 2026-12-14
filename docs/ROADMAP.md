@@ -207,6 +207,26 @@ runs with its declared dependencies and requested symbols resolve client source.
 
 ### 5. Route ordinary Cargo commands
 
+**Status: Done.** The physical Acer-to-Legion gate passed on 2026-12-14 over
+the SSH tunnel. Evidence: `O:/CodingCache/crabfarm-validation/m5-20261214-134756`.
+The test used revision `8c0257f178921ecccf9d8cee285ed1c772a88064`, Rust
+1.100.0, Windows x64 MSVC, and an isolated Rust fixture with temporary farm
+homes. Windows Job Object lifetime accounting recorded one process per Cargo
+invocation (the dispatcher only), including rejected commands and coordinator
+loss.
+
+| Physical check | Result |
+| --- | --- |
+| Cold and warm `cargo build` | Passed; 2.437 s and 0.969 s. Warm build sent zero source blobs. |
+| `cargo check`, `cargo test`, and `cargo clippy` | Passed; 0.985 s, 1.140 s, and 1.094 s. |
+| Single-file edit and rebuild | Passed; 1.219 s. Returned executable changed its output from `42` to `43`. |
+| Deliberate compiler error | Failed as expected; diagnostic identified the Acer fixture source and line 2. |
+| Unsupported `run`, `--features`, and test-filter invocations | All refused visibly, without local fallback. |
+| Coordinator loss | Failed visibly without local retry. |
+
+The physical run covers an isolated Rust fixture, not the separate full CCM
+product-acceptance gate.
+
 - [x] Select Remote Build with `crabfarm route remote --peer NAME` or the
   desktop repository controls. Report coordinator, waiting, execution and refusal.
 - [x] Windows x64 MSVC loopback gate: `tests/remote_build.rs` runs all four
