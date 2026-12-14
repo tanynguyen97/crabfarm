@@ -59,6 +59,7 @@ pub(super) enum Action {
     Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
+    RouteRemote,
     EnableRepositoryRouting,
     Maintenance,
     RepositoryFilter(RepositoryFilter),
@@ -108,6 +109,7 @@ pub(super) enum Input {
     ServingSlots,
     LocalSlots,
     Project,
+    Coordinator,
     CachePath,
     Search,
     Name,
@@ -246,6 +248,7 @@ pub(crate) struct Dashboard {
     local_slots: Option<String>,
     accepting: Option<bool>,
     project: String,
+    coordinator: String,
     cache_destination: String,
     cache_mode: crabfarm::cache_admin::ChangeMode,
     expanded_repository: Option<std::path::PathBuf>,
@@ -327,6 +330,7 @@ impl Dashboard {
             local_slots: None,
             accepting: None,
             project: String::new(),
+            coordinator: String::new(),
             cache_destination: String::new(),
             cache_mode: crabfarm::cache_admin::ChangeMode::Migrate,
             expanded_repository: None,
@@ -734,6 +738,10 @@ impl Dashboard {
                             }
                             changed = true;
                         }
+                        Input::Coordinator if self.state.dialog.is_none() => {
+                            self.coordinator = value.to_string();
+                            changed = true;
+                        }
                         Input::Project if self.state.dialog.is_none() => {
                             if self.project != value.as_str() {
                                 self.project = value.to_string();
@@ -1123,6 +1131,25 @@ impl Dashboard {
             Action::NodeControl => return self.open_dialog(Dialog::NodeControl),
             Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
             Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
+            Action::RouteRemote => {
+                let peer = self.coordinator.trim();
+                if let Some(path) = self.selected_repository()
+                    && self
+                        .state
+                        .routing
+                        .as_ref()
+                        .is_some_and(|r| r.common_dir.is_some())
+                    && !peer.is_empty()
+                    && self.state.try_send(Request::RouteRemote {
+                        path,
+                        peer: peer.into(),
+                    })
+                {
+                    self.coordinator.clear();
+                    self.state
+                        .set_progress_message("Saving Remote Build coordinator...");
+                }
+            }
             Action::EnableRepositoryRouting => {
                 if self.selected_repository().is_some()
                     && let Some(path) = self

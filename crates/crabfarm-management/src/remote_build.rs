@@ -66,6 +66,10 @@ pub async fn query(peer: &str, id: &str, cancel: bool) -> Result<i32> {
 }
 
 pub async fn submit(peer: &str, options: Options) -> Result<i32> {
+    submit_from(&config::data_dir()?, peer, options).await
+}
+
+pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Result<i32> {
     let Options {
         action,
         release,
@@ -79,8 +83,7 @@ pub async fn submit(peer: &str, options: Options) -> Result<i32> {
         ws::supported_host(),
         "Remote Build profile 1 requires Windows x64 MSVC"
     );
-    let home = config::data_dir()?;
-    let cfg = Config::load(&home)?;
+    let cfg = Config::load(home)?;
     let cwd = std::env::current_dir()?.canonicalize()?;
     let (root, policy) = workspace(&cfg, &cwd)?;
     let profile = if policy.retain {
@@ -102,10 +105,11 @@ pub async fn submit(peer: &str, options: Options) -> Result<i32> {
         bin.as_deref().is_none_or(ws::bin_name),
         "invalid binary name"
     );
-    let mut conn = tokio::time::timeout(Duration::from_secs(30), connect(&home, peer))
+    let mut conn = tokio::time::timeout(Duration::from_secs(30), connect(home, peer))
         .await
         .context("coordinator connection timed out")??;
     conn.send(&Message::RemoteBuildProbe { profile }).await?;
+    eprintln!("Remote Build: waiting for coordinator admission (120s deadline)");
     let ready = tokio::time::timeout(Duration::from_secs(120), conn.recv_max(4096))
         .await
         .context("coordinator did not admit build before deadline")?
@@ -203,6 +207,7 @@ pub async fn submit(peer: &str, options: Options) -> Result<i32> {
             }
         }
         conn.send(&Message::RemoteCargo(request)).await?;
+        eprintln!("Remote Build: waiting for execution");
         let mut artifacts = Vec::new();
         let mut started = false;
         let mut budget = DiagnosticBudget::default();
@@ -214,6 +219,7 @@ pub async fn submit(peer: &str, options: Options) -> Result<i32> {
             {
                 Message::RemoteStarted { id } if !started => {
                     started = true;
+                    eprintln!("Remote Build: running on coordinator");
                     eprintln!("Remote Build ID: {id:032x}");
                 }
                 Message::Stderr { line } => {

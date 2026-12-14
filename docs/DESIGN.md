@@ -1282,9 +1282,26 @@ directory identifies all current/future linked worktrees, even outside the main
 checkout; another clone is independent. Owner-only registrations in
 `cargo-route-repos/<hash>.json` are written atomically with unique temporary
 names. No project config, Git hook or tracked file changes. A moved repository
-needs re-registration. Missing/unreadable registrations mean no opt-in.
+needs re-registration. Missing registrations mean no opt-in. Unreadable or
+malformed records refuse build dispatch rather than risking a local build.
 
-The dispatcher routes built-in build/b, check/c, test/t and clippy through the
+`crabfarm route remote --peer NAME_OR_ID` or **Use Remote Build** in the
+repository settings replaces the ordinary registration with `{common, peer}`.
+Refresh the dispatcher with `route install` before enabling this mode. It
+applies to all worktrees; each still requires explicit Remote Build workspace
+approval. The dispatcher reads `.git` and linked worktree `commondir` pointers
+in process, checks the current and manifest-selected repositories, and submits
+directly using the installation's data home before resolving real Cargo.
+`build/b`, `check/c`, `test/t`, `clippy` accept `--release/-r`, `--bin NAME`
+and `--message-format=json`. Other build invocations (including manifest
+overrides, toolchain selectors and unknown aliases) fail visibly. Version,
+help, listing, metadata, locate-project, tree, clean and fmt remain local.
+Stderr reports coordinator, admission and execution waits, start ID and failures.
+`route enable` restores wrapper routing (including Prefer remote, which permits
+local compilation), `route disable` unregisters, and `CRABFARM_ROUTE=off`
+explicitly bypasses both modes. Absolute paths to real Cargo bypass the shim.
+
+For ordinary wrapper registrations the dispatcher routes build/b, check/c, test/t and clippy through the
 existing Crabfarm Cargo launcher only for an enabled target repository and when
 `CRABFARM_ROUTE` is not `off`. Global options and +toolchain selectors remain
 intact. `--manifest-path` selects the target repository; ambiguous/repeated

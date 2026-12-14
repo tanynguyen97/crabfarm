@@ -128,6 +128,11 @@ fn real_main() -> anyhow::Result<i32> {
             let home = config::data_dir()?;
             let cwd = std::env::current_dir()?;
             match cmd {
+                RouteCmd::Remote { peer } => {
+                    crabfarm::route::set_remote(&home, &cwd, &peer)?;
+                    println!("Remote Build coordinator: {peer} (all worktrees; no local fallback)");
+                    println!("{}", crabfarm::route::status(&home, &cwd).summary());
+                }
                 RouteCmd::Install => println!(
                     "{}",
                     crabfarm::route::install(&home, &std::env::current_exe()?)?
@@ -143,6 +148,9 @@ fn real_main() -> anyhow::Result<i32> {
                 RouteCmd::Status => {
                     let status = crabfarm::route::status(&home, &cwd);
                     println!("{}", status.summary());
+                    if let Some(peer) = status.coordinator {
+                        println!("Remote Build coordinator: {peer} (no local fallback)");
+                    }
                     if let Some(common) = status.common_dir {
                         println!("Git common directory: {}", common.display());
                     }

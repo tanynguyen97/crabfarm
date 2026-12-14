@@ -112,6 +112,7 @@ running node to shut down.
 | --- | --- | --- |
 | One build at a time | None beyond a running, configured node | `crabfarm cargo build --release` |
 | A Git repository and its worktrees | `crabfarm route install`, then `crabfarm route enable` inside the repository | `cargo build --release` |
+| [Remote Build](docs/DESIGN.md#repository-scoped-cargo-routing) only (approved Windows x64 MSVC workspaces) | `crabfarm route install`, then `crabfarm route remote --peer NAME` | `cargo check` (no local fallback) |
 | Cargo configuration for a workspace | `crabfarm enable` inside the workspace | `cargo build --release` |
 
 Routing handles `build`, `check`, `test`, `clippy` and their built-in short forms

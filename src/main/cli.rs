@@ -153,6 +153,11 @@ pub(super) enum RemoteAction {
 
 #[derive(Subcommand)]
 pub(super) enum RouteCmd {
+    /// Require Remote Build for this repository and its worktrees. No local fallback.
+    Remote {
+        #[arg(long)]
+        peer: String,
+    },
     /// Install the dispatcher (Windows: prepend user PATH; Unix: print setup line).
     Install,
     /// Remove the dispatcher, retaining repository registrations.

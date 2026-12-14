@@ -21,10 +21,15 @@ const WAIT: Duration = Duration::from_secs(120);
 
 fn remote(home: &Path, member: &Path, args: &[&str]) -> (i32, String) {
     let mut cmd = Command::new(CLI);
+    cmd.args(["remote", "--peer", "coordinator"]);
+    client_command(cmd, home, member, args)
+}
+
+fn client_command(mut cmd: Command, home: &Path, member: &Path, args: &[&str]) -> (i32, String) {
     let log = tempfile::tempfile().unwrap();
     cmd.env("CRABFARM_HOME", home)
         .current_dir(member)
-        .args(["remote", "--peer", "coordinator"])
+        .env_remove("CRABFARM_ROUTE")
         .args(args)
         .stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
@@ -615,6 +620,37 @@ async fn complete_remote_cargo_session() {
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.contains("sent 0 source blobs (0 bytes)"), "{stderr}");
     assert!(!server_tree.join("workspace/app/obsolete.txt").exists());
+    let shim = client.join("cargo-route/cargo.exe");
+    fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    fs::copy(CLI, &shim).unwrap();
+    fs::write(shim.with_file_name("install.json"), serde_json::to_vec(&serde_json::json!({"home":client,"cargo":root.join("missing-cargo.exe"),"crabfarm":CLI})).unwrap()).unwrap();
+    let mut init = Command::new("git");
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        init.env_remove(key);
+    }
+    assert!(
+        capture::run(init.arg("init").arg(&root), WAIT, 4096)
+            .unwrap()
+            .status
+            .success()
+    );
+    crabfarm::route::set_remote(&client, &root, "coordinator").unwrap();
+    for action in ["build", "check", "test", "clippy"] {
+        let (code, log) = client_command(Command::new(&shim), &client, &member, &[action]);
+        assert_eq!(code, 0, "{action}: {log}");
+        assert!(
+            log.contains("coordinator")
+                && log.contains("waiting")
+                && log.contains("Remote Build ID:"),
+            "{log}"
+        );
+    }
     concurrent_worktrees(&client, &root, &server, &mut cfg);
     let (code, log) = remote(&client, &member, &["test"]);
     assert_eq!(code, 0, "{log}");

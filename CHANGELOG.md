@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Route ordinary Cargo build, check, test and clippy commands to a chosen
+  Remote Build coordinator per repository, with no local build fallback.
 - Give local incremental library artifact verification time to finish under
   load instead of silently losing dependency records after two seconds.
 

@@ -2430,9 +2430,35 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
         installed: true,
         on_path: true,
         registered,
+        coordinator: None,
         bypassed: false,
         common_dir: Some(std::path::absolute("fixture-repository/.git").unwrap()),
     }
+}
+
+#[test]
+fn repository_offers_remote_build_separately_from_wrapper_routing() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Repositories;
+    ui.project = "fixture-repository".into();
+    ui.state.routing = Some(repository_status(true));
+    ui.rebuild();
+    assert!(ui.blocks.iter().any(|block| {
+        match block {
+            Block::Buttons(actions) => actions
+                .iter()
+                .any(|(_, action, enabled)| matches!(action, Action::RouteRemote) && !enabled),
+            _ => false,
+        }
+    }));
+    let _ = ui.update(Message::Input(
+        Input::Coordinator,
+        Zeroizing::new("builder".into()),
+    ));
+    let _ = ui.update(Message::Act(Action::RouteRemote));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::RouteRemote { peer, .. }) if peer == "builder")
+    );
 }
 
 #[test]

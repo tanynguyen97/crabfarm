@@ -74,6 +74,26 @@ impl Dashboard {
                             "Repository registration is saved separately from dispatcher readiness. Use Set up & repair to repair setup; registration does not override a routing bypass.",
                         );
                     }
+                    heading(b, "Remote Build");
+                    if let Some(peer) = &route.coordinator {
+                        note(b, format!("Selected coordinator: {peer}"));
+                    }
+                    note(
+                        b,
+                        "Run build, check, test and clippy on one coordinator for all worktrees. Unlike Prefer remote, this never retries locally. Each workspace needs approval. Refresh the dispatcher with crabfarm route install before use.",
+                    );
+                    b.push(Block::Input(
+                        Input::Coordinator,
+                        "Coordinator name or node ID",
+                    ));
+                    buttons(
+                        b,
+                        vec![(
+                            "Use Remote Build",
+                            Action::RouteRemote,
+                            enabled && !self.coordinator.trim().is_empty(),
+                        )],
+                    );
                 }
                 Some(_) => note(
                     b,

@@ -203,6 +203,13 @@ runs with its declared dependencies and requested symbols resolve client source.
 
 ### 5. Route ordinary Cargo commands
 
+- [x] Select Remote Build with `crabfarm route remote --peer NAME` or the
+  desktop repository controls. Report coordinator, waiting, execution and refusal.
+- [x] Windows x64 MSVC loopback gate: `tests/remote_build.rs` runs all four
+  actions through the dispatcher with no underlying Cargo and checks kernel
+  lifetime process counts. `tests/route_dispatch.rs` covers refusals, wrapper
+  routing, bypass and unregistered repositories.
+
 Let a repository opt into Remote Build in the dispatcher and desktop settings.
 Dispatch supported commands before starting real Cargo. Show the coordinator,
 queue state and reason for any refusal; distinguish this mode from *Prefer

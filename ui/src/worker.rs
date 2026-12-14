@@ -62,7 +62,10 @@ impl Worker {
                     Failure::RepositoryTest
                 } else if matches!(request, Request::RouteStatus(_)) {
                     Failure::RoutingStatus
-                } else if matches!(request, Request::RouteEnable { .. }) {
+                } else if matches!(
+                    request,
+                    Request::RouteEnable { .. } | Request::RouteRemote { .. }
+                ) {
                     Failure::RouteEnable
                 } else if matches!(request, Request::LoadAppearance) {
                     Failure::LoadAppearance

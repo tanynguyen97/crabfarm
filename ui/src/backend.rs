@@ -99,6 +99,10 @@ pub enum Request {
         path: std::path::PathBuf,
         enabled: bool,
     },
+    RouteRemote {
+        path: std::path::PathBuf,
+        peer: String,
+    },
     RouteStatus(std::path::PathBuf),
     RouteInstall(bool),
     Snapshot,
@@ -182,6 +186,11 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
             Ok(Reply::RepositoryTest { path, message })
         }
         Request::RouteEnable { path, enabled } => routing::enable(&dir, &path, enabled),
+        Request::RouteRemote { path, peer } => {
+            crabfarm::route::set_remote(&dir, &path, &peer)?;
+            crabfarm::repositories::remember(&dir, &path)?;
+            Ok(Reply::Route(crabfarm::route::status(&dir, &path)))
+        }
         Request::RouteStatus(path) => {
             if crabfarm::route::common_dir(&path).is_some() {
                 crabfarm::repositories::remember(&dir, &path)?;

@@ -550,6 +550,7 @@ impl Dashboard {
                             "local-slots".into(),
                         ),
                         Input::Project => (self.project.as_str(), "project".into()),
+                        Input::Coordinator => (self.coordinator.as_str(), "coordinator".into()),
                         Input::CachePath => (self.cache_destination.as_str(), "cache-path".into()),
                         Input::Search => (self.search.as_str(), "search".into()),
                         Input::Name => (self.name.as_str(), "machine-name".into()),

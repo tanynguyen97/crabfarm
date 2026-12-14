@@ -92,6 +92,18 @@ fn registration_covers_current_and_future_external_worktrees_not_clones() {
         &["clone", root.to_str().unwrap(), clone.to_str().unwrap()],
     );
     assert!(!status(&home, &clone).registered);
+    set_remote(&home, &root, "builder").unwrap();
+    assert_eq!(
+        status(&home, &existing).coordinator.as_deref(),
+        Some("builder")
+    );
+    let unsupported = [OsString::from("run")];
+    assert!(remote::dispatch(&home, &worktree, Some(&worktree), &unsupported).is_err());
+    assert!(
+        remote::dispatch(&home, &clone, Some(&clone), &unsupported)
+            .unwrap()
+            .is_none()
+    );
     set_enabled(&home, &worktree, false).unwrap();
     assert!(!status(&home, &root).registered);
     assert!(

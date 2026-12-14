@@ -4,6 +4,9 @@ use std::process::Command;
 use std::time::Duration;
 
 fn output(command: &mut Command) -> std::process::Output {
+    if !command.get_envs().any(|(key, _)| key == "CRABFARM_ROUTE") {
+        command.env_remove("CRABFARM_ROUTE");
+    }
     use std::process::Stdio;
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().unwrap();
@@ -99,4 +102,37 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
             .arg("not-a-cargo-command"),
     );
     assert!(!invalid.status.success(), "Cargo errors must propagate");
+    let remote = output(
+        Command::new(cli)
+            .current_dir(&root)
+            .env("CRABFARM_HOME", &home)
+            .args(["route", "remote", "--peer", "builder"]),
+    );
+    assert!(
+        remote.status.success(),
+        "{}",
+        String::from_utf8_lossy(&remote.stderr)
+    );
+    for args in [
+        &["run"][..],
+        &["+stable", "check"],
+        &["build", "--features", "private"],
+        &["test", "--", "filter"],
+        &["check", "--manifest-path", "missing"],
+        &["my-alias"],
+    ] {
+        let refused = output(Command::new(&shim).current_dir(&root).args(args));
+        let reason = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success()
+                && reason.contains("builder")
+                && reason.contains("unsupported"),
+            "{reason}"
+        );
+        assert!(!reason.contains("private"));
+    }
+    assert_eq!(
+        ordinary.stdout,
+        output(Command::new(&shim).current_dir(&root).arg("--version")).stdout
+    );
 }

@@ -18,6 +18,7 @@ pub struct Status {
     pub installed: bool,
     pub on_path: bool,
     pub registered: bool,
+    pub coordinator: Option<String>,
     pub bypassed: bool,
     pub common_dir: Option<PathBuf>,
 }
@@ -30,6 +31,8 @@ impl Status {
             "Cargo dispatcher installed, but not first on this process's PATH. Open a new terminal; check aliases and IDE Cargo paths."
         } else if self.bypassed {
             "Cargo routing is bypassed by CRABFARM_ROUTE=off."
+        } else if self.coordinator.is_some() {
+            "Remote Build enabled for all worktrees. No local build fallback."
         } else if self.registered {
             "Cargo routing enabled for this repository and all its worktrees (build, check, test, clippy)."
         } else {
@@ -134,6 +137,54 @@ fn registration(home: &Path, common: &Path) -> PathBuf {
         .join(format!("{}.json", blake3::hash(key.as_bytes()).to_hex()))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Registration {
+    Wrapper(PathBuf),
+    Remote { common: PathBuf, peer: String },
+}
+
+fn registered(home: &Path, common: &Path) -> anyhow::Result<Option<Registration>> {
+    let bytes = match std::fs::read(registration(home, common)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let record = serde_json::from_slice(&bytes)?;
+    let stored = match &record {
+        Registration::Wrapper(path) => path,
+        Registration::Remote { common, peer } => {
+            validate_peer(peer)?;
+            common
+        }
+    };
+    anyhow::ensure!(same(stored, common), "repository registration mismatch");
+    Ok(Some(record))
+}
+
+fn validate_peer(peer: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !peer.trim().is_empty() && peer.len() <= 256 && !peer.chars().any(char::is_control),
+        "provide a coordinator name or node ID"
+    );
+    Ok(())
+}
+
+pub fn set_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result<()> {
+    validate_peer(peer)?;
+    anyhow::ensure!(
+        cwd.is_absolute() && cwd.is_dir(),
+        "choose an absolute repository directory"
+    );
+    let common = common_dir(cwd).context("choose a directory inside a Git repository")?;
+    write_setting(
+        &registration(home, &common),
+        &serde_json::to_vec(&Registration::Remote {
+            common,
+            peer: peer.into(),
+        })?,
+    )
+}
+
 pub fn set_enabled(home: &Path, cwd: &Path, enabled: bool) -> anyhow::Result<()> {
     anyhow::ensure!(
         cwd.is_absolute() && cwd.is_dir(),
@@ -159,6 +210,9 @@ pub fn status(home: &Path, cwd: &Path) -> Status {
     } else {
         None
     };
+    let record = common
+        .as_deref()
+        .and_then(|p| registered(home, p).ok().flatten());
     Status {
         installed: load_install(home).is_ok_and(|i| {
             i.cargo.is_file()
@@ -168,12 +222,11 @@ pub fn status(home: &Path, cwd: &Path) -> Status {
         on_path: path_cargo()
             .first()
             .is_some_and(|p| same(p, &shim_dir(home).join(cargo_name()))),
-        registered: common.as_ref().is_some_and(|p| {
-            std::fs::read(registration(home, p))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<PathBuf>(&b).ok())
-                .is_some_and(|stored| same(&stored, p))
-        }),
+        registered: record.is_some(),
+        coordinator: match record {
+            Some(Registration::Remote { peer, .. }) => Some(peer),
+            _ => None,
+        },
         bypassed: std::env::var_os("CRABFARM_ROUTE").is_some_and(|v| v == "off"),
         common_dir: common,
     }
@@ -311,18 +364,30 @@ pub fn target_dir(cwd: &Path, args: &[OsString]) -> Option<PathBuf> {
     Some(target.unwrap_or_else(|| cwd.to_path_buf()))
 }
 
+mod remote;
+
 pub fn dispatch(exe: &Path, args: &[OsString]) -> anyhow::Result<i32> {
     let install: Install = serde_json::from_slice(&std::fs::read(
         exe.parent()
             .context("dispatcher directory")?
             .join("install.json"),
     )?)?;
+    let cwd = std::env::current_dir()?;
+    let target = target_dir(&cwd, args);
+    if std::env::var_os("CRABFARM_ROUTE").is_none_or(|v| v != "off") {
+        match remote::dispatch(&install.home, &cwd, target.as_deref(), args) {
+            Ok(Some(code)) => return Ok(code),
+            Ok(None) => (),
+            Err(error) => {
+                eprintln!("crabfarm: Remote Build refused: {error:#}; no local retry");
+                return Ok(1);
+            }
+        }
+    }
     anyhow::ensure!(
         install.cargo.is_file() && !same(&install.cargo, exe),
         "underlying Cargo unavailable; reinstall routing"
     );
-    let cwd = std::env::current_dir()?;
-    let target = target_dir(&cwd, args);
     let routed = supported(args)
         && target.as_ref().is_some_and(|p| {
             let status = status(&install.home, p);
