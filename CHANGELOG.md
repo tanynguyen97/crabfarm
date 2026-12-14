@@ -7,6 +7,13 @@
 - Give local incremental library artifact verification time to finish under
   load instead of silently losing dependency records after two seconds.
 
+- Show the crabfarm version running on each machine on its machine card.
+
+- Move machine setup into Settings, show repository results inline, and
+  only show repository diagnostics when a check has something to report.
+
+- Highlight newly appearing Activity rows in calm blue.
+
 ## 1.1.7
 
 - Harden remote MSVC executable linking with complete artifact contracts
