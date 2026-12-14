@@ -124,3 +124,27 @@ fn cli_opt_ins_are_imported_without_ui_history() {
     assert_eq!(entries.len(), 1);
     assert!(!entries[0].enabled);
 }
+
+#[test]
+fn remote_registration_loads_inventory_and_refuses_wrapper_probes() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    crate::route::save_remote(&home, &repo, "builder").unwrap();
+    let inventory = list(&home);
+    let refusals = [false, true].map(|demo| {
+        test(&home, &repo, Path::new("missing-cli"), demo)
+            .unwrap_err()
+            .to_string()
+            .contains("wrapper")
+    });
+    assert_eq!(
+        (
+            inventory.is_ok_and(|v| v.len() == 1 && v[0].enabled),
+            refusals
+        ),
+        (true, [true, true])
+    );
+}

@@ -31,6 +31,7 @@ fn repositories_tab_remembers_entries_and_requires_confirmation_before_testing()
         path: std::env::temp_dir().join("trusted-repository"),
         enabled: true,
         available: true,
+        remote_build: false,
     });
     ui.state.snapshot = Some(Box::new(saved));
     let _ = ui.update(Message::Act(Action::Tab(Tab::Repositories)));
@@ -57,6 +58,7 @@ fn repository_test_dialog_and_result_use_readable_matching_paths() {
         path: r"\\?\O:\CodingRepos\claude-code-mux".into(),
         enabled: true,
         available: true,
+        remote_build: false,
     });
     ui.state.snapshot = Some(Box::new(saved));
     let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
@@ -83,6 +85,7 @@ fn repositories_offer_direct_actions_without_a_selection_step() {
             path: std::path::absolute(name).unwrap(),
             enabled,
             available: true,
+            remote_build: false,
         });
     }
     ui.state.snapshot = Some(Box::new(saved));
@@ -127,6 +130,7 @@ fn repositories_show_names_and_readable_paths_before_machine_setup() {
         path: path.clone(),
         enabled: true,
         available: true,
+        remote_build: false,
     });
     ui.state.snapshot = Some(Box::new(saved));
     ui.rebuild();
@@ -182,6 +186,7 @@ fn filtered_repository_actions_keep_their_inventory_index() {
             path: std::path::absolute(name).unwrap(),
             enabled,
             available: true,
+            remote_build: false,
         });
     }
     ui.state.snapshot = Some(Box::new(saved));
@@ -209,6 +214,7 @@ fn repository_row_checks_and_repairs_use_the_clicked_path() {
             path: path.clone(),
             enabled: false,
             available: true,
+            remote_build: false,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.project = "different-repository".into();
@@ -248,6 +254,7 @@ fn repository_row_routing_is_confirmed_and_keeps_the_clicked_path() {
             path: path.clone(),
             enabled,
             available: true,
+            remote_build: false,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.project = "different-repository".into();
@@ -296,6 +303,7 @@ fn repository_row_routing_result_updates_its_actions_without_waiting_for_status(
             path: path.clone(),
             enabled,
             available: true,
+            remote_build: false,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.rebuild();
@@ -345,6 +353,7 @@ fn unavailable_and_busy_repository_rows_cannot_run_actions() {
             path: std::path::absolute("blocked-repository").unwrap(),
             enabled: true,
             available,
+            remote_build: false,
         });
         ui.state.snapshot = Some(Box::new(saved));
         ui.state.busy = busy;
@@ -376,6 +385,7 @@ fn repository_inventory_explains_disabled_tests_and_unknown_status() {
             path: std::path::absolute(name).unwrap(),
             available,
             enabled,
+            remote_build: false,
         });
     }
     ui.state.snapshot = Some(Box::new(saved));
@@ -2431,6 +2441,7 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
         on_path: true,
         registered,
         coordinator: None,
+        remote_capable: true,
         bypassed: false,
         common_dir: Some(std::path::absolute("fixture-repository/.git").unwrap()),
     }
@@ -2459,6 +2470,33 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
     assert!(
         matches!(requests.try_recv(), Ok(Request::RouteRemote { peer, .. }) if peer == "builder")
     );
+}
+
+#[test]
+fn remote_repository_does_not_offer_wrapper_compile_probes() {
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Repositories;
+    let path = std::path::absolute("fixture-repository").unwrap();
+    ui.expanded_repository = Some(path.clone());
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path,
+        enabled: true,
+        available: true,
+        remote_build: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.rebuild();
+    assert!(page_text(&ui).contains("compile tests are wrapper-only"));
+    for demo in [false, true] {
+        assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
+            matches!(action, Action::Confirm(Confirmation::RepositoryTest(0, is_demo)) if *is_demo == demo) && !enabled))));
+        let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepositoryTest(
+            0, demo,
+        ))));
+        assert!(ui.state.dialog.is_none());
+    }
+    assert!(requests.try_recv().is_err());
 }
 
 #[test]

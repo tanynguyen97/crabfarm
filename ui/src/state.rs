@@ -489,6 +489,7 @@ impl State {
                         })
                     }) {
                         repository.enabled = status.registered;
+                        repository.remote_build = status.coordinator.is_some();
                         repository.available = status.common_dir.is_some();
                     }
                     self.routing = Some(status);

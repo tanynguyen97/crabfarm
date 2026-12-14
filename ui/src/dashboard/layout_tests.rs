@@ -1585,6 +1585,7 @@ fn saved_repositories_share_one_section_at_compact_and_desktop_widths() {
                 path: std::path::absolute(name).unwrap(),
                 enabled: true,
                 available: true,
+                remote_build: false,
             });
     }
     ui.rebuild();

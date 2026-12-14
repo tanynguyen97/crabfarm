@@ -11,6 +11,8 @@ struct Install {
     cargo: PathBuf,
     crabfarm: PathBuf,
     home: PathBuf,
+    #[serde(default)]
+    remote_build: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -19,13 +21,16 @@ pub struct Status {
     pub on_path: bool,
     pub registered: bool,
     pub coordinator: Option<String>,
+    pub remote_capable: bool,
     pub bypassed: bool,
     pub common_dir: Option<PathBuf>,
 }
 
 impl Status {
     pub fn summary(&self) -> &'static str {
-        if !self.installed {
+        if self.coordinator.is_some() && !self.remote_capable {
+            "Remote Build registration saved, but the dispatcher is missing or outdated. Run crabfarm route install before building."
+        } else if !self.installed && self.coordinator.is_none() {
             "Cargo dispatcher is not installed."
         } else if !self.on_path {
             "Cargo dispatcher installed, but not first on this process's PATH. Open a new terminal; check aliases and IDE Cargo paths."
@@ -87,6 +92,12 @@ fn load_install(home: &Path) -> anyhow::Result<Install> {
     )?)?)
 }
 
+fn supports_remote(home: &Path) -> bool {
+    // This capability is written by the installer only after publishing its shim.
+    load_install(home).is_ok_and(|install| install.remote_build && same(&install.home, home))
+        && shim_dir(home).join(cargo_name()).is_file()
+}
+
 fn write_setting(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     // Unique writer paths avoid racing secfile's fixed .tmp name.
     let temporary = file.with_extension(format!("{:032x}.tmp", rand::random::<u128>()));
@@ -139,9 +150,17 @@ fn registration(home: &Path, common: &Path) -> PathBuf {
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
-enum Registration {
+pub(crate) enum Registration {
     Wrapper(PathBuf),
     Remote { common: PathBuf, peer: String },
+}
+
+impl Registration {
+    pub(crate) fn common(&self) -> &Path {
+        match self {
+            Self::Wrapper(path) | Self::Remote { common: path, .. } => path,
+        }
+    }
 }
 
 fn registered(home: &Path, common: &Path) -> anyhow::Result<Option<Registration>> {
@@ -149,15 +168,14 @@ fn registered(home: &Path, common: &Path) -> anyhow::Result<Option<Registration>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
-    let record = serde_json::from_slice(&bytes)?;
-    let stored = match &record {
-        Registration::Wrapper(path) => path,
-        Registration::Remote { common, peer } => {
-            validate_peer(peer)?;
-            common
-        }
-    };
-    anyhow::ensure!(same(stored, common), "repository registration mismatch");
+    let record: Registration = serde_json::from_slice(&bytes)?;
+    if let Registration::Remote { peer, .. } = &record {
+        validate_peer(peer)?;
+    }
+    anyhow::ensure!(
+        same(record.common(), common),
+        "repository registration mismatch"
+    );
     Ok(Some(record))
 }
 
@@ -171,6 +189,14 @@ fn validate_peer(peer: &str) -> anyhow::Result<()> {
 
 pub fn set_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result<()> {
     validate_peer(peer)?;
+    anyhow::ensure!(
+        supports_remote(home),
+        "install or refresh the Remote Build dispatcher with `crabfarm route install` first"
+    );
+    save_remote(home, cwd, peer)
+}
+
+pub(crate) fn save_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         cwd.is_absolute() && cwd.is_dir(),
         "choose an absolute repository directory"
@@ -227,6 +253,7 @@ pub fn status(home: &Path, cwd: &Path) -> Status {
             Some(Registration::Remote { peer, .. }) => Some(peer),
             _ => None,
         },
+        remote_capable: supports_remote(home),
         bypassed: std::env::var_os("CRABFARM_ROUTE").is_some_and(|v| v == "off"),
         common_dir: common,
     }
@@ -281,6 +308,7 @@ pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
             cargo,
             crabfarm,
             home: home.canonicalize()?,
+            remote_build: true,
         })?,
     )?;
     #[cfg(windows)]
@@ -375,7 +403,7 @@ pub fn dispatch(exe: &Path, args: &[OsString]) -> anyhow::Result<i32> {
     let cwd = std::env::current_dir()?;
     let target = target_dir(&cwd, args);
     if std::env::var_os("CRABFARM_ROUTE").is_none_or(|v| v != "off") {
-        match remote::dispatch(&install.home, &cwd, target.as_deref(), args) {
+        match remote::dispatch(&install.home, &cwd, args) {
             Ok(Some(code)) => return Ok(code),
             Ok(None) => (),
             Err(error) => {
@@ -389,9 +417,14 @@ pub fn dispatch(exe: &Path, args: &[OsString]) -> anyhow::Result<i32> {
         "underlying Cargo unavailable; reinstall routing"
     );
     let routed = supported(args)
+        && std::env::var_os("CRABFARM_ROUTE").is_none_or(|v| v != "off")
         && target.as_ref().is_some_and(|p| {
-            let status = status(&install.home, p);
-            status.registered && !status.bypassed
+            common_dir(p).is_some_and(|common| {
+                matches!(
+                    registered(&install.home, &common),
+                    Ok(Some(Registration::Wrapper(_)))
+                )
+            })
         });
     let mut command = if routed && install.crabfarm.is_file() {
         let mut c = Command::new(&install.crabfarm);

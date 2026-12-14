@@ -1138,7 +1138,7 @@ impl Dashboard {
                         .state
                         .routing
                         .as_ref()
-                        .is_some_and(|r| r.common_dir.is_some())
+                        .is_some_and(|r| r.common_dir.is_some() && r.remote_capable)
                     && !peer.is_empty()
                     && self.state.try_send(Request::RouteRemote {
                         path,

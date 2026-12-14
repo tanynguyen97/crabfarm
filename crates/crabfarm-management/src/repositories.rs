@@ -16,6 +16,7 @@ pub struct Repository {
     pub path: PathBuf,
     pub enabled: bool,
     pub available: bool,
+    pub remote_build: bool,
 }
 
 fn saved(home: &Path) -> anyhow::Result<Vec<Saved>> {
@@ -70,7 +71,16 @@ pub fn list(home: &Path) -> anyhow::Result<Vec<Repository>> {
                 if file.path().extension().is_none_or(|ext| ext != "json") {
                     continue;
                 }
-                let common: PathBuf = serde_json::from_slice(&std::fs::read(file.path())?)?;
+                // A bad record must not take down the desktop snapshot. Dispatch
+                // still refuses it when looking up an identified repository.
+                let Ok(record) = std::fs::read(file.path()).and_then(|bytes| {
+                    Ok(serde_json::from_slice::<crate::route::Registration>(
+                        &bytes,
+                    )?)
+                }) else {
+                    continue;
+                };
+                let common = record.common().to_path_buf();
                 if !entries.iter().any(|entry| entry.common == common) {
                     // A normal Git repository has .git as its common directory.
                     // Bare repositories remain visible but cannot run Cargo probes.
@@ -96,6 +106,7 @@ pub fn list(home: &Path) -> anyhow::Result<Vec<Repository>> {
             Repository {
                 available: route.common_dir.as_ref() == Some(&entry.common),
                 enabled: route.registered,
+                remote_build: route.coordinator.is_some(),
                 path: entry.path,
             }
         })
@@ -138,6 +149,10 @@ fn isolate_git(command: &mut Command) {
 /// changes routing, starts a node or installs a compiler. Output is not exposed.
 pub fn test(home: &Path, path: &Path, cli: &Path, demo: bool) -> anyhow::Result<&'static str> {
     let route = crate::route::status(home, path);
+    anyhow::ensure!(
+        route.coordinator.is_none(),
+        "repository probes are wrapper-only; use ordinary `cargo check` to verify Remote Build"
+    );
     anyhow::ensure!(
         route.registered && route.common_dir.is_some(),
         "repository must be enabled"

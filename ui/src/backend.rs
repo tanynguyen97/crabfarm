@@ -187,8 +187,8 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         }
         Request::RouteEnable { path, enabled } => routing::enable(&dir, &path, enabled),
         Request::RouteRemote { path, peer } => {
-            crabfarm::route::set_remote(&dir, &path, &peer)?;
             crabfarm::repositories::remember(&dir, &path)?;
+            crabfarm::route::set_remote(&dir, &path, &peer)?;
             Ok(Reply::Route(crabfarm::route::status(&dir, &path)))
         }
         Request::RouteStatus(path) => {

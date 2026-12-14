@@ -67,7 +67,8 @@ impl Dashboard {
                             enabled,
                         )],
                     );
-                    if !route.installed || !route.on_path || route.bypassed {
+                    if !route.installed || !route.on_path || route.bypassed || !route.remote_capable
+                    {
                         note(b, route.summary());
                         note(
                             b,
@@ -77,6 +78,12 @@ impl Dashboard {
                     heading(b, "Remote Build");
                     if let Some(peer) = &route.coordinator {
                         note(b, format!("Selected coordinator: {peer}"));
+                    }
+                    if !route.remote_capable {
+                        note(
+                            b,
+                            "Install or refresh the dispatcher in Set up & repair before enabling Remote Build.",
+                        );
                     }
                     note(
                         b,
@@ -91,7 +98,7 @@ impl Dashboard {
                         vec![(
                             "Use Remote Build",
                             Action::RouteRemote,
-                            enabled && !self.coordinator.trim().is_empty(),
+                            enabled && route.remote_capable && !self.coordinator.trim().is_empty(),
                         )],
                     );
                 }
@@ -286,6 +293,11 @@ impl Dashboard {
                     b,
                     "Path missing: choose an existing repository or worktree above to check again.",
                 );
+            } else if repository.remote_build {
+                note(
+                    b,
+                    "These compile tests are wrapper-only. Run ordinary cargo check from an approved workspace to verify Remote Build.",
+                );
             } else if !repository.enabled {
                 note(b, "Enable routing to run compile tests.");
             }
@@ -317,12 +329,18 @@ impl Dashboard {
                     (
                         "Test repository…",
                         Action::Confirm(Confirmation::RepositoryTest(index, false)),
-                        enabled && repository.available && repository.enabled,
+                        enabled
+                            && repository.available
+                            && repository.enabled
+                            && !repository.remote_build,
                     ),
                     (
                         "Test demo worktree…",
                         Action::Confirm(Confirmation::RepositoryTest(index, true)),
-                        enabled && repository.available && repository.enabled,
+                        enabled
+                            && repository.available
+                            && repository.enabled
+                            && !repository.remote_build,
                     ),
                 ],
             );

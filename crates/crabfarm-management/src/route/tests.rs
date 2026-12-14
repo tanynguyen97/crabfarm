@@ -92,15 +92,15 @@ fn registration_covers_current_and_future_external_worktrees_not_clones() {
         &["clone", root.to_str().unwrap(), clone.to_str().unwrap()],
     );
     assert!(!status(&home, &clone).registered);
-    set_remote(&home, &root, "builder").unwrap();
+    save_remote(&home, &root, "builder").unwrap();
     assert_eq!(
         status(&home, &existing).coordinator.as_deref(),
         Some("builder")
     );
     let unsupported = [OsString::from("run")];
-    assert!(remote::dispatch(&home, &worktree, Some(&worktree), &unsupported).is_err());
+    assert!(remote::dispatch(&home, &worktree, &unsupported).is_err());
     assert!(
-        remote::dispatch(&home, &clone, Some(&clone), &unsupported)
+        remote::dispatch(&home, &clone, &unsupported)
             .unwrap()
             .is_none()
     );
@@ -127,6 +127,61 @@ fn routes_only_builtin_compile_commands() {
     }
     for command in ["fmt", "metadata", "crabfarm", "my-build", "--version"] {
         assert!(!supported(&args(&[command])));
+    }
+}
+
+#[test]
+fn remote_dispatch_refuses_fmt_aliases_and_allows_builtin_help() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let home = root.join("home");
+    git(root, &["init"]);
+    save_remote(&home, root, "builder").unwrap();
+    let fmt = remote::dispatch(&home, root, &["fmt".into()]);
+    let help = remote::dispatch(&home, root, &["check".into(), "--help".into()]);
+    assert_eq!(
+        (fmt.is_err(), help.is_ok_and(|v| v.is_none())),
+        (true, true)
+    );
+}
+
+#[test]
+fn remote_dispatch_ignores_unrelated_broken_git_but_refuses_bad_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let broken = temp.path().join("broken");
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&broken).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(broken.join(".git"), "gitdir: nonexistent\n").unwrap();
+    git(&root, &["init"]);
+    set_enabled(&home, &root, true).unwrap();
+    std::fs::write(registration(&home, &common_dir(&root).unwrap()), "bad JSON").unwrap();
+    let args = ["check".into()];
+    assert!(remote::dispatch(&home, &root, &args).is_err());
+    assert!(remote::dispatch(&home, &broken, &args).unwrap().is_none());
+}
+
+#[test]
+fn remote_dispatch_checks_directory_and_relative_manifest_overrides() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = temp.path();
+    let root = outside.join("repo");
+    let other = outside.join("other");
+    let home = outside.join("home");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]").unwrap();
+    git(&root, &["init"]);
+    save_remote(&home, &root, "builder").unwrap();
+    for args in [
+        &["+nightly", "-Z", "unstable-options", "-C", "repo", "check"][..],
+        &["-Cother", "check", "--manifest-path=../repo/Cargo.toml"],
+        &["-vC", "repo", "check"],
+        &["check", "--manifest-path", "repo/Cargo.toml"],
+    ] {
+        let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(remote::dispatch(&home, outside, &args).is_err(), "{args:?}");
     }
 }
 

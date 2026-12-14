@@ -623,7 +623,7 @@ async fn complete_remote_cargo_session() {
     let shim = client.join("cargo-route/cargo.exe");
     fs::create_dir_all(shim.parent().unwrap()).unwrap();
     fs::copy(CLI, &shim).unwrap();
-    fs::write(shim.with_file_name("install.json"), serde_json::to_vec(&serde_json::json!({"home":client,"cargo":root.join("missing-cargo.exe"),"crabfarm":CLI})).unwrap()).unwrap();
+    fs::write(shim.with_file_name("install.json"), serde_json::to_vec(&serde_json::json!({"home":client,"cargo":root.join("missing-cargo.exe"),"crabfarm":CLI,"remote_build":true})).unwrap()).unwrap();
     let mut init = Command::new("git");
     for key in [
         "GIT_DIR",
@@ -650,6 +650,15 @@ async fn complete_remote_cargo_session() {
                 && log.contains("Remote Build ID:"),
             "{log}"
         );
+    }
+    for args in [
+        &["fmt"][..],
+        &["-C", "app", "check"],
+        &["check", "--manifest-path=Cargo.toml"],
+    ] {
+        let (code, log) = client_command(Command::new(&shim), &client, &root, args);
+        assert_eq!(code, 1, "{args:?}: {log}");
+        assert!(log.contains("unsupported Cargo invocation"), "{log}");
     }
     concurrent_worktrees(&client, &root, &server, &mut cfg);
     let (code, log) = remote(&client, &member, &["test"]);

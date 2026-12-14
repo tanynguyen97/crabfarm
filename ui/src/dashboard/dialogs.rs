@@ -8,6 +8,7 @@ impl Dashboard {
                 .snapshot
                 .as_ref()
                 .and_then(|snapshot| snapshot.repositories.get(index))
+                .filter(|repository| !repository.remote_build)
             else {
                 return Task::none();
             };

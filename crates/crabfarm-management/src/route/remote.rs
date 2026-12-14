@@ -1,36 +1,135 @@
 //! Resolve ordinary and linked worktrees without starting even Git on the build path.
 use super::{Registration, registered};
 use crate::{proto::CargoAction, remote_build};
-use anyhow::{Context, Result, bail};
-use std::{ffi::OsString, fs, path::Path};
+use anyhow::{Result, bail};
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    path::{Path, PathBuf},
+};
 
-fn coordinator(home: &Path, cwd: &Path) -> Result<Option<String>> {
-    for dir in cwd.canonicalize()?.ancestors() {
+fn git_common(cwd: &Path) -> Option<PathBuf> {
+    for dir in cwd.canonicalize().ok()?.ancestors() {
         let marker = dir.join(".git");
-        if !marker.try_exists()? {
+        if !marker.try_exists().ok()? {
             continue;
         }
         let git = if marker.is_dir() {
             marker
         } else {
-            let text = fs::read_to_string(marker)?;
+            let text = fs::read_to_string(marker).ok()?;
             dir.join(
-                text.trim_end()
-                    .strip_prefix("gitdir: ")
-                    .context("invalid Git worktree pointer")?,
+                text.trim_end_matches(['\r', '\n'])
+                    .strip_prefix("gitdir: ")?,
             )
         };
         let common = match fs::read_to_string(git.join("commondir")) {
-            Ok(path) => git.join(path.trim_end()),
+            Ok(path) => git.join(path.trim_end_matches(['\r', '\n'])),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => git,
-            Err(e) => return Err(e.into()),
+            Err(_) => return None,
         };
-        return Ok(match registered(home, &common.canonicalize()?)? {
-            Some(Registration::Remote { peer, .. }) => Some(peer),
-            _ => None,
-        });
+        return common
+            .is_dir()
+            .then(|| common.canonicalize().ok())
+            .flatten();
     }
-    Ok(None)
+    None
+}
+
+fn strip_ascii_prefix<'a>(arg: &'a OsStr, prefix: &str) -> Option<&'a OsStr> {
+    debug_assert!(prefix.is_ascii());
+    let tail = arg.as_encoded_bytes().strip_prefix(prefix.as_bytes())?;
+    // SAFETY: the bytes come from this OsStr, split immediately after ASCII.
+    Some(unsafe { OsStr::from_encoded_bytes_unchecked(tail) })
+}
+
+// Cargo accepts clusters such as `-vCdir` and `-qC dir`. Only the
+// valueless global short flags can precede C within the same token.
+fn directory_arg(arg: &OsStr) -> Option<&OsStr> {
+    let bytes = arg.as_encoded_bytes();
+    let cluster = bytes.strip_prefix(b"-")?;
+    let start = 1 + cluster
+        .iter()
+        .take_while(|b| matches!(b, b'v' | b'q'))
+        .count();
+    let tail = bytes.get(start..)?.strip_prefix(b"C")?;
+    let tail = tail.strip_prefix(b"=").unwrap_or(tail);
+    // SAFETY: tail comes from this OsStr, split immediately after ASCII.
+    Some(unsafe { OsStr::from_encoded_bytes_unchecked(tail) })
+}
+
+/// Policy lookup only: overrides do not become eligible for remote execution.
+fn policy_dirs(cwd: &Path, args: &[OsString]) -> Vec<PathBuf> {
+    let mut effective = cwd.to_path_buf();
+    let mut manifests = Vec::new();
+    let mut args = args.iter();
+    let mut global = true;
+    while let Some(arg) = args.next() {
+        let bytes = arg.as_encoded_bytes();
+        if arg == "--" {
+            break;
+        }
+        if matches!(arg.to_str(), Some("--config" | "-Z" | "--color")) {
+            args.next();
+        } else if let Some(path) = global.then(|| directory_arg(arg)).flatten() {
+            if !path.is_empty() {
+                effective = cwd.join(path);
+            } else if let Some(path) = args.next() {
+                effective = cwd.join(path);
+            }
+        } else if arg == "--manifest-path" {
+            manifests.extend(args.next().map(|path| path.as_os_str()));
+        } else if let Some(path) = strip_ascii_prefix(arg, "--manifest-path=") {
+            manifests.push(path);
+        } else if !bytes.starts_with(b"-") && !bytes.starts_with(b"+") {
+            global = false;
+        }
+    }
+    let mut dirs = vec![cwd.to_path_buf(), effective.clone()];
+    if manifests.is_empty() {
+        if let Some(dir) = effective
+            .ancestors()
+            .find(|dir| dir.join("Cargo.toml").is_file())
+        {
+            dirs.push(dir.to_path_buf());
+        }
+    } else {
+        for manifest in manifests {
+            let path = effective.join(manifest);
+            dirs.extend(path.parent().map(Path::to_path_buf));
+            dirs.extend(
+                path.canonicalize()
+                    .ok()
+                    .and_then(|p| p.parent().map(Path::to_path_buf)),
+            );
+        }
+    }
+    dirs.dedup();
+    dirs
+}
+
+fn local_only(args: &[OsString]) -> bool {
+    match args {
+        [] => true,
+        [arg]
+            if matches!(
+                arg.to_str(),
+                Some("--version" | "-V" | "-vV" | "--help" | "-h" | "help" | "--list" | "version")
+            ) =>
+        {
+            true
+        }
+        [cmd, flag]
+            if matches!(cmd.to_str(), Some("build" | "check" | "test"))
+                && (flag == "--help" || flag == "-h") =>
+        {
+            true
+        }
+        [cmd, ..] => matches!(
+            cmd.to_str(),
+            Some("metadata" | "locate-project" | "tree" | "clean")
+        ),
+    }
 }
 
 fn options(args: &[OsString]) -> Option<remote_build::Options> {
@@ -65,42 +164,21 @@ fn options(args: &[OsString]) -> Option<remote_build::Options> {
     })
 }
 
-pub(super) fn dispatch(
-    home: &Path,
-    cwd: &Path,
-    target: Option<&Path>,
-    args: &[OsString],
-) -> Result<Option<i32>> {
-    if !home.join("cargo-route-repos").try_exists()?
-        || args.is_empty()
-        || matches!(
-            args[0].to_str(),
-            Some(
-                "--version"
-                    | "-V"
-                    | "-vV"
-                    | "--help"
-                    | "-h"
-                    | "help"
-                    | "metadata"
-                    | "locate-project"
-                    | "tree"
-                    | "clean"
-                    | "fmt"
-                    | "--list"
-            )
-        )
-    {
+pub(super) fn dispatch(home: &Path, cwd: &Path, args: &[OsString]) -> Result<Option<i32>> {
+    if local_only(args) || !home.join("cargo-route-repos").try_exists()? {
         return Ok(None);
     }
-    let peer = match coordinator(home, cwd)? {
-        Some(peer) => peer,
-        None if target.is_some_and(|dir| dir != cwd) => match coordinator(home, target.unwrap())? {
-            Some(peer) => peer,
-            None => return Ok(None),
-        },
-        None => return Ok(None),
-    };
+    for dir in policy_dirs(cwd, args) {
+        if let Some(common) = git_common(&dir)
+            && let Some(Registration::Remote { peer, .. }) = registered(home, &common)?
+        {
+            return submit(home, &peer, args).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+fn submit(home: &Path, peer: &str, args: &[OsString]) -> Result<i32> {
     eprintln!("Remote Build coordinator: {peer} (no local fallback)");
     let Some(options) = options(args) else {
         bail!(
@@ -110,7 +188,5 @@ pub(super) fn dispatch(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime
-        .block_on(remote_build::submit_from(home, &peer, options))
-        .map(Some)
+    runtime.block_on(remote_build::submit_from(home, peer, options))
 }

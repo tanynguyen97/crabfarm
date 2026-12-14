@@ -55,14 +55,18 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     let cargo = crabfarm::route::real_cargo(&home).unwrap();
     let shim = dir.join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
     std::fs::copy(cli, &shim).unwrap();
-    crabfarm::secfile::write_private(
-        &dir.join("install.json"),
-        &serde_json::to_vec(&serde_json::json!({
-            "cargo": cargo, "crabfarm": cli, "home": home
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let install = |remote_build: bool| {
+        let mut metadata = serde_json::json!({"cargo": cargo, "crabfarm": cli, "home": home});
+        if remote_build {
+            metadata["remote_build"] = true.into();
+        }
+        crabfarm::secfile::write_private(
+            &dir.join("install.json"),
+            &serde_json::to_vec(&metadata).unwrap(),
+        )
+        .unwrap();
+    };
+    install(false);
     crabfarm::route::set_enabled(&home, &root, true).unwrap();
     let routed = output(
         Command::new(&shim)
@@ -80,6 +84,17 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     let passthrough = output(Command::new(&shim).current_dir(&root).arg("--version"));
     assert_eq!(ordinary.stdout, passthrough.stdout);
     assert_eq!(ordinary.status.code(), passthrough.status.code());
+    let stale = output(
+        Command::new(cli)
+            .current_dir(&root)
+            .env("CRABFARM_HOME", &home)
+            .args(["route", "remote", "--peer", "builder"]),
+    );
+    assert!(
+        !stale.status.success(),
+        "legacy install metadata must not permit activation"
+    );
+    assert!(crabfarm::route::status(&home, &root).coordinator.is_none());
     let bypass = output(
         Command::new(&shim)
             .current_dir(&root)
@@ -102,6 +117,7 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
             .arg("not-a-cargo-command"),
     );
     assert!(!invalid.status.success(), "Cargo errors must propagate");
+    install(true);
     let remote = output(
         Command::new(cli)
             .current_dir(&root)
@@ -115,6 +131,7 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     );
     for args in [
         &["run"][..],
+        &["fmt"],
         &["+stable", "check"],
         &["build", "--features", "private"],
         &["test", "--", "filter"],
@@ -135,4 +152,26 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
         ordinary.stdout,
         output(Command::new(&shim).current_dir(&root).arg("--version")).stdout
     );
+    for cwd in [&root, temp.path()] {
+        let help = output(
+            Command::new(&shim)
+                .current_dir(cwd)
+                .args(["check", "--help"]),
+        );
+        assert!(help.status.success());
+        assert!(String::from_utf8_lossy(&help.stdout).contains("Usage:"));
+    }
+    let bypass = output(
+        Command::new(&shim)
+            .current_dir(&root)
+            .env("CRABFARM_ROUTE", "off")
+            .args(["test", "--help"]),
+    );
+    assert!(bypass.status.success());
+    assert!(!String::from_utf8_lossy(&bypass.stderr).contains("Remote Build"));
+    install(false);
+    let stale = crabfarm::route::status(&home, &root);
+    assert_eq!(stale.coordinator.as_deref(), Some("builder"));
+    assert!(!stale.remote_capable);
+    assert!(stale.summary().contains("outdated"));
 }

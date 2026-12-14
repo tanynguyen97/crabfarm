@@ -1287,19 +1287,31 @@ malformed records refuse build dispatch rather than risking a local build.
 
 `crabfarm route remote --peer NAME_OR_ID` or **Use Remote Build** in the
 repository settings replaces the ordinary registration with `{common, peer}`.
-Refresh the dispatcher with `route install` before enabling this mode. It
-applies to all worktrees; each still requires explicit Remote Build workspace
-approval. The dispatcher reads `.git` and linked worktree `commondir` pointers
-in process, checks the current and manifest-selected repositories, and submits
+Activation requires an installed dispatcher whose installation metadata declares
+Remote Build support; refresh a legacy dispatcher with `route install` first.
+Status distinguishes a saved Remote Build registration from a missing or outdated
+dispatcher. The registration applies to all worktrees; each still requires
+explicit Remote Build workspace approval. The dispatcher reads `.git` and
+linked worktree `commondir` pointers
+in process, checks the current repository and effective Cargo directory/manifest
+targets (including `-C` and manifests relative to that directory), and submits
 directly using the installation's data home before resolving real Cargo.
 `build/b`, `check/c`, `test/t`, `clippy` accept `--release/-r`, `--bin NAME`
 and `--message-format=json`. Other build invocations (including manifest
-overrides, toolchain selectors and unknown aliases) fail visibly. Version,
-help, listing, metadata, locate-project, tree, clean and fmt remain local.
+overrides, directory changes, toolchain selectors and unknown aliases) fail
+visibly. Version, top-level help, exact `build|check|test --help` (or `-h`),
+listing, metadata, locate-project, tree and clean remain local. External
+commands such as `fmt` and external-command help are not passed through because
+they can invoke aliases or plugins. An unrelated malformed Git pointer does not
+block ordinary Cargo; an unreadable record for an identified repository still
+refuses build dispatch.
 Stderr reports coordinator, admission and execution waits, start ID and failures.
 `route enable` restores wrapper routing (including Prefer remote, which permits
 local compilation), `route disable` unregisters, and `CRABFARM_ROUTE=off`
 explicitly bypasses both modes. Absolute paths to real Cargo bypass the shim.
+The desktop inventory's compile probes are wrapper-only and are disabled for
+Remote Build registrations; run ordinary `cargo check` in an approved workspace
+to verify the selected coordinator.
 
 For ordinary wrapper registrations the dispatcher routes build/b, check/c, test/t and clippy through the
 existing Crabfarm Cargo launcher only for an enabled target repository and when

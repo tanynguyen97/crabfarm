@@ -53,8 +53,13 @@ pub(super) fn install_conflict(x: &Facts) -> Option<Finding> {
 pub fn diagnose(x: &Facts) -> Vec<Finding> {
     let mut out = Vec::new();
     if let Some(status) = &x.routing {
-        let ready = status.installed && status.on_path && status.registered && !status.bypassed;
-        let next = if !status.installed {
+        let installed = if status.coordinator.is_some() {
+            status.remote_capable
+        } else {
+            status.installed
+        };
+        let ready = installed && status.on_path && status.registered && !status.bypassed;
+        let next = if !installed {
             "`crabfarm route install` installs the dispatcher"
         } else if !status.on_path {
             "open a new terminal (this process's PATH still starts with another Cargo), or check aliases and IDE Cargo paths"
