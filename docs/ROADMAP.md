@@ -172,6 +172,10 @@ no stale files, partial snapshots or shared writable target directories.
 
 ### 4. Support everyday Cargo workflows
 
+**Status: Done.** The physical Acer-to-Legion functional gate passed on
+2026-12-14. See the [SSH validation runbook and results](LEGION-SSH-VALIDATION.md),
+including the interrupted artifact delivery and successful retry.
+
 **Windows x64 MSVC loopback evidence** (`cargo test --locked -p crabfarm
 --test remote_build`, profiles 3/4; set `CRABFARM_TEST_REGISTRY=1` for live
 crates.io access). The fixture uses throwaway farm identities and counts one
