@@ -55,6 +55,7 @@ pub(super) struct Colors {
     pub secondary_soft: Color,
     pub danger: Color,
     pub success: Color,
+    pub arrival: Color,
 }
 
 // The custom theme carries the accent through iced's widget and canvas APIs.
@@ -132,6 +133,7 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             secondary_soft: Color::from_rgb8(36, 41, 55),
             danger: Color::from_rgb8(251, 146, 160),
             success: Color::from_rgb8(74, 222, 128),
+            arrival: Color::from_rgb8(96, 165, 250),
         }
     } else {
         Colors {
@@ -152,6 +154,7 @@ pub(super) fn colors(theme: &Theme) -> Colors {
             secondary_soft: Color::from_rgb8(242, 244, 249),
             danger: Color::from_rgb8(190, 18, 60),
             success: Color::from_rgb8(21, 124, 59),
+            arrival: Color::from_rgb8(37, 99, 235),
         }
     }
 }
