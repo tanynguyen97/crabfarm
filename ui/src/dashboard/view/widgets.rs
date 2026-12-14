@@ -849,7 +849,7 @@ impl Dashboard {
                             use super::super::activity_highlights::Highlight;
                             let tint = match highlight {
                                 Highlight::Success => Some(colors.success),
-                                Highlight::Arrival => Some(colors.accent),
+                                Highlight::Arrival => Some(colors.arrival),
                                 Highlight::None => None,
                             };
                             container::Style {

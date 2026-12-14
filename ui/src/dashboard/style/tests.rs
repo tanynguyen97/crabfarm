@@ -113,6 +113,31 @@ fn default_palette_keeps_orange_as_the_main_color() {
 }
 
 #[test]
+fn arrival_highlight_is_fixed_calm_blue_independent_of_accent() {
+    for dark in [false, true] {
+        let expected = if dark {
+            Color::from_rgb8(96, 165, 250)
+        } else {
+            Color::from_rgb8(37, 99, 235)
+        };
+        for choice in AccentChoice::ALL {
+            let c = colors(&theme(choice, dark));
+            assert_eq!(
+                c.arrival, expected,
+                "a newly appeared row must keep the same calm blue for the {choice:?} accent"
+            );
+            assert_ne!(c.arrival, c.danger, "arrival must not read as a failure");
+            assert_ne!(c.arrival, c.success, "arrival must differ from success");
+        }
+        let red = colors(&theme(AccentChoice::Red, dark));
+        assert_ne!(
+            red.arrival, red.accent,
+            "the Red accent must not turn appearing rows red"
+        );
+    }
+}
+
+#[test]
 fn selected_color_reaches_controls_and_keeps_neutral_surfaces() {
     for dark in [false, true] {
         let baseline = colors(&theme(AccentChoice::Orange, dark));

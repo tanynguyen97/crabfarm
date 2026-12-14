@@ -879,8 +879,10 @@ a horizontal table scroller. The local reason column gets the most space and a
 smaller text size so the longest reason fits at the default window size; all
 cells truncate in narrow windows. Headers are distinguished from data, and
 failed/disconnected states use the danger color as well as explicit text.
-New jobs receive a static accent highlight; jobs becoming succeeded receive a
-static green highlight, with success-colored status text retained afterward.
+New jobs receive a static calm blue highlight, independent of the chosen
+accent so that appearing rows do not read as failures or successes; jobs
+becoming succeeded receive a static green highlight, with success-colored
+status text retained afterward.
 Highlights last at least two seconds and clear on the next normal page refresh;
 there is no fade, text-opacity change or animation timer. Highlights follow job
 identity and do not replay on unchanged snapshots or filter/page changes. Initial
