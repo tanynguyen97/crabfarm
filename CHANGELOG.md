@@ -4,6 +4,9 @@
 
 ## 1.2.0
 
+- Stop a node that is still starting: authenticated shutdown is answered
+  during the listener bind and toolchain scan instead of waiting for a
+  cold start to finish, so installers no longer fail over a starting node.
 - Route ordinary Cargo build, check, test and clippy commands to a chosen
   Remote Build coordinator per repository, with no local build fallback.
 - Give local incremental library artifact verification time to finish under

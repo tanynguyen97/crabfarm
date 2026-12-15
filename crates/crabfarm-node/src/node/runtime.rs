@@ -2,8 +2,8 @@
 
 use super::cache::CACHE_PROBES;
 use super::{
-    InboundLimits, MAX_DIALBACK_INFLIGHT_TOTAL, MAX_DIALBACKS, MAX_INBOUND, MAX_UNAUTHENTICATED,
-    Node, NodeLock, RateLimitedLog, lock,
+    InboundLimits, MAX_DIALBACK_INFLIGHT_TOTAL, MAX_DIALBACKS, MAX_INBOUND,
+    MAX_IPC_UNAUTHENTICATED, MAX_UNAUTHENTICATED, Node, NodeLock, RateLimitedLog, lock,
 };
 use crate::cas::BlobStore;
 use crate::ccache::Ccache;
@@ -14,8 +14,9 @@ use crate::exec::NodeJobserver;
 use crate::farm::{self, Invites};
 use crate::inputs::HashCache;
 use crate::ipc;
+use crate::proto::Message;
 use crate::toolchain::Toolchains;
-use crate::transport::TlsContext;
+use crate::transport::{FramedConn, TlsContext};
 use anyhow::Context;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,14 @@ pub async fn run(
         std::fs::create_dir_all(data_dir.join(d))
             .with_context(|| format!("create {d} directory"))?;
     }
+    // Authenticated shutdown must be reachable while the listener bind and
+    // the toolchain scan below are still running: a cold rustup scan can
+    // hold `node.lock` without IPC for longer than installers wait when
+    // they ask the node to stop. Publish a shutdown-only IPC endpoint now;
+    // it refuses all work until the real listener (bound after fallible
+    // setup) replaces it.
+    let (startup_listener, startup_token) = ipc::bind(&data_dir).await?;
+    let mut startup_ipc = StartupIpc::spawn(startup_listener, startup_token, shutdown.clone());
     // Sandboxes left by a crashed node hold plaintext sources: remove them now,
     // and keep retrying in the background what cannot be removed yet (CF-9).
     let cleanup = crate::cleanup::Cleanup::new()?;
@@ -63,13 +72,19 @@ pub async fn run(
     let dd = data_dir.clone();
     let auto = cfg.auto_install;
     let max_auto = cfg.max_auto_toolchains;
-    let (toolchains, host_triple) = tokio::task::spawn_blocking(move || {
+    let scan = tokio::task::spawn_blocking(move || {
         let host = crate::toolchain::query(Path::new("rustc"))
             .map(|t| t.host)
             .ok();
         (Toolchains::scan_with(&dd, auto, max_auto), host)
-    })
-    .await?;
+    });
+    // Shutdown (Ctrl-C or the startup IPC endpoint above) abandons the scan
+    // instead of waiting for it: the blocking queries keep their own 30 s
+    // timeouts and are not joined here.
+    let Some(scan) = await_until_shutdown(&shutdown, scan).await else {
+        return Ok(());
+    };
+    let (toolchains, host_triple) = scan?;
     let toolchains = toolchains.context("scan toolchains")?;
     let host_triple = host_triple
         .or_else(|| toolchains.list().into_iter().next().map(|tc| tc.id.host))
@@ -165,7 +180,12 @@ pub async fn run(
     });
 
     // Finish fallible setup before starting work that needs cancellation and a join.
-    // Publish IPC readiness last so wrappers cannot find a partially started node.
+    // Publish the full IPC listener last so wrappers cannot find a partially
+    // started node; the shutdown-only startup endpoint is replaced below.
+    startup_ipc.stop().await;
+    if shutdown.is_cancelled() {
+        return Ok(());
+    }
     ipc::write_private(
         &data_dir.join("listen.addr"),
         listen_addr.to_string().as_bytes(),
@@ -260,6 +280,116 @@ struct Readiness<'a>(&'a Path);
 impl Drop for Readiness<'_> {
     fn drop(&mut self) {
         unpublish(self.0);
+    }
+}
+
+/// Await a blocking startup step, abandoning it when shutdown is requested
+/// instead of waiting for it to finish (`None`). Dropping the join handle
+/// detaches the blocking work; its own child processes keep their timeouts.
+async fn await_until_shutdown<T>(
+    shutdown: &CancellationToken,
+    handle: tokio::task::JoinHandle<T>,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => None,
+        result = handle => Some(result),
+    }
+}
+
+/// Owns the shutdown-only IPC listener that serves while the node starts.
+/// Stopping it (explicitly before the real listener binds, or by dropping
+/// on an early startup exit) aborts the accept loop.
+struct StartupIpc(Option<tokio::task::JoinHandle<()>>);
+
+impl StartupIpc {
+    fn spawn(
+        listener: tokio::net::TcpListener,
+        token: [u8; 32],
+        shutdown: CancellationToken,
+    ) -> Self {
+        Self(Some(tokio::spawn(serve_startup_shutdown(
+            listener, token, shutdown,
+        ))))
+    }
+
+    async fn stop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+}
+
+impl Drop for StartupIpc {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
+/// Serve authenticated local IPC only until the node is fully started:
+/// `Shutdown` cancels startup at once, every other authenticated request
+/// (including `ShutdownIfIdle`, whose caller must not mistake a bare close
+/// for acceptance) gets an explicit error, and unauthenticated connections
+/// are dropped. At most [`MAX_IPC_UNAUTHENTICATED`] connections may wait
+/// for authentication, as in the real IPC listener.
+async fn serve_startup_shutdown(
+    listener: tokio::net::TcpListener,
+    token: [u8; 32],
+    shutdown: CancellationToken,
+) {
+    let waiting = Arc::new(Semaphore::new(MAX_IPC_UNAUTHENTICATED));
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => return,
+            acc = listener.accept() => {
+                let Ok((tcp, _)) = acc else { continue };
+                let Ok(auth_slot) = waiting.clone().try_acquire_owned() else {
+                    continue;
+                };
+                tcp.set_nodelay(true).ok();
+                let shutdown = shutdown.clone();
+                tokio::spawn(async move {
+                    let _auth_slot = auth_slot;
+                    let mut conn = FramedConn::new(tcp);
+                    match ipc::authenticate(&mut conn, &token).await {
+                        ipc::Auth::Accepted => {}
+                        ipc::Auth::Refused => return,
+                        ipc::Auth::OtherVersion(theirs) => {
+                            let _ = tokio::time::timeout(
+                                Duration::from_secs(1),
+                                conn.send(&Message::Error {
+                                    message: ipc::version_error(theirs),
+                                }),
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                    let first =
+                        tokio::time::timeout(Duration::from_secs(5), conn.recv()).await;
+                    match first {
+                        Ok(Ok(Some(Message::Shutdown))) => {
+                            tracing::info!("stop requested over local IPC during startup");
+                            shutdown.cancel();
+                        }
+                        Ok(Ok(Some(_))) => {
+                            let _ = tokio::time::timeout(
+                                Duration::from_secs(1),
+                                conn.send(&Message::Error {
+                                    message: "crabfarm node is starting".into(),
+                                }),
+                            )
+                            .await;
+                        }
+                        _ => {}
+                    }
+                });
+            }
+        }
     }
 }
 

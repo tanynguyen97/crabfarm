@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      macos_intel_cross_compile:
+        description: 'Build macOS Intel on ARM when native Intel runners are unavailable (tests compile only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -92,8 +97,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Native builds by default; dispatch can cross-compile macOS ARM on
-        # Intel during ARM runner shortages. Labels checked 2026-12-09 against GitHub's
+        # Native builds by default; dispatch can cross-compile either macOS
+        # architecture on the other during runner shortages. Labels checked 2026-12-09 against GitHub's
         # "GitHub-hosted runners" reference (docs.github.com, Standard
         # runners; all free on public repositories): windows-latest,
         # windows-11-arm, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel,
@@ -106,7 +111,9 @@ jobs:
           - { target: aarch64-pc-windows-msvc, os: windows-11-arm, ext: zip }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, ext: tar.gz }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, ext: tar.gz }
-          - { target: x86_64-apple-darwin, os: macos-15-intel, ext: tar.gz }
+          - target: x86_64-apple-darwin
+            os: ${{ inputs.macos_intel_cross_compile && 'macos-15' || 'macos-15-intel' }}
+            ext: tar.gz
           - target: aarch64-apple-darwin
             os: ${{ inputs.macos_arm_cross_compile && 'macos-15-intel' || 'macos-15' }}
             ext: tar.gz
@@ -137,11 +144,11 @@ jobs:
       # rust-toolchain.toml pins the toolchain; this installs it. No sccache
       # here: tag builds are rare and must not depend on a cache service.
       - run: rustup show active-toolchain
-      - name: Prepare optional macOS ARM cross build
-        if: matrix.target == 'aarch64-apple-darwin' && runner.arch == 'X64'
+      - name: Prepare optional macOS cross build
+        if: (matrix.target == 'aarch64-apple-darwin' && runner.arch == 'X64') || (matrix.target == 'x86_64-apple-darwin' && runner.arch == 'ARM64')
         run: |
-          rustup target add aarch64-apple-darwin
-          echo 'CARGO_BUILD_TARGET=aarch64-apple-darwin' >> "$GITHUB_ENV"
+          rustup target add ${{ matrix.target }}
+          echo 'CARGO_BUILD_TARGET=${{ matrix.target }}' >> "$GITHUB_ENV"
           echo 'CRABFARM_RELEASE_CROSS=true' >> "$GITHUB_ENV"
       - name: Release build and test
         run: |
@@ -305,6 +312,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           MACOS_ARM_CROSS_COMPILE: ${{ inputs.macos_arm_cross_compile || false }}
+          MACOS_INTEL_CROSS_COMPILE: ${{ inputs.macos_intel_cross_compile || false }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
@@ -318,6 +326,9 @@ jobs:
           } >> notes.md
           if [ "$MACOS_ARM_CROSS_COMPILE" = true ]; then
             printf '\n**macOS ARM validation:** cross-compiled on Intel macOS because native ARM runners were unavailable. ARM test harnesses compiled successfully but were not executed; Intel macOS tests ran normally.\n' >> notes.md
+          fi
+          if [ "$MACOS_INTEL_CROSS_COMPILE" = true ]; then
+            printf '\n**macOS Intel validation:** cross-compiled on ARM macOS because native Intel runners were unavailable. Intel test harnesses compiled successfully but were not executed; ARM macOS tests ran normally.\n' >> notes.md
           fi
           flags=(--draft --verify-tag --title "crabfarm $RELEASE_TAG" --notes-file notes.md)
           case "$RELEASE_TAG" in *-*) flags+=(--prerelease) ;; esac

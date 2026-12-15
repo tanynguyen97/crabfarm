@@ -65,6 +65,19 @@ function Test-NodeRunning {
     $out = Invoke-CrabfarmCli @('service', 'status')
     return $out -match 'node: running'
 }
+function Test-NodeReady {
+    # Authenticated status answers, not just the lock: the node holds the
+    # lock while its listener bind and cold toolchain scan still run.
+    # `status` exits 1 (message on stderr) until then; keep both quiet.
+    $out = Join-Path $env:RUNNER_TEMP 'crabfarm-status-out.txt'
+    $err = Join-Path $env:RUNNER_TEMP 'crabfarm-status-err.txt'
+    $p = Start-Process -FilePath $cli -ArgumentList @('status') -RedirectStandardOutput $out -RedirectStandardError $err -NoNewWindow -PassThru
+    try {
+        if (!$p.WaitForExit(15000)) { $p.Kill(); return $false }
+        if ($p.ExitCode -ne 0) { return $false }
+        return ((Get-Content -LiteralPath $out -Raw) -match '^farm: ')
+    } finally { $p.Dispose() }
+}
 function Wait-ForCondition([scriptblock]$Condition, [int]$Seconds, [string]$What) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while (!(& $Condition) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
@@ -117,7 +130,7 @@ if ($p.ExitCode) { throw "cargo-crabfarm crabfarm --version failed ($($p.ExitCod
 # `farm create` starts it (autostart is on and points at this install).
 Invoke-CrabfarmCli @('farm', 'create', '--name', 'ci') | Out-Null
 if (!(Test-Path -LiteralPath $data)) { throw "no data folder at $data after farm create" }
-Wait-ForCondition { Test-NodeRunning } 60 'the node to run after farm create'
+Wait-ForCondition { Test-NodeReady } 150 'the node to be ready after farm create'
 
 Write-Host '1b. Desktop staging does not change the running installation'
 $stage = Join-Path $env:RUNNER_TEMP ('desktop stage ' + [guid]::NewGuid().ToString('N'))
@@ -146,7 +159,7 @@ if (((Get-UserPath) -split ';' | Where-Object { $_ -eq $dir }).Count -ne 1) { th
 
 Write-Host '3. Silent uninstall WITH the node running (the uninstaller stops it itself); data stays'
 # The reinstall's autostart step started the node again.
-Wait-ForCondition { Test-NodeRunning } 60 'the node to be running before the uninstall'
+Wait-ForCondition { Test-NodeReady } 150 'the node to be ready before the uninstall'
 if ((Invoke-BoundedProcess (Join-Path $dir 'uninstall.exe') @('/S'))) { throw 'Uninstall failed' }
 Assert-Uninstalled
 $still = Get-Process -Name crabfarmd -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $daemon }

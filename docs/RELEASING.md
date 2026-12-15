@@ -92,11 +92,19 @@ If native ARM runners still cannot acquire jobs, dispatch with
 `macos_arm_cross_compile=true`: only the macOS ARM job uses `macos-15-intel`,
 installs the ARM Rust target, and cross-compiles all four executables and their
 test harnesses. Those ARM tests are compiled with `--no-run`; they are not executed
-on Intel. The separate Intel macOS job still executes its tests. This recovery
-mode does not claim native ARM runtime validation and is off by default.
-Routine macOS CI uses `macos-15-intel` so reviews can run backend and UI tests
-without consuming the scarce ARM runner pool; normal release builds still test
-both macOS architectures natively.
+on Intel. The separate Intel macOS job still executes its tests. Symmetrically,
+`macos_intel_cross_compile=true` builds `x86_64-apple-darwin` on `macos-15`
+(ARM): that job installs the Intel Rust target and cross-compiles all four
+executables and their test harnesses with `--no-run`; they are not executed on
+ARM, while the ARM job still executes its tests. Either recovery mode is
+disclosed in the draft release notes, does not claim native runtime validation
+for the cross-built architecture, and is off by default.
+Routine macOS CI runs its backend and UI tests on `macos-15` (ARM): the
+`macos-15-intel` pool is scarce and repeatedly left jobs unacquired, and the
+macOS-host mixed-compiler test already runs in the macOS `test` matrix leg.
+Normal release builds still build and test both macOS architectures natively
+(Intel on `macos-15-intel`); use the cross-compile recovery above only when a
+pool cannot acquire jobs.
 
 The owner reviews the draft and publishes it.
 

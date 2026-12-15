@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -80,19 +80,10 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin
           cargo test -p crabfarm-node --lib --locked executor_compiles_macos_client_library -- --ignored
-  macos-intel:
-    needs: plan
-    if: needs.plan.outputs.code == 'true'
-    name: mixed compiler (Intel macOS)
-    runs-on: macos-15-intel
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup show active-toolchain
-      - run: rustup target add x86_64-pc-windows-msvc
-      - run: cargo test -p crabfarm-node --lib --locked executor_compiles_windows_client_library -- --ignored
+  # No separate macOS mixed-compiler job: the macOS leg of `test` above runs
+  # the same Windows-client-library compile on its Unix worker. Routine CI
+  # stays off the scarce Intel Mac pool, which repeatedly left jobs
+  # unacquired; native Intel execution remains in the release build.
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -136,7 +127,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.code == 'true'
     name: native UI (macOS)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       RUSTC_WRAPPER: sccache
@@ -228,7 +219,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [plan, format, test, macos-intel, deny, ui, ui-macos, ui-linux, installer, install-script]
+    needs: [plan, format, test, deny, ui, ui-macos, ui-linux, installer, install-script]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

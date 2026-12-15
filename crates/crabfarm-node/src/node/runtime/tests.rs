@@ -96,6 +96,98 @@ async fn shutdown_interrupts_the_wait_for_an_interface() {
 }
 
 #[tokio::test]
+async fn shutdown_abandons_a_blocked_toolchain_scan() {
+    let shutdown = CancellationToken::new();
+    let blocked = tokio::task::spawn_blocking(|| {
+        std::thread::sleep(Duration::from_secs(5));
+        7
+    });
+    let cancel = shutdown.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+    });
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        await_until_shutdown(&shutdown, blocked),
+    )
+    .await
+    .expect("shutdown must not wait for the blocked scan to finish");
+    assert!(result.is_none(), "a cancelled scan yields no toolchains");
+}
+
+#[tokio::test]
+async fn await_until_shutdown_returns_a_completed_scan() {
+    let done = tokio::task::spawn_blocking(|| 7);
+    let result = await_until_shutdown(&CancellationToken::new(), done)
+        .await
+        .expect("a finished scan is handed back");
+    assert_eq!(result.unwrap(), 7);
+}
+
+#[tokio::test]
+async fn startup_ipc_refuses_work_but_honors_authenticated_shutdown() {
+    use crate::proto::{Message, PROTO_VERSION};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (listener, token) = ipc::bind(dir.path()).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_startup_shutdown(listener, token, shutdown.clone()));
+
+    // An unauthenticated connection learns nothing and cannot stop the node.
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut stranger = crate::transport::FramedConn::new(tcp);
+    stranger
+        .send(&Message::IpcAuth {
+            token: [0; 32],
+            proto: PROTO_VERSION,
+        })
+        .await
+        .unwrap();
+    stranger.send(&Message::Shutdown).await.unwrap();
+    let refused = tokio::time::timeout(Duration::from_secs(2), stranger.recv()).await;
+    assert!(
+        matches!(refused, Ok(Ok(None)) | Ok(Err(_)) | Err(_)),
+        "an unauthenticated connection must be dropped, got {refused:?}"
+    );
+    assert!(!shutdown.is_cancelled());
+
+    // Authenticated work (and an idle-only stop) is refused while starting:
+    // an explicit error, not a bare close the caller could mistake for an
+    // accepted idle shutdown.
+    for request in [Message::QueryStatus, Message::ShutdownIfIdle] {
+        let mut conn = ipc::connect(dir.path()).await.unwrap();
+        conn.send(&request).await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(2), conn.recv())
+            .await
+            .expect("starting node must answer promptly")
+            .unwrap();
+        assert!(
+            matches!(reply, Some(Message::Error { .. })),
+            "{request:?} during startup must be refused, got {reply:?}"
+        );
+        assert!(
+            !shutdown.is_cancelled(),
+            "{request:?} must not stop startup"
+        );
+    }
+
+    // Authenticated shutdown cancels startup at once and ends the listener.
+    let mut conn = ipc::connect(dir.path()).await.unwrap();
+    conn.send(&Message::Shutdown).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), shutdown.cancelled())
+        .await
+        .expect("startup shutdown must cancel promptly");
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .expect("startup listener must end after shutdown")
+        .unwrap();
+}
+
+#[tokio::test]
 async fn failed_readiness_publication_leaves_no_discovery_marker() {
     let dir = tempfile::tempdir().unwrap();
     farm::create(dir.path(), "startup-regression").unwrap();

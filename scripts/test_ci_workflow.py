@@ -34,6 +34,48 @@ def release_step(name):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_ci_macos_jobs_do_not_require_intel_runners(self):
+        # The three routine macOS jobs used macos-15-intel, whose scarce pool
+        # repeatedly left jobs unacquired (cancelled with no runner). Routine
+        # macOS coverage runs on the ARM pool; native Intel execution stays
+        # in the release build (with its cross-compile recovery below).
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertNotIn('macos-15-intel', workflow)
+        self.assertIn('os: [ubuntu-latest, windows-latest, macos-15]', workflow)
+        # Only the native UI job runs directly on macOS; the mixed-compiler
+        # test already runs in the macOS test-matrix leg.
+        self.assertEqual(workflow.count('runs-on: macos-15'), 1)
+        self.assertNotIn('  macos-intel:', workflow)
+
+    def test_installer_waits_for_authenticated_readiness_before_reinstall(self):
+        # Holding node.lock is not readiness: the node owns the lock while
+        # its listener bind and cold toolchain scan are still running, and
+        # the reinstall must be exercised over a node answering status.
+        script = (ROOT / 'scripts/test-installer.ps1').read_text(encoding='utf-8')
+        self.assertIn('function Test-NodeReady', script)
+        self.assertGreaterEqual(
+            script.count("Wait-ForCondition { Test-NodeReady } 150"), 2)
+
+    def test_release_intel_cross_compile_recovery(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn('macos_intel_cross_compile:', workflow)
+        self.assertIn(
+            "inputs.macos_intel_cross_compile && 'macos-15' || 'macos-15-intel'",
+            workflow,
+        )
+        prep = release_step('Prepare optional macOS cross build')
+        self.assertIn(
+            "matrix.target == 'x86_64-apple-darwin' && runner.arch == 'ARM64'",
+            prep,
+        )
+        self.assertIn(
+            "matrix.target == 'aarch64-apple-darwin' && runner.arch == 'X64'",
+            prep,
+        )
+        draft = workflow.split('  draft:\n', 1)[1]
+        self.assertIn('MACOS_INTEL_CROSS_COMPILE:', draft)
+        self.assertIn('cross-compiled on ARM macOS', draft)
+
     def test_ci_runs_windows_executable_integration_test(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertIn('cargo test -p crabfarm-ui --locked', workflow)

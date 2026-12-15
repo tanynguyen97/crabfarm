@@ -362,7 +362,7 @@ the extracted dependencies before the root package, at synchronized versions.
 
 ### Runtime and resource ownership
 
-The node clears stale IPC discovery under its ownership lock before startup. It binds and publishes authenticated IPC after fallible initialization and before launching the sampler, cache maintenance and peer discovery. Shutdown removes IPC discovery before draining tasks. Peer presence and its control sender are registered and removed together; dropping a control task or pending reservation releases its registry state.
+The node clears stale IPC discovery under its ownership lock before startup. It publishes a shutdown-only authenticated IPC endpoint before the listener bind retry and the toolchain scan, so a stop request can cancel startup instead of waiting for it; every other request is refused until fallible initialization finishes and the full authenticated IPC listener replaces it, before launching the sampler, cache maintenance and peer discovery. Shutdown removes IPC discovery before draining tasks. Peer presence and its control sender are registered and removed together; dropping a control task or pending reservation releases its registry state.
 
 The node tracks admitted async work and blocking filesystem/cache work. On
 shutdown it closes admission, cancels connection and preparation scopes, and
@@ -1217,7 +1217,11 @@ new service or protocol change is required. Prereleases and dev/worktree UI buil
 The CLI update command uses the same current-folder target. SHA256 checksums are obtained from the same HTTPS release,
 not a separate cryptographic signature trust root.
 
-Authenticated shutdown tolerates startup ownership before IPC publication: it
+Authenticated shutdown is reachable during startup: the node publishes a
+shutdown-only authenticated IPC endpoint before the listener bind retry and
+the toolchain scan, and a shutdown request cancels startup (abandoning the
+scan) instead of waiting for it. Once the full listener is published,
+shutdown tolerates startup ownership before IPC publication: it
 retries connection failures within the same 20-second shutdown deadline, then
 waits for the lock to be released within the remaining budget. A startup that
 exits without publishing IPC counts as stopped; an unreachable owner still fails
