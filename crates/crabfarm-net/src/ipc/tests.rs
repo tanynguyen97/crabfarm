@@ -104,6 +104,27 @@ fn the_unresponsive_marker_expires_and_is_cleared() {
 }
 
 #[tokio::test]
+async fn startup_discovery_is_separate_from_readiness_discovery() {
+    let d = tempfile::tempdir().unwrap();
+    let (listener, token) = bind_startup(d.path()).await.unwrap();
+    assert!(startup_port_path(d.path()).exists());
+    assert!(
+        !port_path(d.path()).exists(),
+        "ipc.port must stay unpublished until the node is fully ready"
+    );
+    let server = tokio::spawn(async move {
+        let (s, _) = listener.accept().await.unwrap();
+        let mut c = FramedConn::new(s);
+        assert_eq!(authenticate(&mut c, &token).await, Auth::Accepted);
+    });
+    let _conn = connect_startup(d.path()).await.unwrap();
+    server.await.unwrap();
+    unpublish_startup(d.path());
+    assert!(!startup_port_path(d.path()).exists());
+    assert!(connect_startup(d.path()).await.is_err());
+}
+
+#[tokio::test]
 async fn connect_fails_fast_without_a_node() {
     let d = tempfile::tempdir().unwrap();
     assert!(connect(d.path()).await.is_err());

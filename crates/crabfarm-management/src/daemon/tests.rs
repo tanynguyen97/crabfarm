@@ -70,6 +70,53 @@ fn stop_waits_for_a_starting_node_to_publish_authenticated_ipc() {
 }
 
 #[test]
+fn stop_reaches_a_starting_node_on_the_startup_endpoint() {
+    // A node still starting (no readiness IPC yet) must stop promptly via
+    // its shutdown-only startup endpoint, without ipc.port ever appearing.
+    let d = tempfile::tempdir().unwrap();
+    let lock = node::NodeLock::acquire(d.path()).unwrap();
+    let home = d.path().to_owned();
+    let server = std::thread::spawn(move || {
+        let _lock = lock;
+        std::thread::sleep(Duration::from_millis(300));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (listener, token) = ipc::bind_startup(&home).await.unwrap();
+                let (socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut conn = crabfarm_net::transport::FramedConn::new(socket);
+                assert_eq!(
+                    ipc::authenticate(&mut conn, &token).await,
+                    ipc::Auth::Accepted
+                );
+                assert!(matches!(
+                    conn.recv().await.unwrap(),
+                    Some(Message::Shutdown)
+                ));
+                ipc::unpublish_startup(&home);
+            });
+    });
+    let started = Instant::now();
+    let stopped = stop_node(d.path(), Duration::from_secs(5));
+    let served = server.join();
+    assert!(stopped.unwrap());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stop must not wait out the startup endpoint's listener"
+    );
+    served.unwrap();
+    assert!(
+        !ipc::port_path(d.path()).exists(),
+        "readiness discovery must stay unpublished for a starting node"
+    );
+}
+
+#[test]
 fn stop_accepts_startup_exit_without_ipc_and_bounds_unreachable_ownership() {
     let d = tempfile::tempdir().unwrap();
     let lock = node::NodeLock::acquire(d.path()).unwrap();

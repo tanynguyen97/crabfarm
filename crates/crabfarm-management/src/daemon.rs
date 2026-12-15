@@ -111,37 +111,45 @@ pub fn stop_node(data_dir: &Path, timeout: Duration) -> anyhow::Result<bool> {
         loop {
             // Ownership precedes IPC publication at startup. Retry connection
             // failures within the same deadline, never bypass authentication.
+            // A starting node has no readiness IPC yet, so also try its
+            // shutdown-only startup endpoint (separate discovery files)
+            // before retrying: that is what lets a stop interrupt a cold
+            // toolchain scan instead of waiting for it.
             if !node_running(data_dir) {
                 return anyhow::Ok(());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            match tokio::time::timeout(remaining, ipc::connect(data_dir)).await {
-                Ok(Ok(mut conn)) => {
-                    tokio::time::timeout(
-                        deadline.saturating_duration_since(Instant::now()),
-                        conn.send(&Message::Shutdown),
-                    )
-                    .await
-                    .context("timed out sending authenticated node shutdown")??;
-                    return Ok(());
+            let conn = match tokio::time::timeout(remaining, ipc::connect(data_dir)).await {
+                Ok(Ok(conn)) => Some(conn),
+                _ => {
+                    let startup_remaining = deadline.saturating_duration_since(Instant::now());
+                    match tokio::time::timeout(startup_remaining, ipc::connect_startup(data_dir))
+                        .await
+                    {
+                        Ok(Ok(conn)) => Some(conn),
+                        _ => None,
+                    }
                 }
-                Ok(Err(error)) if Instant::now() >= deadline => {
-                    return Err(error).context(
-                        "a node holds the data directory but does not answer on local IPC",
-                    );
-                }
-                Err(_) => anyhow::bail!(
+            };
+            if let Some(mut conn) = conn {
+                tokio::time::timeout(
+                    deadline.saturating_duration_since(Instant::now()),
+                    conn.send(&Message::Shutdown),
+                )
+                .await
+                .context("timed out sending authenticated node shutdown")??;
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                anyhow::bail!(
                     "a node holds the data directory but does not answer on local IPC within {} s",
                     timeout.as_secs()
-                ),
-                Ok(Err(_)) => {
-                    tokio::time::sleep(
-                        Duration::from_millis(100)
-                            .min(deadline.saturating_duration_since(Instant::now())),
-                    )
-                    .await;
-                }
+                );
             }
+            tokio::time::sleep(
+                Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())),
+            )
+            .await;
         }
     })?;
     if !node_running(data_dir) {

@@ -30,6 +30,18 @@ pub fn token_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ipc.token")
 }
 
+/// Discovery for the shutdown-only endpoint served while the node starts.
+/// Deliberately separate from [`port_path`]: `ipc.port` remains the
+/// readiness marker (published only when the full listener serves), and
+/// only the authenticated stop path reads these files.
+pub fn startup_port_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ipc-startup.port")
+}
+
+pub fn startup_token_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ipc-startup.token")
+}
+
 /// How long one wrapper's finding that the node is unresponsive makes later
 /// wrappers skip the node (CF-25).
 pub const UNRESPONSIVE_TTL: Duration = Duration::from_secs(180);
@@ -84,24 +96,54 @@ pub fn write_private(path: &Path, data: &[u8]) -> anyhow::Result<()> {
 /// Server side: bind a loopback port, generate a fresh token and publish both.
 /// The old port file is removed first so a wrapper never reads a stale pair.
 pub async fn bind(data_dir: &Path) -> anyhow::Result<(TcpListener, [u8; 32])> {
-    let _ = std::fs::remove_file(port_path(data_dir));
     // A node that starts is answering: whatever an earlier wrapper found is stale.
-    clear_unresponsive(data_dir);
+    bind_files(&port_path(data_dir), &token_path(data_dir), true).await
+}
+
+/// Server side: like [`bind`], but publishes the startup discovery files
+/// (see [`startup_port_path`]) and leaves any unresponsive marker alone:
+/// the node is not answering work yet.
+pub async fn bind_startup(data_dir: &Path) -> anyhow::Result<(TcpListener, [u8; 32])> {
+    bind_files(
+        &startup_port_path(data_dir),
+        &startup_token_path(data_dir),
+        false,
+    )
+    .await
+}
+
+async fn bind_files(
+    port_file: &Path,
+    token_file: &Path,
+    clear_stale: bool,
+) -> anyhow::Result<(TcpListener, [u8; 32])> {
+    let _ = std::fs::remove_file(port_file);
+    if clear_stale {
+        // The data dir is the parent of both files.
+        if let Some(data_dir) = port_file.parent() {
+            clear_unresponsive(data_dir);
+        }
+    }
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .context("bind IPC port")?;
     let port = listener.local_addr().context("IPC address")?.port();
     let mut token = [0u8; 32];
     rand::fill(&mut token[..]);
-    write_private(&token_path(data_dir), &token)?;
+    write_private(token_file, &token)?;
     // Written last: its presence means the token is already in place.
-    write_private(&port_path(data_dir), port.to_string().as_bytes())?;
+    write_private(port_file, port.to_string().as_bytes())?;
     Ok((listener, token))
 }
 
 /// Remove the published port (node shutdown) so wrappers skip the connect.
 pub fn unpublish(data_dir: &Path) {
     let _ = std::fs::remove_file(port_path(data_dir));
+}
+
+/// Remove the startup discovery file (startup finished or node stopped).
+pub fn unpublish_startup(data_dir: &Path) {
+    let _ = std::fs::remove_file(startup_port_path(data_dir));
 }
 
 /// What the first frame of a local IPC connection said.
@@ -205,13 +247,33 @@ pub async fn connect(data_dir: &Path) -> anyhow::Result<FramedConn<TcpStream>> {
     connect_version(data_dir, PROTO_VERSION).await
 }
 
+/// Client side: connect to the shutdown-only startup endpoint (see
+/// [`startup_port_path`]). Only the stop path uses this; wrappers and
+/// status keep using [`connect`], which stays unpublished until ready.
+pub async fn connect_startup(data_dir: &Path) -> anyhow::Result<FramedConn<TcpStream>> {
+    connect_at(
+        &startup_port_path(data_dir),
+        &startup_token_path(data_dir),
+        PROTO_VERSION,
+    )
+    .await
+}
+
 async fn connect_version(data_dir: &Path, protocol: u16) -> anyhow::Result<FramedConn<TcpStream>> {
-    let port: u16 = std::fs::read_to_string(port_path(data_dir))
+    connect_at(&port_path(data_dir), &token_path(data_dir), protocol).await
+}
+
+async fn connect_at(
+    port_file: &Path,
+    token_file: &Path,
+    protocol: u16,
+) -> anyhow::Result<FramedConn<TcpStream>> {
+    let port: u16 = std::fs::read_to_string(port_file)
         .context("no ipc.port (node not running)")?
         .trim()
         .parse()
         .context("ipc.port is not a port number")?;
-    let token: [u8; 32] = std::fs::read(token_path(data_dir))
+    let token: [u8; 32] = std::fs::read(token_file)
         .context("no ipc.token")?
         .try_into()
         .map_err(|_| anyhow::anyhow!("ipc.token is not 32 bytes"))?;

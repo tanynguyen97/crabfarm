@@ -45,10 +45,11 @@ pub async fn run(
     // Authenticated shutdown must be reachable while the listener bind and
     // the toolchain scan below are still running: a cold rustup scan can
     // hold `node.lock` without IPC for longer than installers wait when
-    // they ask the node to stop. Publish a shutdown-only IPC endpoint now;
-    // it refuses all work until the real listener (bound after fallible
-    // setup) replaces it.
-    let (startup_listener, startup_token) = ipc::bind(&data_dir).await?;
+    // they ask the node to stop. Publish a shutdown-only IPC endpoint now,
+    // under its own startup discovery files: `ipc.port` stays the
+    // readiness marker, published only by the real listener below, and
+    // the startup endpoint refuses all work.
+    let (startup_listener, startup_token) = ipc::bind_startup(&data_dir).await?;
     let mut startup_ipc = StartupIpc::spawn(startup_listener, startup_token, shutdown.clone());
     // Sandboxes left by a crashed node hold plaintext sources: remove them now,
     // and keep retrying in the background what cannot be removed yet (CF-9).
@@ -183,6 +184,7 @@ pub async fn run(
     // Publish the full IPC listener last so wrappers cannot find a partially
     // started node; the shutdown-only startup endpoint is replaced below.
     startup_ipc.stop().await;
+    ipc::unpublish_startup(&data_dir);
     if shutdown.is_cancelled() {
         return Ok(());
     }
@@ -272,6 +274,7 @@ pub async fn run(
 
 fn unpublish(data_dir: &Path) {
     ipc::unpublish(data_dir);
+    ipc::unpublish_startup(data_dir);
     let _ = std::fs::remove_file(data_dir.join("listen.addr"));
 }
 

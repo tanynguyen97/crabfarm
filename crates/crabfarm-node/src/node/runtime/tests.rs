@@ -130,7 +130,11 @@ async fn startup_ipc_refuses_work_but_honors_authenticated_shutdown() {
     use crate::proto::{Message, PROTO_VERSION};
 
     let dir = tempfile::tempdir().unwrap();
-    let (listener, token) = ipc::bind(dir.path()).await.unwrap();
+    let (listener, token) = ipc::bind_startup(dir.path()).await.unwrap();
+    assert!(
+        !ipc::port_path(dir.path()).exists(),
+        "ipc.port must stay unpublished until the node is fully ready"
+    );
     let port = listener.local_addr().unwrap().port();
     let shutdown = CancellationToken::new();
     let server = tokio::spawn(serve_startup_shutdown(listener, token, shutdown.clone()));
@@ -159,7 +163,7 @@ async fn startup_ipc_refuses_work_but_honors_authenticated_shutdown() {
     // an explicit error, not a bare close the caller could mistake for an
     // accepted idle shutdown.
     for request in [Message::QueryStatus, Message::ShutdownIfIdle] {
-        let mut conn = ipc::connect(dir.path()).await.unwrap();
+        let mut conn = ipc::connect_startup(dir.path()).await.unwrap();
         conn.send(&request).await.unwrap();
         let reply = tokio::time::timeout(Duration::from_secs(2), conn.recv())
             .await
@@ -176,7 +180,7 @@ async fn startup_ipc_refuses_work_but_honors_authenticated_shutdown() {
     }
 
     // Authenticated shutdown cancels startup at once and ends the listener.
-    let mut conn = ipc::connect(dir.path()).await.unwrap();
+    let mut conn = ipc::connect_startup(dir.path()).await.unwrap();
     conn.send(&Message::Shutdown).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), shutdown.cancelled())
         .await
@@ -202,5 +206,6 @@ async fn failed_readiness_publication_leaves_no_discovery_marker() {
     let result = run(dir.path().to_owned(), shutdown, lock).await;
     assert!(result.is_err());
     assert!(!ipc::port_path(dir.path()).exists());
+    assert!(!ipc::startup_port_path(dir.path()).exists());
     assert!(!NodeLock::is_held(dir.path()));
 }
