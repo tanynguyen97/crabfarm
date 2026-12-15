@@ -242,6 +242,7 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
             destination: None,
             state: JobState::Queued,
             local_reason: None,
+            repo_name: None,
         });
         let RemoteEnd::Done(done) = node
             .drive_remote_inner(&mut wrapper, &mut link, &spec, &info, source, false, &live)

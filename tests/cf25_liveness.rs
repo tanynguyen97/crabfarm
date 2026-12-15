@@ -301,6 +301,7 @@ fn submit_for(work: &Path, tc: &ToolchainId) -> Message {
         search_dirs: Vec::new(),
         link_libs: Vec::new(),
         force_local: false,
+        repo_name: None,
     }
 }
 

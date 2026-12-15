@@ -908,6 +908,7 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
                     )),
                     state: crabfarm::proto::JobState::Queued,
                     local_reason: None,
+                    repo_name: Some(format!("repo_{i}")),
                 })
                 .collect(),
         ),
@@ -928,10 +929,13 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
             })
             .collect();
         assert_eq!(rows.len(), count + 1, "one header plus a bounded data page");
-        assert_eq!(rows[1][0].text(), format!("fixture_{}", page * 20));
-        assert_eq!(rows[1][1].text(), "Serving · 02020202");
-        assert_eq!(rows[0][3].text(), "Start time");
-        assert!(rows[1][3].text().ends_with(" ago"));
+        assert_eq!(rows[0][0].text(), "Repo");
+        assert_eq!(rows[0][1].text(), "Crate");
+        assert_eq!(rows[1][0].text(), format!("repo_{}", page * 20));
+        assert_eq!(rows[1][1].text(), format!("fixture_{}", page * 20));
+        assert_eq!(rows[1][2].text(), "Serving · 02020202");
+        assert_eq!(rows[0][4].text(), "Start time");
+        assert!(rows[1][4].text().ends_with(" ago"));
         assert!(ui.blocks.iter().any(|block| matches!(
             block,
             Block::JobRow { id: Some(_), started_at: Some(timestamp), .. }
@@ -1006,6 +1010,7 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
             destination: Some(crabfarm::proto::JobDestination::Local),
             state: crabfarm::proto::JobState::Succeeded,
             local_reason: Some(crabfarm::proto::LocalReason::Incremental),
+            repo_name: None,
         }]),
     }));
     ui.rebuild();
@@ -1024,7 +1029,7 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
     );
     assert!(ui.blocks.iter().any(|b| matches!(
         b, Block::JobRow { id: Some(_), cells, .. }
-        if cells[5].text() == "Incremental · intentional local work"
+        if cells[6].text() == "Incremental · intentional local work"
     )));
 }
 

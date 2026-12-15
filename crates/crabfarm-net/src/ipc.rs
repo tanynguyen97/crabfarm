@@ -282,7 +282,7 @@ async fn connect_at(
         .context("IPC connect timed out")?
         .context("IPC connect refused")?;
     tcp.set_nodelay(true).ok();
-    let mut conn = FramedConn::new(tcp);
+    let mut conn = FramedConn::with_protocol(tcp, protocol);
     conn.send(&Message::IpcAuth {
         token,
         proto: protocol,
@@ -291,7 +291,7 @@ async fn connect_at(
     Ok(conn)
 }
 
-/// Read-only observations of current nodes and the audited protocol-7 through -14 schemas.
+/// Read-only observations of current nodes and the audited protocol-7 through -15 schemas.
 /// The connection stays private so the older authentication cannot be reused for
 /// compiler submissions, shutdown, or other commands with different contracts.
 #[derive(Default)]
@@ -348,14 +348,14 @@ impl Observer {
         // Only these audited older versions share the observation schema.
         // Do not infer compatibility from an arbitrary version/error or retry
         // after authentication refusal, malformed data or timeout.
-        let protocol = [7, 8, 9, 10, 11, 12, 13, 14].into_iter().find(|version| {
+        let protocol = [7, 8, 9, 10, 11, 12, 13, 14, 15].into_iter().find(|version| {
             let rejection = format!(
                 "this node speaks protocol {version}, the wrapper speaks protocol {PROTO_VERSION}: \
                  update crabfarm so that the node and the wrapper are the same version"
             );
             matches!(&reply, Some(Message::Error { message }) if *message == rejection)
         });
-        let protocol = protocol.filter(|_| PROTO_VERSION == 15)?;
+        let protocol = protocol.filter(|_| PROTO_VERSION == 16)?;
         self.conn = connect_version(data_dir, protocol).await.ok();
         if let Some(reply) = self.exchange(&request).await
             && Self::expected(&request, &reply)

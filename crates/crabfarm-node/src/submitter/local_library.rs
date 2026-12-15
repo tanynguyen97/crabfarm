@@ -40,6 +40,7 @@ impl Node {
         crate_name: String,
         reason: LocalReason,
         plan: Option<(Vec<ClientPath>, Vec<ClientPath>)>,
+        repo_name: Option<String>,
     ) {
         // Neither form collects inputs, contacts peers or enters result caching.
         let live = Liveness::for_compiler(None, plan.is_some());
@@ -47,6 +48,7 @@ impl Node {
         lock(&self.activity).push(JobActivity {
             job_id,
             crate_name: log_safe(&crate_name),
+            repo_name: crate::proto::sanitize_repo_name(repo_name),
             started_unix_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()

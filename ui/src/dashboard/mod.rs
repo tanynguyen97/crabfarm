@@ -240,7 +240,7 @@ pub(super) enum Block {
     Secret,
     JobRow {
         id: Option<crabfarm::proto::JobId>,
-        cells: [text_editor::Content; 6],
+        cells: [text_editor::Content; 7],
         started_at: Option<String>,
     },
 }

@@ -345,7 +345,8 @@ the x86-64 setup; ARM64 portable archives remain manual.
   overlap and do not include wrappers that bypass the node. View activity opens
   Activity, where the retained seven-day job history is available with live status.
 - Machines: peer status, host compatibility, serving slots, toolchains/targets.
-- Activity: recent submitted and served jobs with local/remote destination, cache reuse,
+- Activity: recent submitted and served jobs with repository name, crate name,
+  local/remote destination, cache reuse,
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
   show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
@@ -353,8 +354,9 @@ the x86-64 setup; ARM64 portable archives remain manual.
    with 50, 100, 200 and 500 also available through Per page, in
    a compact, column-aligned table that fits the card without horizontal scrolling
    (narrow cells truncate and long local reasons use a smaller size).
-   Crate-name search, destination/status dropdowns and Clear filters share one
-   row (scroll horizontally in narrow windows). Search is case-insensitive; filters apply
+   Crate-or-repo-name search, destination/status dropdowns and Clear filters share one
+   row (scroll horizontally in narrow windows). Search is case-insensitive and matches
+   either the crate name or the repository name; filters apply
    to all retained jobs before pagination. Changing filters returns to the newest
    matching page; changing Per page also returns to the first page. Clear filters restores the full history.
   Summary counters remain node-wide since restart, not per-build statistics.

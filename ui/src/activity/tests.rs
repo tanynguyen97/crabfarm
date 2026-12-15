@@ -12,6 +12,7 @@ fn job_filters_combine_search_destination_and_status_before_paging() {
             destination: Some(JobDestination::Remote(NodeId([1; 16]))),
             state: JobState::Succeeded,
             local_reason: None,
+            repo_name: (i == 103).then(|| "needle-repo".into()),
         })
         .collect();
     let mut filters = JobFilters::default();
@@ -23,6 +24,13 @@ fn job_filters_combine_search_destination_and_status_before_paging() {
     assert_eq!(result[0].started_unix_ms, 104);
     filters.destination = DestinationFilter::Local;
     assert!(filters.apply(&jobs, "serde").is_empty());
+    // Search also matches the repository name, case-insensitively.
+    filters.destination = DestinationFilter::All;
+    filters.status = StatusFilter::All;
+    let by_repo = filters.apply(&jobs, "  NEEDLE-Repo ");
+    assert_eq!(by_repo.len(), 1);
+    assert_eq!(by_repo[0].started_unix_ms, 103);
+    assert_eq!(filters.apply(&jobs, "serde").len(), 1);
     assert!(DestinationFilter::Pending.matches(None));
     assert!(!DestinationFilter::Local.matches(None));
     assert!(DestinationFilter::Cache.matches(Some(JobDestination::Cache)));
@@ -94,6 +102,7 @@ fn serving_filter_excludes_outgoing_remote_jobs() {
         destination: Some(JobDestination::Serving(NodeId([2; 16]))),
         state: JobState::Running,
         local_reason: None,
+        repo_name: None,
     }];
     let mut outgoing = jobs[0].clone();
     outgoing.destination = Some(JobDestination::Remote(NodeId([2; 16])));

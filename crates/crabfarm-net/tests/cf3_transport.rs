@@ -526,15 +526,22 @@ async fn connect_retries_an_exact_legacy_rejection_over_authenticated_tls() {
                 } else {
                     conn.send(&hello).await.unwrap();
                     let frame = conn.recv_raw(MAX_FRAME).await.unwrap().unwrap();
-                    // Independent legacy fixture: the key follows shared_cache,
-                    // not the protocol-15 Option<link_profile> byte.
+                    // Independent legacy fixture: the key follows shared_cache.
+                    // Protocol 15 additionally carries the Option<link_profile>
+                    // byte (0 = None here) between shared_cache and the key.
                     assert_eq!(frame.first(), Some(&9));
                     let (_, rest) =
                         postcard::take_from_bytes::<crabfarm_net::proto::LegacyJobSpec>(
                             &frame[1..],
                         )
                         .unwrap();
-                    assert_eq!(rest, &[7; 32]);
+                    if protocol < 15 {
+                        assert_eq!(rest, &[7; 32]);
+                    } else {
+                        let mut expected = vec![0];
+                        expected.extend_from_slice(&[7; 32]);
+                        assert_eq!(rest, expected.as_slice());
+                    }
                     conn.stream
                         .write_all(&(frame.len() as u32).to_le_bytes())
                         .await

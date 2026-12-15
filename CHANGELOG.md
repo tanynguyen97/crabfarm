@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a Repo column before Crate in the Activity table, and make Activity
+  search match the crate name or the repository name. The repository name is a
+  short metadata-only display basename; requires protocol 16.
+
 ## 1.2.0
 
 - Stop a node that is still starting: authenticated shutdown is answered

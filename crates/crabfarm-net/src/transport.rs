@@ -40,6 +40,14 @@ fn legacy_rejection(message: &str, offered: u16) -> Option<u16> {
 
 fn encode_peer_frame(message: &Message, protocol: u16) -> anyhow::Result<Vec<u8>> {
     check_peer_frame(message, protocol)?;
+    if protocol < 16
+        && let Message::RecentActivity { jobs } = message
+    {
+        // Observer downgrade: pre-16 activity has no repo_name to preserve.
+        let legacy: Vec<crate::proto::LegacyJobActivity> =
+            jobs.iter().cloned().map(Into::into).collect();
+        return postcard::to_stdvec(&(35u8, legacy)).context("encode legacy activity");
+    }
     if protocol < 15 {
         let job = match message {
             Message::JobRequest { spec, blob_key } => Some((9u8, spec, blob_key)),
@@ -68,6 +76,15 @@ pub(crate) fn check_peer_frame(message: &Message, protocol: u16) -> anyhow::Resu
 }
 
 fn decode_peer_frame(body: &[u8], protocol: u16) -> anyhow::Result<Message> {
+    if protocol < 16 && body.first() == Some(&35) {
+        // Observer downgrade: pre-16 RecentActivity has no repo_name.
+        let (tag, jobs): (u8, Vec<crate::proto::LegacyJobActivity>) =
+            decode_exact(body).context("decode legacy activity")?;
+        debug_assert_eq!(tag, 35);
+        return Ok(Message::RecentActivity {
+            jobs: jobs.into_iter().map(Into::into).collect(),
+        });
+    }
     if protocol < 15 && matches!(body.first(), Some(9 | 48)) {
         let (tag, spec, blob_key): (u8, crate::proto::LegacyJobSpec, [u8; 32]) =
             decode_exact(body).context("decode legacy job")?;
@@ -122,7 +139,7 @@ impl<S> FramedConn<S> {
         self.protocol
     }
 
-    pub(crate) fn with_protocol(stream: S, protocol: u16) -> Self {
+    pub fn with_protocol(stream: S, protocol: u16) -> Self {
         Self { stream, protocol }
     }
 }

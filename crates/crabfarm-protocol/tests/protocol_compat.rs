@@ -5,7 +5,7 @@ use crabfarm_protocol::proto::{
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 15);
+    assert_eq!(PROTO_VERSION, 16);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
         (
@@ -14,11 +14,12 @@ fn protocol_version_and_existing_frames_remain_compatible() {
                 crate_name: "x".into(),
                 produces: vec![ClientPath::parse(PathStyle::Posix, "/x").unwrap()],
                 externs: Vec::new(),
+                repo_name: None,
             },
             {
                 let mut bytes = vec![49];
                 bytes.extend_from_slice(&[2; 16]);
-                bytes.extend_from_slice(&[1, b'x', 1, 1, 2, b'/', b'x', 0]);
+                bytes.extend_from_slice(&[1, b'x', 1, 1, 2, b'/', b'x', 0, 0]);
                 bytes
             },
         ),
@@ -42,12 +43,14 @@ fn protocol_version_and_existing_frames_remain_compatible() {
                 job_id: JobId([1; 16]),
                 crate_name: "x".into(),
                 reason: LocalReason::Incremental,
+                repo_name: Some("repo".into()),
             },
             {
                 let mut bytes = vec![36];
                 bytes.extend_from_slice(&[1; 16]);
                 bytes.extend_from_slice(&[1, b'x']);
                 bytes.push(11);
+                bytes.extend_from_slice(&[1, 4, b'r', b'e', b'p', b'o']);
                 bytes
             },
         ),
@@ -165,15 +168,57 @@ fn protocol7_observation_responses_keep_their_wire_encoding() {
             destination: Some(JobDestination::Local),
             state: JobState::Succeeded,
             local_reason: Some(LocalReason::NoPeer),
+            repo_name: Some("repo".into()),
         }],
     };
     let mut activity_bytes = vec![35, 1];
     activity_bytes.extend_from_slice(&[2; 16]);
-    activity_bytes.extend_from_slice(&[1, b'x', 1, 2, 1, 0, 2, 1, 1]);
-    for (message, bytes) in [(status, status_bytes), (activity, activity_bytes)] {
+    activity_bytes.extend_from_slice(&[1, b'x', 1, 2, 1, 0, 2, 1, 1, 1, 4, b'r', b'e', b'p', b'o']);
+    for (message, bytes) in [
+        (status, status_bytes),
+        (activity.clone(), activity_bytes.clone()),
+    ] {
         assert_eq!(postcard::to_stdvec(&message).unwrap(), bytes);
         assert_eq!(postcard::from_bytes::<Message>(&bytes).unwrap(), message);
     }
+    // Pre-16 bytes (same prefix minus the trailing repo_name) decode through
+    // the legacy layout used by the observer downgrade.
+    use crabfarm_protocol::proto::LegacyJobActivity;
+    let legacy_bytes = &activity_bytes[..activity_bytes.len() - 6];
+    let (tag, legacy): (u8, Vec<LegacyJobActivity>) = postcard::from_bytes(legacy_bytes).unwrap();
+    assert_eq!(tag, 35);
+    let converted: Vec<JobActivity> = legacy.into_iter().map(Into::into).collect();
+    let Message::RecentActivity { jobs } = &activity else {
+        panic!("expected RecentActivity")
+    };
+    assert_eq!(converted.len(), jobs.len());
+    assert_eq!(converted[0].crate_name, jobs[0].crate_name);
+    assert_eq!(converted[0].repo_name, None);
+    assert!(postcard::from_bytes::<Message>(legacy_bytes).is_err());
+}
+
+#[test]
+fn repo_name_sanitization_keeps_only_a_short_basename() {
+    use crabfarm_protocol::proto::{repo_name_from_path, sanitize_repo_name};
+    assert_eq!(
+        sanitize_repo_name(Some("  my-repo  ".into())),
+        Some("my-repo".into())
+    );
+    assert_eq!(sanitize_repo_name(Some("a/b".into())), None);
+    assert_eq!(sanitize_repo_name(Some("a\\b".into())), None);
+    assert_eq!(sanitize_repo_name(Some("   ".into())), None);
+    assert_eq!(sanitize_repo_name(None), None);
+    assert_eq!(
+        sanitize_repo_name(Some("x".repeat(100))).map(|s| s.chars().count()),
+        Some(64)
+    );
+    assert_eq!(
+        repo_name_from_path(r"C:\src\my-repo"),
+        Some("my-repo".into())
+    );
+    assert_eq!(repo_name_from_path("/src/my-repo/"), Some("my-repo".into()));
+    assert_eq!(repo_name_from_path("/"), None);
+    assert_eq!(repo_name_from_path(""), None);
 }
 
 #[test]

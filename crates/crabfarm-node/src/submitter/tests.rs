@@ -23,6 +23,7 @@ async fn tracked_local_library_disconnect_discards_record_and_counts_loss() {
             crate_name: "example".into(),
             produces: vec![output.clone()],
             externs: Vec::new(),
+            repo_name: None,
         })
         .await
         .unwrap();
@@ -199,6 +200,7 @@ async fn adaptive_queue_waits_for_memory_and_drops_disconnected_waiters() {
             job_id: crate::proto::JobId([9; 16]),
             crate_name: "link_job".into(),
             reason: LocalReason::Linking,
+            repo_name: None,
         })
         .await
         .unwrap();
@@ -253,6 +255,7 @@ async fn adaptive_local_only_admission_releases_slot_after_local_done() {
             job_id: crate::proto::JobId([8; 16]),
             crate_name: "clippy_job".into(),
             reason: LocalReason::NonRustcDriver,
+            repo_name: None,
         })
         .await
         .unwrap();
@@ -331,6 +334,7 @@ async fn adaptive_wait_observes_shutdown_without_leaking_queue_or_permit() {
             job_id: crate::proto::JobId([7; 16]),
             crate_name: "waiting_job".into(),
             reason: LocalReason::Incremental,
+            repo_name: None,
         })
         .await
         .unwrap();
@@ -423,6 +427,7 @@ async fn live_mode_change_releases_resource_wait_without_holding_a_slot() {
             job_id: crate::proto::JobId([8; 16]),
             crate_name: "waiting".into(),
             reason: LocalReason::Linking,
+            repo_name: None,
         })
         .await
         .unwrap();
@@ -586,6 +591,7 @@ async fn ipc_repeated_admin_then_compiler_takes_over_connection() {
             job_id: crate::proto::JobId([42; 16]),
             crate_name: "session_job".into(),
             reason: LocalReason::Linking,
+            repo_name: None,
         })
         .await
         .unwrap();

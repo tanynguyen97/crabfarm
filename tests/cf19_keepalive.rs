@@ -88,6 +88,7 @@ fn submit(dir: &Path) -> Message {
         search_dirs: Vec::new(),
         link_libs: Vec::new(),
         force_local: false,
+        repo_name: None,
     }
 }
 

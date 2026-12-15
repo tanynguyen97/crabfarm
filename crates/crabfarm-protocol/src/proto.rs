@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 15;
+pub const PROTO_VERSION: u16 = 16;
 /// Continuous node inactivity required before an automatic desktop update.
 pub const AUTO_UPDATE_IDLE_SECS: u64 = 5 * 60;
 /// Oldest audited peer execution contract (result ownership and diagnostics).
@@ -446,6 +446,9 @@ pub enum Message {
         /// `RunLocal` once a local slot is free, and still records the job in
         /// the dependency graph so dependents stay eligible.
         force_local: bool,
+        /// Protocol 16: short repository display name (basename only, never a
+        /// path) for activity metadata. `None` when it cannot be derived.
+        repo_name: Option<String>,
     },
     /// Node -> wrapper: run rustc yourself; keep the IPC connection open
     /// until rustc exits (it holds a local slot), then send `LocalDone`.
@@ -544,6 +547,8 @@ pub enum Message {
         job_id: JobId,
         crate_name: String,
         reason: LocalReason,
+        /// Protocol 16: short repository display name (basename only).
+        repo_name: Option<String>,
     },
     /// Authenticated local IPC only: reload supported settings from config.toml.
     ReloadSettings,
@@ -593,6 +598,8 @@ pub enum Message {
         crate_name: String,
         produces: Vec<ClientPath>,
         externs: Vec<ClientPath>,
+        /// Protocol 16: short repository display name (basename only).
+        repo_name: Option<String>,
     },
     /// The wrapper pauses this Cargo artifact notice until the node checks it.
     LocalArtifact {
@@ -739,6 +746,98 @@ pub struct JobActivity {
     pub destination: Option<JobDestination>,
     pub state: JobState,
     pub local_reason: Option<LocalReason>,
+    /// Protocol 16: short repository display name (a single path component,
+    /// never a full path). `#[serde(default)]` keeps pre-16 `activity.json`
+    /// records loading with `None`.
+    #[serde(default)]
+    pub repo_name: Option<String>,
+}
+
+/// Pre-protocol-16 activity layout, decoded only for the read-only observer
+/// downgrade to audited older nodes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct LegacyJobActivity {
+    pub job_id: JobId,
+    pub crate_name: String,
+    pub started_unix_ms: u64,
+    pub elapsed_ms: u64,
+    pub destination: Option<JobDestination>,
+    pub state: JobState,
+    pub local_reason: Option<LocalReason>,
+}
+
+impl From<LegacyJobActivity> for JobActivity {
+    fn from(s: LegacyJobActivity) -> Self {
+        Self {
+            job_id: s.job_id,
+            crate_name: s.crate_name,
+            started_unix_ms: s.started_unix_ms,
+            elapsed_ms: s.elapsed_ms,
+            destination: s.destination,
+            state: s.state,
+            local_reason: s.local_reason,
+            repo_name: None,
+        }
+    }
+}
+
+impl From<JobActivity> for LegacyJobActivity {
+    fn from(s: JobActivity) -> Self {
+        Self {
+            job_id: s.job_id,
+            crate_name: s.crate_name,
+            started_unix_ms: s.started_unix_ms,
+            elapsed_ms: s.elapsed_ms,
+            destination: s.destination,
+            state: s.state,
+            local_reason: s.local_reason,
+        }
+    }
+}
+
+impl From<&JobActivity> for LegacyJobActivity {
+    fn from(s: &JobActivity) -> Self {
+        s.clone().into()
+    }
+}
+
+/// Maximum length (in characters) of a repository display name in activity.
+pub const MAX_REPO_NAME_CHARS: usize = 64;
+
+/// Keep a repository display name metadata-only: a single trimmed path
+/// component, no separators or control characters, bounded length.
+pub fn sanitize_repo_name(name: Option<String>) -> Option<String> {
+    let name = name?.trim().to_owned();
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
+    {
+        return None;
+    }
+    Some(name.chars().take(MAX_REPO_NAME_CHARS).collect())
+}
+
+/// Basename of a path string (either separator style), sanitized. `None`
+/// for empty/root-only paths.
+pub fn repo_name_from_path(path: &str) -> Option<String> {
+    let last = path
+        .rsplit(['/', '\\'])
+        .find(|component| !component.is_empty())?;
+    sanitize_repo_name(Some(last.to_owned()))
+}
+
+/// Best-effort repository name for a job whose wrapper did not send one:
+/// the basename of the working directory, else of `CARGO_MANIFEST_DIR`.
+pub fn repo_name_for_spec(spec: &JobSpec) -> Option<String> {
+    repo_name_from_path(&spec.cwd.path).or_else(|| {
+        spec.env.iter().find_map(|(key, value)| {
+            (key == "CARGO_MANIFEST_DIR").then(|| match value {
+                EnvValue::Path(path) => repo_name_from_path(&path.path),
+                EnvValue::Plain(value) => repo_name_from_path(value),
+            })?
+        })
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -980,10 +1079,12 @@ impl std::fmt::Debug for Message {
                 job_id,
                 crate_name,
                 reason,
+                repo_name,
             } => f
                 .debug_struct("QueueLocal")
                 .field("job_id", job_id)
                 .field("crate_name", &log_safe(crate_name))
+                .field("repo_name", &repo_name.as_deref().map(log_safe))
                 .field("reason", reason)
                 .finish(),
             Message::RecentActivity { jobs } => f
@@ -1027,10 +1128,12 @@ impl std::fmt::Debug for Message {
                 crate_name,
                 produces,
                 externs,
+                repo_name,
             } => f
                 .debug_struct("TrackLocalLibrary")
                 .field("job_id", job_id)
                 .field("crate_name", &log_safe(crate_name))
+                .field("repo_name", &repo_name.as_deref().map(log_safe))
                 .field("produces", &produces.len())
                 .field("externs", &externs.len())
                 .finish(),

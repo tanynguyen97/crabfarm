@@ -10,6 +10,7 @@ fn job(id: u8, state: JobState) -> JobActivity {
         destination: Some(JobDestination::Local),
         state,
         local_reason: None,
+        repo_name: Some("same_repo".into()),
     }
 }
 
@@ -186,7 +187,7 @@ fn highlight_expiry_and_filtering_preserve_selectable_metadata_without_replaying
             )
         })
         .unwrap();
-    let _ = ui.update(Message::Cell(row_index, 0, text_editor::Action::SelectAll));
+    let _ = ui.update(Message::Cell(row_index, 1, text_editor::Action::SelectAll));
     ui.state
         .snapshot
         .as_mut()
@@ -217,7 +218,8 @@ fn highlight_expiry_and_filtering_preserve_selectable_metadata_without_replaying
             _ => None,
         })
         .unwrap();
-    assert_eq!(cells[0].selection().as_deref(), Some("same_crate"));
+    assert_eq!(cells[0].text(), "same_repo");
+    assert_eq!(cells[1].selection().as_deref(), Some("same_crate"));
     let _ = ui.update(Message::Input(
         Input::Search,
         zeroize::Zeroizing::new("absent".into()),

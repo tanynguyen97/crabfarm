@@ -360,15 +360,18 @@ async fn query_protocol7_node(activity: bool) {
         destination: Some(JobDestination::Local),
         state: JobState::Succeeded,
         local_reason: Some(crate::proto::LocalReason::NoPeer),
+        repo_name: Some("repo".into()),
     };
-    let expected_job = job.clone();
+    let mut expected_job = job.clone();
+    // A protocol-7 node cannot send repo_name; the observer sees None.
+    expected_job.repo_name = None;
     let server = tokio::spawn(async move {
         for protocol in [PROTO_VERSION, 7] {
             let (stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
                 .await
                 .unwrap()
                 .unwrap();
-            let mut conn = FramedConn::new(stream);
+            let mut conn = FramedConn::with_protocol(stream, protocol);
             assert!(matches!(conn.recv().await.unwrap(),
                 Some(Message::IpcAuth { token: got, proto }) if got == token && proto == protocol));
             if protocol != 7 {

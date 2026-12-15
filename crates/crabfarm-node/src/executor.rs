@@ -41,6 +41,7 @@ impl ServingActivity {
         lock(&node.activity).push(JobActivity {
             job_id: id,
             crate_name: crate::proto::log_safe(&spec.crate_name),
+            repo_name: crate::proto::repo_name_for_spec(spec),
             started_unix_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()

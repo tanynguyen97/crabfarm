@@ -82,6 +82,7 @@ async fn unusable_or_rejected_cache_replays_record_the_next_execution_state() {
             destination: Some(JobDestination::Cache),
             state: JobState::Running,
             local_reason: None,
+            repo_name: None,
         });
         let (a, b) = tokio::io::duplex(4096);
         let mut wrapper = Link::new(FramedConn::new(a));

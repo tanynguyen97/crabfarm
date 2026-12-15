@@ -119,7 +119,11 @@ impl JobFilters {
         let query = query.trim().to_lowercase();
         jobs.iter()
             .filter(|job| {
-                job.crate_name.to_lowercase().contains(&query)
+                (job.crate_name.to_lowercase().contains(&query)
+                    || job
+                        .repo_name
+                        .as_deref()
+                        .is_some_and(|repo| repo.to_lowercase().contains(&query)))
                     && self.destination.matches(job.destination)
                     && self.status.matches(job.state)
             })

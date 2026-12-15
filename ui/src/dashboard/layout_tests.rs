@@ -39,7 +39,7 @@ fn find_job_row(
 ) -> Option<(&layout::Node, iced::Vector)> {
     let bounds = node.bounds();
     let origin = offset + iced::Vector::new(bounds.x, bounds.y);
-    if node.children().len() == 6 && node.children().iter().all(|c| c.size().height == 32.) {
+    if node.children().len() == 7 && node.children().iter().all(|c| c.size().height == 32.) {
         return Some((node, origin));
     }
     node.children()
@@ -334,8 +334,16 @@ fn activity_rows_fit_the_card_without_a_horizontal_scroller() {
         blocks.push(Block::JobRow {
             id: (i > 0).then_some(crabfarm::proto::JobId([i; 16])),
             started_at: (i > 0).then(|| "2026-12-05 12:34:56 UTC+07:00".into()),
-            cells: ["crate", "Local", "Succeeded", "1h23m ago", "1s", "—"]
-                .map(text_editor::Content::with_text),
+            cells: [
+                "repo",
+                "crate",
+                "Local",
+                "Succeeded",
+                "1h23m ago",
+                "1s",
+                "—",
+            ]
+            .map(text_editor::Content::with_text),
         });
     }
     let renderer = styled_renderer();
@@ -351,7 +359,7 @@ fn activity_rows_fit_the_card_without_a_horizontal_scroller() {
         let section = &card.children()[0];
         let mut rows = 0;
         fn assert_rows_fit(node: &layout::Node, available: f32, rows: &mut usize) {
-            if node.children().len() == 6 && node.children().iter().all(|c| c.size().height == 32.)
+            if node.children().len() == 7 && node.children().iter().all(|c| c.size().height == 32.)
             {
                 *rows += 1;
                 assert!(
@@ -399,6 +407,7 @@ fn longest_local_reason_fits_its_column() {
         destination: Some(crabfarm::proto::JobDestination::Local),
         state: crabfarm::proto::JobState::Succeeded,
         local_reason: Some(crabfarm::proto::LocalReason::UnsupportedInvocation),
+        repo_name: None,
     }]);
     ui.state.snapshot = Some(Box::new(snapshot));
     ui.rebuild();
@@ -412,7 +421,7 @@ fn longest_local_reason_fits_its_column() {
             .layout(&mut tree, &renderer, &layout::Limits::new(size, size));
     let (row, _) = find_job_row(&node, iced::Vector::ZERO).expect("job row");
     // The desktop text editor draws its value with 5 pixels of padding on each side.
-    let available = row.children()[5].size().width - 10.;
+    let available = row.children()[6].size().width - 10.;
     let reason =
         crabfarm::local_guidance::for_reason(crabfarm::proto::LocalReason::UnsupportedInvocation);
     let reason = format!("UnsupportedInvocation · {}", reason.kind.label());
@@ -658,6 +667,7 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
         id: None,
         started_at: None,
         cells: [
+            "Repo",
             "Crate",
             "Destination",
             "Status",
@@ -674,7 +684,7 @@ fn populated_activity_rows_draw_without_reborrowing_editor_content() {
         blocks.push(Block::JobRow {
             id: Some(crabfarm::proto::JobId([i as u8; 16])),
             started_at: Some("2026-12-05 12:34:56 UTC+07:00".into()),
-            cells: ["fixture", "Local", status, "1h23m ago", "1s", "—"]
+            cells: ["repo", "fixture", "Local", status, "1h23m ago", "1s", "—"]
                 .map(text_editor::Content::with_text),
         });
     }
@@ -1270,8 +1280,16 @@ fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
     let blocks = [Block::JobRow {
         id: Some(crabfarm::proto::JobId([1; 16])),
         started_at: Some(timestamp.into()),
-        cells: ["fixture", "Local", "Succeeded", "1h23m ago", "1s", "—"]
-            .map(text_editor::Content::with_text),
+        cells: [
+            "repo",
+            "fixture",
+            "Local",
+            "Succeeded",
+            "1h23m ago",
+            "1s",
+            "—",
+        ]
+        .map(text_editor::Content::with_text),
     }];
     let renderer = styled_renderer();
     let mut element = ui.render_blocks(&blocks, false);
@@ -1298,7 +1316,7 @@ fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
     );
 
     let (row, origin) = find_job_row(&node, iced::Vector::ZERO).expect("job row");
-    let point = row.children()[3].bounds().center() + origin;
+    let point = row.children()[4].bounds().center() + origin;
     let mut messages = Vec::new();
     for position in [point, Point::new(1., 1.)] {
         element.as_widget_mut().update(

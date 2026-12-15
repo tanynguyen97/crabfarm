@@ -16,12 +16,14 @@ fn history_survives_restart_and_marks_unfinished_jobs_disconnected() {
             ))),
             state: JobState::Running,
             local_reason: None,
+            repo_name: Some("repo".into()),
         });
     }
     let history = History::open(dir.path()).unwrap();
     let jobs = history.snapshot();
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].crate_name, "persisted");
+    assert_eq!(jobs[0].repo_name.as_deref(), Some("repo"));
     assert_eq!(
         jobs[0].destination,
         Some(crate::proto::JobDestination::Serving(crate::proto::NodeId(
@@ -42,6 +44,7 @@ fn history_expires_jobs_after_seven_days() {
         destination: None,
         state: JobState::Succeeded,
         local_reason: None,
+        repo_name: None,
     });
     assert!(history.snapshot().is_empty());
 }
@@ -68,6 +71,7 @@ fn successful_job_and_updated_result_survive_restart() {
             destination: None,
             state: JobState::Queued,
             local_reason: None,
+            repo_name: Some("repo".into()),
         });
         history.update(JobId([2; 16]), |job| {
             job.state = JobState::Succeeded;
@@ -92,6 +96,7 @@ fn recent_jobs_are_bounded_newest_first_and_updated_in_place() {
             destination: None,
             state: JobState::Queued,
             local_reason: None,
+            repo_name: Some("repo".into()),
         });
     }
     let id = JobId((HISTORY_LIMIT as u128).to_le_bytes());
@@ -133,6 +138,7 @@ fn legacy_successful_cache_jobs_get_a_destination_on_restart() {
         destination,
         state,
         local_reason,
+        repo_name: None,
     })
     .collect();
     std::fs::write(
@@ -156,4 +162,19 @@ fn legacy_successful_cache_jobs_get_a_destination_on_restart() {
         history.snapshot()[0].destination,
         Some(JobDestination::Cache)
     );
+}
+
+#[test]
+fn pre_repo_history_records_load_with_no_repo_name() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("activity.json"),
+        br#"[{"job_id":[9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9],"crate_name":"old","started_unix_ms":9999999999999,"elapsed_ms":1,"destination":"Local","state":"Succeeded","local_reason":null}]"#,
+    )
+    .unwrap();
+    let history = History::open(dir.path()).unwrap();
+    let jobs = history.snapshot();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].crate_name, "old");
+    assert_eq!(jobs[0].repo_name, None);
 }

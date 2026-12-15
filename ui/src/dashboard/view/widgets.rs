@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 // Columns share one table width instead of forcing a horizontal scroller. The local
 // reason column gets the most space and a smaller size so the longest reason fits.
-const ACTIVITY_COLUMN_PORTIONS: [u16; 6] = [150, 145, 105, 120, 52, 280];
-const ACTIVITY_REASON_COLUMN: usize = 5;
+const ACTIVITY_COLUMN_PORTIONS: [u16; 7] = [100, 115, 140, 100, 115, 48, 265];
+const ACTIVITY_REASON_COLUMN: usize = 6;
 pub(in crate::dashboard) const ACTIVITY_REASON_SIZE: f32 = 10.;
 
 impl Dashboard {
@@ -798,9 +798,9 @@ impl Dashboard {
                     {
                         // iced mutably borrows Content while drawing the editor.
                         // Style callbacks must capture metadata, never read Content.
-                        let succeeded = !header && cell == 2 && value.text() == "Succeeded";
+                        let succeeded = !header && cell == 3 && value.text() == "Succeeded";
                         let failed = !header
-                            && cell == 2
+                            && cell == 3
                             && matches!(value.text().as_str(), "Failed" | "Disconnected");
                         let size = if cell == ACTIVITY_REASON_COLUMN && !header {
                             ACTIVITY_REASON_SIZE
@@ -826,7 +826,7 @@ impl Dashboard {
                         }
                         let cell_element: Element<'a, Message> =
                             container(editor).width(Length::FillPortion(portion)).into();
-                        let cell_element: Element<'a, Message> = if cell == 3
+                        let cell_element: Element<'a, Message> = if cell == 4
                             && let Some(timestamp) = started_at
                         {
                             tooltip(

@@ -14,12 +14,12 @@ const ACTIVITY_PAGE_SIZES: [usize; 5] = [20, 50, 100, 200, 500];
 
 impl Dashboard {
     pub(super) fn activity_filters(&self, interactive: bool) -> Element<'_, Message> {
-        let mut search = text_input("Search crate name", &self.search)
+        let mut search = text_input("Search crate or repo name", &self.search)
             .id("search")
             .size(style::BODY_SIZE)
             .padding([10, 12])
             .style(style::input)
-            .width(190);
+            .width(230);
         if interactive {
             search = search.on_input(|value| Message::Input(Input::Search, Zeroizing::new(value)));
         }
@@ -145,6 +145,7 @@ impl Dashboard {
                 id: None,
                 started_at: None,
                 cells: [
+                    "Repo",
                     "Crate",
                     "Destination",
                     "Status",
@@ -191,6 +192,7 @@ impl Dashboard {
                     id: Some(job.job_id),
                     started_at: Some(local_time(job.started_unix_ms / 1000)),
                     cells: [
+                        job.repo_name.clone().unwrap_or_else(|| "-".into()),
                         job.crate_name.clone(),
                         destination,
                         format!("{:?}", job.state),
