@@ -41,13 +41,13 @@ class WorkflowTests(unittest.TestCase):
         # in the release build (with its cross-compile recovery below).
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertNotIn('macos-15-intel', workflow)
-        self.assertIn('os: [ubuntu-latest, windows-latest, macos-15]', workflow)
+        self.assertIn('os: [ubuntu-latest, windows-latest, macos-26]', workflow)
         # One routine macOS job at most: every additional macOS job queues
         # for the same scarce pool and can leave the whole run cancelled.
         # The macOS test-matrix leg carries backend tests and the
         # mixed-compiler compile; the UI runs on Windows/Linux CI and on
         # every release platform.
-        self.assertEqual(workflow.count('runs-on: macos-15'), 0)
+        self.assertEqual(workflow.count('runs-on: macos-26'), 0)
         self.assertNotIn('  ui-macos:', workflow)
         self.assertNotIn('  macos-intel:', workflow)
 
