@@ -42,9 +42,13 @@ class WorkflowTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertNotIn('macos-15-intel', workflow)
         self.assertIn('os: [ubuntu-latest, windows-latest, macos-15]', workflow)
-        # Only the native UI job runs directly on macOS; the mixed-compiler
-        # test already runs in the macOS test-matrix leg.
-        self.assertEqual(workflow.count('runs-on: macos-15'), 1)
+        # One routine macOS job at most: every additional macOS job queues
+        # for the same scarce pool and can leave the whole run cancelled.
+        # The macOS test-matrix leg carries backend tests and the
+        # mixed-compiler compile; the UI runs on Windows/Linux CI and on
+        # every release platform.
+        self.assertEqual(workflow.count('runs-on: macos-15'), 0)
+        self.assertNotIn('  ui-macos:', workflow)
         self.assertNotIn('  macos-intel:', workflow)
 
     def test_installer_waits_for_authenticated_readiness_before_reinstall(self):

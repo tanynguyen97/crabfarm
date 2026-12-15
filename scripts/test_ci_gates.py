@@ -86,7 +86,7 @@ class AggregateTests(unittest.TestCase):
         script = workflow.split("python3 - <<'PY'\n", 1)[1].split('          PY', 1)[0]
         jobs = {name: {'result': 'success'} for name in ['plan', 'format', 'deny']}
         jobs['plan']['outputs'] = {'code': code}
-        for name in ['test', 'ui', 'ui-macos', 'ui-linux', 'installer', 'install-script']:
+        for name in ['test', 'ui', 'ui-linux', 'installer', 'install-script']:
             jobs[name] = {'result': 'success' if code == 'true' else 'skipped'}
         for name, result in changes.items():
             jobs[name]['result'] = result
