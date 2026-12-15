@@ -424,6 +424,94 @@ fn capacity_pruning_keeps_active_producer_and_its_dependency_closure() {
 }
 
 #[test]
+fn capacity_pruning_keeps_recently_used_completed_closure() {
+    let dir = tempfile::tempdir().unwrap();
+    let dependency = make(dir.path(), "libdependency.rmeta", "dependency");
+    let used = make(dir.path(), "libused.rmeta", "used");
+    let unused = make(dir.path(), "libunused.rmeta", "unused");
+    let unused2 = make(dir.path(), "libunused2.rmeta", "unused2");
+    let incoming = make(dir.path(), "libincoming.rmeta", "incoming");
+    let mut graph = DepGraph::default();
+    graph.record(std::slice::from_ref(&dependency), &[]);
+    graph.record(
+        std::slice::from_ref(&used),
+        std::slice::from_ref(&dependency),
+    );
+    graph.record(std::slice::from_ref(&unused), &[]);
+    graph.record(std::slice::from_ref(&unused2), &[]);
+
+    // Simulate a completed submission that has just used this closure. The
+    // next, unrelated producer must not preferentially evict that closure.
+    graph.snapshot_for_and_touch(std::slice::from_ref(&used), false);
+    graph.begin_at_with_capacity(std::slice::from_ref(&incoming), &[], now_secs(), 4);
+
+    assert_eq!(
+        graph.closure(std::slice::from_ref(&used)),
+        Ok(vec![used, dependency])
+    );
+    assert_eq!(graph.state_of(&unused), None);
+    assert_eq!(graph.state_of(&unused2), None);
+}
+
+#[test]
+fn snapshot_does_not_change_pending_producer_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = make(dir.path(), "libpending.rmeta", "metadata");
+    let output = std::slice::from_ref(&artifact);
+    let mut graph = DepGraph::default();
+    let owner = graph.begin_owned(output, &[]);
+    assert!(
+        graph
+            .snapshot_for_and_touch(output, false)
+            .closure(output)
+            .is_ok()
+    );
+    graph.complete_owned(owner, Completion::collect(output));
+    let persisted = dir.path().join("depgraph.bin");
+    graph.save(&persisted).unwrap();
+    assert_eq!(
+        DepGraph::load(&persisted).closure(output),
+        Ok(output.to_vec())
+    );
+}
+
+#[test]
+fn snapshot_does_not_make_changed_files_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = make(dir.path(), "libchanged.rmeta", "old");
+    let output = std::slice::from_ref(&artifact);
+    let mut graph = DepGraph::default();
+    graph.record(output, &[]);
+    std::fs::write(artifact.to_local(), "changed content").unwrap();
+    assert_eq!(
+        graph.snapshot_for_and_touch(output, false).closure(output),
+        Err(Unknown::Changed(artifact.clone()))
+    );
+}
+
+#[test]
+fn capacity_pruning_keeps_recently_used_transitive_linking_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = make(dir.path(), "libbase.rmeta", "metadata");
+    let library = make(dir.path(), "libbase.rlib", "library");
+    let used = make(dir.path(), "libused.rlib", "used");
+    let unused = make(dir.path(), "libunused.rlib", "unused");
+    let unused2 = make(dir.path(), "libunused2.rlib", "unused2");
+    let incoming = make(dir.path(), "libincoming.rlib", "incoming");
+    let mut graph = DepGraph::default();
+    graph.record(&[meta.clone(), library.clone()], &[]);
+    graph.record(std::slice::from_ref(&used), &[meta]);
+    graph.record(std::slice::from_ref(&unused), &[]);
+    graph.record(std::slice::from_ref(&unused2), &[]);
+    graph.snapshot_for_and_touch(std::slice::from_ref(&used), true);
+    graph.begin_at_with_capacity(std::slice::from_ref(&incoming), &[], now_secs(), 5);
+    assert_eq!(
+        graph.closure_for(std::slice::from_ref(&used), true),
+        Ok(vec![used, library])
+    );
+}
+
+#[test]
 fn capacity_pruning_does_not_evict_live_pending_producers_when_over_limit() {
     let dir = tempfile::tempdir().unwrap();
     let first = make(dir.path(), "libfirst.rmeta", "first");

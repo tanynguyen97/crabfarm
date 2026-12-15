@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep recently used dependency closures ahead of inactive history during graph
+  eviction, reducing avoidable `UnknownDependency` local builds under load.
+
 ## 1.2.0
 
 - Stop a node that is still starting: authenticated shutdown is answered
