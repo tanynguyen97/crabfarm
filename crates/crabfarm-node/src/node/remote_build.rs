@@ -1,4 +1,4 @@
-//! One explicit Cargo build per admitted coordinator session. No wrapper or cache paths.
+//! One explicit Cargo build per admitted coordinator session.
 use super::{Node, retained};
 use crate::{link::Link, proto::*, remote_coordinator::run_cargo};
 use anyhow::{Context, Result, bail, ensure};
@@ -20,9 +20,22 @@ pub(super) struct Record {
     id: u128,
     cancel: CancellationToken,
     state: BuildState,
+    workers: bool,
 }
 
 impl Node {
+    pub(crate) fn coordinator_client(&self, id: u128) -> Option<NodeId> {
+        super::lock(&self.build_history)
+            .iter()
+            .find(|r| {
+                r.id == id
+                    && r.workers
+                    && r.state == BuildState::Running
+                    && !r.cancel.is_cancelled()
+            })
+            .map(|r| r.owner)
+    }
+
     pub(super) fn build_query(&self, owner: NodeId, id: u128, cancel: bool) -> Message {
         let history = super::lock(&self.build_history);
         let Some(record) = history.iter().find(|r| r.id == id && r.owner == owner) else {
@@ -48,7 +61,10 @@ impl Node {
         let result = self
             .remote_session(&mut link, profile, compatible, client)
             .await;
-        if matches!(profile, REMOTE_BUILD_RETAINED | REMOTE_CARGO_RETAINED) {
+        if matches!(
+            profile,
+            REMOTE_BUILD_RETAINED | REMOTE_CARGO_RETAINED | REMOTE_CARGO_WORKERS
+        ) {
             self.cache_maintenance.notify_one();
         }
         if let Err(error) = result {
@@ -71,8 +87,9 @@ impl Node {
         compatible: bool,
         client: NodeId,
     ) -> Result<()> {
-        let warm = matches!(profile, REMOTE_BUILD_RETAINED | REMOTE_CARGO_RETAINED);
-        let modern = matches!(profile, REMOTE_CARGO | REMOTE_CARGO_RETAINED);
+        let workers = profile == REMOTE_CARGO_WORKERS;
+        let warm = workers || matches!(profile, REMOTE_BUILD_RETAINED | REMOTE_CARGO_RETAINED);
+        let modern = workers || matches!(profile, REMOTE_CARGO | REMOTE_CARGO_RETAINED);
         ensure!(
             compatible
                 && (profile == REMOTE_BUILD_PROFILE || warm || modern)
@@ -80,6 +97,17 @@ impl Node {
             "incompatible platform/protocol; update the Windows x64 MSVC coordinator"
         );
         let _permit = self.admit_remote_build(link).await?;
+        let wrapper = if workers {
+            ensure!(
+                self.cfg.remote_build_workers,
+                "coordinator requires remote_build_workers = true"
+            );
+            let path = std::env::current_exe()?.with_file_name("crabfarm.exe");
+            ensure!(path.is_file(), "install crabfarm.exe beside the node");
+            Some(path)
+        } else {
+            None
+        };
         ensure!(
             !warm || self.retained_limit() > 0,
             "retained builds require remote_build_retain, retain_blobs, cache_worktrees and a positive cache_max_gb on the coordinator"
@@ -108,15 +136,26 @@ impl Node {
         })
         .await?;
         let home = self.data_dir.canonicalize()?;
+        let mut first = self.frame(link, deadline).await?;
+        if let Message::RemoteAffinity { worktree, registry } = first {
+            ensure!(
+                !registry || self.cfg.remote_build_registry,
+                "coordinator registry downloads disabled"
+            );
+            let path = retained::workspace(&home, client, worktree, env.profile.fingerprint);
+            link.send(Message::RemoteAffinityReply {
+                warm: warm && path.join("output").is_dir(),
+            })
+            .await?;
+            first = self.frame(link, deadline).await?;
+        }
         let mut snapshot = Snapshot::default();
         let mut received = std::collections::HashMap::new();
         let job;
         let _lease;
         let _cleanup;
         let run = if warm {
-            let Message::RemoteBuildManifest { worktree, files } =
-                self.frame(link, deadline).await?
-            else {
+            let Message::RemoteBuildManifest { worktree, files } = first else {
                 bail!("expected workspace manifest")
             };
             let sizes = retained::sizes(&files)?;
@@ -172,12 +211,13 @@ impl Node {
             crate::secfile::create_private_dir(&job)?;
             _cleanup = JobDir(&job, &self.cleanup);
             loop {
-                match self.frame(link, deadline).await? {
+                match first {
                     Message::RemoteBuildFile { relative, contents } => {
                         snapshot.insert(relative, contents)?
                     }
                     run => break run,
                 }
+                first = self.frame(link, deadline).await?;
             }
         };
         let request = match run {
@@ -282,7 +322,13 @@ impl Node {
         if let Some(name) = &request.bin {
             cmd.arg("--bin").arg(name);
         }
-        let id = rand::random();
+        let id: u128 = rand::random();
+        if let Some(wrapper) = wrapper {
+            cmd.env("RUSTC_WRAPPER", wrapper)
+                .env("CARGO_INCREMENTAL", "0")
+                .env("CRABFARM_HOME", &self.data_dir)
+                .env("CRABFARM_COORDINATOR_BUILD", id.to_string());
+        }
         let token = self.shutdown.child_token();
         if modern {
             let mut history = super::lock(&self.build_history);
@@ -298,6 +344,7 @@ impl Node {
                 id,
                 cancel: token.clone(),
                 state: BuildState::Running,
+                workers,
             });
         }
         let result = async {

@@ -155,6 +155,29 @@ finish before its state is reclaimed. Client approval changes affect future
 submissions; to erase previous state immediately, stop that coordinator and
 remove its `remote-workspaces` directory. Do not remove an active workspace.
 
+### Coordinator selection and workers (profile 5)
+
+For `crabfarm remote --peer auto check` (or another build action), add
+`coordinators = ["builder-a", "builder-b"]` to the approved `[[remote_workspaces]]`
+entry. Use 1–8 names or full node IDs. Each candidate has ten seconds for
+authenticated admission, toolchain, environment pin and registry policy checks.
+Candidates receive a worktree hash before selection. The first compatible peer
+with an existing output directory for this client, root and environment wins;
+otherwise the first compatible peer wins. This is an affinity hint, not a
+freshness guarantee. Only the selected session receives the snapshot. Use the
+reported peer for status and cancellation. Explicit selections skip affinity.
+
+Separately, set `workers = true` alongside `retain = true` in the workspace
+approval to permit eligible compiler inputs to reach other trusted farm members.
+The coordinator must enable `remote_build_workers = true` and restart with a
+matching `crabfarm.exe` beside the daemon. Profile 5 uses that wrapper and the
+coordinator's scheduling settings (`prefer_remote = true` favors workers).
+The node resolves the wrapper's build ID to the authenticated requesting node
+and excludes it from both scheduling passes and retries. Jobs bypass result
+caching and request no worker retention. Ineligible jobs and failed worker
+attempts use the coordinator. Profile 5 disables rustc incremental compilation
+so workspace crates can be delegated. Cargo still reuses fresh outputs.
+
 ### Cargo workflows (profiles 3 disposable and 4 retained)
 
 The current CLI negotiates these profiles before uploading. Profiles 1 and 2

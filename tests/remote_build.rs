@@ -481,6 +481,8 @@ async fn complete_remote_cargo_session() {
     fs::write(member.join("obsolete.txt"), "first snapshot only").unwrap();
     let mut cfg = Config {
         remote_workspaces: vec![RemoteWorkspace {
+            coordinators: vec!["missing".into(), "coordinator".into()],
+            workers: false,
             external_files: vec![],
             registry: false,
             root: root.clone(),
@@ -510,6 +512,8 @@ async fn complete_remote_cargo_session() {
             remote_build: true,
             remote_build_retain: true,
             remote_build_registry: true,
+            remote_build_workers: true,
+            prefer_remote: true,
             ..Config::default()
         },
     );
@@ -570,6 +574,69 @@ async fn complete_remote_cargo_session() {
     );
     assert!(!server.join("remote-workspaces").exists());
     let args = ["build", "--release", "--bin", "sample"];
+    let mut auto = Command::new(CLI);
+    auto.args(["remote", "--peer", "auto"]);
+    let (code, stderr) = client_command(auto, &client, &member, &["check"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("warm=false"), "{stderr}");
+    let worker = tmp.path().join("worker");
+    save(
+        &worker,
+        &Config {
+            listen: "127.0.0.1:0".into(),
+            peers: vec![addr.trim().into()],
+            mdns: false,
+            auto_install: false,
+            ..Config::default()
+        },
+    );
+    let invite = crabfarm_management::farm_admin::invite(&server, addr.trim().into()).unwrap();
+    crabfarm_management::farm_admin::join(&worker, "worker", &invite)
+        .await
+        .unwrap();
+    let mut worker_cmd = Command::new(CLI);
+    worker_cmd.arg("node").env("CRABFARM_HOME", &worker);
+    proctree::configure(&mut worker_cmd);
+    let mut worker_child = worker_cmd.spawn().unwrap();
+    let worker_job = proctree::ProcessTree::adopt_std(&worker_child).unwrap();
+    let status = || {
+        let server = server.clone();
+        tokio::task::spawn_blocking(move || crabfarm::cargo_cmd::query_status(&server))
+    };
+    let start = Instant::now();
+    loop {
+        if let Some(Message::FarmStatus { peers, .. }) = status().await.unwrap()
+            && peers.iter().any(|(_, s)| {
+                s.as_ref()
+                    .is_some_and(|s| s.node_name == "worker" && s.accepting)
+            })
+        {
+            break;
+        }
+        assert!(start.elapsed() < WAIT && worker_child.try_wait().unwrap().is_none());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    cfg.remote_workspaces[0].workers = true;
+    save(&client, &cfg);
+    let mut auto = Command::new(CLI);
+    auto.args(["remote", "--peer", "auto"]);
+    let (code, stderr) = client_command(auto, &client, &member, &["check", "--release"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("warm=true") && stderr.contains("verified profile 5"),
+        "{stderr}"
+    );
+    let Some(Message::FarmStatus { counters, .. }) = status().await.unwrap() else {
+        panic!("missing coordinator status")
+    };
+    assert!(
+        counters.iter().any(|(k, v)| k == "remote_ok" && *v > 0),
+        "{counters:?} {stderr}"
+    );
+    drop(worker_job);
+    worker_child.wait().unwrap();
+    cfg.remote_workspaces[0].workers = false;
+    save(&client, &cfg);
     let (code, stderr) = remote(&client, &member, &args);
     assert_eq!(code, 0, "{stderr}");
     let server_tree = fs::read_dir(server.join("remote-workspaces"))

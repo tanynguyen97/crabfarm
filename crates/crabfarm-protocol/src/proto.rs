@@ -651,6 +651,17 @@ pub enum Message {
         hash: BlobHash,
         contents: Vec<u8>,
     },
+    RemoteAffinity {
+        worktree: BlobHash,
+        registry: bool,
+    },
+    RemoteAffinityReply {
+        warm: bool,
+    },
+    /// IPC prefix for a single Submit from a coordinator's Cargo tree.
+    CoordinatorSubmit {
+        id: u128,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -687,6 +698,7 @@ pub const REMOTE_BUILD_PROFILE: u16 = 1;
 pub const REMOTE_BUILD_RETAINED: u16 = 2;
 pub const REMOTE_CARGO: u16 = 3;
 pub const REMOTE_CARGO_RETAINED: u16 = 4;
+pub const REMOTE_CARGO_WORKERS: u16 = 5;
 pub const REMOTE_BUILD_MAX_FILES: usize = 1024;
 pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
 pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
@@ -1038,6 +1050,9 @@ impl std::fmt::Debug for Message {
             Message::RemoteQuery { .. } => f.write_str("RemoteQuery"),
             Message::RemoteState { .. } => f.write_str("RemoteState"),
             Message::RemoteOutput { .. } => f.write_str("RemoteOutput"),
+            Message::RemoteAffinity { .. } => f.write_str("RemoteAffinity"),
+            Message::RemoteAffinityReply { .. } => f.write_str("RemoteAffinityReply"),
+            Message::CoordinatorSubmit { .. } => f.write_str("CoordinatorSubmit"),
             Message::QueryStatus => f.write_str("QueryStatus"),
             Message::FarmStatus {
                 local,

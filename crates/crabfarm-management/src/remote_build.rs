@@ -48,6 +48,7 @@ pub struct Options {
 pub enum CargoProfile {
     Ephemeral,
     Retained,
+    Workers,
 }
 
 impl CargoProfile {
@@ -55,6 +56,7 @@ impl CargoProfile {
         match self {
             Self::Ephemeral => "Cargo profile 3 (ephemeral)",
             Self::Retained => "Cargo profile 4 (retained)",
+            Self::Workers => "Cargo profile 5 (retained with workers)",
         }
     }
 
@@ -62,6 +64,7 @@ impl CargoProfile {
         match self {
             Self::Ephemeral => REMOTE_CARGO,
             Self::Retained => REMOTE_CARGO_RETAINED,
+            Self::Workers => REMOTE_CARGO_WORKERS,
         }
     }
 }
@@ -202,8 +205,14 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         bin.as_deref().is_none_or(ws::bin_name),
         "invalid binary name"
     );
-    let mut conn = connect_with_deadline(home, peer).await?;
-    let environment = negotiate(&mut conn, profile, true).await?;
+    let worktree = BlobHash::of(root.as_os_str().as_encoded_bytes());
+    let (mut conn, environment) = if peer == "auto" {
+        select_coordinator(home, policy, profile, worktree).await?
+    } else {
+        let mut conn = connect_with_deadline(home, peer).await?;
+        let environment = negotiate(&mut conn, profile, true).await?;
+        (conn, environment)
+    };
     ensure!(
         environment_matches(policy.environment.as_deref(), environment),
         "coordinator installation fingerprint differs from the approved environment"
@@ -277,7 +286,6 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         .collect();
     let exchange = async {
         if policy.retain {
-            let worktree = BlobHash::of(root.as_os_str().as_encoded_bytes());
             upload_missing(&mut conn, worktree, snapshot).await?;
         } else {
             for (relative, contents) in snapshot.files {
@@ -389,10 +397,65 @@ fn cargo_profile(cfg: &Config, policy: &RemoteWorkspace) -> Result<CargoProfile>
             cfg.retain_blobs && cfg.cache_worktrees,
             "retained Remote Build requires retain_blobs and cache_worktrees"
         );
-        Ok(CargoProfile::Retained)
+        Ok(if policy.workers {
+            CargoProfile::Workers
+        } else {
+            CargoProfile::Retained
+        })
     } else {
+        ensure!(!policy.workers, "workers require a retained workspace");
         Ok(CargoProfile::Ephemeral)
     }
+}
+
+async fn select_coordinator(
+    home: &Path,
+    policy: &RemoteWorkspace,
+    profile: CargoProfile,
+    worktree: BlobHash,
+) -> Result<(transport::FramedConn<transport::ClientStream>, BlobHash)> {
+    ensure!(
+        (1..=8).contains(&policy.coordinators.len()),
+        "--peer auto requires 1 to 8 approved coordinators in remote_workspaces"
+    );
+    let mut chosen = None;
+    for peer in &policy.coordinators {
+        let probe = async {
+            let mut conn = connect(home, peer).await?;
+            let environment = negotiate(&mut conn, profile, false).await?;
+            ensure!(
+                environment_matches(policy.environment.as_deref(), environment),
+                "environment mismatch"
+            );
+            conn.send(&Message::RemoteAffinity {
+                worktree,
+                registry: policy.registry,
+            })
+            .await?;
+            let Some(Message::RemoteAffinityReply { warm }) = conn.recv_max(4096).await? else {
+                bail!(
+                    "coordinator does not support automatic selection or requested registry policy"
+                );
+            };
+            Ok::<_, anyhow::Error>((conn, environment, warm))
+        };
+        match tokio::time::timeout(Duration::from_secs(10), probe).await {
+            Ok(Ok((conn, environment, warm))) => {
+                if warm || chosen.is_none() {
+                    chosen = Some((peer, conn, environment, warm));
+                }
+                if warm || !policy.retain {
+                    break;
+                }
+            }
+            Ok(Err(e)) => eprintln!("Remote Build: skipping {}: {e}", log_safe(peer)),
+            Err(_) => eprintln!("Remote Build: {} timed out", log_safe(peer)),
+        }
+    }
+    let (peer, conn, environment, warm) =
+        chosen.context("no compatible approved coordinator available")?;
+    eprintln!("Remote Build: selected {} (warm={warm})", log_safe(peer));
+    Ok((conn, environment))
 }
 
 async fn connect_with_deadline(

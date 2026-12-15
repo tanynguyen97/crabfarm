@@ -22,14 +22,20 @@ pub(super) struct Plan {
 
 impl Node {
     /// Eligible peers with a free slot, and whether any peer was eligible at all.
-    pub(super) fn peer_views(&self, spec: &JobSpec) -> (Vec<PeerView>, bool) {
+    pub(super) fn peer_views(
+        &self,
+        spec: &JobSpec,
+        excluded: Option<NodeId>,
+    ) -> (Vec<PeerView>, bool) {
         let needs = JobNeeds {
             toolchain: &spec.toolchain,
             target: &spec.target,
             needs_host: spec.needs_host || !spec.cache_paths.is_empty(),
             local_host: &self.host_triple,
         };
-        self.peer_registry().placement(&needs, Instant::now())
+        let (mut peers, any) = self.peer_registry().placement(&needs, Instant::now());
+        peers.retain(|peer| Some(peer.id) != excluded);
+        (peers, any)
     }
 
     /// Count and log an `UnknownDependency` fallback (CF-35, CF-44, CF-45).
@@ -67,6 +73,7 @@ impl Node {
         info: &SubmitInfo,
         prepared: Option<Result<Prepared, PrepError>>,
         policy: crate::config::ProcMacroPolicy,
+        excluded: Option<NodeId>,
     ) -> Result<Plan, LocalReason> {
         // DESIGN section 10: configured prefixes never leave the machine.
         let manifest = env_path(&spec, "CARGO_MANIFEST_DIR");
@@ -78,7 +85,7 @@ impl Node {
         let sensitive = roots.iter().any(|p| under_prefix(&self.cfg.sensitive, p));
 
         let local_free = self.local_sem.available_permits();
-        let (views, any) = self.peer_views(&spec);
+        let (views, any) = self.peer_views(&spec, excluded);
         if views.is_empty() {
             return Err(if any {
                 LocalReason::PeersBusy
@@ -118,7 +125,7 @@ impl Node {
 
         // Second round: the proc-macro closure may have narrowed the peers, and
         // the upload is known now.
-        let (views, any) = self.peer_views(&spec);
+        let (views, any) = self.peer_views(&spec, excluded);
         if views.is_empty() {
             return Err(if any {
                 LocalReason::PeersBusy

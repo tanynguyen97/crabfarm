@@ -246,6 +246,13 @@ Verify existing routing in repositories that have not opted in.
 
 ### 6. Use additional farm machines from the coordinator
 
+**Status: Windows loopback passed; physical acceptance pending.** The
+`tests/remote_build.rs` fixture verified cold and warm selection, a successful
+worker result on a release check and zero CLI children. The three-machine
+disconnect and timing comparison remain open. See
+[coordinator selection and workers](DESIGN.md#coordinator-selection-and-workers-profile-5)
+for profile 5 and `--peer auto` configuration.
+
 Let the coordinator use the existing rustc wrapper for compatible jobs. Prefer
 a coordinator with the right toolchain and warm workspace when selecting one
 automatically. Exclude the requesting client from worker placement for its build.

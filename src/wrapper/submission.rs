@@ -159,6 +159,17 @@ pub(super) fn submit(
         link_libs: cand.link_libs.clone(),
         force_local,
     };
+    if let Some(value) = std::env::var_os("CRABFARM_COORDINATOR_BUILD") {
+        let Some(id) = value.to_str().and_then(|s| s.parse().ok()) else {
+            return passthrough(rustc, args);
+        };
+        if rt
+            .block_on(conn.send(&Message::CoordinatorSubmit { id }))
+            .is_err()
+        {
+            return passthrough(rustc, args);
+        }
+    }
     if rt.block_on(conn.send(&submit)).is_err() {
         return passthrough(rustc, args);
     }

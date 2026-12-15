@@ -54,6 +54,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
                 crate::depgraph::Unknown::NotRecorded(dep.clone()),
             ))),
             crate::config::ProcMacroPolicy::Sandbox,
+            None,
         )
         .await;
     assert!(matches!(r, Err(LocalReason::NoPeer)));
@@ -80,6 +81,8 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
         });
         node.peers.insert_test_peer(st);
     }
+    assert!(node.peer_views(&spec, Some(peer_id)).0.is_empty());
+    assert_eq!(node.peer_views(&spec, Some(NodeId([1; 16]))).0.len(), 1);
     let r2 = node
         .plan(
             spec,
@@ -88,6 +91,7 @@ async fn unknown_dep_counters_only_increment_on_unknown_dependency_fallback() {
                 crate::depgraph::Unknown::Changed(dep),
             ))),
             crate::config::ProcMacroPolicy::Sandbox,
+            None,
         )
         .await;
     assert!(matches!(r2, Err(LocalReason::UnknownDependency)));

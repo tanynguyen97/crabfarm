@@ -194,6 +194,21 @@ impl Node {
     /// Run a compiler request to completion; its connection is no longer available
     /// for unrelated requests while the wrapper owns the job lifecycle.
     async fn handle_compiler_session(self: &Arc<Self>, link: &mut Link, request: Message) {
+        let (request, excluded) = if let Message::CoordinatorSubmit { id } = request {
+            let Some(mut request @ Message::Submit { .. }) = link.recv().await else {
+                return;
+            };
+            let Some(client) = self.coordinator_client(id) else {
+                return;
+            };
+            // Keep this submission out of farm cache lookup and worker storage.
+            if let Message::Submit { spec, .. } = &mut request {
+                spec.no_retain = true;
+            }
+            (request, Some(client))
+        } else {
+            (request, None)
+        };
         match request {
             Message::QueueLocal {
                 job_id,
@@ -267,7 +282,7 @@ impl Node {
                 let gate = live.clone();
                 let _ticker = link
                     .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || gate.keepalive_due());
-                self.handle_submit(link, spec, info, force_local, &live)
+                self.handle_submit(link, spec, info, force_local, &live, excluded)
                     .await;
             }
             _ => unreachable!("only compiler requests enter this session"),
@@ -326,6 +341,7 @@ impl Node {
         info: SubmitInfo,
         force_local: bool,
         live: &Liveness,
+        excluded: Option<crate::proto::NodeId>,
     ) {
         // Keep one input policy for this submission, including queued preparation.
         let proc_macro_policy = self.settings().proc_macro_policy;
@@ -395,7 +411,7 @@ impl Node {
                 changed.as_mut().enable();
                 let settings = self.settings();
                 if settings.build_mode != crate::config::BuildMode::Adaptive
-                    || !self.peer_views(&spec).0.is_empty()
+                    || !self.peer_views(&spec, excluded).0.is_empty()
                     || (self.local_sem.available_permits() > 0
                         && self.resources_allow_start(&settings, Instant::now()))
                 {
@@ -411,7 +427,10 @@ impl Node {
                 }
             }
         }
-        let plan = match self.plan(spec, &info, prepared, proc_macro_policy).await {
+        let plan = match self
+            .plan(spec, &info, prepared, proc_macro_policy, excluded)
+            .await
+        {
             Ok(p) => p,
             Err(reason) => {
                 self.local_phase(wrapper, reason, &info, live, ctx.as_deref())

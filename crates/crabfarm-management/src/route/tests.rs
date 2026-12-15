@@ -142,6 +142,8 @@ fn remote_route_is_shared_but_approval_is_read_for_each_worktree() {
     assert_eq!(status(&home, &root).approval, Approval::NotApproved);
     let mut cfg = crate::config::Config::default();
     cfg.remote_workspaces.push(crate::config::RemoteWorkspace {
+        coordinators: vec![],
+        workers: false,
         registry: false,
         external_files: vec![],
         root: root.clone(),
