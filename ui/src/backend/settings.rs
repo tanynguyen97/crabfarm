@@ -55,5 +55,15 @@ pub(super) fn capacity(
     )?))
 }
 
+pub(super) fn remote_build(
+    dir: &std::path::Path,
+    settings: crabfarm::settings::RemoteBuildSettings,
+) -> anyhow::Result<Reply> {
+    let _outcome = crabfarm::settings::update_remote_build(dir, settings)?;
+    Ok(Reply::Done(
+        "Remote Build coordinator settings saved for the next node start. Restart the node to apply them.",
+    ))
+}
+
 #[cfg(test)]
 mod tests;

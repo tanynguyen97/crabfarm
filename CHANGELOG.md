@@ -5,6 +5,8 @@
 - Add a Repo column before Crate in the Activity table, and make Activity
   search match the crate name or the repository name. The repository name is a
   short metadata-only display basename; requires protocol 16.
+- Keep recently used dependency closures ahead of inactive history during graph
+  eviction, reducing avoidable `UnknownDependency` local builds under load.
 
 ## 1.2.0
 

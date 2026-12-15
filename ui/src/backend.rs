@@ -132,6 +132,7 @@ pub enum Request {
     BuildMode(config::BuildMode),
     ProcMacroPolicy(config::ProcMacroPolicy),
     CacheSettings(crabfarm::settings::CacheSettings),
+    RemoteBuildSettings(crabfarm::settings::RemoteBuildSettings),
     Capacity {
         slots: u32,
         local_slots: u32,
@@ -230,6 +231,7 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
         Request::BuildMode(mode) => settings::build_mode(&dir, mode),
         Request::ProcMacroPolicy(policy) => settings::proc_macro_policy(&dir, policy),
         Request::CacheSettings(settings) => settings::cache(&dir, settings),
+        Request::RemoteBuildSettings(settings) => settings::remote_build(&dir, settings),
         Request::Capacity {
             slots,
             local_slots,

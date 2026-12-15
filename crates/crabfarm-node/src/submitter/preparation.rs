@@ -234,7 +234,7 @@ fn build_inputs(
     // Use the same verified closure for strict policy and for shipping inputs.
     // Unknown or changed dependencies cannot enter the cache or go remote.
     let need_rlib = spec.link_profile.is_some() || is_proc_macro_crate(spec);
-    let dependencies = lock(&context.dependencies).snapshot_for(&info.externs, need_rlib);
+    let dependencies = lock(&context.dependencies).snapshot_for_and_touch(&info.externs, need_rlib);
     let closure = dependencies
         .closure_for(&info.externs, need_rlib)
         .map_err(PrepError::UnknownDep)?;

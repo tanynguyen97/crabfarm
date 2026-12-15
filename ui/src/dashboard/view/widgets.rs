@@ -362,6 +362,7 @@ impl Dashboard {
                             | Action::GenerateInvite
                             | Action::ApplyCapacity
                             | Action::ApplyCacheSettings
+                            | Action::ApplyRemoteBuildSettings
                             | Action::RouteEnable(true)
                             | Action::Repository(
                                 _,

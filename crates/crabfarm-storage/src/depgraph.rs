@@ -292,6 +292,22 @@ impl DepGraph {
         snapshot
     }
 
+    /// As `snapshot_for`, but retain recently used completed records ahead of
+    /// inactive history when the live graph next reaches capacity.
+    pub fn snapshot_for_and_touch(&mut self, externs: &[ClientPath], need_rlib: bool) -> Self {
+        let snapshot = self.snapshot_for(externs, need_rlib);
+        self.generation = self.generation.wrapping_add(1);
+        for path in snapshot.entries.keys() {
+            if let Some(entry) = self.entries.get_mut(path)
+                && entry.pending_since.is_none()
+            {
+                // Pending entries use their generation for producer ownership.
+                entry.generation = self.generation;
+            }
+        }
+        snapshot
+    }
+
     pub fn complete_owned(&mut self, generation: u64, completion: Completion) {
         for (path, evidence) in completion.0 {
             let Some(entry) = self.entries.get_mut(&path) else {
@@ -500,8 +516,9 @@ impl DepGraph {
                 )
             })
             .collect();
-        // Expired producers go first. Generation orders this run's completed
-        // records; mtime orders restored records, whose generations are zero.
+        // Expired producers go first. Generation orders completed records by
+        // their most recent production or use in this run; restored records
+        // start at zero and are ordered by mtime until they are used.
         candidates.sort_unstable_by(|(a_path, a_age), (b_path, b_age)| {
             a_age.cmp(b_age).then_with(|| a_path.cmp(b_path))
         });

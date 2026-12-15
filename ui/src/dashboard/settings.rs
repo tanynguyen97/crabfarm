@@ -3,7 +3,25 @@ use super::dialogs::{heading, note};
 use super::view::{buttons, display_path, relative_time};
 use super::{AccentChoice, Action, Block, Dashboard, Input, SettingsSection, ThemeChoice};
 use crate::state::Confirmation;
-use crabfarm::settings::CacheSettings;
+use crabfarm::config::Config;
+use crabfarm::settings::{CacheSettings, RemoteBuildSettings};
+
+#[derive(Default)]
+pub(super) struct RemoteBuildDraft {
+    pub host: Option<bool>,
+    pub retain: Option<bool>,
+    pub registry: Option<bool>,
+}
+
+impl RemoteBuildDraft {
+    fn values(&self, saved: &Config) -> RemoteBuildSettings {
+        RemoteBuildSettings {
+            remote_build: self.host.unwrap_or(saved.remote_build),
+            remote_build_retain: self.retain.unwrap_or(saved.remote_build_retain),
+            remote_build_registry: self.registry.unwrap_or(saved.remote_build_registry),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct CacheDraft {
@@ -16,6 +34,64 @@ pub(super) struct CacheDraft {
 }
 
 impl Dashboard {
+    pub(super) fn remote_build_settings_changes(
+        &self,
+        saved: &Config,
+    ) -> Option<RemoteBuildSettings> {
+        let values = self.remote_build_settings.values(saved);
+        (values != RemoteBuildSettings::from(saved)).then_some(values)
+    }
+
+    fn compose_remote_build_settings(&self, blocks: &mut Vec<Block>, saved: &Config) {
+        heading(blocks, "Remote Build coordinator");
+        note(
+            blocks,
+            "Configure this machine only. Saved changes take effect the next time its node starts; restart a running node to apply them.",
+        );
+        note(
+            blocks,
+            "Enable hosting only for trusted farm members. Their Cargo builds can run arbitrary build scripts as the node’s OS account.",
+        );
+        let values = self.remote_build_settings.values(saved);
+        let enabled = !self.state.busy;
+        for (label, checked, action, tooltip) in [
+            (
+                "Host Remote Builds",
+                values.remote_build,
+                Action::HostRemoteBuild(!values.remote_build),
+                "Accept whole Cargo commands from trusted farm members (remote_build).",
+            ),
+            (
+                "Allow retained Remote Builds",
+                values.remote_build_retain,
+                Action::RetainRemoteBuild(!values.remote_build_retain),
+                "Requires hosting, retain = true in the client workspace, and input and worktree retention enabled on both sides. The coordinator also needs a positive input cache limit.",
+            ),
+            (
+                "Allow crates.io downloads",
+                values.remote_build_registry,
+                Action::RemoteBuildRegistry(!values.remote_build_registry),
+                "Requires hosting and registry = true in the client workspace. Remote Builds otherwise run offline.",
+            ),
+        ] {
+            blocks.push(Block::CheckboxWithTooltip {
+                label,
+                checked,
+                action,
+                enabled,
+                tooltip,
+            });
+        }
+        buttons(
+            blocks,
+            vec![(
+                "Save for next start",
+                Action::ApplyRemoteBuildSettings,
+                enabled && self.remote_build_settings_changes(saved).is_some(),
+            )],
+        );
+    }
+
     pub(super) fn cache_settings_values(&self) -> Option<CacheSettings> {
         let saved = &self.state.snapshot.as_ref()?.settings;
         let settings = CacheSettings {
@@ -331,6 +407,7 @@ impl Dashboard {
                 ],
                 "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage. Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
             ));
+            self.compose_remote_build_settings(b, &snapshot.settings);
         } else {
             note(
                 b,
