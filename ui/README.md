@@ -299,7 +299,10 @@ keeps readiness and its live chart visible at the minimum 640×520 size. Machine
 prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
 **Machine setup**, **Cache**, **Startup**, and **Updates**. Appearance contains theme, main color
-and window behavior; Builds contains capacity, scheduling, proc-macro input policy and build-report retention guidance. Subtabs wrap in compact windows and remember the
+and window behavior; Builds contains capacity, scheduling, proc-macro input policy,
+and Remote Build coordinator settings. Change coordinator options on the hosting
+machine, save them for the next start, and restart its node to apply them.
+Subtabs wrap in compact windows and remember the
 selected section and unapplied edits during the session. A compact readiness summary and setup-check action stay
 above the fold; verification results sit with their action, and diagnostic findings
 put problems first with severity labels and repair hints. Safety warnings and

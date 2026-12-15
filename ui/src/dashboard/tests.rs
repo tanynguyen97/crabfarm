@@ -1580,6 +1580,49 @@ fn capacity_apply_requires_changes_and_tracks_reported_values() {
 }
 
 #[test]
+fn coordinator_settings_save_only_after_an_explicit_action() {
+    let (state, requests, replies) = State::for_test();
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.state.snapshot = Some(Box::new(snapshot()));
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Builds,
+    )));
+    assert!(page_text(&ui).contains("restart a running node"));
+    let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
+    for action in [
+        Action::HostRemoteBuild(true),
+        Action::RetainRemoteBuild(true),
+        Action::RemoteBuildRegistry(true),
+    ] {
+        let _ = ui.update(Message::Act(action));
+    }
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RemoteBuildSettings(
+            crabfarm::settings::RemoteBuildSettings {
+                remote_build: true,
+                remote_build_retain: true,
+                remote_build_registry: true,
+            }
+        ))
+    ));
+
+    let mut saved = snapshot();
+    saved.settings.remote_build = true;
+    saved.settings.remote_build_retain = true;
+    saved.settings.remote_build_registry = true;
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(saved))))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    assert!(ui.remote_build_settings.host.is_none());
+    assert!(ui.remote_build_settings.retain.is_none());
+    assert!(ui.remote_build_settings.registry.is_none());
+}
+
+#[test]
 fn cache_apply_requires_changes_and_tracks_reported_values() {
     let (state, requests, replies) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());

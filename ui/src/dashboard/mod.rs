@@ -89,6 +89,10 @@ pub(super) enum Action {
     RetainBlobs(bool),
     CacheWorktrees(bool),
     ApplyCacheSettings,
+    HostRemoteBuild(bool),
+    RetainRemoteBuild(bool),
+    RemoteBuildRegistry(bool),
+    ApplyRemoteBuildSettings,
     CloseDialog,
     Submit,
     GenerateInvite,
@@ -254,6 +258,7 @@ pub(crate) struct Dashboard {
     hidden: bool,
     system_dark: bool,
     cache_settings: settings::CacheDraft,
+    remote_build_settings: settings::RemoteBuildDraft,
     serving_slots: Option<String>,
     local_slots: Option<String>,
     accepting: Option<bool>,
@@ -336,6 +341,7 @@ impl Dashboard {
             #[cfg(not(windows))]
             system_dark: false,
             cache_settings: Default::default(),
+            remote_build_settings: Default::default(),
             serving_slots: None,
             local_slots: None,
             accepting: None,
@@ -675,6 +681,14 @@ impl Dashboard {
                             == Some(crabfarm::settings::CacheSettings::from(&snapshot.settings))
                     {
                         self.cache_settings = Default::default();
+                    }
+                    if !self.state.busy
+                        && let Some(snapshot) = &self.state.snapshot
+                        && self
+                            .remote_build_settings_changes(&snapshot.settings)
+                            .is_none()
+                    {
+                        self.remote_build_settings = Default::default();
                     }
                     if self.name.is_empty()
                         && self.state.dialog.is_none()
@@ -1072,6 +1086,16 @@ impl Dashboard {
                 self.state.appearance_changed();
             }
             Action::CacheEnabled(value) => self.cache_settings.enabled = Some(value),
+            Action::HostRemoteBuild(value) => self.remote_build_settings.host = Some(value),
+            Action::RetainRemoteBuild(value) => self.remote_build_settings.retain = Some(value),
+            Action::RemoteBuildRegistry(value) => self.remote_build_settings.registry = Some(value),
+            Action::ApplyRemoteBuildSettings => {
+                if let Some(snapshot) = &self.state.snapshot
+                    && let Some(settings) = self.remote_build_settings_changes(&snapshot.settings)
+                {
+                    self.state.send(Request::RemoteBuildSettings(settings));
+                }
+            }
             Action::CacheWorktrees(value) => self.cache_settings.worktrees = Some(value),
             Action::RetainBlobs(value) => self.cache_settings.retain = Some(value),
             Action::ApplyCacheSettings => {

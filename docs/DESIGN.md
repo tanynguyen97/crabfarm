@@ -48,9 +48,13 @@ This CLI reads farm identity and the peer book directly. It never launches a
 subprocess, probes a local toolchain, starts a local daemon, or retries locally.
 `crabfarm cargo`, ordinary Cargo dispatch and wrapper fallback remain separate.
 
-**Coordinator opt-in:** set `remote_build = true` in its machine `config.toml`
-and restart the node. This allows trusted farm members to run Cargo **and arbitrary
-build-script code as the node's OS account**. The temporary directory and process
+**Coordinator opt-in:** on the coordinator machine, use **Settings > Builds >
+Remote Build coordinator** in the companion UI, or set `remote_build = true` in
+its `config.toml`. The same UI section saves the optional `remote_build_retain`
+and `remote_build_registry` flags without changing client workspace approvals.
+All three settings are saved for the next node start, not applied live; restart
+a running node to activate the changes. Hosting allows trusted farm members to
+run Cargo **and arbitrary build-script code as the node's OS account**. The temporary directory and process
 tree are for isolation between builds and cleanup, not a security sandbox. Use a
 dedicated account for this role. Profile 1 requires installed Rust 1.100.0 for
 `x86_64-pc-windows-msvc`, the toolchain's direct Cargo/rustc and bundled rust-lld,

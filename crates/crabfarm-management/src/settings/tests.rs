@@ -477,3 +477,37 @@ fn all_transaction_entrypoints_save_for_next_start() {
         settings
     );
 }
+
+#[test]
+fn remote_build_settings_round_trip_without_touching_other_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "# coordinator\nremote_build = false # opt in\nremote_build_workers = true\n[future]\nkey = 42\n",
+    )
+    .unwrap();
+    for on in [true, false] {
+        let settings = RemoteBuildSettings {
+            remote_build: on,
+            remote_build_retain: on,
+            remote_build_registry: on,
+        };
+        assert!(matches!(
+            update_remote_build(dir.path(), settings).unwrap(),
+            SettingsTransactionOutcome::SavedForNextStart
+        ));
+        let saved = Config::load(dir.path()).unwrap();
+        assert_eq!(RemoteBuildSettings::from(&saved), settings);
+        assert!(saved.remote_build_workers);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("# coordinator\nremote_build = {on} # opt in")));
+        assert!(text.contains("[future]\nkey = 42"));
+    }
+    let invalid = "remote_build = 'not a boolean'\n";
+    std::fs::write(&path, invalid).unwrap();
+    assert!(
+        update_remote_build(dir.path(), RemoteBuildSettings::from(&Config::default())).is_err()
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
+}

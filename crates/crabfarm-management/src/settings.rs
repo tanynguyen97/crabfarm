@@ -150,6 +150,47 @@ pub fn set_capacity(
     })
 }
 
+/// Coordinator opt-ins read only when the node starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemoteBuildSettings {
+    pub remote_build: bool,
+    pub remote_build_retain: bool,
+    pub remote_build_registry: bool,
+}
+
+impl From<&crate::config::Config> for RemoteBuildSettings {
+    fn from(config: &crate::config::Config) -> Self {
+        Self {
+            remote_build: config.remote_build,
+            remote_build_retain: config.remote_build_retain,
+            remote_build_registry: config.remote_build_registry,
+        }
+    }
+}
+
+/// Save startup-only coordinator settings without claiming a live reload.
+pub fn update_remote_build(
+    dir: &Path,
+    settings: RemoteBuildSettings,
+) -> anyhow::Result<SettingsTransactionOutcome> {
+    administrative_operation(dir, || {
+        save(dir, |document| {
+            set_value(document, "remote_build", settings.remote_build.into());
+            set_value(
+                document,
+                "remote_build_retain",
+                settings.remote_build_retain.into(),
+            );
+            set_value(
+                document,
+                "remote_build_registry",
+                settings.remote_build_registry.into(),
+            );
+        })?;
+        Ok(SettingsTransactionOutcome::SavedForNextStart)
+    })?
+}
+
 /// Cache policy edited together by administration clients.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheSettings {

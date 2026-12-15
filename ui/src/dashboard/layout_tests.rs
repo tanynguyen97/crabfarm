@@ -1229,7 +1229,7 @@ fn settings_checkboxes_stay_in_one_row_and_support_keyboard_without_modal_action
             }
         }
     }
-    assert_eq!(checkbox_count, if cfg!(windows) { 6 } else { 5 });
+    assert_eq!(checkbox_count, if cfg!(windows) { 9 } else { 8 });
 }
 
 #[test]
