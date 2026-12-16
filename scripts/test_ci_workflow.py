@@ -34,20 +34,22 @@ def release_step(name):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_ci_macos_jobs_do_not_require_intel_runners(self):
-        # The three routine macOS jobs used macos-15-intel, whose scarce pool
-        # repeatedly left jobs unacquired (cancelled with no runner). Routine
-        # macOS coverage runs on the ARM pool; native Intel execution stays
-        # in the release build (with its cross-compile recovery below).
+    def test_ci_macos_jobs_use_the_stable_intel_pool(self):
+        # GitHub's standard arm64 macOS pool (macos-26/macos-15/macos-latest)
+        # cancels queued jobs it cannot acquire within 15 minutes during the
+        # November 2026 capacity shortage. Routine macOS coverage uses the
+        # Intel pool (`macos-15-intel`) instead; the release build still tests
+        # both macOS architectures natively (with cross-compile recovery).
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        self.assertNotIn('macos-15-intel', workflow)
-        self.assertIn('os: [ubuntu-latest, windows-latest, macos-26]', workflow)
+        self.assertNotIn('macos-26', workflow)
+        self.assertNotIn('macos-15,', workflow)
+        self.assertIn('os: [ubuntu-latest, windows-latest, macos-15-intel]', workflow)
         # One routine macOS job at most: every additional macOS job queues
-        # for the same scarce pool and can leave the whole run cancelled.
+        # for the same pool and can leave the whole run cancelled.
         # The macOS test-matrix leg carries backend tests and the
         # mixed-compiler compile; the UI runs on Windows/Linux CI and on
         # every release platform.
-        self.assertEqual(workflow.count('runs-on: macos-26'), 0)
+        self.assertEqual(workflow.count('runs-on: macos-15-intel'), 0)
         self.assertNotIn('  ui-macos:', workflow)
         self.assertNotIn('  macos-intel:', workflow)
 

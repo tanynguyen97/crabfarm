@@ -99,18 +99,18 @@ executables and their test harnesses with `--no-run`; they are not executed on
 ARM, while the ARM job still executes its tests. Either recovery mode is
 disclosed in the draft release notes, does not claim native runtime validation
 for the cross-built architecture, and is off by default.
-Routine macOS CI is exactly one job — the `macos-26` (ARM) leg of the
-`test` matrix, which also runs the macOS-host mixed-compiler compile: the
-`macos-15-intel` pool is scarce and repeatedly left jobs unacquired, and
-the `macos-15` ARM pool likewise went hours without acquiring a runner,
-so every additional routine macOS job (the former separate Intel
-mixed-compiler and macOS UI jobs) multiplied the chance of a cancelled
-run. Release builds stay pinned to `macos-15`/`macos-15-intel`; the UI
-still runs on the Windows and Linux CI jobs and is built and tested on
-macOS by every release build.
+Routine macOS CI is exactly one job - the `macos-15-intel` (Intel, 4 vCPU)
+leg of the `test` matrix, which also runs the macOS-host mixed-compiler
+compile. Since November 2026 GitHub's standard arm64 macOS pool (`macos-26`,
+`macos-15`, `macos-latest`) cancels queued jobs it cannot acquire within
+15 minutes ("The job was not acquired by Runner of type hosted even after
+multiple attempts"), while the Intel pool remains usable; routine CI uses
+the Intel label. Release builds stay pinned to `macos-15`/`macos-15-intel`;
+the UI still runs on the Windows and Linux CI jobs and is built and tested
+on macOS by every release build.
 Normal release builds still build and test both macOS architectures natively
-(Intel on `macos-15-intel`); use the cross-compile recovery above only when a
-pool cannot acquire jobs.
+(ARM on `macos-15`, Intel on `macos-15-intel`); use the cross-compile
+recovery above only when a pool cannot acquire jobs.
 
 The owner reviews the draft and publishes it.
 

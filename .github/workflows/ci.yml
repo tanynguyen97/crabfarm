@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -82,8 +82,8 @@ jobs:
           cargo test -p crabfarm-node --lib --locked executor_compiles_macos_client_library -- --ignored
   # No separate macOS mixed-compiler job: the macOS leg of `test` above runs
   # the same Windows-client-library compile on its Unix worker. Routine CI
-  # stays off the scarce Intel Mac pool, which repeatedly left jobs
-  # unacquired; native Intel execution remains in the release build.
+  # uses the Intel macOS pool (`macos-15-intel`), not the capacity-constrained
+  # ARM pool; the release build covers both macOS architectures natively.
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
@@ -125,9 +125,9 @@ jobs:
       - run: cargo test -p crabfarm-ui --locked
   # No separate macOS UI job: routine CI keeps exactly one macOS runner
   # (the `test` matrix leg), because every extra macOS job queues for the
-  # same scarce pool and a single unacquired job cancels the whole run.
-  # The UI still runs on the Windows and Linux jobs above and is built
-  # and tested on macOS by every release build.
+  # same pool and a single unacquired job cancels the whole run. The UI
+  # still runs on the Windows and Linux jobs above and is built and tested
+  # on macOS by every release build.
   ui-linux:
     needs: plan
     if: needs.plan.outputs.code == 'true'
