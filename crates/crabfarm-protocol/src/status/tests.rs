@@ -52,6 +52,7 @@ fn settings_and_capabilities_round_trip_without_metric_interference() {
         cache_max_gb: Some(3),
         cache_entries_max_gb: Some(10),
         cache_max_age_days: Some(3),
+        remote_build: Some(true),
     };
     let capabilities = Capabilities {
         input_reuse: Some(true),
@@ -82,6 +83,7 @@ fn absent_invalid_and_duplicate_values_stay_unknown() {
         ("build_mode".into(), 99),
         ("local_slots".into(), u64::MAX),
         ("farm_host".into(), 2),
+        ("remote_build".into(), 2),
     ];
     let decoded = ReportedSettings::from_status(&local(), &counters);
     assert_eq!(decoded.cache, None);
@@ -89,6 +91,7 @@ fn absent_invalid_and_duplicate_values_stay_unknown() {
     assert_eq!(decoded.build_mode, None);
     assert_eq!(decoded.local_slots, None);
     assert_eq!(decoded.proc_macro_policy, None);
+    assert_eq!(decoded.remote_build, None);
     assert_eq!(Capabilities::from_counters(&counters).farm_host, None);
 }
 

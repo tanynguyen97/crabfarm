@@ -98,10 +98,6 @@ impl Node {
         );
         let _permit = self.admit_remote_build(link).await?;
         let wrapper = if workers {
-            ensure!(
-                self.cfg.remote_build_workers,
-                "coordinator requires remote_build_workers = true"
-            );
             let path = std::env::current_exe()?.with_file_name("crabfarm.exe");
             ensure!(path.is_file(), "install crabfarm.exe beside the node");
             Some(path)
@@ -110,7 +106,7 @@ impl Node {
         };
         ensure!(
             !warm || self.retained_limit() > 0,
-            "retained builds require remote_build_retain, retain_blobs, cache_worktrees and a positive cache_max_gb on the coordinator"
+            "retained builds require hosting, retain_blobs, cache_worktrees and a positive cache_max_gb on the coordinator"
         );
         let limit = Duration::from_secs(60 * self.cfg.job_timeout_min.clamp(1, 60));
         let deadline = Instant::now() + limit;
@@ -139,8 +135,8 @@ impl Node {
         let mut first = self.frame(link, deadline).await?;
         if let Message::RemoteAffinity { worktree, registry } = first {
             ensure!(
-                !registry || self.cfg.remote_build_registry,
-                "coordinator registry downloads disabled"
+                !registry || self.settings().remote_build,
+                "coordinator hosting disabled during setup"
             );
             let path = retained::workspace(&home, client, worktree, env.profile.fingerprint);
             link.send(Message::RemoteAffinityReply {
@@ -245,8 +241,8 @@ impl Node {
             _ => bail!("expected Remote Build run request"),
         };
         ensure!(
-            !request.registry || self.cfg.remote_build_registry,
-            "coordinator registry downloads disabled"
+            self.settings().remote_build,
+            "coordinator hosting disabled during upload"
         );
         snapshot.validate_project(&request.project, &request.dir, request.registry)?;
         let outputs = ws::outputs(&request)?;

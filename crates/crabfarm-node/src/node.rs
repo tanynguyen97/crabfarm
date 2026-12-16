@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 mod admission;
 mod cache;
 mod cache_policy;
-mod capacity;
+pub(crate) mod capacity;
 mod control;
 mod dialing;
 mod listeners;
@@ -37,6 +37,7 @@ mod peers;
 mod retained;
 mod runtime;
 mod settings;
+pub(crate) use capacity::CapacityPermit;
 pub(crate) use settings::RuntimeSettings;
 mod status;
 mod update_idle;
@@ -153,7 +154,10 @@ pub struct Node {
     /// Limits concurrent input collection and hashing.
     pub prep_sem: Semaphore,
     pub(crate) machine_test_sem: Semaphore,
-    pub(crate) remote_build_sem: Arc<Semaphore>,
+    /// Ideal Remote Build admission capacity: retained hosts admit two complete
+    /// builds, everything else (including disabled hosting) has one gate that
+    /// refuses before taking a permit.
+    pub(crate) remote_build_sem: Arc<capacity::Capacity>,
     workspace_leases: retained::Leases,
     build_history: Mutex<std::collections::VecDeque<remote_build::Record>>,
     status_tx: watch::Sender<u64>,

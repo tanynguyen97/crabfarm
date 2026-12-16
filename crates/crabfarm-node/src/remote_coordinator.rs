@@ -2,9 +2,8 @@
 
 use crate::proto::Message;
 use std::process::Command;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 const QUEUE_WAIT: Duration = Duration::from_secs(30);
@@ -13,7 +12,7 @@ const QUEUE_WAIT: Duration = Duration::from_secs(30);
 /// session has finished cleanup. This capacity is independent of rustc slots.
 #[must_use]
 pub struct BuildPermit {
-    _slot: OwnedSemaphorePermit,
+    _slot: crate::node::CapacityPermit,
     _work: crate::node::Work,
 }
 
@@ -23,13 +22,7 @@ impl crate::node::Node {
         &self,
         link: &mut crate::link::Link,
     ) -> anyhow::Result<BuildPermit> {
-        let slot = reserve(
-            self.cfg.remote_build,
-            &self.remote_build_sem,
-            &mut link.rx,
-            &self.shutdown,
-        )
-        .await?;
+        let slot = reserve(self, &mut link.rx).await?;
         let work = self.update_idle.admit(&self.shutdown).ok_or_else(|| {
             anyhow::anyhow!("coordinator shutdown: retry on another available peer")
         })?;
@@ -41,25 +34,38 @@ impl crate::node::Node {
 }
 
 async fn reserve(
-    enabled: bool,
-    slots: &Arc<Semaphore>,
+    node: &crate::node::Node,
     incoming: &mut mpsc::Receiver<Message>,
-    shutdown: &CancellationToken,
-) -> anyhow::Result<OwnedSemaphorePermit> {
-    anyhow::ensure!(
-        enabled,
-        "coordinator has not opted in: set remote_build = true in its config.toml and restart the node, or select another peer"
-    );
-    tokio::select! {
-        biased;
-        _ = shutdown.cancelled() => anyhow::bail!("coordinator shutdown: retry on another available peer"),
-        message = incoming.recv() => match message {
-            Some(Message::Cancel) => anyhow::bail!("remote build cancelled before admission"),
-            None => anyhow::bail!("client disconnected before admission"),
-            Some(_) => anyhow::bail!("unexpected frame before admission: wait for the coordinator to accept the request"),
-        },
-        _ = tokio::time::sleep(QUEUE_WAIT) => anyhow::bail!("coordinator busy: queue deadline expired; retry later or select another opted-in peer"),
-        slot = slots.clone().acquire_owned() => Ok(slot?),
+) -> anyhow::Result<crate::node::CapacityPermit> {
+    let deadline = tokio::time::Instant::now() + QUEUE_WAIT;
+    loop {
+        // Register before checking settings and capacity so a reload between
+        // the check and the wait is not missed.
+        let changed = node.settings_changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        tokio::select! {
+            biased;
+            _ = node.shutdown.cancelled() => anyhow::bail!("coordinator shutdown: retry on another available peer"),
+            message = incoming.recv() => match message {
+                Some(Message::Cancel) => anyhow::bail!("remote build cancelled before admission"),
+                None => anyhow::bail!("client disconnected before admission"),
+                Some(_) => anyhow::bail!("unexpected frame before admission: wait for the coordinator to accept the request"),
+            },
+            _ = &mut changed => continue,
+            _ = tokio::time::sleep_until(deadline) => anyhow::bail!("coordinator busy: queue deadline expired; retry later or select another opted-in peer"),
+            result = async {
+                if let Some(slot) = node.try_reserve_remote_build()? {
+                    return Ok(Some(slot));
+                }
+                node.remote_build_sem.wait_until_available().await;
+                Ok::<_, anyhow::Error>(None)
+            } => {
+                if let Some(slot) = result? {
+                    return Ok(slot);
+                }
+            }
+        }
     }
 }
 

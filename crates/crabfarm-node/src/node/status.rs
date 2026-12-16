@@ -98,6 +98,7 @@ impl Node {
             cache_max_gb: Some(settings.cache_max_gb),
             cache_entries_max_gb: Some(settings.cache_entries_max_gb),
             cache_max_age_days: Some(settings.cache_max_age_days),
+            remote_build: Some(settings.remote_build),
         }
         .append_counters(&mut v);
         crabfarm_protocol::status::Capabilities {

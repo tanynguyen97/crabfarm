@@ -132,7 +132,7 @@ pub enum Request {
     BuildMode(config::BuildMode),
     ProcMacroPolicy(config::ProcMacroPolicy),
     CacheSettings(crabfarm::settings::CacheSettings),
-    RemoteBuildSettings(crabfarm::settings::RemoteBuildSettings),
+    RemoteBuildSettings(bool),
     Capacity {
         slots: u32,
         local_slots: u32,

@@ -13,12 +13,9 @@ pub struct Config {
     pub listen: String,
     pub slots: u32,
     pub accept_remote_jobs: bool,
-    /// Host complete Remote Builds from authenticated peers. Requires a node restart.
+    /// Host complete Remote Builds from authenticated peers, including supported
+    /// retained, registry and worker workflows. Applied live; off by default.
     pub remote_build: bool,
-    /// Separate from ephemeral hosting: approve retained Remote Build workspaces.
-    pub remote_build_retain: bool,
-    pub remote_build_registry: bool,
-    pub remote_build_workers: bool,
     pub peers: Vec<String>,
     pub auto_install: bool,
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
@@ -131,9 +128,6 @@ impl Default for Config {
             slots,
             accept_remote_jobs: true,
             remote_build: false,
-            remote_build_retain: false,
-            remote_build_registry: false,
-            remote_build_workers: false,
             peers: Vec::new(),
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,

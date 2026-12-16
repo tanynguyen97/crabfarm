@@ -1,29 +1,45 @@
 use super::*;
+use std::sync::Arc;
+
+#[cfg(test)]
+async fn coordinator_node(config: &str) -> (tempfile::TempDir, Arc<crate::node::Node>) {
+    let dir = tempfile::tempdir().unwrap();
+    let id = crate::farm::create(dir.path(), "coordinator").unwrap();
+    let node = crate::node::tests::make_test_node(dir.path(), id, 2);
+    std::fs::write(dir.path().join("config.toml"), config).unwrap();
+    node.reload_settings().unwrap();
+    (dir, node)
+}
 
 #[tokio::test]
 async fn default_node_refuses_before_reserving() {
-    let cfg: crate::config::Config = toml::from_str("accept_remote_jobs = true").unwrap();
-    let slots = Arc::new(Semaphore::new(1));
+    let (_dir, node) = coordinator_node("").await;
     let (_tx, mut rx) = mpsc::channel(1);
-    let error = reserve(cfg.remote_build, &slots, &mut rx, &CancellationToken::new())
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("remote_build = true"));
-    assert_eq!(slots.available_permits(), 1);
+    let error = reserve(&node, &mut rx).await.unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("remote_build = true"), "{message}");
+    assert!(!message.contains("restart"), "{message}");
+    assert_eq!(node.remote_build_sem.available_permits(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hosting_flag_alone_enables_both_coordinator_slots() {
+    let (_dir, node) = coordinator_node("remote_build = true\n").await;
+    assert_eq!(node.remote_build_sem.available_permits(), 2);
 }
 
 #[tokio::test(start_paused = true)]
 async fn busy_request_waits_until_release_or_coordinator_deadline() {
-    let slots = Arc::new(Semaphore::new(1));
-    let held = slots.clone().acquire_owned().await.unwrap();
+    let (_dir, node) = coordinator_node("remote_build = true\n").await;
+    let _other = node.remote_build_sem.try_acquire().unwrap();
+    let held = node.remote_build_sem.try_acquire().unwrap();
     let (_tx, mut rx) = mpsc::channel(1);
-    let shutdown = CancellationToken::new();
     let start = tokio::time::Instant::now();
-    let error = reserve(true, &slots, &mut rx, &shutdown).await.unwrap_err();
+    let error = reserve(&node, &mut rx).await.unwrap_err();
     assert!(error.to_string().contains("queue deadline"));
     assert_eq!(start.elapsed(), QUEUE_WAIT);
 
-    let request = reserve(true, &slots, &mut rx, &shutdown);
+    let request = reserve(&node, &mut rx);
     tokio::pin!(request);
     assert!(
         tokio::time::timeout(Duration::from_secs(1), &mut request)
@@ -37,11 +53,11 @@ async fn busy_request_waits_until_release_or_coordinator_deadline() {
 #[tokio::test(start_paused = true)]
 async fn queue_observes_cancel_disconnect_and_shutdown_without_taking_slot() {
     for event in ["cancel", "disconnect", "shutdown"] {
-        let slots = Arc::new(Semaphore::new(1));
-        let held = slots.clone().acquire_owned().await.unwrap();
+        let (_dir, node) = coordinator_node("remote_build = true\n").await;
+        let _other = node.remote_build_sem.try_acquire().unwrap();
+        let held = node.remote_build_sem.try_acquire().unwrap();
         let (tx, mut rx) = mpsc::channel(1);
-        let shutdown = CancellationToken::new();
-        let request = reserve(true, &slots, &mut rx, &shutdown);
+        let request = reserve(&node, &mut rx);
         tokio::pin!(request);
         assert!(
             tokio::time::timeout(Duration::from_secs(1), &mut request)
@@ -51,12 +67,53 @@ async fn queue_observes_cancel_disconnect_and_shutdown_without_taking_slot() {
         match event {
             "cancel" => tx.send(Message::Cancel).await.unwrap(),
             "disconnect" => drop(tx),
-            _ => shutdown.cancel(),
+            _ => node.shutdown.cancel(),
         }
         drop(held); // Cancellation wins even when both branches are ready.
         assert!(request.await.unwrap_err().to_string().contains(event));
-        assert_eq!(slots.available_permits(), 1);
+        assert_eq!(node.remote_build_sem.available_permits(), 1);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_reload_disables_waiting_admission_and_preserves_held_slots() {
+    let (dir, node) = coordinator_node("").await;
+    assert_eq!(node.remote_build_sem.available_permits(), 0);
+    std::fs::write(dir.path().join("config.toml"), "remote_build = true\n").unwrap();
+    node.reload_settings().unwrap();
+    assert_eq!(node.remote_build_sem.available_permits(), 2);
+    let first = node.remote_build_sem.try_acquire().unwrap();
+    let (_tx, mut rx) = mpsc::channel(1);
+    let second = reserve(&node, &mut rx).await.unwrap();
+    assert_eq!(node.remote_build_sem.available_permits(), 0);
+
+    // Disabling hosting wakes a queued request and refuses it without
+    // disturbing the builds already admitted.
+    let (_third_tx, mut third_rx) = mpsc::channel(1);
+    let third = reserve(&node, &mut third_rx);
+    tokio::pin!(third);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), &mut third)
+            .await
+            .is_err()
+    );
+    std::fs::write(dir.path().join("config.toml"), "remote_build = false\n").unwrap();
+    node.reload_settings().unwrap();
+    let error = tokio::time::timeout(Duration::from_secs(1), third)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.to_string().contains("remote_build = true"));
+    assert_eq!(node.remote_build_sem.available_permits(), 0);
+
+    // Re-enabling does not forget the holders from before the reload.
+    std::fs::write(dir.path().join("config.toml"), "remote_build = true\n").unwrap();
+    node.reload_settings().unwrap();
+    assert_eq!(node.remote_build_sem.available_permits(), 0);
+    drop(second);
+    assert_eq!(node.remote_build_sem.available_permits(), 1);
+    drop(first);
+    assert_eq!(node.remote_build_sem.available_permits(), 2);
 }
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]

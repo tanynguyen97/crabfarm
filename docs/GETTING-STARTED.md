@@ -135,9 +135,15 @@ green. Dispatcher install/remove actions are in **Cargo dispatcher** above Repos
 commands and Cargo configuration options are in the [CLI reference](#cli-reference).
 
 **Remote Build** is a separate repository Cargo route, not a build placement mode
-like **Prefer remote**. On Windows x64 MSVC, choose a peer under **Repositories**,
-use **Check coordinator**, then **Apply Remote Build route** after the check
-succeeds. The route applies to all linked worktrees on this machine, but each
+like **Prefer remote**. On the Windows x64 MSVC machine that will host builds,
+open **Settings > Builds > Remote Build coordinator**, enable **Host Remote Builds**,
+and click **Apply**. Changes apply live on a running node. Enable hosting only
+for trusted farm members: their builds can run code as the node's OS account.
+The same switch permits retained workspaces, crates.io downloads and worker
+delegation when the client's workspace approval and coordinator prerequisites allow them.
+On the sending machine, choose the peer under **Repositories**, use **Check
+coordinator**, then **Apply Remote Build route** after the check succeeds. A
+refused check shows the coordinator's reason. The route applies to all linked worktrees on this machine, but each
 needs its own workspace approval before it can build. If the coordinator fails,
 the command fails instead of rebuilding locally. See the
 [Remote Build requirements and approval example](DESIGN.md#explicit-remote-build-windows-x64-msvc-profile-1).

@@ -510,9 +510,6 @@ async fn complete_remote_cargo_session() {
             mdns: false,
             auto_install: false,
             remote_build: true,
-            remote_build_retain: true,
-            remote_build_registry: true,
-            remote_build_workers: true,
             prefer_remote: true,
             ..Config::default()
         },

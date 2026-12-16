@@ -34,6 +34,7 @@ impl StatusReply {
             cache_max_gb: reported.cache_max_gb,
             cache_entries_max_gb: reported.cache_entries_max_gb,
             cache_max_age_days: reported.cache_max_age_days,
+            remote_build: reported.remote_build,
         }
     }
 
@@ -60,6 +61,7 @@ pub struct ActiveSettings {
     pub cache_max_gb: Option<u64>,
     pub cache_entries_max_gb: Option<u64>,
     pub cache_max_age_days: Option<u64>,
+    pub remote_build: Option<bool>,
 }
 
 impl ActiveSettings {
@@ -89,6 +91,7 @@ impl ActiveSettings {
                 .cache_entries_max_gb
                 .unwrap_or(saved.cache_entries_max_gb),
             cache_max_age_days: self.cache_max_age_days.unwrap_or(saved.cache_max_age_days),
+            remote_build: self.remote_build.unwrap_or(saved.remote_build),
             ..saved.clone()
         }
     }

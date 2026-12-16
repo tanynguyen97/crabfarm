@@ -56,6 +56,11 @@ impl Capacity {
 }
 
 pub(crate) struct CapacityPermit(Arc<Capacity>);
+impl std::fmt::Debug for CapacityPermit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CapacityPermit")
+    }
+}
 impl Drop for CapacityPermit {
     fn drop(&mut self) {
         lock(&self.0.state).held -= 1;

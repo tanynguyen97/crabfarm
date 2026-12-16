@@ -90,11 +90,12 @@ impl Approval {
 
 pub const CARGO_TOOLCHAIN: (&str, &str) = (ws::RELEASE, ws::TARGET);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoordinatorCheck {
     Ready(CargoProfile),
     Unreachable,
-    NotReady(CargoProfile),
+    /// The coordinator answered but declined admission for this profile.
+    NotReady(CargoProfile, String),
     EnvironmentMismatch,
     WorkspaceUnavailable,
     UnsupportedHost,
@@ -147,7 +148,7 @@ pub fn check_coordinator(home: &Path, path: &Path, peer: NodeId) -> CoordinatorC
         match negotiate(&mut conn, profile, false).await {
             Ok(environment) if environment_matches(pin.as_deref(), environment) => Ready(profile),
             Ok(_) => EnvironmentMismatch,
-            Err(_) => NotReady(profile),
+            Err(error) => NotReady(profile, error.to_string()),
         }
     })
 }

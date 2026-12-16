@@ -270,6 +270,71 @@ fn proc_macro_apply_requires_matching_active_policy_even_when_reload_is_acknowle
 }
 
 #[test]
+fn coordinator_apply_requires_matching_reported_values() {
+    use crate::proto::{Message, NodeId, Status};
+    for hosting in [None, Some(0), Some(1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let _lock = crate::node::NodeLock::acquire(dir.path()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (listener, token) = runtime.block_on(crate::ipc::bind(dir.path())).unwrap();
+        let server = std::thread::spawn(move || {
+            runtime.block_on(async move {
+                for request in [Message::ReloadSettings, Message::QueryStatus] {
+                    let (tcp, _) =
+                        tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut conn = crate::transport::FramedConn::new(tcp);
+                    assert_eq!(
+                        crate::ipc::authenticate(&mut conn, &token).await,
+                        crate::ipc::Auth::Accepted
+                    );
+                    assert_eq!(conn.recv().await.unwrap().as_ref(), Some(&request));
+                    let reply = if request == Message::ReloadSettings {
+                        Message::SettingsReloaded
+                    } else {
+                        Message::FarmStatus {
+                            local: Status {
+                                node_id: NodeId([1; 16]),
+                                node_name: "fixture".into(),
+                                host_triple: "host".into(),
+                                slots_total: 2,
+                                slots_busy: 0,
+                                queue_len: 0,
+                                speed: 100,
+                                toolchains: vec![],
+                                targets: vec![],
+                                accepting: true,
+                            },
+                            peers: vec![],
+                            counters: hosting
+                                .into_iter()
+                                .map(|value| ("remote_build".into(), value))
+                                .collect(),
+                        }
+                    };
+                    conn.send(&reply).await.unwrap();
+                }
+            })
+        });
+        let outcome = update_remote_build(dir.path(), true).unwrap();
+        server.join().unwrap();
+        assert!(Config::load(dir.path()).unwrap().remote_build);
+        assert!(
+            match hosting {
+                Some(1) => matches!(outcome, SettingsTransactionOutcome::Applied),
+                _ => matches!(outcome, SettingsTransactionOutcome::SavedButUnconfirmed(_)),
+            },
+            "unexpected outcome for hosting={hosting:?}: {outcome:?}"
+        );
+    }
+}
+
+#[test]
 fn proc_macro_policy_save_preserves_comments_and_is_usable_offline() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
@@ -488,26 +553,19 @@ fn remote_build_settings_round_trip_without_touching_other_config() {
     )
     .unwrap();
     for on in [true, false] {
-        let settings = RemoteBuildSettings {
-            remote_build: on,
-            remote_build_retain: on,
-            remote_build_registry: on,
-        };
         assert!(matches!(
-            update_remote_build(dir.path(), settings).unwrap(),
+            update_remote_build(dir.path(), on).unwrap(),
             SettingsTransactionOutcome::SavedForNextStart
         ));
         let saved = Config::load(dir.path()).unwrap();
-        assert_eq!(RemoteBuildSettings::from(&saved), settings);
-        assert!(saved.remote_build_workers);
+        assert_eq!(saved.remote_build, on);
         let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("remote_build_workers = true"));
         assert!(text.contains(&format!("# coordinator\nremote_build = {on} # opt in")));
         assert!(text.contains("[future]\nkey = 42"));
     }
     let invalid = "remote_build = 'not a boolean'\n";
     std::fs::write(&path, invalid).unwrap();
-    assert!(
-        update_remote_build(dir.path(), RemoteBuildSettings::from(&Config::default())).is_err()
-    );
+    assert!(update_remote_build(dir.path(), false).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
 }

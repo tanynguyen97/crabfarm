@@ -97,7 +97,8 @@ existing confirmations and an explanation of their machine-wide scope.
 not choose how a repository dispatches Cargo. **Repository Cargo dispatch** shows
 Not routed, Wrapper routing, or Remote Build and the saved coordinator. For
 Remote Build, choose a known peer, run **Check coordinator** to verify admission,
-toolchain and profile, then **Apply Remote Build route**. The check sends no
+toolchain and profile, then **Apply Remote Build route**. Refused checks show
+the coordinator's reason. The check sends no
 workspace files and does not guarantee future availability. The route covers all
 current and future worktrees, but each needs its own `[[remote_workspaces]]`
 approval; the selected worktree's state is shown separately. Supported `build`,
@@ -301,7 +302,11 @@ demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
 **Machine setup**, **Cache**, **Startup**, and **Updates**. Appearance contains theme, main color
 and window behavior; Builds contains capacity, scheduling, proc-macro input policy,
 and Remote Build coordinator settings. Change coordinator options on the hosting
-machine, save them for the next start, and restart its node to apply them.
+machine using the single **Host Remote Builds** switch and click **Apply** to
+update the running node. Hosting permits retention, crates.io downloads and
+worker delegation when their prerequisites are met. A stopped node uses the
+saved setting at its next start. The UI shows reported active hosting separately
+from the saved setting and shows unknown when an older node doesn't report it.
 Subtabs wrap in compact windows and remember the
 selected section and unapplied edits during the session. A compact readiness summary and setup-check action stay
 above the fold; verification results sit with their action, and diagnostic findings

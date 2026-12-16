@@ -48,8 +48,6 @@ auto_install = false
 accept_remote_jobs = false
 cache = false
 remote_build = true
-remote_build_retain = true
-remote_build_registry = false
 ```
 
 In the isolated Legion shell, run `crabfarm farm create --name
@@ -90,7 +88,7 @@ and assert lifetime `TotalProcesses == 1` (the CLI only).
 | Native and external inputs | Refuse an undeclared sibling proc macro, then explicitly approve it. Build debug and release with `--symbols --runtime native.dll`. Run the returned EXE with its DLL; compare output and exit with direct Cargo and execution on the Legion. Inspect the PDB for the Acer source path. |
 | Diagnostics | Compare direct and remote failing `test` and `clippy --json` exit codes and diagnostic text. Check a syntax error points to the Acer source file and line. |
 | Status and cancellation | On a deliberately slow test, wait for live test output and read its build ID from the CLI log. Query `status`, issue `cancel`, and query `status` again through separate connections. Expect `Running`, then `Cancelled`, and nonzero exit on the original request. Separately recover `Finished(0)` for a successful build. |
-| Registry | With explicit approval to reach crates.io, restart only the isolated coordinator with `remote_build_registry = true`. Check refusal without client registry approval and without an approved lockfile, then check a locked download into the private coordinator cache and `Fresh itoa` on repeat. |
+| Registry | Only exercise downloads with explicit approval to reach crates.io. Hosting already permits downloads for approved client workspaces. Check refusal without client registry approval and without an approved lockfile, then check a locked download into the private coordinator cache and `Fresh itoa` on repeat. |
 | Interrupted delivery | Hash a previously published EXE and PDB. Change the fixture so an uninterrupted build would produce a different executable and output. Use an isolated, test-only coordinator binary that flushes the first valid output with `send_flushed`, then returns through the normal connection close before sending the remaining output or `Exit`. Keep the client unchanged. Require the fault marker, a nonzero client exit with no local retry, and unchanged EXE/PDB hashes and behavior. Disable the fault, retry, and require both files to change and the replacement executable to run. Retain the test-only diff and remove it from production sources. A disconnect before any output, or after `Exit`, does not exercise this gate. |
 
 For direct Cargo controls, copy only the approved fixture sources to the Legion.

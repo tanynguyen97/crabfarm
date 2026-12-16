@@ -43,26 +43,18 @@ fn persistence_failure_is_not_presented_as_saved() {
         .is_err()
     );
     assert!(capacity(dir, 3, 2, false).is_err());
-    assert!(remote_build(dir, (&crabfarm::config::Config::default()).into()).is_err());
+    assert!(remote_build(dir, false).is_err());
 }
 
 #[test]
-fn coordinator_save_reports_restart_instead_of_live_apply() {
+fn coordinator_save_reports_live_apply_or_next_start() {
     let fixture = SettingsTestDir::new();
-    let settings = crabfarm::settings::RemoteBuildSettings {
-        remote_build: true,
-        remote_build_retain: false,
-        remote_build_registry: true,
-    };
     assert!(matches!(
-        remote_build(&fixture.0, settings).unwrap(),
-        Reply::Done(message) if message.contains("Restart the node")
+        remote_build(&fixture.0, true).unwrap(),
+        Reply::Done("Settings saved for the next node start.")
     ));
     let saved = crabfarm::config::Config::load(&fixture.0).unwrap();
-    assert_eq!(
-        crabfarm::settings::RemoteBuildSettings::from(&saved),
-        settings
-    );
+    assert!(saved.remote_build);
 }
 
 struct SettingsTestDir(std::path::PathBuf);

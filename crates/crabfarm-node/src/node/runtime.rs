@@ -151,7 +151,9 @@ pub async fn run(
         invites: Mutex::new(Invites::load(&data_dir)?),
         prep_sem: Semaphore::new(8),
         machine_test_sem: Semaphore::new(1),
-        remote_build_sem: Arc::new(Semaphore::new(if cfg.remote_build_retain { 2 } else { 1 })),
+        remote_build_sem: Arc::new(super::capacity::Capacity::new(
+            super::RuntimeSettings::from(&cfg).remote_build_slots(),
+        )),
         workspace_leases: Default::default(),
         build_history: Default::default(),
         status_tx,

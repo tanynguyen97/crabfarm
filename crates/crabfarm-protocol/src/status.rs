@@ -68,6 +68,7 @@ pub struct ReportedSettings {
     pub cache_max_gb: Option<u64>,
     pub cache_entries_max_gb: Option<u64>,
     pub cache_max_age_days: Option<u64>,
+    pub remote_build: Option<bool>,
 }
 
 impl ReportedSettings {
@@ -84,6 +85,7 @@ impl ReportedSettings {
             cache_max_gb: unique_value(counters, "cache_max_gb"),
             cache_entries_max_gb: unique_value(counters, "cache_entries_max_gb"),
             cache_max_age_days: unique_value(counters, "cache_max_age_days"),
+            remote_build: flag(counters, "remote_build"),
         }
     }
 
@@ -121,6 +123,7 @@ impl ReportedSettings {
         append(counters, "cache_max_gb", self.cache_max_gb);
         append(counters, "cache_entries_max_gb", self.cache_entries_max_gb);
         append(counters, "cache_max_age_days", self.cache_max_age_days);
+        append(counters, "remote_build", self.remote_build.map(u64::from));
     }
 }
 

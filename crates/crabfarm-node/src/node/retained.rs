@@ -180,11 +180,7 @@ pub(super) fn apply(
 impl Node {
     pub(super) fn retained_limit(&self) -> u64 {
         let settings = self.settings();
-        if self.cfg.remote_build
-            && self.cfg.remote_build_retain
-            && settings.retain_blobs
-            && settings.cache_worktrees
-        {
+        if settings.remote_build && settings.retain_blobs && settings.cache_worktrees {
             settings.cache_max_gb.min(4) << 30
         } else {
             0

@@ -50,11 +50,19 @@ subprocess, probes a local toolchain, starts a local daemon, or retries locally.
 
 **Coordinator opt-in:** on the coordinator machine, use **Settings > Builds >
 Remote Build coordinator** in the companion UI, or set `remote_build = true` in
-its `config.toml`. The same UI section saves the optional `remote_build_retain`
-and `remote_build_registry` flags without changing client workspace approvals.
-All three settings are saved for the next node start, not applied live; restart
-a running node to activate the changes. Hosting allows trusted farm members to
-run Cargo **and arbitrary build-script code as the node's OS account**. The temporary directory and process
+its `config.toml`. This is the only hosting opt-in and defaults to false.
+It permits retained workspaces, crates.io downloads and worker delegation when
+the client workspace and profile prerequisites allow them. The former coordinator
+keys `remote_build_retain`, `remote_build_registry` and `remote_build_workers`
+are ignored, even if explicitly false. Set `remote_build = false` before
+upgrading a coordinator if this broader permission is not acceptable.
+**Apply** saves and reloads the flag on a running node; a stopped node uses it on
+its next start. The UI confirms the saved flag against the active value; a missing
+report on an older node remains unknown. Disabling hosting refuses new and waiting
+admissions without stopping running Cargo processes, rejects sessions still uploading
+when they reach the pre-build policy check, and lets the node clean up inactive
+retained workspaces. Hosting allows trusted farm members to run Cargo
+**and arbitrary build-script code as the node's OS account**. The temporary directory and process
 tree are for isolation between builds and cleanup, not a security sandbox. Use a
 dedicated account for this role. Profile 1 requires installed Rust 1.100.0 for
 `x86_64-pc-windows-msvc`, the toolchain's direct Cargo/rustc and bundled rust-lld,
@@ -89,7 +97,7 @@ directly using mutual TLS 1.3. Check the certificate ID (and certificate name
 for name-based selection), authenticated Hello protocol and host triple. Optional
 appended protocol-15 frames on this dedicated connection leave existing frames
 unchanged. A capability probe carries only a profile number. The coordinator
-checks opt-in, queues at most 30 seconds for its one complete-build slot, and
+checks opt-in, queues at most 30 seconds for one of its two complete-build slots, and
 verifies the toolchain, linker and native library roots. Ready binds the profile
 and installation fingerprint. Pin `environment` to require an exact match;
 otherwise the selected peer's verified profile-1 installation is accepted. An
@@ -118,8 +126,7 @@ in this profile. A transport or publication failure reports an error.
 ### Retained Remote Build (profile 2)
 
 For incremental builds, set `retain = true` in the client's approved
-`[[remote_workspaces]]` entry and `remote_build_retain = true` on the coordinator
-in addition to `remote_build = true` (restart for either hosting setting).
+`[[remote_workspaces]]` entry and `remote_build = true` on the coordinator.
 Both sides must allow `retain_blobs` and `cache_worktrees`; the coordinator also
 requires positive `cache_max_gb`. Existing approvals continue to request profile 1.
 A retained request to a profile-1-only peer or a retention-disabled coordinator
@@ -134,8 +141,8 @@ The CLI reads and hashes the full approved input set even on a warm hit. Its
 reported source bytes exclude manifest, protocol, diagnostics and artifact traffic.
 Nothing is fetched from the client's Cargo home or a farm-wide content cache.
 
-A lease serializes sync through Cargo exit and binary delivery. Retention-enabled
-hosts admit up to two complete builds, with a 30-second wait for a slot or a
+A lease serializes sync through Cargo exit and binary delivery. Coordinators
+admit up to two complete builds, with a 30-second wait for a slot or a
 busy workspace. Only a complete, validated Run publishes source. The coordinator
 stages precisely the manifest, preserves matching input mtimes, then renames the
 old and staged directories under the lease. A later apply recovers an interrupted
@@ -173,7 +180,7 @@ reported peer for status and cancellation. Explicit selections skip affinity.
 
 Separately, set `workers = true` alongside `retain = true` in the workspace
 approval to permit eligible compiler inputs to reach other trusted farm members.
-The coordinator must enable `remote_build_workers = true` and restart with a
+The coordinator must enable hosting and have a
 matching `crabfarm.exe` beside the daemon. Profile 5 uses that wrapper and the
 coordinator's scheduling settings (`prefer_remote = true` favors workers).
 The node resolves the wrapper's build ID to the authenticated requesting node
@@ -210,7 +217,7 @@ may use relative paths within this layout. Protected paths and link restrictions
 apply to both sets. Absolute dependencies and traversal above the layout fail.
 
 Cargo runs offline unless the workspace explicitly sets `registry = true`
-and the coordinator enables `remote_build_registry = true` on startup. Include
+and the coordinator has hosting enabled. Include
 the root Cargo.lock in approved files. Cargo uses `--locked`, a private Cargo
 home and checksummed crates.io dependencies only; no git, custom registry,
 credential or client cache forwarding. This controls Cargo options, not network
@@ -1356,10 +1363,13 @@ and displays the saved coordinator, including for an unavailable worktree path.
 The selected directory's approval is reported separately from the Git-common
 registration. It reflects matching local `[[remote_workspaces]]` policy, not a
 validation of the listed files. Switching worktrees invalidates a previous check.
-The peer picker shows known farm peers and saves the full node ID. **Check
+The peer picker shows known farm peers, their observed online/offline state,
+and their full node IDs. Online presence alone does not indicate hosting. **Check
 coordinator** reuses the authenticated admission handshake for Cargo profile 3
-(ephemeral, also the default before approval) or 4 (retained), verifying the
+(ephemeral, also the default before approval), 4 (retained), or 5 (retained with
+workers), verifying the
 required toolchain and checking the workspace's installation pin when present.
+The desktop displays the reason returned by a coordinator that refuses admission.
 The background check disconnects before sending any workspace data; it does not
 submit a build, change configuration or reserve future capacity. Applying in the
 desktop requires a successful check for the chosen peer, directory and profile;
@@ -1539,7 +1549,7 @@ The following gaps block a persisted recommendation.
 
 ### Capacity and admission
 
-- **Live capacity and scheduling**: Settings provides editable serving/local slots and remote-job acceptance with Apply. Management validates and atomically saves only those fields, preserving TOML comments and unrelated values, then sends `ReloadSettings` over owner-authenticated local IPC and waits up to 5 seconds for `SettingsReloaded`. UI apply operations hold a cross-process administrative lock across save, reload and active-value confirmation, serializing cooperating clients; the separate short-lived editor lock still protects atomic edits. Manual edits and standalone save/reload calls do not participate and can supersede an operation; confirmation observes active values, not file provenance, and cannot guarantee persistence against such edits. A stopped node reports saved-for-next-start; missing acknowledgement reports saved-but-not-applied and permits retry. Mode selection uses the same save/reload path, with canonical TOML spelling and the legacy preference mapping owned by platform configuration. Runtime reload changes `slots`, `local_slots`, `accept_remote_jobs`, build mode (including legacy `prefer_remote`), adaptive CPU/RAM thresholds, proc-macro input policy (`proc_macro_policy`), and the cache policy (`cache`, `retain_blobs`, `cache_worktrees`, `cache_max_gb`, `cache_entries_max_gb`); all other settings remain startup-only. Invalid configuration retains the active settings. Slot increases wake waiting local admission immediately. Decreases preserve current jobs and block new starts until holders drain below the new limit; serving slots may be 0–128 and local slots 1–128 (the Cargo concurrency limit); zero serving slots disables new serving. Peer status is pushed on reload and UI capacity reflects running-node status rather than assuming disk values are active. Adaptive telemetry runs throughout the node lifetime so entering or leaving Adaptive needs no restart. The reload IPC variants are appended, keeping existing message encodings and the audited read-only observer exceptions for protocols 7, 8 and 9 unchanged; older nodes cannot acknowledge live reload.
+- **Live capacity and scheduling**: Settings provides editable serving/local slots and remote-job acceptance with Apply. Management validates and atomically saves only those fields, preserving TOML comments and unrelated values, then sends `ReloadSettings` over owner-authenticated local IPC and waits up to 5 seconds for `SettingsReloaded`. UI apply operations hold a cross-process administrative lock across save, reload and active-value confirmation, serializing cooperating clients; the separate short-lived editor lock still protects atomic edits. Manual edits and standalone save/reload calls do not participate and can supersede an operation; confirmation observes active values, not file provenance, and cannot guarantee persistence against such edits. A stopped node reports saved-for-next-start; missing acknowledgement reports saved-but-unconfirmed and permits retry. Mode selection uses the same save/reload path, with canonical TOML spelling and the legacy preference mapping owned by platform configuration. Runtime reload changes `slots`, `local_slots`, `accept_remote_jobs`, build mode (including legacy `prefer_remote`), adaptive CPU/RAM thresholds, proc-macro input policy (`proc_macro_policy`), cache policy (`cache`, `retain_blobs`, `cache_worktrees`, `cache_max_gb`, `cache_entries_max_gb`, `cache_max_age_days`), and the Remote Build hosting opt-in (`remote_build`). Other settings remain startup-only. Invalid configuration retains the active settings. Slot increases wake waiting local admission immediately. Decreases preserve current jobs and block new starts until holders drain below the new limit; serving slots may be 0–128 and local slots 1–128 (the Cargo concurrency limit); zero serving slots disables new serving. Peer status is pushed on reload and UI capacity reflects running-node status rather than assuming disk values are active. Adaptive telemetry runs throughout the node lifetime so entering or leaving Adaptive needs no restart. The Remote Build hosting flag uses an extensible status counter without changing the message encoding or protocol version; a reload acknowledgement alone does not confirm the active value.
 - **Backpressure**: a node never queues more remote jobs than `slots_total`; it refuses with `Busy`. `slots` (serving capacity) and `local_slots` (concurrent local rustc runs, default half the logical CPUs, minimum 1) are separate. The UI displays system core and thread counts and explains the default slot calculation in a tooltip. Its own local wrappers get a `RunLocal` permit when a local slot is free, else they wait in a FIFO.
 - **`crabfarm cargo -j`**: if the user chose no job count in any way (`-j N`, `-jN`, `-j=N`, `--jobs`, `--config build.jobs=`, the `CARGO_BUILD_JOBS` variable, or `build.jobs` in a `.cargo/config.toml` from the working directory up or in `<CARGO_HOME>/config.toml`; user-set values win and crabfarm adds nothing), `crabfarm cargo` sets `-j` = local slots + sum of free remote slots of reachable peers, capped at 128. Cargo's jobserver then admits enough wrappers; the node's local permit queue keeps local rustc processes within local slots.
 

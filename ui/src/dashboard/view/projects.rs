@@ -43,13 +43,20 @@ impl Dashboard {
                     .as_ref()
                     .is_none_or(|local| local.node_id != peer.node_id)
             })
-            .map(|(peer, _)| CoordinatorPeer {
-                id: peer.node_id,
-                label: format!(
-                    "{} ({})",
-                    proto::log_safe(&peer.node_name),
-                    peer.node_id.to_hex()
-                ),
+            .map(|(peer, status)| {
+                let state = if status.is_some() {
+                    "online"
+                } else {
+                    "offline"
+                };
+                CoordinatorPeer {
+                    id: peer.node_id,
+                    label: format!(
+                        "{} · {state} ({})",
+                        proto::log_safe(&peer.node_name),
+                        peer.node_id.to_hex()
+                    ),
+                }
             })
             .collect();
         peers.sort_by(|a, b| a.label.cmp(&b.label));
@@ -243,13 +250,17 @@ impl Dashboard {
         let check = self
             .state
             .coordinator_check
+            .as_ref()
             .filter(|(checked, _)| self.state.coordinator == Some(*checked))
             .map(|(_, result)| result);
         if let Some(result) = check {
             note(b, match result {
                 CoordinatorCheck::Ready(profile) => format!("Coordinator available at check time: verified {} and Rust {release} ({triple}).", profile.label()),
                 CoordinatorCheck::Unreachable => "Could not connect to the coordinator. Check that its node is online, directly reachable, and running a compatible version.".into(),
-                CoordinatorCheck::NotReady(profile) => format!("Coordinator did not accept {}. It may be busy, not opted in, or missing the required toolchain or profile support.", profile.label()),
+                CoordinatorCheck::NotReady(profile, reason) => format!(
+                    "Coordinator did not accept {}. {reason}",
+                    profile.label()
+                ),
                 CoordinatorCheck::EnvironmentMismatch => "Coordinator installation does not match this worktree’s approved environment fingerprint.".into(),
                 CoordinatorCheck::WorkspaceUnavailable => "Could not verify the selected worktree’s approval settings. Check config.toml and refresh.".into(),
                 CoordinatorCheck::UnsupportedHost => "Remote Build is not supported from this machine.".into(),
@@ -270,7 +281,7 @@ impl Dashboard {
                     enabled
                         && route.remote_capable
                         && target.is_some_and(|(_, _, profile)| {
-                            check == Some(CoordinatorCheck::Ready(profile))
+                            check == Some(&CoordinatorCheck::Ready(profile))
                         }),
                 ),
             ],

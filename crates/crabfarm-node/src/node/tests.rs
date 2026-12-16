@@ -104,7 +104,9 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         invites: Mutex::new(Invites::load(dir).unwrap()),
         prep_sem: Semaphore::new(4),
         machine_test_sem: Semaphore::new(1),
-        remote_build_sem: Arc::new(Semaphore::new(1)),
+        remote_build_sem: Arc::new(super::capacity::Capacity::new(
+            super::RuntimeSettings::from(&cfg).remote_build_slots(),
+        )),
         workspace_leases: Default::default(),
         build_history: Default::default(),
         status_tx,

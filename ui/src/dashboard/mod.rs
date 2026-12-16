@@ -90,8 +90,6 @@ pub(super) enum Action {
     CacheWorktrees(bool),
     ApplyCacheSettings,
     HostRemoteBuild(bool),
-    RetainRemoteBuild(bool),
-    RemoteBuildRegistry(bool),
     ApplyRemoteBuildSettings,
     CloseDialog,
     Submit,
@@ -196,8 +194,8 @@ impl Badge {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct CoordinatorPeer {
-    id: crabfarm::proto::NodeId,
-    label: String,
+    pub(super) id: crabfarm::proto::NodeId,
+    pub(super) label: String,
 }
 
 pub(super) enum Block {
@@ -258,7 +256,7 @@ pub(crate) struct Dashboard {
     hidden: bool,
     system_dark: bool,
     cache_settings: settings::CacheDraft,
-    remote_build_settings: settings::RemoteBuildDraft,
+    remote_build_settings: Option<bool>,
     serving_slots: Option<String>,
     local_slots: Option<String>,
     accepting: Option<bool>,
@@ -1086,13 +1084,9 @@ impl Dashboard {
                 self.state.appearance_changed();
             }
             Action::CacheEnabled(value) => self.cache_settings.enabled = Some(value),
-            Action::HostRemoteBuild(value) => self.remote_build_settings.host = Some(value),
-            Action::RetainRemoteBuild(value) => self.remote_build_settings.retain = Some(value),
-            Action::RemoteBuildRegistry(value) => self.remote_build_settings.registry = Some(value),
+            Action::HostRemoteBuild(value) => self.remote_build_settings = Some(value),
             Action::ApplyRemoteBuildSettings => {
-                if let Some(snapshot) = &self.state.snapshot
-                    && let Some(settings) = self.remote_build_settings_changes(&snapshot.settings)
-                {
+                if let Some(settings) = self.remote_build_settings_to_apply() {
                     self.state.send(Request::RemoteBuildSettings(settings));
                 }
             }

@@ -1592,39 +1592,57 @@ fn coordinator_settings_save_only_after_an_explicit_action() {
     let _ = ui.update(Message::Act(Action::SettingsSection(
         SettingsSection::Builds,
     )));
-    assert!(page_text(&ui).contains("restart a running node"));
+    assert!(page_text(&ui).contains("Apply updates the running node immediately"));
+    assert!(page_text(&ui).contains("Node stopped"));
+    assert!(!page_text(&ui).contains("Restart the node"));
+    assert!(!page_text(&ui).contains("Save for next start"));
     let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
-    for action in [
-        Action::HostRemoteBuild(true),
-        Action::RetainRemoteBuild(true),
-        Action::RemoteBuildRegistry(true),
-    ] {
-        let _ = ui.update(Message::Act(action));
-    }
+    let _ = ui.update(Message::Act(Action::HostRemoteBuild(true)));
     assert!(requests.try_recv().is_err());
     let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
     assert!(matches!(
         requests.try_recv(),
-        Ok(Request::RemoteBuildSettings(
-            crabfarm::settings::RemoteBuildSettings {
-                remote_build: true,
-                remote_build_retain: true,
-                remote_build_registry: true,
-            }
-        ))
+        Ok(Request::RemoteBuildSettings(true))
     ));
 
     let mut saved = snapshot();
     saved.settings.remote_build = true;
-    saved.settings.remote_build_retain = true;
-    saved.settings.remote_build_registry = true;
     replies
         .send(Ok(backend::Reply::Snapshot(Box::new(saved))))
         .unwrap();
     let _ = ui.update(Message::Tick);
-    assert!(ui.remote_build_settings.host.is_none());
-    assert!(ui.remote_build_settings.retain.is_none());
-    assert!(ui.remote_build_settings.registry.is_none());
+    assert!(ui.remote_build_settings.is_none());
+}
+
+#[test]
+fn coordinator_settings_do_not_present_saved_values_as_active_on_older_nodes() {
+    let (mut ui, requests) = fixture();
+    let mut saved = snapshot();
+    saved.running = true;
+    saved.settings.remote_build = true;
+    saved.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "coordinator".into(),
+        host_triple: "host".into(),
+        slots_total: 2,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Builds,
+    )));
+    assert!(page_text(&ui).contains("Active hosting: unknown"));
+    assert!(page_text(&ui).contains("has not confirmed"));
+    let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RemoteBuildSettings(true))
+    ));
 }
 
 #[test]
@@ -2542,6 +2560,8 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
     assert!(page_text(&ui).contains("Saved route: Wrapper routing"));
     assert!(page_text(&ui).contains("Selected worktree: not approved"));
     assert!(ui.blocks.iter().any(|block| matches!(block, Block::CoordinatorPicker(peers) if peers.len() == 1 && peers[0].id == peer)));
+    assert!(ui.coordinator_peers()[0].label.contains("offline"));
+    assert!(!page_text(&ui).contains("Active hosting:"));
     assert!(ui.blocks.iter().any(|block| {
         match block {
             Block::Buttons(actions) => actions
@@ -2568,6 +2588,29 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
         .unwrap();
     let _ = ui.update(Message::Tick);
     assert!(page_text(&ui).contains("Could not connect to the coordinator"));
+    let _ = ui.update(Message::Act(Action::RouteRemote));
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::CheckCoordinator));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::CheckCoordinator { .. })
+    ));
+    replies
+        .send(Ok(backend::Reply::CoordinatorChecked {
+            peer,
+            result: CoordinatorCheck::NotReady(
+                CargoProfile::Ephemeral,
+                "coordinator refused: coordinator has not opted in: set remote_build = true in its config.toml, or select another peer".into(),
+            ),
+        }))
+        .unwrap();
+    let _ = ui.update(Message::Tick);
+    let refused_text = page_text(&ui);
+    assert!(refused_text.contains("Coordinator did not accept Cargo profile 3 (ephemeral)"));
+    assert!(
+        refused_text.contains("remote_build = true"),
+        "{refused_text}"
+    );
     let _ = ui.update(Message::Act(Action::RouteRemote));
     assert!(requests.try_recv().is_err());
     let _ = ui.update(Message::Act(Action::CheckCoordinator));
