@@ -55,6 +55,9 @@ pub enum ProcMacroPolicy {
     Strict,
 }
 
+/// Optional local status counter scoped to the node's `timing.instance`.
+pub const ACTIVITY_REVISION: &str = "activity.revision";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReportedSettings {
     pub slots: u32,

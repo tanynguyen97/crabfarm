@@ -137,6 +137,7 @@ impl Updates {
         if self.busy() || self.restart {
             return;
         }
+        crate::diagnostics::event("update_check_started");
         self.next_check = Instant::now() + Duration::from_secs(6 * 60 * 60);
         self.message = "Checking for updates…".into();
         self.release = None;
@@ -162,6 +163,11 @@ impl Updates {
         let Some(release) = self.release.take() else {
             return;
         };
+        crate::diagnostics::event(if automatic {
+            "update_install_started mode=automatic"
+        } else {
+            "update_install_started mode=manual"
+        });
         self.message = "Preparing update…".into();
         if automatic {
             self.release = Some(release.clone());
@@ -184,6 +190,10 @@ impl Updates {
     }
 
     pub(super) fn tick(&mut self) -> bool {
+        self.tick_with_log(crate::diagnostics::event)
+    }
+
+    fn tick_with_log(&mut self, mut log: impl FnMut(&'static str)) -> bool {
         let mut changed = false;
         while let Some(receiver) = &self.receiver {
             match receiver.try_recv() {
@@ -193,12 +203,19 @@ impl Updates {
                         Some(time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64);
                     self.message = match result {
                         Ok(Some(release)) => {
+                            log("update_check_finished outcome=available");
                             let message = format!("Version {} is available.", release.version);
                             self.release = Some(release);
                             message
                         }
-                        Ok(None) => "Congrats, you're up to date!".into(),
-                        Err(_) => "Could not check for updates. Try again.".into(),
+                        Ok(None) => {
+                            log("update_check_finished outcome=current");
+                            "Congrats, you're up to date!".into()
+                        }
+                        Err(_) => {
+                            log("update_check_finished outcome=failed");
+                            "Could not check for updates. Try again.".into()
+                        }
                     };
                 }
                 Ok(Event::Progress(stage)) => {
@@ -229,22 +246,33 @@ impl Updates {
                     }
                     self.message = match result {
                         Ok(UpdateOutcome::Deferred) => {
+                            log("update_install_finished outcome=deferred");
                             self.retry_auto_at = Instant::now() + Duration::from_secs(30);
                             "Update waiting for the node to be idle.".into()
                         }
                         Ok(UpdateOutcome::Installed) => {
+                            log("update_install_finished outcome=installed");
                             self.restart = true;
                             "Update installed. Restart crabfarm to use the new version.".into()
                         }
                         Ok(UpdateOutcome::NodeNotReady) => {
+                            log("update_install_finished outcome=node_not_ready");
                             self.restart = true;
                             "Installed, but node startup was not confirmed. Restart and check status.".into()
                         }
-                        Err(_) => "Update failed. Finish builds, ensure the node is stopped, and retry. Recovery files may be retained in the data folder.".into(),
+                        Err(_) => {
+                            log("update_install_finished outcome=failed");
+                            "Update failed. Finish builds, ensure the node is stopped, and retry. Recovery files may be retained in the data folder.".into()
+                        }
                     };
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    log(if self.installing {
+                        "update_install_finished outcome=worker_disconnected"
+                    } else {
+                        "update_check_finished outcome=worker_disconnected"
+                    });
                     self.receiver = None;
                     self.installing = false;
                     self.auto_install = false;

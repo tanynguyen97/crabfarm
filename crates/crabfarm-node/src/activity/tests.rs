@@ -50,6 +50,36 @@ fn history_expires_jobs_after_seven_days() {
 }
 
 #[test]
+fn revision_tracks_mutation_and_expiry_but_not_reads() {
+    let mut history = History::default();
+    let id = JobId([4; 16]);
+    let empty = history.revision();
+    history.push(JobActivity {
+        job_id: id,
+        crate_name: "fixture".into(),
+        started_unix_ms: now_ms(),
+        elapsed_ms: 0,
+        destination: None,
+        state: JobState::Running,
+        local_reason: None,
+        repo_name: None,
+    });
+    let running = history.revision();
+    assert_ne!(running, empty);
+    assert_eq!(history.snapshot().len(), 1);
+    history.update(JobId([5; 16]), |_| panic!("missing record"));
+    assert_eq!(history.revision(), running);
+    history.update(id, |job| job.state = JobState::Succeeded);
+    let completed = history.revision();
+    assert_ne!(completed, running);
+
+    // Simulate aging without sleeping or changing the system clock.
+    crate::node::lock(&history.data).jobs[0].started_unix_ms = now_ms() - RETENTION_MS - 1;
+    assert!(history.snapshot().is_empty());
+    assert_ne!(history.revision(), completed);
+}
+
+#[test]
 fn corrupt_history_is_reported_without_overwriting_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("activity.json");

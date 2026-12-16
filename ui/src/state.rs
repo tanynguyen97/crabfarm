@@ -313,7 +313,8 @@ impl State {
         if self.busy {
             return false;
         }
-        if self.background_poll && matches!(request, Request::Snapshot) {
+        if self.background_poll && matches!(request, Request::Snapshot | Request::ActivitySnapshot)
+        {
             return true;
         }
         if self.cache_poll && matches!(request, Request::Cache) {
@@ -418,6 +419,7 @@ impl State {
     }
 
     /// Returns whether visible state changed; also polls status in the background.
+    /// Job history is requested only while the Activity page is in use.
     /// `cache_visible` is true while the Cache page is shown, which enables the
     /// fixed-cadence cache scan.
     pub fn tick(&mut self, active: bool, cache_visible: bool) -> bool {
@@ -802,7 +804,12 @@ impl State {
             && !self.appearance_save
             && now.saturating_duration_since(self.last_poll) >= Duration::from_secs(3)
         {
-            if self.try_send(Request::Snapshot) {
+            let request = if active && self.tab == Tab::Activity && self.dialog.is_none() {
+                Request::ActivitySnapshot
+            } else {
+                Request::Snapshot
+            };
+            if self.try_send(request) {
                 self.busy = false;
                 self.background_poll = true;
                 *self.requests.back_mut().expect("accepted poll") = RequestContext::Status;

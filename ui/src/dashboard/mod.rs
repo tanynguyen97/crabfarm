@@ -422,7 +422,7 @@ impl Dashboard {
         let open = open.map(Message::Opened);
         #[cfg(not(windows))]
         let open = Task::batch([open, iced::system::theme().map(Message::SystemTheme)]);
-        let mut dashboard = Self::with_state(State::new(Worker::spawn(backend::execute)), id);
+        let mut dashboard = Self::with_state(State::new(Worker::spawn(backend::handler())), id);
         dashboard.wake.instance = Some(instance);
         (dashboard, open)
     }
@@ -650,7 +650,7 @@ impl Dashboard {
                 #[cfg(windows)]
                 let previous_minimize_to_tray = self.state.minimize_to_tray;
                 let changed = self.state.tick(
-                    self.active,
+                    self.active && !self.hidden,
                     self.state.tab == Tab::Settings
                         && self.settings_section == SettingsSection::Cache
                         && self.state.dialog.is_none(),
@@ -924,6 +924,7 @@ impl Dashboard {
     }
 
     fn restart_updated_ui(&mut self) -> Task<Message> {
+        crate::diagnostics::event("ui_restart_requested cause=update");
         crate::RESTART_UPDATED_UI.store(true, std::sync::atomic::Ordering::Relaxed);
         self.tray = None;
         iced::exit()

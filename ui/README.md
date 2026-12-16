@@ -144,8 +144,9 @@ does not change sign-in startup settings.
 Every UI process writes a bounded (256 KiB) `logs/ui-<pid>.log` under the
 crabfarm data directory. Records include UTC Unix timestamps, startup,
 window/tray lifecycle, clean exit and classified iced startup/runtime errors.
-Rust panics record their source location and backtrace, never the panic payload,
-input fields, environment values or backend error text. Logging is best-effort:
+Rust panics record a fixed marker. Update records distinguish checks, manual and
+automatic installs, their outcomes, and UI relaunch attempts. Records omit paths,
+input fields, environment values, panic payloads and backend error text. Logging is best-effort:
 allocation failure, native crashes or forced termination may leave only startup
 or the last lifecycle record. Absence of a clean-exit record is a clue, not proof
 of a particular crash cause.
@@ -358,7 +359,9 @@ the x86-64 setup; ARM64 portable archives remain manual.
   status, UTC start date/time, elapsed time and local fallback reason. Served jobs
   show `Serving` and the requesting machine and have a separate Serving filter.
   Metadata persists for seven days, capped at 10,000 jobs, in owner-only
-   `activity.json` in the node data directory; the UI defaults to 20 jobs per page,
+   `activity.json` in the node data directory. The UI requests history only while
+   Activity is focused and reuses it until the node reports a change. Older nodes
+   still work and return full history on each focused refresh. The UI defaults to 20 jobs per page,
    with 50, 100, 200 and 500 also available through Per page, in
    a compact, column-aligned table that fits the card without horizontal scrolling
    (narrow cells truncate and long local reasons use a smaller size).

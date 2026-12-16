@@ -308,6 +308,24 @@ impl Observer {
         self.query(data_dir, Message::QueryActivity).await
     }
 
+    /// Pair activity with the preceding status on the same connection. If the
+    /// node goes away, don't associate a replacement node's jobs with old status.
+    pub async fn activity_on_connection(&mut self) -> Option<Message> {
+        self.query_connected(&Message::QueryActivity).await
+    }
+
+    async fn query_connected(&mut self, request: &Message) -> Option<Message> {
+        let reply = self.exchange(request).await;
+        if !reply
+            .as_ref()
+            .is_some_and(|reply| Self::expected(request, reply))
+        {
+            self.conn = None;
+            return None;
+        }
+        reply
+    }
+
     async fn exchange(&mut self, request: &Message) -> Option<Message> {
         let conn = self.conn.as_mut()?;
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -327,15 +345,10 @@ impl Observer {
     }
 
     async fn query(&mut self, data_dir: &Path, request: Message) -> Option<Message> {
-        if self.conn.is_some() {
-            if let Some(reply) = self.exchange(&request).await
-                && Self::expected(&request, &reply)
-            {
-                return Some(reply);
-            }
-            // A restarted node can have a different port, token or version.
-            self.conn = None;
+        if let Some(reply) = self.query_connected(&request).await {
+            return Some(reply);
         }
+        // A restarted node can have a different port, token or version.
         self.conn = connect(data_dir).await.ok();
         let reply = self.exchange(&request).await;
         if reply
@@ -357,13 +370,7 @@ impl Observer {
         });
         let protocol = protocol.filter(|_| PROTO_VERSION == 16)?;
         self.conn = connect_version(data_dir, protocol).await.ok();
-        if let Some(reply) = self.exchange(&request).await
-            && Self::expected(&request, &reply)
-        {
-            return Some(reply);
-        }
-        self.conn = None;
-        None
+        self.query_connected(&request).await
     }
 }
 

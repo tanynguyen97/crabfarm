@@ -26,7 +26,10 @@ impl Dashboard {
         self.activity_highlights.observe(
             self.state.snapshot.as_deref(),
             std::time::Instant::now(),
-            self.active && self.state.tab == Tab::Activity && self.state.dialog.is_none(),
+            self.active
+                && !self.hidden
+                && self.state.tab == Tab::Activity
+                && self.state.dialog.is_none(),
         );
         let mut blocks = self.compose_page();
         // Keep cursor/selection while unchanged metadata is refreshed.

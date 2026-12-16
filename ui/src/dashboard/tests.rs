@@ -16,7 +16,7 @@ pub(super) fn snapshot() -> backend::Snapshot {
         local: None,
         peers: vec![],
         counters: vec![],
-        jobs: Some(vec![]),
+        jobs: Some(Default::default()),
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
     }
@@ -827,7 +827,7 @@ fn invitations_never_enter_general_selection_content() {
         local: None,
         peers: vec![],
         counters: vec![],
-        jobs: Some(vec![]),
+        jobs: Some(Default::default()),
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
     }));
@@ -910,7 +910,8 @@ fn activity_pages_bound_editor_work_and_retain_all_jobs_via_paging() {
                     local_reason: None,
                     repo_name: Some(format!("repo_{i}")),
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
         ),
     }));
     let mut ui = Dashboard::with_state(state, window::Id::unique());
@@ -1002,16 +1003,19 @@ fn activity_explains_ranked_local_decisions_and_marks_job_intent() {
         ],
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
-        jobs: Some(vec![crabfarm::proto::JobActivity {
-            job_id: crabfarm::proto::JobId([2; 16]),
-            crate_name: "fixture".into(),
-            started_unix_ms: 1,
-            elapsed_ms: 1,
-            destination: Some(crabfarm::proto::JobDestination::Local),
-            state: crabfarm::proto::JobState::Succeeded,
-            local_reason: Some(crabfarm::proto::LocalReason::Incremental),
-            repo_name: None,
-        }]),
+        jobs: Some(
+            vec![crabfarm::proto::JobActivity {
+                job_id: crabfarm::proto::JobId([2; 16]),
+                crate_name: "fixture".into(),
+                started_unix_ms: 1,
+                elapsed_ms: 1,
+                destination: Some(crabfarm::proto::JobDestination::Local),
+                state: crabfarm::proto::JobState::Succeeded,
+                local_reason: Some(crabfarm::proto::LocalReason::Incremental),
+                repo_name: None,
+            }]
+            .into(),
+        ),
     }));
     ui.rebuild();
     let text = page_text(&ui);

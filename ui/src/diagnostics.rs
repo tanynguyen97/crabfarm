@@ -18,16 +18,9 @@ pub(crate) fn init() {
         let _ = LOG.set(Mutex::new(path));
     }
     event("startup");
-    std::panic::set_hook(Box::new(|info| {
-        // Panic payloads can contain user input: location/backtrace only.
-        let location = info
-            .location()
-            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-            .unwrap_or_else(|| "unknown".into());
-        record(&format!(
-            "panic location={location}\n{}",
-            std::backtrace::Backtrace::force_capture()
-        ));
+    std::panic::set_hook(Box::new(|_| {
+        // Payloads, source locations and backtraces can contain private data or paths.
+        event("panic");
     }));
 }
 

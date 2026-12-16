@@ -3,6 +3,7 @@ use crate::backend::Snapshot;
 use crabfarm::proto::{JobId, JobState, NodeId};
 use std::{
     collections::HashMap,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
@@ -21,6 +22,7 @@ pub(super) struct Highlights {
     node: Option<NodeId>,
     observed: HashMap<JobId, JobState>,
     recent: HashMap<JobId, (Highlight, Instant)>,
+    sample: Weak<Vec<crabfarm::proto::JobActivity>>,
 }
 
 impl Highlights {
@@ -34,6 +36,11 @@ impl Highlights {
         self.recent.retain(|_, (_, at)| {
             visible && now.saturating_duration_since(*at) < HIGHLIGHT_DURATION
         });
+        let sample = Arc::downgrade(jobs);
+        if self.node == Some(node) && self.sample.ptr_eq(&sample) {
+            return;
+        }
+        self.sample = sample;
         if self.node != Some(node) {
             self.node = Some(node);
             self.observed = jobs.iter().map(|job| (job.job_id, job.state)).collect();
@@ -41,7 +48,7 @@ impl Highlights {
             return;
         }
         let current: HashMap<_, _> = jobs.iter().map(|job| (job.job_id, job.state)).collect();
-        for job in jobs {
+        for job in jobs.iter() {
             let previous = self.observed.get(&job.job_id).copied();
             if visible {
                 // Success supersedes arrival and gets its own full highlight period.

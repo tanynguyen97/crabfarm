@@ -67,6 +67,7 @@ fn main() -> std::process::ExitCode {
             diagnostics::event("updated_ui_restart_failed");
             return std::process::ExitCode::FAILURE;
         }
+        diagnostics::event("updated_ui_relaunch_spawned");
     }
     if result.is_ok() {
         std::process::ExitCode::SUCCESS

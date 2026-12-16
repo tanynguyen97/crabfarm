@@ -26,7 +26,7 @@ fn fixture() -> Dashboard {
         local: None,
         peers: vec![],
         counters: vec![],
-        jobs: Some(vec![]),
+        jobs: Some(Default::default()),
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
     }));
@@ -399,16 +399,19 @@ fn longest_local_reason_fits_its_column() {
         targets: vec![],
         accepting: true,
     });
-    snapshot.jobs = Some(vec![crabfarm::proto::JobActivity {
-        job_id: crabfarm::proto::JobId([7; 16]),
-        crate_name: "fixture".into(),
-        started_unix_ms: 1,
-        elapsed_ms: 1,
-        destination: Some(crabfarm::proto::JobDestination::Local),
-        state: crabfarm::proto::JobState::Succeeded,
-        local_reason: Some(crabfarm::proto::LocalReason::UnsupportedInvocation),
-        repo_name: None,
-    }]);
+    snapshot.jobs = Some(
+        vec![crabfarm::proto::JobActivity {
+            job_id: crabfarm::proto::JobId([7; 16]),
+            crate_name: "fixture".into(),
+            started_unix_ms: 1,
+            elapsed_ms: 1,
+            destination: Some(crabfarm::proto::JobDestination::Local),
+            state: crabfarm::proto::JobState::Succeeded,
+            local_reason: Some(crabfarm::proto::LocalReason::UnsupportedInvocation),
+            repo_name: None,
+        }]
+        .into(),
+    );
     ui.state.snapshot = Some(Box::new(snapshot));
     ui.rebuild();
     let renderer = styled_renderer();

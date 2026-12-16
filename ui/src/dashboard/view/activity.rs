@@ -167,6 +167,16 @@ impl Dashboard {
                 .skip(index * self.activity_page_size)
                 .take(self.activity_page_size)
             {
+                let elapsed_ms = if matches!(
+                    job.state,
+                    crabfarm::proto::JobState::Queued | crabfarm::proto::JobState::Running
+                ) {
+                    now_unix_ms
+                        .saturating_sub(i128::from(job.started_unix_ms))
+                        .max(0) as u64
+                } else {
+                    job.elapsed_ms
+                };
                 let destination = match job.destination {
                     Some(
                         destination @ (crabfarm::proto::JobDestination::Remote(id)
@@ -197,7 +207,7 @@ impl Dashboard {
                         destination,
                         format!("{:?}", job.state),
                         relative_start_time(job.started_unix_ms, now_unix_ms),
-                        format!("{:.2}s", job.elapsed_ms as f64 / 1000.),
+                        format!("{:.2}s", elapsed_ms as f64 / 1000.),
                         job.local_reason.map_or_else(
                             || "—".into(),
                             |reason| {
@@ -218,7 +228,11 @@ impl Dashboard {
         } else {
             note(
                 b,
-                "No live job history available. A node update/restart may be required.",
+                if s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
+                    "Job history is not available yet. It refreshes while Activity is focused."
+                } else {
+                    "No live job history available. A node update/restart may be required."
+                },
             );
         }
         if s.snapshot.as_ref().is_some_and(|s| s.local.is_some()) {
