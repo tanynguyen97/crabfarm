@@ -925,8 +925,10 @@ replaces the file off the job-handling thread. Unfinished jobs are marked
 disconnected on restart. Retention is applied on load, updates and reads;
 the UI presents compact, column-aligned rows that share the card width without
 a horizontal table scroller. The local reason column gets the most space and a
-smaller text size so the longest reason fits at the default window size; all
-cells truncate in narrow windows. Headers are distinguished from data, and
+smaller text size so the longest reason fits at the default window size. Crate
+names wrap within their column, including names without spaces, and rows grow
+to show the wrapped name. Other cells retain their fixed height and top alignment
+and truncate in narrow windows. Headers are distinguished from data, and
 failed/disconnected states use the danger color as well as explicit text.
 New jobs receive a static calm blue highlight, independent of the chosen
 accent so that appearing rows do not read as failures or successes; jobs

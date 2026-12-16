@@ -33,13 +33,24 @@ fn fixture() -> Dashboard {
     Dashboard::with_state(state, window::Id::unique())
 }
 
+fn is_job_row(node: &layout::Node) -> bool {
+    node.children().len() == 7
+        && node.children().iter().enumerate().all(|(index, cell)| {
+            if index == 1 {
+                cell.size().height >= 32.
+            } else {
+                cell.size().height == 32.
+            }
+        })
+}
+
 fn find_job_row(
     node: &layout::Node,
     offset: iced::Vector,
 ) -> Option<(&layout::Node, iced::Vector)> {
     let bounds = node.bounds();
     let origin = offset + iced::Vector::new(bounds.x, bounds.y);
-    if node.children().len() == 7 && node.children().iter().all(|c| c.size().height == 32.) {
+    if is_job_row(node) {
         return Some((node, origin));
     }
     node.children()
@@ -359,8 +370,7 @@ fn activity_rows_fit_the_card_without_a_horizontal_scroller() {
         let section = &card.children()[0];
         let mut rows = 0;
         fn assert_rows_fit(node: &layout::Node, available: f32, rows: &mut usize) {
-            if node.children().len() == 7 && node.children().iter().all(|c| c.size().height == 32.)
-            {
+            if is_job_row(node) {
                 *rows += 1;
                 assert!(
                     node.size().width <= available + 0.01,
@@ -377,6 +387,66 @@ fn activity_rows_fit_the_card_without_a_horizontal_scroller() {
             rows, 3,
             "every activity row must be laid out at width {width}"
         );
+    }
+}
+
+#[test]
+fn activity_crate_names_wrap_and_grow_only_the_crate_cell() {
+    let ui = fixture();
+    let renderer = styled_renderer();
+    for (name, wraps) in [
+        ("syn", false),
+        (
+            "long_crate_name_without_spaces_for_testing_wrapping_in_activity_rows",
+            true,
+        ),
+        (
+            "longcratenamewithoutanywordbreaksfortestingwrappinginactivityrows",
+            true,
+        ),
+    ] {
+        let mut blocks = vec![];
+        dialogs::heading(&mut blocks, "Activity");
+        blocks.push(Block::JobRow {
+            id: Some(crabfarm::proto::JobId([1; 16])),
+            started_at: None,
+            cells: ["repo", name, "Local", "Succeeded", "1h23m ago", "1s", "—"]
+                .map(text_editor::Content::with_text),
+        });
+        for width in [392., 1080.] {
+            let mut element = ui.render_blocks(&blocks, false);
+            let mut tree = Tree::new(element.as_widget());
+            let node = element.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, 2000.)),
+            );
+            let card = node.children().last().unwrap();
+            let section = &card.children()[0];
+            let table = section.children().last().unwrap();
+            let row_container = &table.children()[0];
+            let row = &row_container.children()[0];
+            assert_eq!(row.children().len(), 7);
+            let crate_cell = &row.children()[1];
+            if wraps {
+                assert!(
+                    crate_cell.size().height > 32.,
+                    "{name} must wrap at width {width}"
+                );
+            } else {
+                assert_eq!(crate_cell.size().height, 32., "short names stay compact");
+            }
+            assert_eq!(row.size().height, crate_cell.size().height);
+            assert_eq!(row_container.size().height, row.size().height);
+            assert!(row.size().width <= section.size().width + 0.01);
+            for (index, cell) in row.children().iter().enumerate() {
+                assert_eq!(cell.bounds().y, 0., "cells stay top-aligned");
+                assert!(cell.bounds().x + cell.size().width <= row.size().width + 0.01);
+                if index != 1 {
+                    assert_eq!(cell.size().height, 32., "other columns stay compact");
+                }
+            }
+        }
     }
 }
 
