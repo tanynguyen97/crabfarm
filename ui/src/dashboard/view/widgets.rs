@@ -13,7 +13,10 @@ use zeroize::Zeroizing;
 // Columns share one table width instead of forcing a horizontal scroller. The local
 // reason column gets the most space and a smaller size so the longest reason fits.
 const ACTIVITY_COLUMN_PORTIONS: [u16; 7] = [100, 115, 140, 100, 115, 48, 265];
+const ACTIVITY_CRATE_COLUMN: usize = 1;
 const ACTIVITY_REASON_COLUMN: usize = 6;
+const ACTIVITY_CELL_HEIGHT: f32 = 32.;
+const ACTIVITY_CELL_PADDING: iced::Padding = iced::Padding::new(5.);
 pub(in crate::dashboard) const ACTIVITY_REASON_SIZE: f32 = 10.;
 
 impl Dashboard {
@@ -811,7 +814,7 @@ impl Dashboard {
                         let mut editor = text_editor(value)
                             .size(size)
                             .font(if header { style::HEADING } else { style::BODY })
-                            .height(32)
+                            .padding(ACTIVITY_CELL_PADDING)
                             .style(move |theme, status| text_editor::Style {
                                 value: if failed {
                                     style::colors(theme).danger
@@ -822,6 +825,14 @@ impl Dashboard {
                                 },
                                 ..style::metadata(theme, status)
                             });
+                        editor = if !header && cell == ACTIVITY_CRATE_COLUMN {
+                            // Shrink layout adds padding to the minimum text height.
+                            editor
+                                .min_height(ACTIVITY_CELL_HEIGHT - ACTIVITY_CELL_PADDING.y())
+                                .wrapping(widget::text::Wrapping::WordOrGlyph)
+                        } else {
+                            editor.height(ACTIVITY_CELL_HEIGHT)
+                        };
                         if interactive {
                             editor = editor.on_action(move |a| Message::Cell(index, cell, a));
                         }

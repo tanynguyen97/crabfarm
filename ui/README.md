@@ -364,7 +364,8 @@ the x86-64 setup; ARM64 portable archives remain manual.
    still work and return full history on each focused refresh. The UI defaults to 20 jobs per page,
    with 50, 100, 200 and 500 also available through Per page, in
    a compact, column-aligned table that fits the card without horizontal scrolling
-   (narrow cells truncate and long local reasons use a smaller size).
+   (crate names wrap and grow the row; other narrow cells truncate and long local
+   reasons use a smaller size).
    Crate-or-repo-name search, destination/status dropdowns and Clear filters share one
    row (scroll horizontally in narrow windows). Search is case-insensitive and matches
    either the crate name or the repository name; filters apply
