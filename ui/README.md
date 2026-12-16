@@ -302,7 +302,7 @@ prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
 **Machine setup**, **Cache**, **Startup**, and **Updates**. Appearance contains theme, main color
 and window behavior; Builds contains capacity, scheduling, proc-macro input policy,
-and Remote Build coordinator settings. Change coordinator options on the hosting
+and **Remote Build hosting**. Configure hosting on the coordinator
 machine using the single **Host Remote Builds** switch and click **Apply** to
 update the running node. Hosting permits retention, crates.io downloads and
 worker delegation when their prerequisites are met. A stopped node uses the

@@ -140,9 +140,7 @@ fn real_main() -> anyhow::Result<i32> {
                 RouteCmd::Uninstall => println!("{}", crabfarm::route::uninstall(&home)?),
                 RouteCmd::Enable | RouteCmd::Disable => {
                     crabfarm::route::set_enabled(&home, &cwd, matches!(cmd, RouteCmd::Enable))?;
-                    println!(
-                        "Repository routing updated; all worktrees share this setting. No project files changed."
-                    );
+                    println!("Routing saved for all worktrees. No project files changed.");
                     println!("{}", crabfarm::route::status(&home, &cwd).summary());
                 }
                 RouteCmd::Status => {
@@ -154,9 +152,7 @@ fn real_main() -> anyhow::Result<i32> {
                     if let Some(common) = status.common_dir {
                         println!("Git common directory: {}", common.display());
                     }
-                    println!(
-                        "Shell aliases/functions and absolute IDE Cargo paths cannot be verified by this process."
-                    );
+                    println!("Cannot verify shell aliases/functions or absolute IDE Cargo paths.");
                 }
             }
             Ok(0)

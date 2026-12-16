@@ -30,7 +30,7 @@ pub struct Status {
 impl Status {
     pub fn summary(&self) -> &'static str {
         if self.coordinator.is_some() && !self.remote_capable {
-            "Remote Build registration saved, but the dispatcher is missing or outdated. Run crabfarm route install before building."
+            "Remote Build route saved; dispatcher missing or outdated. Run crabfarm route install before building."
         } else if !self.installed && self.coordinator.is_none() {
             "Cargo dispatcher is not installed."
         } else if !self.on_path {
@@ -38,7 +38,7 @@ impl Status {
         } else if self.bypassed {
             "Cargo routing is bypassed by CRABFARM_ROUTE=off."
         } else if self.coordinator.is_some() {
-            "Remote Build enabled for all worktrees. No local build fallback."
+            "Remote Build enabled for all worktrees. No local fallback."
         } else if self.registered {
             "Cargo routing enabled for this repository and all its worktrees (build, check, test, clippy)."
         } else {
@@ -199,7 +199,7 @@ pub fn set_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result<()> {
     validate_peer(peer)?;
     anyhow::ensure!(
         supports_remote(home),
-        "install or refresh the Remote Build dispatcher with `crabfarm route install` first"
+        "run `crabfarm route install` to install or refresh the Remote Build dispatcher"
     );
     save_remote(home, cwd, peer)
 }

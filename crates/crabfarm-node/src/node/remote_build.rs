@@ -252,7 +252,7 @@ impl Node {
                 !parent.join(".cargo/config").exists()
                     && !parent.join(".cargo/config.toml").exists()
                     && !parent.join("Cargo.toml").exists(),
-                "coordinator job directory nested in Cargo configuration/workspace; relocate its data home"
+                "coordinator data home is inside a Cargo workspace/configuration; move it"
             );
         }
         if warm {

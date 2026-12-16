@@ -136,7 +136,7 @@ commands and Cargo configuration options are in the [CLI reference](#cli-referen
 
 **Remote Build** is a separate repository Cargo route, not a build placement mode
 like **Prefer remote**. On the Windows x64 MSVC machine that will host builds,
-open **Settings > Builds > Remote Build coordinator**, enable **Host Remote Builds**,
+open **Settings > Builds > Remote Build hosting**, enable **Host Remote Builds**,
 and click **Apply**. Changes apply live on a running node. Enable hosting only
 for trusted farm members: their builds can run code as the node's OS account.
 The same switch permits retained workspaces, crates.io downloads and worker

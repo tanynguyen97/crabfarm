@@ -1161,7 +1161,7 @@ impl Dashboard {
                         .try_send(Request::CheckCoordinator { path, peer })
                 {
                     self.state.set_progress_message(
-                        "Checking coordinator admission and toolchain (up to 150 seconds)...",
+                        "Checking coordinator (admission and toolchain; up to 150 seconds)...",
                     );
                 }
             }
@@ -1183,7 +1183,7 @@ impl Dashboard {
                     })
                 {
                     self.state
-                        .set_progress_message("Saving Remote Build coordinator...");
+                        .set_progress_message("Saving Remote Build route...");
                 }
             }
             Action::EnableRepositoryRouting => {

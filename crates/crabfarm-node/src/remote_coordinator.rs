@@ -23,9 +23,10 @@ impl crate::node::Node {
         link: &mut crate::link::Link,
     ) -> anyhow::Result<BuildPermit> {
         let slot = reserve(self, &mut link.rx).await?;
-        let work = self.update_idle.admit(&self.shutdown).ok_or_else(|| {
-            anyhow::anyhow!("coordinator shutdown: retry on another available peer")
-        })?;
+        let work = self
+            .update_idle
+            .admit(&self.shutdown)
+            .ok_or_else(|| anyhow::anyhow!("coordinator shutdown; choose another peer"))?;
         Ok(BuildPermit {
             _slot: slot,
             _work: work,
@@ -46,14 +47,14 @@ async fn reserve(
         changed.as_mut().enable();
         tokio::select! {
             biased;
-            _ = node.shutdown.cancelled() => anyhow::bail!("coordinator shutdown: retry on another available peer"),
+            _ = node.shutdown.cancelled() => anyhow::bail!("coordinator shutdown; choose another peer"),
             message = incoming.recv() => match message {
                 Some(Message::Cancel) => anyhow::bail!("remote build cancelled before admission"),
                 None => anyhow::bail!("client disconnected before admission"),
-                Some(_) => anyhow::bail!("unexpected frame before admission: wait for the coordinator to accept the request"),
+                Some(_) => anyhow::bail!("unexpected frame before admission; wait for acceptance"),
             },
             _ = &mut changed => continue,
-            _ = tokio::time::sleep_until(deadline) => anyhow::bail!("coordinator busy: queue deadline expired; retry later or select another opted-in peer"),
+            _ = tokio::time::sleep_until(deadline) => anyhow::bail!("coordinator busy: queue deadline expired; retry later or choose another peer"),
             result = async {
                 if let Some(slot) = node.try_reserve_remote_build()? {
                     return Ok(Some(slot));

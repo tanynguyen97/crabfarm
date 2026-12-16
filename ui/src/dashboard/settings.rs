@@ -45,41 +45,39 @@ impl Dashboard {
         snapshot: &crate::backend::Snapshot,
     ) {
         let saved = &snapshot.settings;
-        heading(blocks, "Remote Build coordinator");
+        heading(blocks, "Remote Build hosting");
         note(
             blocks,
-            "Configure this machine only. Apply updates the running node immediately; a stopped node uses the saved values on next start. Active builds continue.",
+            "Applies to this machine only. Active builds continue.",
+        );
+        note(
+            blocks,
+            "Trust every farm member: their builds can run arbitrary code as the node’s OS account.",
         );
         if let Some(local) = &snapshot.local {
-            let active = crabfarm::status::ReportedSettings::from_status(local, &snapshot.counters);
-            let flag = match active.remote_build {
+            let reported =
+                crabfarm::status::ReportedSettings::from_status(local, &snapshot.counters);
+            let flag = match reported.remote_build {
                 Some(true) => "on",
                 Some(false) => "off",
                 None => "unknown",
             };
             note(blocks, format!("Active hosting: {flag}"));
+            note(blocks, "Apply updates the running node now.");
         } else if !snapshot.running {
             note(
                 blocks,
                 "Node stopped. The saved setting takes effect on next start.",
             );
         }
-        note(
-            blocks,
-            "Enable hosting only for trusted farm members. Their Cargo builds can run arbitrary build scripts as the node’s OS account.",
-        );
         let host = self.remote_build_settings.unwrap_or(saved.remote_build);
         let enabled = !self.state.busy;
-        note(
-            blocks,
-            "Hosting also permits retained workspaces, crates.io downloads and delegation to farm workers when the client workspace allows them and the coordinator meets their requirements.",
-        );
         blocks.push(Block::CheckboxWithTooltip {
             label: "Host Remote Builds",
             checked: host,
             action: Action::HostRemoteBuild(!host),
             enabled,
-            tooltip: "Accept whole Cargo commands from trusted farm members (remote_build). Turning off hosting lets the node clean up inactive retained workspaces.",
+            tooltip: "Accept whole Cargo builds (remote_build), including retention, crates.io downloads and worker delegation when client approval and coordinator requirements allow. Turning off refuses new builds and cleans up idle retained workspaces.",
         });
         buttons(
             blocks,
@@ -92,7 +90,7 @@ impl Dashboard {
         if Self::unconfirmed_remote_build(snapshot) {
             note(
                 blocks,
-                "The running node has not confirmed the saved coordinator settings yet. Check that the UI and node are up to date, then retry Apply.",
+                "The running node has not confirmed this setting yet. Update the app and node, then retry Apply.",
             );
         }
     }
@@ -367,7 +365,7 @@ impl Dashboard {
             );
             note(
                 b,
-                "These modes place eligible compiler jobs from the rustc wrapper; they do not route whole Cargo commands. Choose a repository’s Cargo route and Remote Build coordinator under Repositories.",
+                "Place eligible rustc jobs, not whole Cargo commands. Choose Cargo routes and Remote Build coordinators under Repositories.",
             );
             use crabfarm::config::BuildMode;
             b.push(Block::ButtonsWithTooltip(
