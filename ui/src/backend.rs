@@ -44,7 +44,7 @@ pub struct Snapshot {
     pub local: Option<proto::Status>,
     pub peers: Vec<(proto::PeerInfo, Option<proto::Status>)>,
     pub counters: Vec<(String, u64)>,
-    pub jobs: Option<Vec<proto::JobActivity>>,
+    pub jobs: Option<std::sync::Arc<Vec<proto::JobActivity>>>,
     pub settings: config::Config,
     pub cache_path: std::path::PathBuf,
 }
@@ -110,6 +110,7 @@ pub enum Request {
     RouteStatus(std::path::PathBuf),
     RouteInstall(bool),
     Snapshot,
+    ActivitySnapshot,
     MachineTest {
         peer: proto::NodeId,
         reverse: bool,
@@ -187,7 +188,12 @@ pub enum Reply {
     },
 }
 
-pub fn execute(request: Request) -> anyhow::Result<Reply> {
+pub fn handler() -> impl FnMut(Request) -> anyhow::Result<Reply> {
+    let mut activity = observation::ActivityCache::default();
+    move |request| execute(request, &mut activity)
+}
+
+fn execute(request: Request, activity: &mut observation::ActivityCache) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
         Request::RepositoryTest { path, demo } => {
@@ -216,7 +222,9 @@ pub fn execute(request: Request) -> anyhow::Result<Reply> {
             appearance::save(&dir, value)?;
             Ok(Reply::AppearanceSaved)
         }
-        Request::Snapshot => observation::snapshot(&dir),
+        Request::Snapshot | Request::ActivitySnapshot => {
+            observation::snapshot(&dir, activity, matches!(request, Request::ActivitySnapshot))
+        }
         Request::MachineTest { peer, reverse } => observation::machine_test(&dir, peer, reverse),
         Request::Cache => cache::usage(&dir),
         Request::OpenCache => cache::open(&dir),

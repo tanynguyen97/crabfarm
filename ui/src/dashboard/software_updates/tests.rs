@@ -11,6 +11,38 @@ fn fixture() -> (Updates, mpsc::Sender<Event>) {
 }
 
 #[test]
+fn update_outcomes_log_only_fixed_categories() {
+    for (event, label) in [
+        (
+            Event::Checked(Err(anyhow::anyhow!("private error"))),
+            "update_check_finished outcome=failed",
+        ),
+        (
+            Event::Installed(Ok(UpdateOutcome::Deferred)),
+            "update_install_finished outcome=deferred",
+        ),
+        (
+            Event::Installed(Ok(UpdateOutcome::Installed)),
+            "update_install_finished outcome=installed",
+        ),
+        (
+            Event::Installed(Ok(UpdateOutcome::NodeNotReady)),
+            "update_install_finished outcome=node_not_ready",
+        ),
+        (
+            Event::Installed(Err(anyhow::anyhow!("private error"))),
+            "update_install_finished outcome=failed",
+        ),
+    ] {
+        let (mut updates, sender) = fixture();
+        sender.send(event).unwrap();
+        let mut events = Vec::new();
+        assert!(updates.tick_with_log(|event| events.push(event)));
+        assert_eq!(events, [label]);
+    }
+}
+
+#[test]
 fn check_results_and_download_progress_are_distinct_from_installation() {
     let (mut updates, sender) = fixture();
     sender.send(Event::Checked(Ok(None))).unwrap();

@@ -119,7 +119,8 @@ impl JobFilters {
         let query = query.trim().to_lowercase();
         jobs.iter()
             .filter(|job| {
-                (job.crate_name.to_lowercase().contains(&query)
+                (query.is_empty()
+                    || job.crate_name.to_lowercase().contains(&query)
                     || job
                         .repo_name
                         .as_deref()

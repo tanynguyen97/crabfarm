@@ -793,8 +793,10 @@ system installation or runtime download. Page titles are 28 px, section headings
 18 px, body text 14 px, control labels 13 px and captions 12 px.
 The UI writes best-effort per-process lifecycle diagnostics to
 `logs/ui-<pid>.log` in the node data directory, bounded to 256 KiB per file.
-Panic records include source location/backtrace but exclude arbitrary panic
-payloads, input/environment values and backend error text. Iced errors are
+Panic records are fixed markers. Update diagnostics record check and install
+outcomes, manual/automatic install mode, and update-driven restart and relaunch
+events. These records exclude paths, panic payloads, input/environment values
+and backend error text. Iced errors are
 classified as executor/window/graphics failures without logging their payloads.
 The Windows worktree helper uses an identity-checked, read-only, 24-hour exit
 observer to persist the actual exit code in its isolated build directory and
@@ -944,7 +946,14 @@ appends `JobDestination::Serving(requester)`; matching protocols are required fo
 peer jobs, submissions and controls. Older nodes
 show history unavailable rather than fabricated jobs. Missing IPC status removes stale readiness
 and capacity. Status is refreshed serially every three seconds, including while
-unfocused or hidden; Doctor checks run on demand, not in the polling loop. Settings > Cache scans local
+unfocused or hidden; Doctor checks run on demand, not in the polling loop. Only
+the focused Activity page without a dialog requests job history. It reuses the
+last history allocation when the node identity, instance and optional
+`activity.revision` status counter match, and computes live elapsed times from
+start timestamps. Older nodes lack the counter and use the unchanged full-history
+query while Activity is focused. The counter advances on history changes and
+pruning; the writer skips cloning and serializing already persisted revisions.
+No IPC message or protocol version changes. Settings > Cache scans local
 cache usage silently on a fixed fifteen-second cadence while it is focused and
 visible (and immediately on first show), outside the status polling loop and
 without disabling controls; a queued status poll takes precedence. The page also

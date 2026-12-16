@@ -43,7 +43,7 @@ fn snapshot() -> Snapshot {
         }),
         peers: vec![],
         counters: vec![("jobs.completed".into(), 7)],
-        jobs: Some(vec![]),
+        jobs: Some(Default::default()),
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
     }

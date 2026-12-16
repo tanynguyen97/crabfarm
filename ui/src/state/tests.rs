@@ -1,5 +1,26 @@
 use super::*;
 
+#[test]
+fn focused_activity_poll_is_distinct_from_background_status_poll() {
+    for (tab, active, dialog, status_only) in [
+        (Tab::Activity, false, None, true),
+        (Tab::Overview, true, None, true),
+        (Tab::Activity, true, Some(Dialog::Setup), true),
+        (Tab::Activity, true, None, false),
+    ] {
+        let (mut state, requests, _replies) = State::for_test();
+        state.tab = tab;
+        state.dialog = dialog;
+        state.tick_at(active, false, state.last_poll + Duration::from_secs(3));
+        let request = requests.try_recv().unwrap();
+        assert!(if status_only {
+            matches!(request, Request::Snapshot)
+        } else {
+            matches!(request, Request::ActivitySnapshot)
+        });
+    }
+}
+
 fn snapshot() -> Box<Snapshot> {
     Box::new(Snapshot {
         repositories: vec![],
@@ -11,7 +32,7 @@ fn snapshot() -> Box<Snapshot> {
         local: None,
         peers: vec![],
         counters: vec![],
-        jobs: Some(vec![]),
+        jobs: Some(Default::default()),
         settings: Default::default(),
         cache_path: std::path::absolute("fixture-cache").unwrap(),
     })

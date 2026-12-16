@@ -435,6 +435,51 @@ async fn watch_loop_renders_online_offline_and_stops_cleanly() {
 }
 
 #[tokio::test]
+async fn optional_activity_skips_the_history_request_on_status_only_polls() {
+    let d = tempfile::tempdir().unwrap();
+    let (listener, token) = ipc::bind(d.path()).await.unwrap();
+    let server = tokio::spawn(async move {
+        for wants_jobs in [false, true] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut conn = FramedConn::new(socket);
+            assert_eq!(
+                ipc::authenticate(&mut conn, &token).await,
+                ipc::Auth::Accepted
+            );
+            assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryStatus));
+            conn.send(&Message::FarmStatus {
+                local: st("fixture", 1, 0),
+                peers: vec![],
+                counters: vec![("activity.revision".into(), 0)],
+            })
+            .await
+            .unwrap();
+            if wants_jobs {
+                assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryActivity));
+                conn.send(&Message::RecentActivity { jobs: vec![] })
+                    .await
+                    .unwrap();
+            } else {
+                assert_eq!(conn.recv().await.unwrap(), None);
+            }
+        }
+    });
+    tokio::task::spawn_blocking(move || {
+        for wants_jobs in [false, true] {
+            let sample = observe_with_activity(d.path(), |status| {
+                assert_eq!(status.counter("activity.revision"), Some(0));
+                wants_jobs
+            });
+            assert!(sample.status.is_some());
+            assert_eq!(sample.jobs.is_some(), wants_jobs);
+        }
+    })
+    .await
+    .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn ipc_status_client_reuses_connection_and_reconnects_after_drop() {
     let d = tempfile::tempdir().unwrap();
     let (listener, token) = ipc::bind(d.path()).await.unwrap();

@@ -113,14 +113,25 @@ pub struct Observation {
 }
 
 pub fn observe(data_dir: &Path) -> Observation {
+    observe_with_activity(data_dir, |_| true)
+}
+
+/// Sample status first, fetching history only if the caller needs it for this status.
+pub fn observe_with_activity(
+    data_dir: &Path,
+    needs_activity: impl FnOnce(&StatusReply) -> bool,
+) -> Observation {
     let mut client = IpcStatusClient::new();
     let (status, jobs) = runtime()
         .ok()
         .map(|rt| {
             rt.block_on(async {
                 let status = client.query(data_dir).await;
-                let jobs = if status.is_some() {
-                    client.activity(data_dir).await
+                let jobs = if status.as_ref().is_some_and(needs_activity) {
+                    match client.observer.activity_on_connection().await {
+                        Some(Message::RecentActivity { jobs }) => Some(jobs),
+                        _ => None,
+                    }
                 } else {
                     None
                 };

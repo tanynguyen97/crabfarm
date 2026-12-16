@@ -144,10 +144,15 @@ impl Node {
 
     pub(crate) fn farm_status(&self) -> Message {
         let settings = self.settings();
+        let mut counters = self.counters_with(settings);
+        counters.push((
+            crabfarm_protocol::status::ACTIVITY_REVISION.into(),
+            lock(&self.activity).revision(),
+        ));
         Message::FarmStatus {
             local: self.status_with(settings),
             peers: self.peer_infos_for_status(),
-            counters: self.counters_with(settings),
+            counters,
         }
     }
 

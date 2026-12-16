@@ -20,9 +20,29 @@ fn now_ms() -> u64 {
 
 #[derive(Default)]
 pub struct History {
-    jobs: Arc<Mutex<VecDeque<JobActivity>>>,
+    data: Arc<Mutex<HistoryData>>,
     changed: Option<mpsc::SyncSender<()>>,
     writer: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct HistoryData {
+    jobs: VecDeque<JobActivity>,
+    revision: u64,
+}
+
+impl HistoryData {
+    fn prune(&mut self) {
+        let before = self.jobs.len();
+        prune(&mut self.jobs);
+        if before != self.jobs.len() {
+            self.changed();
+        }
+    }
+
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
 }
 
 fn prune(jobs: &mut VecDeque<JobActivity>) {
@@ -71,27 +91,33 @@ impl History {
                 job.state = crate::proto::JobState::Disconnected;
             }
         }
-        let jobs = Arc::new(Mutex::new(jobs));
-        let shared = jobs.clone();
+        let data = Arc::new(Mutex::new(HistoryData { jobs, revision: 0 }));
+        let shared = data.clone();
         let (changed, receiver) = mpsc::sync_channel(1);
         let writer = std::thread::Builder::new()
             .name("job-history".into())
             .spawn(move || {
+                let mut persisted = None;
                 loop {
                     let disconnected = matches!(
                         receiver.recv_timeout(Duration::from_secs(60)),
                         Err(mpsc::RecvTimeoutError::Disconnected)
                     );
-                    let snapshot = {
-                        let mut jobs = crate::node::lock(&shared);
-                        prune(&mut jobs);
-                        jobs.clone()
+                    let sample = {
+                        let mut data = crate::node::lock(&shared);
+                        data.prune();
+                        (persisted != Some(data.revision))
+                            .then(|| (data.revision, data.jobs.clone()))
                     };
-                    let result = serde_json::to_vec(&snapshot)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|bytes| crate::secfile::write_private(&path, &bytes));
-                    if result.is_err() {
-                        tracing::warn!("job history could not be persisted; will retry");
+                    if let Some((revision, snapshot)) = sample {
+                        let result = serde_json::to_vec(&snapshot)
+                            .map_err(anyhow::Error::from)
+                            .and_then(|bytes| crate::secfile::write_private(&path, &bytes));
+                        if result.is_ok() {
+                            persisted = Some(revision);
+                        } else {
+                            tracing::warn!("job history could not be persisted; will retry");
+                        }
                     }
                     if disconnected {
                         break;
@@ -99,7 +125,7 @@ impl History {
                 }
             })?;
         let history = Self {
-            jobs,
+            data,
             changed: Some(changed),
             writer: Some(writer),
         };
@@ -113,31 +139,38 @@ impl History {
         }
     }
     pub fn push(&mut self, job: JobActivity) {
-        let mut jobs = crate::node::lock(&self.jobs);
-        jobs.push_front(job);
-        prune(&mut jobs);
-        drop(jobs);
+        let mut data = crate::node::lock(&self.data);
+        data.jobs.push_front(job);
+        data.changed();
+        data.prune();
+        drop(data);
         self.notify();
     }
 
     pub fn update(&mut self, id: JobId, update: impl FnOnce(&mut JobActivity)) {
-        let mut jobs = crate::node::lock(&self.jobs);
-        if let Some(job) = jobs.iter_mut().find(|job| job.job_id == id) {
+        let mut data = crate::node::lock(&self.data);
+        let before = data.revision;
+        if let Some(job) = data.jobs.iter_mut().find(|job| job.job_id == id) {
             update(job);
+            data.changed();
         }
-        prune(&mut jobs);
-        drop(jobs);
-        self.notify();
+        data.prune();
+        if data.revision != before {
+            drop(data);
+            self.notify();
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        crate::node::lock(&self.data).revision
     }
 
     pub fn snapshot(&self) -> Vec<JobActivity> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        let mut jobs = crate::node::lock(&self.jobs);
-        prune(&mut jobs);
-        jobs.iter()
+        let now = now_ms();
+        let mut data = crate::node::lock(&self.data);
+        data.prune();
+        data.jobs
+            .iter()
             .cloned()
             .map(|mut job| {
                 if matches!(

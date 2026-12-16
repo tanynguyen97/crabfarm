@@ -54,7 +54,7 @@ impl Worker {
                 results: Some(results),
             };
             while let Ok(request) = requests.recv() {
-                let failure = if matches!(request, Request::Snapshot) {
+                let failure = if matches!(request, Request::Snapshot | Request::ActivitySnapshot) {
                     Failure::Snapshot
                 } else if matches!(request, Request::MachineTest { .. }) {
                     Failure::MachineTest

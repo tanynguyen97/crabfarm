@@ -342,9 +342,9 @@ mod watch;
 pub use client::{
     ActiveSettings, Capabilities, IpcStatusClient, IpcWatchSource, Observation, ReportedSettings,
     StatusReply, WatchSample, WatchSource, counter as counter_value, farm_host, observe,
-    query_activity, query_status,
+    observe_with_activity, query_activity, query_status,
 };
-pub use crabfarm_protocol::status::node_version;
+pub use crabfarm_protocol::status::{ACTIVITY_REVISION, node_version};
 pub use render::{
     format_elapsed, format_interval, format_rate, format_watch_frame, format_watch_offline,
     render_ansi_frame, slot_bar,

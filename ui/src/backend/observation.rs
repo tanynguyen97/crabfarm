@@ -1,13 +1,63 @@
 use super::{Reply, Snapshot, StartupUnavailable};
 use crabfarm::{ccache, config, farm, proto, service};
+use std::sync::Arc;
 
-pub(super) fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
+type Jobs = Arc<Vec<proto::JobActivity>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Revision {
+    node: proto::NodeId,
+    instance: u64,
+    history: u64,
+}
+
+impl Revision {
+    fn from_status(status: &crabfarm::status::StatusReply) -> Option<Self> {
+        Some(Self {
+            node: status.local.node_id,
+            instance: status.instance()?,
+            history: status.counter(crabfarm::status::ACTIVITY_REVISION)?,
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ActivityCache {
+    sample: Option<(Revision, Jobs)>,
+}
+
+impl ActivityCache {
+    fn reuse(&self, status: &crabfarm::status::StatusReply) -> Option<Jobs> {
+        let (revision, jobs) = self.sample.as_ref()?;
+        (Revision::from_status(status) == Some(*revision)).then(|| Arc::clone(jobs))
+    }
+}
+
+pub(super) fn snapshot(
+    dir: &std::path::Path,
+    activity: &mut ActivityCache,
+    include_activity: bool,
+) -> anyhow::Result<Reply> {
     let saved = config::Config::load(dir)?;
+    let mut reused = None;
     let crabfarm::status::Observation {
         lock_held,
         status,
         jobs,
-    } = crabfarm::status::observe(dir);
+    } = crabfarm::status::observe_with_activity(dir, |status| {
+        if !include_activity {
+            return false;
+        }
+        reused = activity.reuse(status);
+        reused.is_none()
+    });
+    let jobs = reused.or_else(|| jobs.map(Arc::new));
+    // Tag with the revision from before the history query. A concurrent edit
+    // may cause one extra fetch, but can never mark stale jobs as a newer revision.
+    activity.sample = status
+        .as_ref()
+        .and_then(Revision::from_status)
+        .zip(jobs.clone());
     let settings = status
         .as_ref()
         .map(|status| status.effective_settings(&saved))
@@ -48,6 +98,9 @@ pub(super) fn snapshot(dir: &std::path::Path) -> anyhow::Result<Reply> {
         cache_path: ccache::try_root_dir(dir)?,
     })))
 }
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn machine_test(
     dir: &std::path::Path,
