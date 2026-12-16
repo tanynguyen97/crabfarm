@@ -50,6 +50,16 @@ impl From<&Config> for RuntimeSettings {
     }
 }
 
+pub(super) fn load_node_config(dir: &std::path::Path) -> anyhow::Result<Config> {
+    let config = Config::load(dir)?;
+    if Config::remove_legacy_remote_build_flags(dir).is_err() {
+        // A read-only config is still usable; obsolete keys have no effect.
+        // Do not print parse errors, which can contain config contents.
+        tracing::warn!("could not remove obsolete Remote Build flags from config.toml");
+    }
+    Ok(config)
+}
+
 impl Node {
     pub(crate) fn settings(&self) -> RuntimeSettings {
         *lock(&self.live_settings)
@@ -70,7 +80,7 @@ impl Node {
         // Serialize read and publish, so overlapping requests cannot publish
         // an older file after a newer one. Allocate before changing admission.
         let _reload = lock(&self.settings_reload);
-        let saved = RuntimeSettings::from(&Config::load(&self.data_dir)?);
+        let saved = RuntimeSettings::from(&load_node_config(&self.data_dir)?);
         let cache = self.cache_store();
         let opened = if saved.cache && saved.retain_blobs && cache.is_none() {
             self.id

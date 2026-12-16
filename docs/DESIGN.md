@@ -54,8 +54,12 @@ its `config.toml`. This is the only hosting opt-in and defaults to false.
 It permits retained workspaces, crates.io downloads and worker delegation when
 the client workspace and profile prerequisites allow them. The former coordinator
 keys `remote_build_retain`, `remote_build_registry` and `remote_build_workers`
-are ignored, even if explicitly false. Set `remote_build = false` before
-upgrading a coordinator if this broader permission is not acceptable.
+are ignored, even if explicitly false. On startup or settings reload, the node
+removes those obsolete top-level keys from a writable `config.toml` without
+changing `remote_build`, client workspace approvals or other settings. Set
+`remote_build = false` before upgrading a coordinator if this broader
+permission is not acceptable. If you downgrade, restore any old flags you
+still need from a backup.
 **Apply** saves and reloads the flag on a running node; a stopped node uses it on
 its next start. The UI confirms the saved flag against the active value; a missing
 report on an older node remains unknown. Disabling hosting refuses new and waiting

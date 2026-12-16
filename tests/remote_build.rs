@@ -514,6 +514,15 @@ async fn complete_remote_cargo_session() {
             ..Config::default()
         },
     );
+    let config_path = server.join("config.toml");
+    let server_config = fs::read_to_string(&config_path).unwrap();
+    fs::write(
+        &config_path,
+        format!(
+            "remote_build_retain = false\nremote_build_registry = false\nremote_build_workers = false\n{server_config}"
+        ),
+    )
+    .unwrap();
     let owner = farm::create(&server, "coordinator").unwrap();
     let mut node = Command::new(CLI);
     node.arg("node")
@@ -529,6 +538,7 @@ async fn complete_remote_cargo_session() {
         assert!(start.elapsed() < WAIT && server_child.try_wait().unwrap().is_none());
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert_eq!(fs::read_to_string(config_path).unwrap(), server_config);
     let addr = fs::read_to_string(server.join("listen.addr")).unwrap();
     let invite = crabfarm_management::farm_admin::invite(&server, addr.trim().into()).unwrap();
     crabfarm_management::farm_admin::join(&client, "client", &invite)

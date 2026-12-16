@@ -5,7 +5,8 @@
 - Use one live Remote Build coordinator opt-in (`remote_build`, off by default).
   Existing enabled coordinators now also permit retention, crates.io downloads
   and worker delegation when their prerequisites are met; the former separate
-  coordinator flags are ignored. The sender's coordinator check explains refusals.
+  coordinator flags are ignored and automatically removed from writable configs
+  on node startup or settings reload. The sender's coordinator check explains refusals.
 - Add a Repo column before Crate in the Activity table, and make Activity
   search match the crate name or the repository name. The repository name is a
   short metadata-only display basename; requires protocol 16.

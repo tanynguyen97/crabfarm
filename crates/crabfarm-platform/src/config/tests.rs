@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn legacy_remote_build_cleanup_does_not_create_or_repair_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    Config::remove_legacy_remote_build_flags(dir.path()).unwrap();
+    assert!(!path.exists());
+    assert!(!dir.path().join("settings.lock").exists());
+
+    let invalid = "remote_build = 'not a boolean'\nremote_build_workers = true\n";
+    std::fs::write(&path, invalid).unwrap();
+    assert!(Config::remove_legacy_remote_build_flags(dir.path()).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
+}
+
+#[test]
 fn default_data_directory_uses_the_fork_namespace() {
     let dirs = default_project_dirs().unwrap();
     #[cfg(windows)]

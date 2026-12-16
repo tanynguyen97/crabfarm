@@ -22,6 +22,25 @@ async fn default_node_refuses_before_reserving() {
     assert_eq!(node.remote_build_sem.available_permits(), 0);
 }
 
+#[tokio::test]
+async fn reload_removes_only_obsolete_top_level_hosting_keys() {
+    let (dir, node) = coordinator_node("").await;
+    let path = dir.path().join("config.toml");
+    let kept = "# hosting\nremote_build = false # opt in\n";
+    let nested = "[future]\nremote_build_workers = true # unrelated\n";
+    std::fs::write(
+        &path,
+        format!("{kept}remote_build_retain = false\n'remote_build_registry' = false\nremote_build_workers = true\n{nested}"),
+    )
+    .unwrap();
+    node.reload_settings().unwrap();
+    assert!(!node.settings().remote_build);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        format!("{kept}{nested}")
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn hosting_flag_alone_enables_both_coordinator_slots() {
     let (_dir, node) = coordinator_node("remote_build = true\n").await;

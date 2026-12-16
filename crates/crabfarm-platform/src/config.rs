@@ -249,6 +249,39 @@ impl Config {
             Err(e) => Err(e.into()),
         }
     }
+
+    /// Remove only the obsolete top-level Remote Build flags from a valid config.
+    /// Do not create a file or rewrite a config that is already migrated.
+    pub fn remove_legacy_remote_build_flags(data_dir: &Path) -> anyhow::Result<()> {
+        const KEYS: [&str; 3] = [
+            "remote_build_retain",
+            "remote_build_registry",
+            "remote_build_workers",
+        ];
+        let path = data_dir.join("config.toml");
+        let read = || match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(error) => Err(error),
+        };
+        let document: toml_edit::DocumentMut = read()?.parse()?;
+        if !KEYS.iter().any(|key| document.contains_key(key)) {
+            return Ok(());
+        }
+
+        let _lock = crate::settings_lock::SettingsLock::acquire(data_dir)?;
+        let text = read()?;
+        toml::from_str::<Config>(&text)?.validate()?;
+        let mut document: toml_edit::DocumentMut = text.parse()?;
+        let mut changed = false;
+        for key in KEYS {
+            changed |= document.remove(key).is_some();
+        }
+        if changed {
+            crate::secfile::write_private(&path, document.to_string().as_bytes())?;
+        }
+        Ok(())
+    }
 }
 
 /// Data directory: `CRABFARM_HOME` if set (tests, multiple nodes on one

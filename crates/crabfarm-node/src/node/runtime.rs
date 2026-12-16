@@ -7,7 +7,6 @@ use super::{
 };
 use crate::cas::BlobStore;
 use crate::ccache::Ccache;
-use crate::config::Config;
 use crate::depgraph::DepGraph;
 use crate::discovery::{CandidateSet, ConnectLimiter, MDNS_FOUND_QUEUE, Mdns, PeerBook};
 use crate::exec::NodeJobserver;
@@ -35,7 +34,7 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     unpublish(&data_dir);
     let readiness = Readiness(&data_dir);
-    let cfg = Config::load(&data_dir).context("read config.toml")?;
+    let cfg = super::settings::load_node_config(&data_dir).context("read config.toml")?;
     let id = farm::load(&data_dir)?
         .context("this machine is not part of a farm: run `crabfarm farm create` or `crabfarm farm join <code>` first")?;
     for d in ["jobs", "cache", "logs"] {
