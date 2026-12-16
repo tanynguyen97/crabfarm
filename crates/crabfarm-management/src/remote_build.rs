@@ -301,7 +301,7 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         let mut budget = DiagnosticBudget::default();
         loop {
             match conn
-                .recv()
+                .recv_remote_build()
                 .await?
                 .context("coordinator disconnected; no local retry")?
             {

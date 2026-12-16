@@ -291,7 +291,7 @@ async fn connect_at(
     Ok(conn)
 }
 
-/// Read-only observations of current nodes and the audited protocol-7 through -15 schemas.
+/// Read-only observations of current nodes and the audited protocol-7 through -16 schemas.
 /// The connection stays private so the older authentication cannot be reused for
 /// compiler submissions, shutdown, or other commands with different contracts.
 #[derive(Default)]
@@ -361,14 +361,14 @@ impl Observer {
         // Only these audited older versions share the observation schema.
         // Do not infer compatibility from an arbitrary version/error or retry
         // after authentication refusal, malformed data or timeout.
-        let protocol = [7, 8, 9, 10, 11, 12, 13, 14, 15].into_iter().find(|version| {
+        let protocol = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16].into_iter().find(|version| {
             let rejection = format!(
                 "this node speaks protocol {version}, the wrapper speaks protocol {PROTO_VERSION}: \
                  update crabfarm so that the node and the wrapper are the same version"
             );
             matches!(&reply, Some(Message::Error { message }) if *message == rejection)
         });
-        let protocol = protocol.filter(|_| PROTO_VERSION == 16)?;
+        let protocol = protocol.filter(|_| PROTO_VERSION == 17)?;
         self.conn = connect_version(data_dir, protocol).await.ok();
         self.query_connected(&request).await
     }

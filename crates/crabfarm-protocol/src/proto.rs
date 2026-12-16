@@ -2,12 +2,12 @@
 //! between a wrapper and its local node (docs/DESIGN.md section 11).
 //!
 //! Frames are `u32` little-endian length + postcard-encoded [`Message`]
-//! (see the networking crate's framing). Max frame size is [`MAX_FRAME`].
+//! (see the networking crate's framing). Default max frame size is [`MAX_FRAME`].
 
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 16;
+pub const PROTO_VERSION: u16 = 17;
 /// Continuous node inactivity required before an automatic desktop update.
 pub const AUTO_UPDATE_IDLE_SECS: u64 = 5 * 60;
 /// Oldest audited peer execution contract (result ownership and diagnostics).
@@ -90,6 +90,8 @@ impl JobSpec {
 }
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+/// Protocol 17 Remote Build artifact response only (including serialization).
+pub const REMOTE_BUILD_MAX_FRAME: usize = 33 << 20;
 /// Blob transfer chunk size (plaintext bytes before compression).
 pub const CHUNK_SIZE: usize = 1024 * 1024;
 /// Default TCP port for peer connections.
@@ -709,7 +711,7 @@ pub const REMOTE_CARGO_WORKERS: u16 = 5;
 pub const REMOTE_BUILD_MAX_FILES: usize = 1024;
 pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
 pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
-pub const REMOTE_BUILD_MAX_BINARY: usize = 12 << 20;
+pub const REMOTE_BUILD_MAX_BINARY: usize = 32 << 20;
 
 /// Limits for metadata sent by the local-only library wrapper.
 pub const MAX_TRACKED_LOCAL_OUTPUTS: usize = 2;

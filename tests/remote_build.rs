@@ -83,15 +83,27 @@ fn workflows(client: &Path, root: &Path, rustc: &Path, cfg: &mut Config) {
     fs::write(
         member.join("native.cpp"),
         r#"#include <stdint.h>
-        extern "C" __declspec(dllexport) int32_t native_answer() {return 42;}"#,
+        #include <answer.h>
+        extern "C" __declspec(dllexport) int32_t native_answer() {return ANSWER;}"#,
     )
     .unwrap();
+    fs::create_dir(member.join("headers")).unwrap();
+    fs::write(member.join("headers/answer.h"), "#define ANSWER 42\n").unwrap();
     fs::write(member.join("build.rs"),r#"fn main(){
+        for key in ["CARGO_HOME", "CARGO_TARGET_DIR", "TEMP", "TMP", "CARGO_MANIFEST_DIR", "OUT_DIR"] {
+            let path = std::env::var(key).unwrap();
+            assert!(!path.starts_with(r"\\?\"), "{key} uses a verbatim path");
+        }
         let out=std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
         let profile=out.ancestors().find(|p|p.ends_with("debug")).unwrap();
-        let src=std::env::current_dir().unwrap().join("native.cpp");
-        assert!(std::process::Command::new("cl.exe").current_dir(&out).args(["/nologo","/LD"]).arg(src).status().unwrap().success());
-        std::fs::copy(out.join("native.dll"),profile.join("native.dll")).unwrap();
+        let manifest=std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        assert!(std::process::Command::new("cl.exe").current_dir(&out)
+            .args(["/nologo","/LD","/I"]).arg(manifest.join("headers"))
+            .arg(manifest.join("native.cpp")).status().unwrap().success());
+        let dll = profile.join("native.dll");
+        std::fs::copy(out.join("native.dll"), &dll).unwrap();
+        // A PE overlay leaves the DLL loadable and exercises the raised frame cap.
+        std::fs::OpenOptions::new().write(true).open(dll).unwrap().set_len(32 << 20).unwrap();
         println!("cargo:rustc-link-search=native={}",out.display());
         println!("cargo:rustc-link-lib=dylib=native");
     }"#).unwrap();
@@ -99,7 +111,9 @@ fn workflows(client: &Path, root: &Path, rustc: &Path, cfg: &mut Config) {
     fs::write(&main,r#"unsafe extern "C" {fn native_answer()->i32;}
         fn main(){let value=unsafe{native_answer()};assert_eq!(value,derive_answer::answer!());println!("{value}");}
         #[test] fn broken(){panic!("intentional failure");}"#).unwrap();
-    cfg.remote_workspaces[0].files.push("app/native.cpp".into());
+    cfg.remote_workspaces[0]
+        .files
+        .extend(["app/native.cpp".into(), "app/headers/answer.h".into()]);
     save(client, cfg);
     assert!(
         remote(client, &member, &["build"])
@@ -137,6 +151,12 @@ fn workflows(client: &Path, root: &Path, rustc: &Path, cfg: &mut Config) {
         &["build", "--symbols", "--runtime", "native.dll"],
     );
     assert_eq!(code, 0, "{log}");
+    assert_eq!(
+        fs::metadata(root.join("target/debug/native.dll"))
+            .unwrap()
+            .len(),
+        REMOTE_BUILD_MAX_BINARY as u64,
+    );
     let built = reference(&["build"]);
     assert_eq!(
         built.status.code(),

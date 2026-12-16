@@ -1,7 +1,9 @@
 //! Framing and mutual TLS 1.3 (DESIGN sections 3 and 11).
 
 use crate::farm::{Identity, cert_fingerprint, node_id_from_cert};
-use crate::proto::{MAX_FRAME, Message, NodeId, PROTO_VERSION, supports_peer_protocol};
+use crate::proto::{
+    MAX_FRAME, Message, NodeId, PROTO_VERSION, REMOTE_BUILD_MAX_FRAME, supports_peer_protocol,
+};
 use anyhow::{Context, bail};
 use std::sync::Arc;
 use std::time::Duration;
@@ -150,12 +152,13 @@ impl<S: AsyncWrite + Unpin + Send> FramedConn<S> {
     /// Encode and write one frame (u32 LE length + postcard), flush.
     pub async fn send(&mut self, msg: &Message) -> anyhow::Result<()> {
         let size = postcard::experimental::serialized_size(msg).context("size frame")?;
-        if size > MAX_FRAME {
-            bail!(
-                "frame of {} bytes exceeds the {} byte limit",
-                size,
-                MAX_FRAME
-            );
+        let max = if self.protocol >= 17 && is_remote_artifact(msg) {
+            REMOTE_BUILD_MAX_FRAME
+        } else {
+            MAX_FRAME
+        };
+        if size > max {
+            bail!("frame of {} bytes exceeds the {} byte limit", size, max);
         }
         let body = encode_peer_frame(msg, self.protocol)?;
         // One write so the length prefix and body leave in the same TLS record burst.
@@ -174,6 +177,21 @@ impl<S: AsyncRead + Unpin + Send> FramedConn<S> {
     /// mid-frame (use it inside `timeout` only when the connection is then closed).
     pub async fn recv(&mut self) -> anyhow::Result<Option<Message>> {
         self.recv_max(MAX_FRAME).await
+    }
+
+    /// Used only by the authenticated client while receiving build results.
+    pub async fn recv_remote_build(&mut self) -> anyhow::Result<Option<Message>> {
+        if self.protocol < 17 {
+            return self.recv().await;
+        }
+        let Some(body) = self.recv_raw(REMOTE_BUILD_MAX_FRAME).await? else {
+            return Ok(None);
+        };
+        let message = decode_peer_frame(&body, self.protocol)?;
+        if body.len() > MAX_FRAME && !is_remote_artifact(&message) {
+            bail!("oversized non-artifact Remote Build response");
+        }
+        Ok(Some(message))
     }
 
     /// Like `recv` with a tighter size cap (used before the peer is trusted).
@@ -220,6 +238,13 @@ impl<S: AsyncRead + Unpin + Send> FramedConn<S> {
         }
         Ok(Some(body))
     }
+}
+
+fn is_remote_artifact(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::RemoteOutput { .. } | Message::RemoteBuildBinary { .. }
+    )
 }
 
 fn provider() -> Arc<CryptoProvider> {

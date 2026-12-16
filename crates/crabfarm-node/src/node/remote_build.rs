@@ -279,7 +279,13 @@ impl Node {
             cmd.arg("--verbose");
         }
         let project = root.join(&request.project);
-        cmd.current_dir(project.join(&request.dir))
+        // Project and cwd are validated slash-separated protocol paths.
+        let cwd = [&request.project, &request.dir]
+            .into_iter()
+            .flat_map(|p| p.split('/'))
+            .filter(|p| !p.is_empty())
+            .fold(root.clone(), |base, p| base.join(p));
+        cmd.current_dir(cargo_path(&cwd)?)
             .arg(match request.action {
                 CargoAction::Build => "build",
                 CargoAction::Check => "check",
@@ -496,6 +502,7 @@ impl Environment {
     fn command(&self, job: &Path, warm: bool) -> Result<Command> {
         let tmp = job.join("tmp");
         std::fs::create_dir_all(&tmp)?;
+        let tmp = cargo_path(&tmp)?;
         let mut cmd = Command::new(&self.cargo);
         cmd.env_clear()
             .env("SystemRoot", &self.system)
@@ -509,8 +516,8 @@ impl Environment {
                 ])?,
             )
             .env("RUSTC", &self.rustc)
-            .env("CARGO_HOME", job.join("cargo-home"))
-            .env("CARGO_TARGET_DIR", job.join("output"))
+            .env("CARGO_HOME", cargo_path(&job.join("cargo-home"))?)
+            .env("CARGO_TARGET_DIR", cargo_path(&job.join("output"))?)
             .env("CARGO_INCREMENTAL", if warm { "1" } else { "0" })
             .env(
                 "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
@@ -520,6 +527,40 @@ impl Environment {
         Ok(cmd)
     }
 }
+
+// Keep verbatim paths for internal filesystem operations, but MSVC's command
+// line handling cannot reliably open verbatim source or include paths. Only
+// convert ordinary drive paths whose interpretation does not depend on that
+// prefix. The input is rooted in the coordinator's canonical data directory.
+#[cfg(windows)]
+fn cargo_path(path: &Path) -> Result<PathBuf> {
+    let text = path.to_str().context("non-Unicode Cargo path")?;
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    let bytes = text.as_bytes();
+    ensure!(
+        bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && &bytes[1..3] == b":\\"
+            && (bytes.len() == 3
+                || text[3..]
+                    .split('\\')
+                    .all(crabfarm_compiler::paths::valid_component)),
+        "Remote Build requires ordinary drive paths for Cargo and MSVC"
+    );
+    ensure!(
+        text.encode_utf16().count() < 260,
+        "Cargo path exceeds the Windows native tool limit; use a shorter coordinator data directory"
+    );
+    Ok(PathBuf::from(text))
+}
+
+#[cfg(not(windows))]
+fn cargo_path(path: &Path) -> Result<PathBuf> {
+    Ok(path.to_owned())
+}
+
+#[cfg(all(test, windows))]
+mod tests;
 
 struct JobDir<'a>(&'a Path, &'a crate::cleanup::Cleanup);
 impl Drop for JobDir<'_> {

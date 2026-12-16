@@ -198,7 +198,7 @@ async fn observer_does_not_downgrade_unknown_versions_or_refusals() {
 
 #[tokio::test]
 async fn observer_reuses_older_connections_then_rediscovers_a_current_node() {
-    for older in [7, 8, 9, 10, 11, 12, 13, 14] {
+    for older in 7..=16 {
         let d = tempfile::tempdir().unwrap();
         let (listener, token) = bind(d.path()).await.unwrap();
         let server = tokio::spawn(async move {
@@ -216,6 +216,7 @@ async fn observer_reuses_older_connections_then_rediscovers_a_current_node() {
                 authenticate(&mut conn, &token).await,
                 Auth::OtherVersion(Some(older))
             );
+            let mut conn = FramedConn::with_protocol(conn.stream, older);
             for _ in 0..2 {
                 assert_eq!(conn.recv().await.unwrap(), Some(Message::QueryActivity));
                 conn.send(&Message::RecentActivity { jobs: vec![] })

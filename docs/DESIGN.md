@@ -117,12 +117,16 @@ directory is relative to the approved root. The coordinator owns the session
 deadline (`job_timeout_min`, clamped to 1–60 minutes); disconnect, cancellation
 or shutdown terminates its private Windows Job Object and drains/reaps the
 owned tree. The job directory is removed or handed to the node's cleanup worker.
+The coordinator keeps canonical workspace paths for internal file handling, but
+passes ordinary drive paths to Cargo and its native tools for the working
+directory, Cargo home, target and temp directories. Use a short coordinator data
+directory if native tools hit Windows path-length limits.
 
 Cargo's short diagnostics stream to the client. Known workspace source locations
 are rendered against the client root; command status is Cargo's exit code after
 a completed execution. `check` returns no file. `build` selects `--bin NAME`,
 or the package's `default-run`/name; specify `--bin` at a virtual workspace root.
-Only that executable (at most 12 MiB) is returned. After checking the BLAKE3
+Only that executable (at most 32 MiB) is returned. After checking the BLAKE3
 digest and receiving success, the client stages and renames it into
 `<root>/target/{debug,release}/NAME.exe`. No target cache, symbols or DLL delivery
 in this profile. A transport or publication failure reports an error.
@@ -230,7 +234,8 @@ access by arbitrary trusted build scripts or tests.
 Only build requests return files. Repeat `--runtime` for up to four named DLLs
 placed beside the binary by the project. `--symbols` explicitly sends the local
 source root (parent for siblings), enables Rust debug info and remaps source
-prefixes for the PDB. Each file is limited to 12 MiB. The client verifies the
+prefixes for the PDB. Each file is limited to 32 MiB (up to 192 MiB across six
+files). The client verifies the
 ordered selection and BLAKE3 digests, waits for success, stages and rereads all
 files, then renames each into the client profile directory, executable last.
 An interrupted transfer publishes nothing. Renames are individually atomic;
@@ -270,7 +275,7 @@ Operational build modes and proc-macro policies have canonical types in
 `crabfarm-protocol::status`; configuration re-exports those same types.
 `ReportedSettings` and `Capabilities` own the operational status schema. The
 existing `FarmStatus` counter envelope remains the wire adapter, preserving
-protocol 16 and the audited older read-only observation schemas. Metrics remain
+protocol 17 and the audited older read-only observation schemas. Metrics remain
 extensible; settings and capability keys are encoded and decoded centrally.
 Missing, invalid or duplicate operational fields remain unknown and cannot
 confirm a live settings Apply. Settings encoding replaces any duplicate metric
@@ -1598,9 +1603,9 @@ Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
 variants; existing message discriminants and existing reason encodings stay
 stable. Wrappers and nodes must use matching protocol versions; a mismatched node
 rejects IPC and the wrapper retains direct local fallback. Read-only management
-observers may query protocol-7 through -15 nodes from protocol 16: `FarmStatus` and
+observers may query protocol-7 through -16 nodes from protocol 17: `FarmStatus` and
 existing `RecentActivity` records retain their protocol-7 encodings, including all old local
-reasons; protocol-16 observers decode the pre-16 activity layout and see no
+reasons; protocol-17 observers decode the pre-16 activity layout and see no
 repository name for those records. After the exact authenticated rejection from one of those versions, the observer
 reconnects with the same owner-only token and that older protocol. Its connection is
 private and exposes only status/activity queries; submissions, node controls,
@@ -1663,8 +1668,8 @@ during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
 
-The current `PROTO_VERSION` is 16;
-references to protocol 7 in the historical dial-back and join descriptions above describe when those features were added.
+The current `PROTO_VERSION` is 17 (larger Remote Build artifact responses).
+The join-code history above describes the wire features through version 16.
 
 ## 5. Classifying a rustc invocation (wrapper)
 
@@ -2316,7 +2321,7 @@ rejected local replay invalidates only the specific entry served.
 
 ## 11. Wire protocol
 
-- Frame: `u32` little-endian length + postcard-encoded `Message`. Max frame 16 MiB. Blob chunks are `BlobChunk { hash, offset, last, data }` frames.
+- Frame: `u32` little-endian length + postcard-encoded `Message`. Max frame 16 MiB, except protocol-17 Remote Build artifact responses, which may use up to 33 MiB including encoding overhead. Only the authenticated build client accepts these larger responses while receiving results; both Remote Build endpoints must use the same protocol. Blob chunks are `BlobChunk { hash, offset, last, data }` frames.
 - Every connection starts with `Hello { proto: u16, node_id, node_name, host_triple, crabfarm_version }` from both sides; a different `proto` closes the connection with `Error`.
 - Job connection (P1: one TLS connection per job, rustls session resumption on): `JobRequest` → (`NeedBlobs` ↔ `BlobChunk`*) → `Started` → (`Stderr` | `Output` + `BlobChunk`*)* → `Exit`. Either side may send `Cancel`/`Error`.
 - IPC (wrapper to node): `IpcAuth`, then `Submit` (spec, dependency products, planned output destinations, externs, plus the primary input, `-L` dirs and `-l` libraries the node needs to collect inputs). The node answers `RunLocal` (the wrapper runs rustc, then sends `LocalDone`; the connection stays open meanwhile and holds the local slot) or relays `PublishOutput`/`Stderr`/`Stdout`/`Exit` (see section 10 for acknowledgement). While a `Submit` is in flight (input collection, waiting for a peer or for a local slot) the node sends `Keepalive` every 5 s (protocol 3, appended at the end of `Message`), but while a peer runs the job only as long as a frame from that peer arrived in the last 30 s (CF-25), and no longer once it sent `RunLocal` or the final `Exit` (a `RetryLocal` resumes them); a wrapper that receives no frame for 30 s concludes that the node is hung or gone and runs rustc itself, like for a lost connection (CF-19). `Submit.force_local` (protocol 3) tells the node to skip the peers: it answers `RunLocal` once a local slot is free. The wrapper may send `RetryLocal { reason }` after `Exit`, or earlier if relayed diagnostics exceed its budget (section 10). `Shutdown` (CF-22, appended) makes the node shut down cleanly (`crabfarm node --stop`). `LocalDone` carries `capture` (protocol 6): the lines rustc printed, only when the wrapper judged the run cacheable (section 16). Between peers, `CacheQuery`/`CacheHave`/`CacheMiss`/`CacheFetch` (protocol 6) are the first frames of a connection that asks for a cache entry (section 16). `DialBack`/`Dialed` (protocol 7, CF-34) let a peer open a job or cache connection the other way round (section 1). `QueryStatus` is answered with `FarmStatus`, whose counters are `(name, value)` pairs (`remote_ok`, `remote_failed`, `remote_exit_nonzero`, `local.<Reason>`, `bytes_up`, `bytes_down`, `served`, `running_local`, `running_remote`, `local_slots`).
