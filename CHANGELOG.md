@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.2.2
+
+- Fix Windows Remote Build failures by passing standard drive paths to Cargo
+  and native MSVC tools instead of extended-length paths.
+- Raise the Remote Build artifact limit from 12 MiB to 32 MiB per file.
+  Remote Build clients and coordinators must both update to protocol 17.
+- Wrap long crate names in the Activity table so they remain readable.
 - Shorten Remote Build hosting, repository routing and coordinator messages while
   keeping trust warnings, workspace approval and no-local-fallback guidance.
 
