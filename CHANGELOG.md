@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.1
+
 - Use one live Remote Build coordinator opt-in (`remote_build`, off by default).
   Existing enabled coordinators now also permit retention, crates.io downloads
   and worker delegation when their prerequisites are met; the former separate
