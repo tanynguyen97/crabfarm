@@ -216,7 +216,7 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
     };
     ensure!(
         environment_matches(policy.environment.as_deref(), environment),
-        "coordinator installation fingerprint differs from the approved environment"
+        "coordinator fingerprint does not match the approved environment"
     );
     eprintln!(
         "Remote Build: verified profile {} ({})",
@@ -295,7 +295,7 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
             }
         }
         conn.send(&Message::RemoteCargo(request)).await?;
-        eprintln!("Remote Build: waiting for execution");
+        eprintln!("Remote Build: waiting to start");
         let mut artifacts = Vec::new();
         let mut started = false;
         let mut budget = DiagnosticBudget::default();
@@ -475,7 +475,7 @@ async fn negotiate(
 ) -> Result<BlobHash> {
     let profile = profile.wire();
     if report_progress {
-        eprintln!("Remote Build: waiting for coordinator admission (120s deadline)");
+        eprintln!("Remote Build: waiting for coordinator (admission; up to 120s)");
     }
     let ready = tokio::time::timeout(Duration::from_secs(120), async {
         conn.send(&Message::RemoteBuildProbe { profile }).await?;

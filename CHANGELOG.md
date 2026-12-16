@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Shorten Remote Build hosting, repository routing and coordinator messages while
+  keeping trust warnings, workspace approval and no-local-fallback guidance.
+
 ## 1.2.1
 
 - Use one live Remote Build coordinator opt-in (`remote_build`, off by default).

@@ -49,7 +49,7 @@ subprocess, probes a local toolchain, starts a local daemon, or retries locally.
 `crabfarm cargo`, ordinary Cargo dispatch and wrapper fallback remain separate.
 
 **Coordinator opt-in:** on the coordinator machine, use **Settings > Builds >
-Remote Build coordinator** in the companion UI, or set `remote_build = true` in
+Remote Build hosting** in the companion UI, or set `remote_build = true` in
 its `config.toml`. This is the only hosting opt-in and defaults to false.
 It permits retained workspaces, crates.io downloads and worker delegation when
 the client workspace and profile prerequisites allow them. The former coordinator

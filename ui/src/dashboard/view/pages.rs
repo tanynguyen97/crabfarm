@@ -181,7 +181,7 @@ impl Dashboard {
                 if self.state.routing_loading() {
                     "Checking selected repository routing..."
                 } else {
-                    "Repository routing status is unavailable. Check Cargo routing settings to retry."
+                    "Routing status unavailable. Check the repository under Repositories to retry."
                 },
             );
             return;
@@ -189,7 +189,7 @@ impl Dashboard {
         if route.common_dir.is_none() {
             note(
                 b,
-                "Could not identify the Git repository. Choose an available Git repository or worktree in Cargo routing settings.",
+                "Could not identify the Git repository. Choose an existing repository or worktree under Repositories.",
             );
             return;
         }
@@ -205,7 +205,7 @@ impl Dashboard {
         heading(b, "Selected repository routing");
         note(
             b,
-            "Warning: This repository is not covered by Crabfarm routing. Builds from this repository may run locally.",
+            "This repository is not covered by Crabfarm routing. Builds may run locally.",
         );
         note(
             b,

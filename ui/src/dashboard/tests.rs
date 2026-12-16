@@ -1596,7 +1596,8 @@ fn coordinator_settings_save_only_after_an_explicit_action() {
     let _ = ui.update(Message::Act(Action::SettingsSection(
         SettingsSection::Builds,
     )));
-    assert!(page_text(&ui).contains("Apply updates the running node immediately"));
+    assert!(page_text(&ui).contains("saved setting takes effect on next start"));
+    assert!(page_text(&ui).contains("arbitrary code as the node’s OS account"));
     assert!(page_text(&ui).contains("Node stopped"));
     assert!(!page_text(&ui).contains("Restart the node"));
     assert!(!page_text(&ui).contains("Save for next start"));

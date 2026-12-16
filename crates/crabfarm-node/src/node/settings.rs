@@ -71,7 +71,7 @@ impl Node {
         let live = lock(&self.live_settings);
         anyhow::ensure!(
             live.remote_build,
-            "coordinator has not opted in: on that machine, enable Host Remote Builds under Settings > Builds and Apply (remote_build = true), or select another peer"
+            "hosting disabled: on the coordinator, enable Settings > Builds > Host Remote Builds and Apply (remote_build = true), or choose another peer"
         );
         Ok(self.remote_build_sem.try_acquire())
     }

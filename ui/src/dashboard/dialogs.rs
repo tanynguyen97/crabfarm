@@ -274,9 +274,9 @@ impl Dashboard {
                 note(
                     &mut b,
                     if enabled {
-                        "Use wrapper routing for this Git repository and all current/future worktrees on this machine, replacing any saved Remote Build route. No project files change. Build, check, test and clippy are routed when the dispatcher is ready; program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile. Only enable repositories you trust."
+                        "Enable only repositories you trust. This replaces any Remote Build route for all current and future worktrees on this machine; no project files change. With the dispatcher ready, build, check, test and clippy use wrapper routing. Program and test execution stay local. Executable linking stays local unless both nodes opt in to the supported dependency-free Windows x64 MSVC profile."
                     } else {
-                        "Disable routing for this Git repository and all current/future worktrees on this machine. Future builds will not use repository routing. No project files change. Other enabled repositories and the Cargo dispatcher are unaffected."
+                        "Stop repository routing for all current and future worktrees on this machine. No project files change. Other repositories and the Cargo dispatcher are unaffected."
                     },
                 );
             }

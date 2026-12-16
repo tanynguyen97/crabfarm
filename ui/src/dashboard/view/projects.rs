@@ -97,7 +97,7 @@ impl Dashboard {
         heading(b, "Repository Cargo dispatch");
         note(
             b,
-            "A repository route controls what ordinary Cargo does when it reaches the dispatcher. Build placement settings only schedule eligible wrapper jobs; they do not choose a Remote Build coordinator.",
+            "Choose what Cargo does in this repository. Build placement never selects a Remote Build coordinator.",
         );
         heading(b, "Choose a repository");
         b.push(Block::Input(Input::Project, "Repository or worktree path"));
@@ -213,11 +213,11 @@ impl Dashboard {
     fn compose_remote_build(&self, b: &mut Vec<Block>, route: &crabfarm::route::Status) {
         note(
             b,
-            "One coordinator handles whole Cargo builds for this Git repository and all current and future worktrees on this machine. Each worktree still needs its own approved workspace and explicit file list.",
+            "One coordinator runs whole Cargo builds for this repository and all current and future worktrees on this machine. No local fallback. Each worktree needs its own approved [[remote_workspaces]] entry and explicit file list.",
         );
         note(
             b,
-            "Supports cargo build (b), check (c), test (t) and clippy with --release (-r), --bin NAME or --message-format=json. Informational commands and clean stay local. Unsupported invocations and coordinator failures fail without local fallback.",
+            "Supports build (b), check (c), test (t) and clippy with --release (-r), --bin NAME and --message-format=json. Informational commands and clean stay local. Unsupported commands and coordinator failures fail without local fallback.",
         );
         note(b, match route.approval {
             Approval::Approved(profile) => format!("Selected worktree: approved in config.toml ({})", profile.label()),
@@ -237,14 +237,14 @@ impl Dashboard {
         if peers.is_empty() {
             note(
                 b,
-                "No known farm peers. Join the farm or let the node discover the coordinator, then refresh.",
+                "No known farm peers. Join the farm or wait for the node to discover the coordinator, then refresh.",
             );
             return;
         }
         b.push(Block::CoordinatorPicker(peers));
         note(
             b,
-            "The check sends no workspace files and does not save the route or reserve later capacity. Applying changes the route for all worktrees; it does not approve any of them.",
+            "The check sends no workspace files, saves nothing and reserves no capacity. Applying changes the route for all worktrees but approves none.",
         );
         let target = self.coordinator_target();
         let check = self
@@ -255,14 +255,14 @@ impl Dashboard {
             .map(|(_, result)| result);
         if let Some(result) = check {
             note(b, match result {
-                CoordinatorCheck::Ready(profile) => format!("Coordinator available at check time: verified {} and Rust {release} ({triple}).", profile.label()),
-                CoordinatorCheck::Unreachable => "Could not connect to the coordinator. Check that its node is online, directly reachable, and running a compatible version.".into(),
+                CoordinatorCheck::Ready(profile) => format!("Coordinator ready at check time: verified {} and Rust {release} ({triple}).", profile.label()),
+                CoordinatorCheck::Unreachable => "Could not connect to the coordinator. Check that its node is online, directly reachable and running a compatible version.".into(),
                 CoordinatorCheck::NotReady(profile, reason) => format!(
                     "Coordinator did not accept {}. {reason}",
                     profile.label()
                 ),
                 CoordinatorCheck::EnvironmentMismatch => "Coordinator installation does not match this worktree’s approved environment fingerprint.".into(),
-                CoordinatorCheck::WorkspaceUnavailable => "Could not verify the selected worktree’s approval settings. Check config.toml and refresh.".into(),
+                CoordinatorCheck::WorkspaceUnavailable => "Could not verify this worktree’s approval. Check config.toml and refresh.".into(),
                 CoordinatorCheck::UnsupportedHost => "Remote Build is not supported from this machine.".into(),
             });
         }
