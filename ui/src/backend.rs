@@ -171,6 +171,7 @@ pub enum Reply {
         result: crabfarm::remote_build::CoordinatorCheck,
     },
     RouteMessage(String),
+    RouteDispatcherBlocked(String),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
     Cleared(ccache::DiskUsage),

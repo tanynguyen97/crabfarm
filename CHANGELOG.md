@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix a Windows Cargo dispatcher upgrade failure when a legacy dispatcher is
+  still running, and show retry instructions if Windows blocks replacement.
+
 ## 1.2.2
 
 - Fix Windows Remote Build failures by passing standard drive paths to Cargo

@@ -1373,6 +1373,10 @@ linked worktree `commondir` pointers
 in process, checks the current repository and effective Cargo directory/manifest
 targets (including `-C` and manifests relative to that directory), and submits
 directly using the installation's data home before resolving real Cargo.
+On Windows, refreshing a running legacy dispatcher can rename its executable
+aside before publishing the staged copy, without terminating Cargo. For an
+already Remote Build-capable dispatcher, replacement must not leave a gap on
+PATH; if Windows blocks replacement, wait for running Cargo commands and retry.
 `build/b`, `check/c`, `test/t`, `clippy` accept `--release/-r`, `--bin NAME`
 and `--message-format=json`. Other build invocations (including manifest
 overrides, directory changes, toolchain selectors and unknown aliases) fail

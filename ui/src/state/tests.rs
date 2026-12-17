@@ -632,6 +632,25 @@ fn status_errors_have_a_longer_reading_window_and_expire_without_a_worker() {
 }
 
 #[test]
+fn dispatcher_lock_failure_shows_actionable_safe_message() {
+    let (mut state, requests, replies) = State::for_test();
+    let now = state.last_poll;
+    state.send(Request::RouteInstall(true));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RouteInstall(true))
+    ));
+    let message = "Windows could not replace the Cargo dispatcher. Wait for running Cargo commands to finish, then retry.";
+    replies
+        .send(Ok(Reply::RouteDispatcherBlocked(message.into())))
+        .unwrap();
+    state.tick_at(false, false, now);
+    assert_eq!(state.dispatcher_message, message);
+    assert_eq!(state.message, message);
+    assert!(!state.busy);
+}
+
+#[test]
 fn every_status_reply_and_error_has_an_expiry() {
     let notices = [
         Reply::Route(Default::default()),
