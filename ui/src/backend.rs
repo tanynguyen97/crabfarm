@@ -111,6 +111,7 @@ pub enum Request {
     RouteInstall(bool),
     Snapshot,
     ActivitySnapshot,
+    TestRemoteBuild(proto::NodeId),
     MachineTest {
         peer: proto::NodeId,
         reverse: bool,
@@ -151,6 +152,7 @@ pub enum Request {
 }
 
 pub enum Reply {
+    RemoteBuildTest(proto::NodeId, Result<(), String>),
     RepositoryTest {
         path: std::path::PathBuf,
         message: &'static str,
@@ -197,6 +199,10 @@ pub fn handler() -> impl FnMut(Request) -> anyhow::Result<Reply> {
 fn execute(request: Request, activity: &mut observation::ActivityCache) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
+        Request::TestRemoteBuild(peer) => Ok(Reply::RemoteBuildTest(
+            peer,
+            crabfarm::remote_build::test_machine(&dir, peer),
+        )),
         Request::RepositoryTest { path, demo } => {
             let message = crabfarm::repositories::test(&dir, &path, &cli_executable()?, demo)?;
             Ok(Reply::RepositoryTest { path, message })

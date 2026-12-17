@@ -153,6 +153,69 @@ pub fn check_coordinator(home: &Path, path: &Path, peer: NodeId) -> CoordinatorC
     })
 }
 
+/// Build only fixed sample files. Never publish or execute the returned binary.
+pub fn test_machine(home: &Path, peer: NodeId) -> Result<(), String> {
+    if !supported_host() {
+        return Err("Requires Windows x64 MSVC.".into());
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Could not start the Remote Build test.")?;
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(180), sample_build(home, peer))
+            .await
+            .map_err(|_| "Timed out after 3 minutes. Check coordinator capacity.")?
+    })
+}
+
+async fn sample_build(home: &Path, peer: NodeId) -> Result<(), String> {
+    let mut conn = connect_with_deadline(home, &peer.to_hex())
+        .await
+        .map_err(|_| "Could not connect. Check the peer’s connection and version.")?;
+    negotiate(&mut conn, CargoProfile::Ephemeral, false)
+        .await
+        .map_err(|e| e.to_string())?;
+    let request = CargoRequest {
+        action: CargoAction::Build,
+        bin: Some("sample".into()),
+        dir: String::new(),
+        project: String::new(),
+        release: false,
+        json: false,
+        registry: false,
+        symbol_root: None,
+        runtime: vec![],
+    };
+    let expected = ws::outputs(&request).map_err(|_| "Invalid sample project.")?;
+    for (path, source) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = 'sample'\nversion = '0.1.0'\nedition = '2021'\n",
+        ),
+        ("src/main.rs", "fn main() {}\n"),
+    ] {
+        conn.send(&Message::RemoteBuildFile {
+            relative: path.into(),
+            contents: source.as_bytes().to_vec(),
+        })
+        .await
+        .map_err(|_| "Could not send the sample project.")?;
+    }
+    conn.send(&Message::RemoteCargo(request))
+        .await
+        .map_err(|_| "Could not start the sample build.")?;
+    match receive_build(&mut conn, &expected, None).await {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(format!(
+            "Cargo exited with code {code}. Check the coordinator’s Rust and MSVC tools."
+        )),
+        Err(_) => {
+            Err("Could not verify the returned executable. Check the coordinator and retry.".into())
+        }
+    }
+}
+
 pub async fn query(peer: &str, id: &str, cancel: bool) -> Result<i32> {
     ensure!(
         id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -296,62 +359,80 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         }
         conn.send(&Message::RemoteCargo(request)).await?;
         eprintln!("Remote Build: waiting to start");
-        let mut artifacts = Vec::new();
-        let mut started = false;
-        let mut budget = DiagnosticBudget::default();
-        loop {
-            match conn
-                .recv_remote_build()
-                .await?
-                .context("coordinator disconnected; no local retry")?
-            {
-                Message::RemoteStarted { id } if !started => {
-                    started = true;
-                    eprintln!("Remote Build: running on coordinator");
-                    eprintln!("Remote Build ID: {id:032x}");
-                }
-                Message::Stderr { line } => {
-                    budget.admit(line.len())?;
-                    eprintln!("{}", diagnostic(&root, &paths, &line));
-                }
-                Message::Stdout { line } => {
-                    budget.admit(line.len())?;
-                    println!("{line}");
-                }
-                Message::RemoteOutput {
-                    name,
-                    hash,
-                    contents,
-                } => {
-                    ensure!(
-                        started
-                            && expected.get(artifacts.len()) == Some(&name)
-                            && !contents.is_empty()
-                            && contents.len() <= REMOTE_BUILD_MAX_BINARY
-                            && BlobHash::of(&contents) == hash,
-                        "invalid binary delivery"
-                    );
-                    artifacts.push((name, contents));
-                }
-                Message::Exit { code } => {
-                    ensure!(started, "missing build ID");
-                    if code == 0 && build {
-                        ensure!(
-                            artifacts.len() == expected.len(),
-                            "incomplete output delivery"
-                        );
-                        publish(&root, release, artifacts)?;
-                    }
-                    return Ok(code);
-                }
-                Message::Error { message } => bail!("coordinator: {}", log_safe(&message)),
-                _ => bail!("unexpected remote build frame"),
-            }
-        }
+        receive_build(&mut conn, &expected, Some((&root, &paths, release))).await
     };
     tokio::time::timeout(Duration::from_secs(65 * 60), exchange)
         .await
         .context("remote build connection deadline elapsed")?
+}
+
+async fn receive_build(
+    conn: &mut transport::FramedConn<transport::ClientStream>,
+    expected: &[String],
+    destination: Option<(&Path, &[String], bool)>,
+) -> Result<i32> {
+    let mut artifacts = Vec::new();
+    let mut started = false;
+    let mut budget = DiagnosticBudget::default();
+    loop {
+        match conn
+            .recv_remote_build()
+            .await?
+            .context("coordinator disconnected; no local retry")?
+        {
+            Message::RemoteStarted { id } if !started => {
+                started = true;
+                if destination.is_some() {
+                    eprintln!("Remote Build: running on coordinator");
+                    eprintln!("Remote Build ID: {id:032x}");
+                }
+            }
+            Message::Stderr { line } => {
+                budget.admit(line.len())?;
+                if let Some((root, paths, _)) = destination {
+                    eprintln!("{}", diagnostic(root, paths, &line));
+                }
+            }
+            Message::Stdout { line } => {
+                budget.admit(line.len())?;
+                if destination.is_some() {
+                    println!("{line}");
+                }
+            }
+            Message::RemoteOutput {
+                name,
+                hash,
+                contents,
+            } => {
+                ensure!(
+                    started
+                        && expected.get(artifacts.len()) == Some(&name)
+                        && !contents.is_empty()
+                        && contents.len() <= REMOTE_BUILD_MAX_BINARY
+                        && BlobHash::of(&contents) == hash,
+                    "invalid binary delivery"
+                );
+                artifacts.push((name, contents));
+            }
+            Message::Exit { code } => {
+                ensure!(started, "missing build ID");
+                if code == 0 {
+                    ensure!(
+                        artifacts.len() == expected.len(),
+                        "incomplete output delivery"
+                    );
+                    if let Some((root, _, release)) = destination
+                        && !expected.is_empty()
+                    {
+                        publish(root, release, artifacts)?;
+                    }
+                }
+                return Ok(code);
+            }
+            Message::Error { message } => bail!("coordinator: {}", log_safe(&message)),
+            _ => bail!("unexpected remote build frame"),
+        }
+    }
 }
 
 async fn upload_missing(

@@ -45,6 +45,7 @@ pub(super) enum Action {
     PeerDetails(crabfarm::proto::NodeId),
     FarmMap,
     MachineTest(crabfarm::proto::NodeId, bool),
+    TestRemoteBuild(crabfarm::proto::NodeId),
     ActivityPage(usize),
     ActivityPageSize(usize),
     Destination(DestinationFilter),
@@ -1030,6 +1031,15 @@ impl Dashboard {
             Action::PeerDetails(id) => {
                 if !self.expanded.remove(&id) {
                     self.expanded.insert(id);
+                }
+            }
+            Action::TestRemoteBuild(peer) => {
+                if self.remote_build_blocker(peer).is_none()
+                    && self.state.try_send(Request::TestRemoteBuild(peer))
+                {
+                    self.state.testing_remote_build = Some(peer);
+                    self.state.remote_build_tests.remove(&peer);
+                    self.state.set_progress_message("Testing Remote Build…");
                 }
             }
             Action::MachineTest(peer, reverse) => {

@@ -2092,6 +2092,38 @@ fn machines_identifies_farm_host_even_when_node_is_stopped() {
 }
 
 #[test]
+fn machines_offer_remote_build_test_without_a_repository() {
+    let (mut ui, requests) = fixture();
+    let peer = crabfarm::proto::NodeId([7; 16]);
+    let mut saved = snapshot();
+    saved.peers.push((
+        crabfarm::proto::PeerInfo {
+            node_id: peer,
+            node_name: "Builder".into(),
+            addrs: vec![],
+            last_seen: 0,
+        },
+        None,
+    ));
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.state.tab = Tab::Machines;
+    ui.rebuild();
+    let action = ui
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Buttons(actions) => actions
+                .iter()
+                .find(|(label, _, _)| *label == "Test Remote Build"),
+            _ => None,
+        })
+        .expect("each peer needs a Remote Build test");
+    assert!(!action.2);
+    let _ = ui.update(Message::Act(action.1));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
 fn machines_routes_both_directions_and_keeps_their_results_separate() {
     let (state, requests, replies) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());
@@ -2147,6 +2179,29 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     };
     assert!(enabled(&ui, false));
     assert!(!enabled(&ui, true));
+    if crabfarm::remote_build::supported_host() {
+        let remote = &mut ui.state.snapshot.as_mut().unwrap().peers[0].1;
+        remote
+            .as_mut()
+            .unwrap()
+            .host_triple
+            .clone_from(&local.host_triple);
+        let _ = ui.update(Message::Act(Action::TestRemoteBuild(id)));
+        assert!(matches!(requests.try_recv(), Ok(Request::TestRemoteBuild(peer)) if peer == id));
+        assert_eq!(ui.state.testing_remote_build, Some(id));
+        replies
+            .send(Ok(backend::Reply::RemoteBuildTest(id, Ok(()))))
+            .unwrap();
+        let _ = ui.update(Message::Tick);
+        assert_eq!(ui.state.remote_build_tests.get(&id), Some(&Ok(())));
+        assert!(ui.state.coordinator_check.is_none());
+        ui.state.snapshot.as_mut().unwrap().peers[0]
+            .1
+            .as_mut()
+            .unwrap()
+            .host_triple
+            .clone_from(&mac);
+    }
     local.targets[0].push(mac);
     ui.state.snapshot.as_mut().unwrap().local = Some(local);
     ui.rebuild();

@@ -116,6 +116,8 @@ pub struct State {
         (crabfarm::proto::MachineTestOutcome, u64),
     >,
     pub testing_machine: Option<(crabfarm::proto::NodeId, bool)>,
+    pub testing_remote_build: Option<crabfarm::proto::NodeId>,
+    pub remote_build_tests: std::collections::HashMap<crabfarm::proto::NodeId, Result<(), String>>,
     worker: Worker,
     worker_available: bool,
     background_poll: bool,
@@ -220,6 +222,8 @@ impl State {
             sampled_at: Instant::now(),
             machine_tests: Default::default(),
             testing_machine: None,
+            testing_remote_build: None,
+            remote_build_tests: Default::default(),
             worker,
             worker_available: true,
             background_poll: false,
@@ -399,6 +403,8 @@ impl State {
         self.coordinator_check = None;
         self.testing_repository = None;
         self.testing_machine = None;
+        self.testing_remote_build = None;
+        self.remote_build_tests.clear();
         self.machine_tests.clear();
         self.worker_available = false;
         self.routing_pending = false;
@@ -471,6 +477,7 @@ impl State {
             }
             if !background && !cache_poll && !appearance_save && !routing_poll {
                 self.busy = false;
+                self.testing_remote_build = None;
                 if self.status_progress {
                     // Every foreground reply ends the progress notice, even if
                     // that reply has no replacement text of its own.
@@ -518,6 +525,17 @@ impl State {
                     self.send(Request::Snapshot);
                 }
                 Ok(Reply::AppearanceSaved) => {}
+                Ok(Reply::RemoteBuildTest(peer, result)) => {
+                    if result.is_ok() {
+                        self.set_message("Remote Build test passed.", now);
+                    } else {
+                        self.set_error_message(
+                            "Remote Build test failed. See Machines for details.",
+                            now,
+                        );
+                    }
+                    self.remote_build_tests.insert(peer, result);
+                }
                 Ok(Reply::MachineTest {
                     peer,
                     reverse,
@@ -617,6 +635,7 @@ impl State {
                         != s.local.as_ref().map(|s| s.node_id)
                     {
                         self.machine_tests.clear();
+                        self.remote_build_tests.clear();
                     }
                     self.sampled_at = now;
                     self.snapshot = Some(s);

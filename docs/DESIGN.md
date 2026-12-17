@@ -42,6 +42,12 @@ merely widening the supported range or silently dropping required fields.
 
 ## Explicit Remote Build (Windows x64 MSVC, profile 1)
 
+**Machines > Test Remote Build** submits a built-in dependency-free Cargo binary
+to the selected online Windows x64 MSVC peer using the ephemeral profile. It
+checks delivery of the executable and discards it without writing or running it.
+The test has a three-minute deadline and displays the last result per peer.
+It sends no repository files and does not grant workspace approval or change routing.
+
 From an approved workspace root or member directory, use `crabfarm remote --peer
 legion-5-pro check` or `crabfarm remote --peer legion-5-pro build --release --bin app`.
 This CLI reads farm identity and the peer book directly. It never launches a
