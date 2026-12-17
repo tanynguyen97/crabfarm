@@ -928,8 +928,10 @@ a horizontal table scroller. The local reason column gets the most space and a
 smaller text size so the longest reason fits at the default window size. Crate
 names wrap within their column, including names without spaces, and rows grow
 to show the wrapped name. Other cells retain their fixed height and top alignment
-and truncate in narrow windows. Headers are distinguished from data, and
-failed/disconnected states use the danger color as well as explicit text.
+and truncate in narrow windows. Cells support text selection and copying, but
+wheel and trackpad scroll gestures scroll the page, not individual cells.
+Headers are distinguished from data, and failed/disconnected states use the
+danger color as well as explicit text.
 New jobs receive a static calm blue highlight, independent of the chosen
 accent so that appearing rows do not read as failures or successes; jobs
 becoming succeeded receive a static green highlight, with success-colored

@@ -1,5 +1,6 @@
 //! Page composition and rendering retain typed actions and never call the backend.
 mod activity;
+mod activity_table;
 mod canvas;
 mod chrome;
 pub(super) mod compile_chart;

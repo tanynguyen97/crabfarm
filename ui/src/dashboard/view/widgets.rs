@@ -48,7 +48,7 @@ impl Dashboard {
             if !matches!(block, Block::JobRow { .. })
                 && let Some(rows) = table.take()
             {
-                section = section.push(rows);
+                section = section.push(super::activity_table::pass_wheel(rows));
             }
             if matches!(block, Block::Buttons(actions) if matches!(actions.first(), Some((_,Action::Repository(..),_))))
                 && !repository_open
@@ -926,7 +926,7 @@ impl Dashboard {
             }
         }
         if let Some(rows) = table {
-            section = section.push(rows);
+            section = section.push(super::activity_table::pass_wheel(rows));
         }
         if section_len > 0 {
             let section: Element<'a, Message> = if dialog {

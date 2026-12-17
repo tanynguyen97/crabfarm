@@ -1344,6 +1344,81 @@ fn empty_status_strip_collapses_and_a_notice_restores_it() {
 }
 
 #[test]
+fn activity_cells_leave_wheel_scrolling_to_the_page() {
+    use iced::advanced::{Layout, Shell};
+    use iced::{Event, Rectangle, mouse};
+
+    let ui = fixture();
+    let blocks = [Block::JobRow {
+        id: Some(crabfarm::proto::JobId([1; 16])),
+        started_at: Some("2026-12-05 12:34:56 UTC+07:00".into()),
+        cells: [
+            "a-long-repository-name",
+            "syn",
+            "Local",
+            "Succeeded",
+            "1s ago",
+            "1s",
+            "—",
+        ]
+        .map(text_editor::Content::with_text),
+    }];
+    let renderer = styled_renderer();
+    let mut element = ui.render_blocks(&blocks, false);
+    let mut tree = Tree::new(element.as_widget());
+    let size = iced::Size::new(640., f32::INFINITY);
+    let node = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, size),
+    );
+    let (row, origin) = find_job_row(&node, iced::Vector::ZERO).expect("job row");
+    let viewport = Rectangle::with_size(iced::Size::new(640., 400.));
+
+    for (column, cell) in row.children().iter().enumerate() {
+        let cursor = mouse::Cursor::Available(cell.bounds().center() + origin);
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        element.as_widget_mut().update(
+            &mut tree,
+            &Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Pixels { x: 0., y: -32. },
+            }),
+            Layout::new(&node),
+            cursor,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut shell,
+            &viewport,
+        );
+        assert!(
+            !shell.is_event_captured(),
+            "column {column} swallowed the wheel"
+        );
+        assert!(
+            messages.is_empty(),
+            "column {column} published a scroll action"
+        );
+    }
+
+    let mut messages = Vec::new();
+    element.as_widget_mut().update(
+        &mut tree,
+        &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+        Layout::new(&node),
+        mouse::Cursor::Available(row.children()[0].bounds().center() + origin),
+        &renderer,
+        &mut iced::advanced::clipboard::Null,
+        &mut Shell::new(&mut messages),
+        &viewport,
+    );
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::Cell(0, 0, text_editor::Action::Click(_))]
+    ));
+}
+
+#[test]
 fn activity_timestamp_is_only_visible_in_start_time_hover_tooltip() {
     use iced::advanced::{Layout, Shell};
     use iced::{Event, Point, Rectangle, mouse};
