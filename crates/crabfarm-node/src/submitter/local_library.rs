@@ -63,6 +63,7 @@ impl Node {
             link.keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || gate.keepalive_due());
         let (produces, externs) = plan.unwrap_or_default();
         let info = SubmitInfo {
+            repo_name: None,
             produces,
             outputs: Vec::new(),
             externs,

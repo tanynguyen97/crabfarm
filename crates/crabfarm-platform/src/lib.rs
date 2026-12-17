@@ -5,6 +5,7 @@ pub mod config;
 pub mod node_lock;
 pub mod pathenv;
 pub mod proctree;
+pub mod repository;
 pub mod secfile;
 pub mod settings_lock;
 pub mod shell;

@@ -62,6 +62,7 @@ async fn unusable_or_rejected_cache_replays_record_the_next_execution_state() {
             local_ok: false,
         };
         let info = SubmitInfo {
+            repo_name: None,
             produces: vec![],
             outputs: vec![],
             externs: vec![],

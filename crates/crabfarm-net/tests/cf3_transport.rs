@@ -587,6 +587,7 @@ async fn connect_retries_an_exact_legacy_rejection_over_authenticated_tls() {
                 link_profile: None,
             },
             blob_key: [7; 32],
+            repo_name: None,
         };
         conn.send(&job).await.unwrap();
         assert_eq!(within(conn.recv()).await.unwrap(), Some(job));

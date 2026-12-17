@@ -17,6 +17,7 @@ mod capture;
 mod environment;
 mod local_library;
 mod publication;
+mod repository;
 mod submission;
 mod toolchain;
 
@@ -28,22 +29,6 @@ pub use environment::{
 };
 use submission::{close_ipc, submit};
 use toolchain::{toolchain_id, version_probe};
-
-/// Short repository display name for activity metadata: the basename of the
-/// Git worktree root containing `start` (walking ancestors, no git process),
-/// else the basename of `start` itself. Never a full path.
-pub(super) fn repo_name_for(start: &Path) -> Option<String> {
-    for ancestor in start.ancestors() {
-        if ancestor.join(".git").exists() {
-            return crate::proto::sanitize_repo_name(
-                ancestor
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned()),
-            );
-        }
-    }
-    crate::proto::sanitize_repo_name(start.file_name().map(|n| n.to_string_lossy().into_owned()))
-}
 
 /// Run one wrapper invocation; the return value is the process exit code.
 pub fn run(rustc: &str, args: &[String]) -> i32 {
@@ -330,17 +315,16 @@ fn adaptive_passthrough(rustc: &str, args: &[String], reason: LocalReason) -> i3
         .unwrap_or_else(|| "local_compiler".to_string());
     let mut id = [0u8; 16];
     rand::fill(&mut id[..]);
+    let repo_name = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| repository::activity_name(&cwd, repository::out_dir_arg(args)));
     if rt
-        .block_on(
-            conn.send(&Message::QueueLocal {
-                job_id: JobId(id),
-                crate_name,
-                reason,
-                repo_name: std::env::current_dir()
-                    .ok()
-                    .and_then(|cwd| repo_name_for(&cwd)),
-            }),
-        )
+        .block_on(conn.send(&Message::QueueLocal {
+            job_id: JobId(id),
+            crate_name,
+            reason,
+            repo_name,
+        }))
         .is_err()
     {
         return passthrough(rustc, args);

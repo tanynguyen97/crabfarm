@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 17;
+pub const PROTO_VERSION: u16 = 18;
 /// Continuous node inactivity required before an automatic desktop update.
 pub const AUTO_UPDATE_IDLE_SECS: u64 = 5 * 60;
 /// Oldest audited peer execution contract (result ownership and diagnostics).
@@ -380,6 +380,8 @@ pub enum Message {
         spec: JobSpec,
         /// Submitter's blob key (encrypts this job's blobs at rest).
         blob_key: [u8; 32],
+        /// Display-only basename of the repository that launched the build.
+        repo_name: Option<String>,
     },
     /// Executor -> submitter: blobs it does not have.
     NeedBlobs {

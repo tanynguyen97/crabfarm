@@ -1,6 +1,60 @@
 use super::*;
 
 #[test]
+fn repo_name_uses_main_checkout_for_linked_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let common = dir.path().join("claude-code-mux/.git");
+    let metadata = common.join("worktrees/temporary-branch");
+    let checkout = dir.path().join("temporary-branch");
+    let member = checkout.join("crates/example");
+    std::fs::create_dir_all(&metadata).unwrap();
+    std::fs::create_dir_all(&member).unwrap();
+    std::fs::write(metadata.join("commondir"), "../..\n").unwrap();
+    std::fs::write(
+        checkout.join(".git"),
+        "gitdir: ../claude-code-mux/.git/worktrees/temporary-branch\n",
+    )
+    .unwrap();
+    std::fs::write(checkout.join("Cargo.toml"), "[workspace]\n").unwrap();
+    assert_eq!(
+        crabfarm_platform::repository::repo_name_for(&member).as_deref(),
+        Some("claude-code-mux")
+    );
+
+    let cargo_home = dir.path().join("cargo-home");
+    let dependency = cargo_home.join("registry/src/mirror/ureq-3.5.2");
+    let output = checkout.join("target/debug/deps");
+    assert_eq!(
+        repository::resolve(&dependency, Some(&output), Some(&cargo_home)).as_deref(),
+        Some("claude-code-mux")
+    );
+    assert_eq!(
+        repository::resolve(&dependency, None, Some(&cargo_home)),
+        None
+    );
+}
+
+#[test]
+fn repo_name_follows_build_output_not_external_dependency_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let build = dir.path().join("crabfarm");
+    let dependency = dir.path().join("external-library");
+    for root in [&build, &dependency] {
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+    }
+    let output = build.join("target/debug/build/dependency/hash/out");
+    assert_eq!(
+        repository::resolve(&dependency, Some(&output), None).as_deref(),
+        Some("crabfarm")
+    );
+    assert_eq!(
+        repository::out_dir_arg(&[format!("--out-dir={}", output.display())]),
+        Some(output.as_path())
+    );
+}
+
+#[test]
 fn adaptive_reason_tracks_real_classifier_rejections() {
     let opts = ClassifyOptions {
         host_triple: "x86_64-pc-windows-msvc",

@@ -505,6 +505,7 @@ async fn compile_timing_local_counts_only_successful_completed_runs() {
             stopped: AtomicBool::new(false),
         };
         let info = SubmitInfo {
+            repo_name: None,
             produces: vec![],
             outputs: Vec::new(),
             externs: vec![],

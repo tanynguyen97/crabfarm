@@ -36,12 +36,12 @@ struct ServingActivity {
 }
 
 impl ServingActivity {
-    fn new(node: &Arc<Node>, submitter: NodeId, spec: &JobSpec) -> Self {
+    fn new(node: &Arc<Node>, submitter: NodeId, spec: &JobSpec, repo_name: Option<String>) -> Self {
         let id = JobId(rand::random());
         lock(&node.activity).push(JobActivity {
             job_id: id,
             crate_name: crate::proto::log_safe(&spec.crate_name),
-            repo_name: crate::proto::repo_name_for_spec(spec),
+            repo_name: crate::proto::sanitize_repo_name(repo_name),
             started_unix_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -104,9 +104,13 @@ impl Node {
         let first = tokio::time::timeout(REQUEST_WAIT, link.recv())
             .await
             .context("no JobRequest after Reserve")?;
-        let (mut spec, blob_key, install) = match first {
-            Some(Message::JobRequest { spec, blob_key }) => (spec, blob_key, true),
-            Some(Message::DiagnosticJob { spec, blob_key }) => (spec, blob_key, false),
+        let (mut spec, blob_key, install, repo_name) = match first {
+            Some(Message::JobRequest {
+                spec,
+                blob_key,
+                repo_name,
+            }) => (spec, blob_key, true, repo_name),
+            Some(Message::DiagnosticJob { spec, blob_key }) => (spec, blob_key, false, None),
             _ => bail!("expected a job request"),
         };
         if !install {
@@ -149,7 +153,7 @@ impl Node {
                     .context("diagnostic requires an installed compiler and target")?,
             )
         };
-        let mut activity = ServingActivity::new(self, submitter, &spec);
+        let mut activity = ServingActivity::new(self, submitter, &spec, repo_name);
         let result = self
             .serve_validated(submitter, link, spec, blob_key, toolchain, &activity)
             .await;

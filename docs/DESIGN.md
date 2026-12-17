@@ -895,8 +895,20 @@ submitted and served jobs, newest first, with repository name, crate name, local
 relative start time, elapsed time and local fallback reason. The repository
 name is a short display basename only (protocol 16 `JobActivity.repo_name`,
 sanitized to one path component of at most 64 characters, never a full
-path); it is derived by the wrapper from the Git worktree root containing
-the invocation, and jobs without one show `-`.
+path). `crabfarm cargo` sets the initiating repository label for its Cargo
+process, even when the output directory is shared or external. In standalone
+wrapper mode, the wrapper looks for a Cargo manifest above the compiler output
+directory to identify the workspace that started the build, even for
+dependencies. For linked Git worktrees it uses the primary checkout's name,
+not the worktree directory. When the output directory does not identify a
+workspace, it falls back to the compiler's checkout or package directory,
+but does not use the names of crates in Cargo's registry or Git cache. Set
+`CRABFARM_REPO_NAME` in the build environment to label builds whose shared or
+external output directories do not identify the initiating repository.
+Protocol 18 carries the sanitized label in `JobRequest` as display metadata
+only; it does not affect compiler arguments or cache keys. Older peers can
+still execute jobs, but do not send or receive this label. Jobs with no label
+show `-`, and previously recorded activity is not relabeled.
 Both local and farm cache replays show destination `Cache` while running and after
 wrapper acceptance marks them succeeded. A rejected replay followed by a local
 retry shows `Local` and its retry reason; an unusable replay returns to queued
@@ -1607,9 +1619,9 @@ Protocol 8 adds the reason to `QueueLocal` and appends the new `LocalReason`
 variants; existing message discriminants and existing reason encodings stay
 stable. Wrappers and nodes must use matching protocol versions; a mismatched node
 rejects IPC and the wrapper retains direct local fallback. Read-only management
-observers may query protocol-7 through -16 nodes from protocol 17: `FarmStatus` and
+observers may query protocol-7 through -17 nodes from protocol 18: `FarmStatus` and
 existing `RecentActivity` records retain their protocol-7 encodings, including all old local
-reasons; protocol-17 observers decode the pre-16 activity layout and see no
+reasons; protocol-18 observers decode the pre-16 activity layout and see no
 repository name for those records. After the exact authenticated rejection from one of those versions, the observer
 reconnects with the same owner-only token and that older protocol. Its connection is
 private and exposes only status/activity queries; submissions, node controls,
@@ -1672,7 +1684,7 @@ during shutdown. A dead/missing node retains ordinary direct fallback rather
 than preventing compilation entirely. Separate data homes have separate queues;
 use one home for shared admission.
 
-The current `PROTO_VERSION` is 17 (larger Remote Build artifact responses).
+The current `PROTO_VERSION` is 18 (build repository labels on served jobs).
 The join-code history above describes the wire features through version 16.
 
 ## 5. Classifying a rustc invocation (wrapper)

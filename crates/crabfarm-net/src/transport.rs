@@ -52,7 +52,7 @@ fn encode_peer_frame(message: &Message, protocol: u16) -> anyhow::Result<Vec<u8>
     }
     if protocol < 15 {
         let job = match message {
-            Message::JobRequest { spec, blob_key } => Some((9u8, spec, blob_key)),
+            Message::JobRequest { spec, blob_key, .. } => Some((9u8, spec, blob_key)),
             Message::DiagnosticJob { spec, blob_key } => Some((48u8, spec, blob_key)),
             _ => None,
         };
@@ -62,6 +62,11 @@ fn encode_peer_frame(message: &Message, protocol: u16) -> anyhow::Result<Vec<u8>
                 .context("peer protocol cannot preserve the required link environment binding")?;
             return postcard::to_stdvec(&(tag, legacy, key)).context("encode legacy job");
         }
+    }
+    if protocol < 18
+        && let Message::JobRequest { spec, blob_key, .. } = message
+    {
+        return postcard::to_stdvec(&(9u8, spec, blob_key)).context("encode pre-18 job");
     }
     postcard::to_stdvec(message).context("encode frame")
 }
@@ -94,12 +99,21 @@ fn decode_peer_frame(body: &[u8], protocol: u16) -> anyhow::Result<Message> {
             Message::JobRequest {
                 spec: spec.into(),
                 blob_key,
+                repo_name: None,
             }
         } else {
             Message::DiagnosticJob {
                 spec: spec.into(),
                 blob_key,
             }
+        });
+    }
+    if protocol < 18 && body.first() == Some(&9) {
+        let (_, spec, blob_key): (u8, _, _) = decode_exact(body).context("decode pre-18 job")?;
+        return Ok(Message::JobRequest {
+            spec,
+            blob_key,
+            repo_name: None,
         });
     }
     decode_exact(body).context("decode frame")

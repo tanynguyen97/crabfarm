@@ -5,6 +5,7 @@ use crate::config::{self, Config};
 #[cfg(test)]
 use crate::ipc;
 use crate::proto::Message;
+use crabfarm_platform::repository::{REPO_NAME_ENV, repo_name_for};
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -420,6 +421,12 @@ pub fn run_os(raw_args: &[OsString]) -> i32 {
     cargo.env_remove("CRABFARM_REAL_CARGO");
     cargo.env("CRABFARM_BUILD_REPORT", if report { "1" } else { "0" });
     cargo.args(&cargo_args).env("RUSTC_WRAPPER", &exe);
+    if std::env::var_os(REPO_NAME_ENV).is_none()
+        && let Some(root) = crate::route::target_dir(&cwd, raw_args)
+        && let Some(name) = repo_name_for(&root)
+    {
+        cargo.env(REPO_NAME_ENV, name);
+    }
     // A wrapper that was in place before (sccache, ...) keeps working for the
     // runs that happen on this machine (CF-19).
     if let Some(inner) = find_inner_wrapper(

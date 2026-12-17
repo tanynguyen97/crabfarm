@@ -1,6 +1,6 @@
 //! Record a supported incremental library while keeping the compiler local.
 
-use super::{close_ipc, local_command_with_policy, repo_name_for};
+use super::{close_ipc, local_command_with_policy, repository};
 use crate::proto::{ClientPath, JobId, Message};
 use crate::rustc_args::{self, ClassifyOptions};
 use crate::transport::FramedConn;
@@ -49,7 +49,7 @@ pub(super) fn track(
                 crate_name: plan.crate_name,
                 produces: plan.produces.clone(),
                 externs: plan.externs,
-                repo_name: repo_name_for(opts.cwd),
+                repo_name: repository::activity_name(opts.cwd, repository::out_dir_arg(expanded)),
             }),
         )
         .await

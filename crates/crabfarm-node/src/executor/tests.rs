@@ -295,6 +295,7 @@ async fn served_activity_records_upload_and_disconnect() {
         .send(&Message::JobRequest {
             spec,
             blob_key: [7; 32],
+            repo_name: Some(" claude-code-mux ".into()),
         })
         .await
         .unwrap();
@@ -306,6 +307,7 @@ async fn served_activity_records_upload_and_disconnect() {
     let jobs = lock(&fixture.node.activity).snapshot();
     assert_eq!(jobs.len(), 1, "serving jobs must have retained metadata");
     assert_eq!(jobs[0].crate_name, "x");
+    assert_eq!(jobs[0].repo_name.as_deref(), Some("claude-code-mux"));
     assert_eq!(jobs[0].state, JobState::Queued);
     assert_eq!(
         jobs[0].destination,
@@ -317,6 +319,7 @@ async fn served_activity_records_upload_and_disconnect() {
         .unwrap()
         .unwrap();
     let jobs = lock(&fixture.node.activity).snapshot();
+    assert_eq!(jobs[0].repo_name.as_deref(), Some("claude-code-mux"));
     assert_eq!(jobs[0].state, JobState::Disconnected);
 }
 
@@ -330,6 +333,7 @@ async fn served_activity_finishes_on_shutdown_and_ignores_invalid_requests() {
         .send(&Message::JobRequest {
             spec,
             blob_key: [7; 32],
+            repo_name: None,
         })
         .await
         .unwrap();
@@ -349,6 +353,7 @@ async fn served_activity_finishes_on_shutdown_and_ignores_invalid_requests() {
         .send(&Message::JobRequest {
             spec,
             blob_key: [7; 32],
+            repo_name: Some("bad/path".into()),
         })
         .await
         .unwrap();
@@ -360,6 +365,7 @@ async fn served_activity_finishes_on_shutdown_and_ignores_invalid_requests() {
         .await
         .unwrap();
     assert!(task.await.unwrap().is_none());
+    assert_eq!(lock(&fixture.node.activity).snapshot()[0].repo_name, None);
     assert_eq!(
         lock(&fixture.node.activity).snapshot()[0].state,
         JobState::Disconnected
@@ -409,6 +415,7 @@ async fn served_activity_and_compile_timing_retain_only_successful_results() {
             .send(&Message::JobRequest {
                 spec,
                 blob_key: [7; 32],
+                repo_name: None,
             })
             .await
             .unwrap();

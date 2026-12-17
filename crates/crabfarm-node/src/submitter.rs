@@ -35,6 +35,7 @@ const RETRY_WAIT: Duration = Duration::from_secs(60);
 
 /// Everything `Submit` carries besides the spec.
 pub struct SubmitInfo {
+    pub repo_name: Option<String>,
     pub produces: Vec<ClientPath>,
     pub outputs: Vec<ClientPath>,
     pub externs: Vec<ClientPath>,
@@ -252,6 +253,7 @@ impl Node {
                 repo_name,
             } => {
                 let info = SubmitInfo {
+                    repo_name: crate::proto::sanitize_repo_name(repo_name),
                     produces,
                     outputs,
                     externs,
@@ -274,8 +276,7 @@ impl Node {
                 lock(&self.activity).push(crate::proto::JobActivity {
                     job_id: spec.job_id,
                     crate_name: crate::proto::log_safe(&spec.crate_name),
-                    repo_name: crate::proto::sanitize_repo_name(repo_name)
-                        .or_else(|| crate::proto::repo_name_for_spec(&spec)),
+                    repo_name: info.repo_name.clone(),
                     started_unix_ms: std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()

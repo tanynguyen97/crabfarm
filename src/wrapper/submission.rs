@@ -158,7 +158,7 @@ pub(super) fn submit(
         search_dirs: cand.search_dirs.clone(),
         link_libs: cand.link_libs.clone(),
         force_local,
-        repo_name: super::repo_name_for(cwd),
+        repo_name: super::repository::activity_name(cwd, Some(&cand.out_dir.to_local())),
     };
     if let Some(value) = std::env::var_os("CRABFARM_COORDINATOR_BUILD") {
         let Some(id) = value.to_str().and_then(|s| s.parse().ok()) else {

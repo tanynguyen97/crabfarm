@@ -412,6 +412,7 @@ impl Node {
         let context = PreparationContext::from_node(self, &spec);
         let spec_for_build = spec.clone();
         let info_for_build = SubmitInfo {
+            repo_name: None,
             produces: Vec::new(),
             outputs: Vec::new(),
             externs: info.externs.clone(),

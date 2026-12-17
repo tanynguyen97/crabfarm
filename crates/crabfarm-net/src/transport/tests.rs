@@ -21,6 +21,7 @@ fn audited_jobs_use_the_exact_legacy_layout_in_both_directions() {
                 Message::JobRequest {
                     spec,
                     blob_key: [7; 32],
+                    repo_name: None,
                 }
             } else {
                 Message::DiagnosticJob {
@@ -48,6 +49,31 @@ fn audited_jobs_use_the_exact_legacy_layout_in_both_directions() {
             assert_eq!(decode_peer_frame(&current, PROTO_VERSION).unwrap(), linked);
         }
     }
+}
+
+#[test]
+fn only_protocol_18_carries_the_build_repository() {
+    let spec = JobSpec::from(postcard::from_bytes::<LegacyJobSpec>(&legacy_spec_bytes()).unwrap());
+    let blob_key = [7; 32];
+    let legacy = Message::JobRequest {
+        spec: spec.clone(),
+        blob_key,
+        repo_name: None,
+    };
+    let named = Message::JobRequest {
+        spec: spec.clone(),
+        blob_key,
+        repo_name: Some("crabfarm".into()),
+    };
+    for protocol in 12..18 {
+        let bytes = encode_peer_frame(&named, protocol).unwrap();
+        if protocol >= 15 {
+            assert_eq!(bytes, postcard::to_stdvec(&(9u8, &spec, blob_key)).unwrap());
+        }
+        assert_eq!(decode_peer_frame(&bytes, protocol).unwrap(), legacy);
+    }
+    let bytes = encode_peer_frame(&named, 18).unwrap();
+    assert_eq!(decode_peer_frame(&bytes, 18).unwrap(), named);
 }
 
 #[test]

@@ -118,6 +118,7 @@ async fn diagnostic_delivery_failure_is_not_a_completed_result() {
         link_profile: None,
     };
     let info = SubmitInfo {
+        repo_name: None,
         produces: vec![],
         outputs: Vec::new(),
         externs: vec![],
@@ -189,6 +190,7 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
             link_profile: None,
         };
         let info = SubmitInfo {
+            repo_name: Some("crabfarm".into()),
             produces: vec![],
             outputs: Vec::new(),
             externs: vec![],
@@ -217,7 +219,7 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
             if !cache {
                 assert!(matches!(
                     peer.recv().await.unwrap(),
-                    Some(Message::JobRequest { .. })
+                    Some(Message::JobRequest { repo_name: Some(name), .. }) if name == "crabfarm"
                 ));
             }
             if started {
@@ -385,6 +387,7 @@ async fn executable_contract_rejects_incomplete_duplicate_and_companion_results(
             link_profile: Some(BlobHash([0; 32])),
         };
         let info = SubmitInfo {
+            repo_name: None,
             produces: vec![],
             outputs: candidate.artifacts.required.clone(),
             externs: vec![],

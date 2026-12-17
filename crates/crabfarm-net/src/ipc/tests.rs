@@ -198,7 +198,7 @@ async fn observer_does_not_downgrade_unknown_versions_or_refusals() {
 
 #[tokio::test]
 async fn observer_reuses_older_connections_then_rediscovers_a_current_node() {
-    for older in 7..=16 {
+    for older in 7..=17 {
         let d = tempfile::tempdir().unwrap();
         let (listener, token) = bind(d.path()).await.unwrap();
         let server = tokio::spawn(async move {

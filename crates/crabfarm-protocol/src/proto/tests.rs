@@ -58,7 +58,8 @@ fn debug_redacts_secrets_and_keeps_the_rest_readable() {
         "{:?}",
         Message::JobRequest {
             spec,
-            blob_key: key
+            blob_key: key,
+            repo_name: None,
         }
     );
     assert!(

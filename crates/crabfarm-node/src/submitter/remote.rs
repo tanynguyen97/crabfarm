@@ -231,6 +231,7 @@ impl Node {
                 link.send(Message::JobRequest {
                     spec: spec.clone(),
                     blob_key: self.id.blob_key,
+                    repo_name: info.repo_name.clone(),
                 })
                 .await?
             }
