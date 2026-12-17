@@ -276,30 +276,32 @@ pub fn status(home: &Path, cwd: &Path) -> Status {
 pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
     let crabfarm = crabfarm.canonicalize()?;
     anyhow::ensure!(crabfarm.is_file(), "Crabfarm executable unavailable");
-    // Keep the proxy's filename: on Unix Cargo may be a symlink to rustup,
-    // whose dispatch depends on argv[0] being `cargo`, not `rustup`.
-    let cargo = std::env::current_dir()?.join(real_cargo(home)?);
     let dir = shim_dir(home);
     let shim = dir.join(cargo_name());
     anyhow::ensure!(
         !shim.is_symlink() && !dir.join("install.json").is_symlink(),
         "refusing symlinked dispatcher files"
     );
-    anyhow::ensure!(!same(&cargo, &shim), "refusing recursive Cargo routing");
     std::fs::create_dir_all(&dir)?;
-    if shim.exists() {
-        anyhow::ensure!(
-            load_install(home).is_ok(),
-            "unrecognized cargo dispatcher; not overwriting it"
-        );
-    }
+    let _lock = lock_dispatcher(&dir)?;
+    // Keep the proxy's filename: on Unix Cargo may be a symlink to rustup,
+    // whose dispatch depends on argv[0] being `cargo`, not `rustup`.
+    let cargo = std::env::current_dir()?.join(real_cargo(home)?);
+    anyhow::ensure!(!same(&cargo, &shim), "refusing recursive Cargo routing");
+    let legacy = if shim.exists() {
+        !load_install(home)
+            .context("unrecognized cargo dispatcher; not overwriting it")?
+            .remote_build
+    } else {
+        false
+    };
     anyhow::ensure!(
         !same(&crabfarm, &shim),
         "install routing from the Crabfarm CLI, not its dispatcher"
     );
     // Publish a complete executable, never truncate an existing working dispatcher.
     let temporary = dir.join(format!("cargo-{:032x}.tmp", rand::random::<u128>()));
-    let publish = (|| -> std::io::Result<()> {
+    let publish = (|| -> anyhow::Result<()> {
         let mut source = std::fs::File::open(&crabfarm)?;
         let mut dest = std::fs::OpenOptions::new()
             .write(true)
@@ -309,11 +311,11 @@ pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
         dest.sync_all()?;
         drop(dest);
         std::fs::set_permissions(&temporary, std::fs::metadata(&crabfarm)?.permissions())?;
-        std::fs::rename(&temporary, &shim)
+        publish_dispatcher(&temporary, &shim, legacy)
     })();
     if let Err(error) = publish {
         let _ = std::fs::remove_file(&temporary);
-        return Err(error.into());
+        return Err(error);
     }
     write_setting(
         &dir.join("install.json"),
@@ -338,8 +340,61 @@ pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
     }
 }
 
+/// Safe to display in the UI; do not show the underlying filesystem error there.
+#[derive(Debug)]
+pub struct DispatcherReplaceBlocked(std::io::Error);
+
+impl std::fmt::Display for DispatcherReplaceBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Windows could not replace the Cargo dispatcher. Wait for running Cargo commands to finish, then retry. If none are running, check that the dispatcher folder is writable.")
+    }
+}
+
+impl std::error::Error for DispatcherReplaceBlocked {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+fn lock_dispatcher(dir: &Path) -> anyhow::Result<std::fs::File> {
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("installer.lock"))?;
+    lock.try_lock()
+        .context("another Cargo dispatcher update is in progress")?;
+    Ok(lock)
+}
+
+fn publish_dispatcher(staged: &Path, shim: &Path, legacy: bool) -> anyhow::Result<()> {
+    match std::fs::rename(staged, shim) {
+        Ok(()) => Ok(()),
+        Err(error) if cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)) => {
+            if !legacy {
+                return Err(DispatcherReplaceBlocked(error).into());
+            }
+            // Windows can rename a running executable but cannot replace it in one
+            // operation. Allow the legacy migration only: a Remote Build-capable
+            // shim must never disappear from PATH, even during an update.
+            let aside = shim.with_extension(format!("old-{:032x}", rand::random::<u128>()));
+            std::fs::rename(shim, &aside).map_err(DispatcherReplaceBlocked)?;
+            if let Err(error) = std::fs::rename(staged, shim) {
+                std::fs::rename(&aside, shim).with_context(|| {
+                    format!("restore original Cargo dispatcher from {}", aside.display())
+                })?;
+                return Err(DispatcherReplaceBlocked(error).into());
+            }
+            let _ = std::fs::remove_file(aside);
+            Ok(())
+        }
+        Err(error) => Err(error).context("publish Cargo dispatcher"),
+    }
+}
+
 pub fn uninstall(home: &Path) -> anyhow::Result<String> {
     let dir = shim_dir(home);
+    let _lock = dir.is_dir().then(|| lock_dispatcher(&dir)).transpose()?;
     let shim = dir.join(cargo_name());
     if shim.exists() {
         load_install(home).context("unrecognized dispatcher; not removing it")?;

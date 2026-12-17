@@ -573,6 +573,10 @@ impl State {
                     self.set_message(message, now);
                     self.routing_pending = self.routing_repository.is_some();
                 }
+                Ok(Reply::RouteDispatcherBlocked(message)) => {
+                    self.dispatcher_message.clone_from(&message);
+                    self.set_error_message(message, now);
+                }
                 Ok(Reply::Snapshot(s)) => {
                     let try_start = self.auto_start_node && !self.busy && self.dialog.is_none();
                     if try_start {

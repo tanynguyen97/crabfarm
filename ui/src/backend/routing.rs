@@ -10,7 +10,13 @@ pub(super) fn enable(dir: &Path, path: &Path, enabled: bool) -> anyhow::Result<R
 pub(super) fn install(dir: &Path, enabled: bool) -> anyhow::Result<Reply> {
     let message = if enabled {
         let cli = super::cli_executable()?;
-        crabfarm::route::install(dir, &cli)?
+        match crabfarm::route::install(dir, &cli) {
+            Ok(message) => message,
+            Err(error) if error.is::<crabfarm::route::DispatcherReplaceBlocked>() => {
+                return Ok(Reply::RouteDispatcherBlocked(error.to_string()));
+            }
+            Err(error) => return Err(error),
+        }
     } else {
         crabfarm::route::uninstall(dir)?
     };

@@ -1,4 +1,32 @@
 use super::*;
+
+#[cfg(windows)]
+#[test]
+fn running_legacy_dispatcher_can_be_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let shim = temp.path().join(cargo_name());
+    let staged = temp.path().join("staged.tmp");
+    let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/PING.EXE");
+    std::fs::copy(ping, &shim).unwrap();
+    std::fs::write(&staged, b"new").unwrap();
+    let mut child = Command::new(&shim)
+        .args(["127.0.0.1", "-n", "15"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let modern_result = publish_dispatcher(&staged, &shim, false);
+    let modern_shim_preserved = shim.is_file() && staged.is_file();
+    let result = publish_dispatcher(&staged, &shim, true);
+    let still_running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(still_running);
+    assert!(modern_result.unwrap_err().is::<DispatcherReplaceBlocked>());
+    assert!(modern_shim_preserved);
+    result.unwrap();
+    assert_eq!(std::fs::read(&shim).unwrap(), b"new");
+}
+
 #[test]
 fn directory_is_not_a_manifest_target() {
     let temp = tempfile::tempdir().unwrap();
