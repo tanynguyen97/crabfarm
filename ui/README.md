@@ -71,7 +71,8 @@ of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
 claimed without native profiling.
 
-The **Repositories** tab lists remembered repositories together. Expand **Actions** on a row for its
+The **Repositories** tab lists remembered repositories together. Click **Remote Build…**
+on a saved repository to open setup directly. Expand **Actions** on a row for its
 **Enable repository…** / **Disable repository…**, **Check only**, **Set up & repair**,
 **Test repository…** and **Test demo worktree…** buttons. Actions use that row's
 path directly, without a Select repository button or Selected badge. Routing
@@ -94,9 +95,9 @@ live in the visible **Cargo dispatcher** section in Machine setup, with their
 existing confirmations and an explanation of their machine-wide scope.
 
 **Build placement (rustc wrapper)** schedules eligible compiler jobs. It does
-not choose how a repository dispatches Cargo. **Repository Cargo dispatch** shows
+not choose how a repository dispatches Cargo. **Repositories** shows
 Not routed, Wrapper routing, or Remote Build and the saved coordinator. For
-Remote Build, choose a known peer, run **Check coordinator** to verify admission,
+Remote Build, choose a coordinator to automatically verify admission,
 toolchain and profile, then **Apply Remote Build route**. Refused checks show
 the coordinator's reason. The check sends no
 workspace files and does not guarantee future availability. The route covers all

@@ -196,6 +196,23 @@ fn filtered_repository_actions_keep_their_inventory_index() {
     )));
     assert!(!page_text(&ui).contains("hidden-folder"));
     assert!(page_text(&ui).contains("visible-folder"));
+    let remote = ui
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Buttons(actions) => actions.iter().find_map(|(label, action, enabled)| {
+                (*label == "Remote Build…" && *enabled).then_some(*action)
+            }),
+            _ => None,
+        })
+        .expect("Remote Build must be visible without expanding Actions");
+    let _ = ui.update(Message::Act(remote));
+    assert!(ui.project.ends_with("visible-folder"));
+    assert!(ui.state.routing_loading());
+    assert!(
+        requests.try_recv().is_err(),
+        "no diagnostics or route writes"
+    );
     let (action, _) = repository_row_action(&ui, 1, "Check only");
     let _ = ui.update(Message::Act(action));
     assert!(
@@ -2576,14 +2593,14 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
         }
     }));
     let _ = ui.update(Message::Act(Action::SelectCoordinator(peer)));
+    assert!(
+        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == peer),
+        "choosing a coordinator should check it automatically"
+    );
     let _ = ui.update(Message::Act(Action::RouteRemote));
     assert!(
         requests.try_recv().is_err(),
         "unchecked coordinator must not be saved"
-    );
-    let _ = ui.update(Message::Act(Action::CheckCoordinator));
-    assert!(
-        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == peer)
     );
     replies
         .send(Ok(backend::Reply::CoordinatorChecked {
@@ -2643,13 +2660,12 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
         None,
     ));
     let _ = ui.update(Message::Act(Action::SelectCoordinator(other)));
-    assert!(!page_text(&ui).contains("verified Cargo profile 3"));
-    let _ = ui.update(Message::Act(Action::RouteRemote));
-    assert!(requests.try_recv().is_err());
-    let _ = ui.update(Message::Act(Action::CheckCoordinator));
     assert!(
         matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == other)
     );
+    assert!(!page_text(&ui).contains("verified Cargo profile 3"));
+    let _ = ui.update(Message::Act(Action::RouteRemote));
+    assert!(requests.try_recv().is_err());
 
     // Changing worktrees while the check is in flight discards its reply.
     ui.project = "linked-worktree".into();
@@ -2670,7 +2686,6 @@ fn repository_offers_remote_build_separately_from_wrapper_routing() {
         .unwrap();
     let _ = ui.update(Message::Tick);
     let _ = ui.update(Message::Act(Action::SelectCoordinator(peer)));
-    let _ = ui.update(Message::Act(Action::CheckCoordinator));
     assert!(
         matches!(requests.try_recv(), Ok(Request::CheckCoordinator { path, peer: id }) if id == peer && path.ends_with("linked-worktree"))
     );

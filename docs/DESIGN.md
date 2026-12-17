@@ -515,7 +515,12 @@ repositories can be filtered by registration or availability. Unavailable paths
 retain their enabled/disabled status, and filtered actions use the original
 inventory index. One shared list shows selectable names and absolute paths,
 availability/routing badges and per-repository probe results. Actions expands
-one row at a time, tracked by path across refreshes. Each row offers
+one row at a time, tracked by path across refreshes. Each available row also
+offers **Remote Build…** outside Actions. It loads that path's routing status
+and scrolls to the setup controls without running diagnostics or changing the route.
+Choosing a coordinator starts the read-only check automatically. A failed check
+can be retried; only an explicit **Apply Remote Build route** after a successful
+check for the current worktree, peer and profile saves the change. Each row offers
 Enable/Disable repository (with confirmation), Check only, Set up & repair and
 both compile-test actions directly; there is no Select repository button or
 Selected badge. Row actions bind the shared repository context to that row's

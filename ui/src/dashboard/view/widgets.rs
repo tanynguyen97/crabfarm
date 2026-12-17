@@ -50,7 +50,7 @@ impl Dashboard {
             {
                 section = section.push(super::activity_table::pass_wheel(rows));
             }
-            if matches!(block, Block::Buttons(actions) if matches!(actions.first(), Some((_,Action::Repository(..),_))))
+            if matches!(block, Block::Buttons(actions) if matches!(actions.first(), Some((_,Action::Repository(_, super::super::RepositoryAction::RouteEnable(_)),_))))
                 && !repository_open
             {
                 continue;
@@ -366,6 +366,7 @@ impl Dashboard {
                             | Action::ApplyCapacity
                             | Action::ApplyCacheSettings
                             | Action::ApplyRemoteBuildSettings
+                            | Action::RouteRemote
                             | Action::RouteEnable(true)
                             | Action::Repository(
                                 _,
@@ -544,7 +545,7 @@ impl Dashboard {
                     widget::pick_list(options, selected, |peer| {
                         Message::Act(Action::SelectCoordinator(peer.id))
                     })
-                    .placeholder("Choose a farm peer")
+                    .placeholder("Choose a coordinator to check")
                     .text_size(style::BODY_SIZE)
                     .font(style::BODY)
                     .padding([10, 12])

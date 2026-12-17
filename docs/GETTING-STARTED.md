@@ -141,8 +141,9 @@ and click **Apply**. Changes apply live on a running node. Enable hosting only
 for trusted farm members: their builds can run code as the node's OS account.
 The same switch permits retained workspaces, crates.io downloads and worker
 delegation when the client's workspace approval and coordinator prerequisites allow them.
-On the sending machine, choose the peer under **Repositories**, use **Check
-coordinator**, then **Apply Remote Build route** after the check succeeds. A
+On the sending machine, open **Repositories** and click **Remote Build…** beside
+the saved repository, or choose a folder. Pick a coordinator to check it automatically,
+then click **Apply Remote Build route** after the check succeeds. A
 refused check shows the coordinator's reason. The route applies to all linked worktrees on this machine, but each
 needs its own workspace approval before it can build. If the coordinator fails,
 the command fails instead of rebuilding locally. See the

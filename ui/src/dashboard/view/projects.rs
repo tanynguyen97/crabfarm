@@ -94,11 +94,6 @@ impl Dashboard {
     pub(in crate::dashboard) fn compose_projects(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let enabled = !s.busy;
-        heading(b, "Repository Cargo dispatch");
-        note(
-            b,
-            "Choose what Cargo does in this repository. Build placement never selects a Remote Build coordinator.",
-        );
         heading(b, "Choose a repository");
         b.push(Block::Input(Input::Project, "Repository or worktree path"));
         buttons(
@@ -112,19 +107,12 @@ impl Dashboard {
                 ),
             ],
         );
-        note(
-            b,
-            "Choose a trusted Git folder or paste its path. Checking saves it here without changing project files.",
-        );
-        if self.selected_repository().is_some() {
-            buttons(b, vec![("Set up & repair", Action::Maintenance, enabled)]);
+        if self.selected_repository().is_none() {
             note(
                 b,
-                "Repair enables this repository and all its worktrees and installs a missing dispatcher, updating user PATH on Windows. Only repair trusted folders.",
+                "Choose a trusted Git folder or use Remote Build… on a saved repository below.",
             );
-            if self.checked_row.is_none() {
-                self.compose_check_results(b, true);
-            }
+        } else {
             match &s.routing {
                 Some(route) if route.common_dir.is_some() => {
                     note(
@@ -134,6 +122,15 @@ impl Dashboard {
                             route_label(route.registered, route.coordinator.as_deref())
                         ),
                     );
+                    heading(b, "Remote Build");
+                    if let Some(peer) = &route.coordinator {
+                        note(
+                            b,
+                            format!("Saved coordinator: {}", self.coordinator_name(peer)),
+                        );
+                    }
+                    self.compose_remote_build(b, route);
+                    heading(b, "Repository routing & repair");
                     if route.registered {
                         note(
                             b,
@@ -154,7 +151,7 @@ impl Dashboard {
                             if s.enabling_routing {
                                 "Enabling repository…"
                             } else if route.coordinator.is_some() && route.registered {
-                                "Disable Remote Build."
+                                "Disable Remote Build…"
                             } else if route.registered {
                                 "Disable repository…"
                             } else {
@@ -178,20 +175,6 @@ impl Dashboard {
                             "Repository registration is saved separately from dispatcher readiness. Use Set up & repair to repair setup; registration does not override a routing bypass.",
                         );
                     }
-                    heading(b, "Remote Build");
-                    if let Some(peer) = &route.coordinator {
-                        note(
-                            b,
-                            format!("Saved coordinator: {}", self.coordinator_name(peer)),
-                        );
-                    }
-                    if !route.remote_capable {
-                        note(
-                            b,
-                            "Install or refresh the dispatcher in Set up & repair before enabling Remote Build.",
-                        );
-                    }
-                    self.compose_remote_build(b, route);
                 }
                 Some(_) => note(
                     b,
@@ -206,6 +189,14 @@ impl Dashboard {
                     },
                 ),
             }
+            buttons(b, vec![("Set up & repair", Action::Maintenance, enabled)]);
+            note(
+                b,
+                "Repair enables this repository and all its worktrees and installs a missing dispatcher, updating user PATH on Windows. Only repair trusted folders.",
+            );
+            if self.checked_row.is_none() {
+                self.compose_check_results(b, true);
+            }
         }
         self.compose_inventory(b);
     }
@@ -213,24 +204,18 @@ impl Dashboard {
     fn compose_remote_build(&self, b: &mut Vec<Block>, route: &crabfarm::route::Status) {
         note(
             b,
-            "One coordinator runs whole Cargo builds for this repository and all current and future worktrees on this machine. No local fallback. Each worktree needs its own approved [[remote_workspaces]] entry and explicit file list.",
+            "One machine runs Cargo builds for all worktrees of this repository. No local fallback. Each worktree needs separate approval.",
         );
-        note(
-            b,
-            "Supports build (b), check (c), test (t) and clippy with --release (-r), --bin NAME and --message-format=json. Informational commands and clean stay local. Unsupported commands and coordinator failures fail without local fallback.",
-        );
-        note(b, match route.approval {
-            Approval::Approved(profile) => format!("Selected worktree: approved in config.toml ({})", profile.label()),
-            Approval::NotApproved => "Selected worktree: not approved. Add a [[remote_workspaces]] entry with its root and explicit files to this machine’s config.toml before building.".into(),
-            Approval::Unavailable => "Selected worktree: could not verify approval. Check the path, protected paths and workspace settings in config.toml.".into(),
-        });
         let (release, triple) = remote_build::CARGO_TOOLCHAIN;
-        note(
-            b,
-            format!("Requires Windows x64 MSVC and coordinator Rust {release} ({triple})."),
-        );
         if !remote_build::supported_host() {
             note(b, "Remote Build is not supported from this machine.");
+            return;
+        }
+        if route.approval == Approval::Unavailable {
+            note(
+                b,
+                "Could not verify worktree approval. Check the path and workspace settings in config.toml, then refresh.",
+            );
             return;
         }
         let peers = self.coordinator_peers();
@@ -241,11 +226,16 @@ impl Dashboard {
             );
             return;
         }
-        b.push(Block::CoordinatorPicker(peers));
         note(
             b,
-            "The check sends no workspace files, saves nothing and reserves no capacity. Applying changes the route for all worktrees but approves none.",
+            "Choose a coordinator to check it automatically. The check sends no workspace files and saves nothing.",
         );
+        b.push(Block::CoordinatorPicker(peers));
+        note(b, match route.approval {
+            Approval::Approved(profile) => format!("Selected worktree: approved in config.toml ({})", profile.label()),
+            Approval::NotApproved => "Selected worktree: not approved. Add a [[remote_workspaces]] entry with its root and explicit files to this machine’s config.toml before building.".into(),
+            Approval::Unavailable => "Selected worktree: could not verify approval. Check the path, protected paths and workspace settings in config.toml.".into(),
+        });
         let target = self.coordinator_target();
         let check = self
             .state
@@ -267,25 +257,32 @@ impl Dashboard {
             });
         }
         let enabled = !self.state.busy;
-        buttons(
-            b,
-            vec![
-                (
-                    "Check coordinator",
-                    Action::CheckCoordinator,
-                    enabled && target.is_some(),
-                ),
-                (
-                    "Apply Remote Build route",
-                    Action::RouteRemote,
-                    enabled
-                        && route.remote_capable
-                        && target.is_some_and(|(_, _, profile)| {
-                            check == Some(&CoordinatorCheck::Ready(profile))
-                        }),
-                ),
-            ],
-        );
+        let ready = target
+            .as_ref()
+            .is_some_and(|(_, _, profile)| check == Some(&CoordinatorCheck::Ready(*profile)));
+        if !route.remote_capable {
+            note(
+                b,
+                "Use Set up & repair below to update the dispatcher before applying.",
+            );
+        }
+        let mut actions = vec![(
+            "Apply Remote Build route",
+            Action::RouteRemote,
+            enabled && route.remote_capable && ready,
+        )];
+        if target.is_some() && enabled {
+            actions.push((
+                if check.is_some() && !ready {
+                    "Retry check"
+                } else {
+                    "Check again"
+                },
+                Action::CheckCoordinator,
+                true,
+            ));
+        }
+        buttons(b, actions);
     }
 
     fn compose_check_results(&self, b: &mut Vec<Block>, repository: bool) {
@@ -475,6 +472,14 @@ impl Dashboard {
             }
             let readable = display_path(&repository.path);
             note(b, &readable);
+            buttons(
+                b,
+                vec![(
+                    "Remote Build…",
+                    Action::Repository(index, RepositoryAction::RemoteBuild),
+                    enabled && repository.available,
+                )],
+            );
             if !repository.available {
                 note(
                     b,

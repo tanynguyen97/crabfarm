@@ -102,6 +102,7 @@ pub(super) enum Action {
 
 #[derive(Clone, Copy)]
 pub(super) enum RepositoryAction {
+    RemoteBuild,
     RouteEnable(bool),
     Diagnostics,
     Maintenance,
@@ -1152,6 +1153,7 @@ impl Dashboard {
                 {
                     self.state.coordinator = Some(peer);
                     self.state.coordinator_check = None;
+                    return self.act(Action::CheckCoordinator);
                 }
             }
             Action::CheckCoordinator => {
@@ -1273,6 +1275,11 @@ impl Dashboard {
                     self.state.select_repository(Some(path.clone()));
                     self.checked_row = Some(path.clone());
                     match operation {
+                        RepositoryAction::RemoteBuild => {
+                            self.checked_row = None;
+                            self.expanded_repository = None;
+                            return Self::scroll_page_to_top();
+                        }
                         RepositoryAction::RouteEnable(enabled) => {
                             return self.act(Action::RouteEnable(enabled));
                         }
