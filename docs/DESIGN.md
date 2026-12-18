@@ -1172,6 +1172,9 @@ the UI, so Cargo setup and maintenance have their required executables.
 Settings shows a **Startup at sign-in** checkbox reflecting the reported startup
 state. Toggling opens a confirmation dialog before changing the entry; canceling
 leaves the checkbox unchanged, and it updates after the worker confirms success.
+When enabled on Windows, the sign-in registration starts both `crabfarmd` and
+the companion `crabfarm-ui` in the system tray; enabling it also starts both
+processes immediately.
 The confirmed UI action manages per-user sign-in startup for the selected data home. On Windows, disabling removes the Crabfarm Run entry even if it points
 at another install; CLI `service uninstall` and installer cleanup retain their
 install-ownership guard. On macOS and Linux, disabling startup also stops the

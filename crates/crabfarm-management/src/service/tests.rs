@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 struct Fake {
     run_key: Option<String>,
+    ui_run_key: Option<String>,
     files: BTreeMap<PathBuf, String>,
     commands: Vec<String>,
     started: Vec<PathBuf>,
@@ -26,6 +27,16 @@ impl Host for Fake {
         }
         Ok(self.run_key.take().is_some())
     }
+    fn ui_run_key_get(&self) -> anyhow::Result<Option<String>> {
+        Ok(self.ui_run_key.clone())
+    }
+    fn ui_run_key_set(&mut self, v: &str) -> anyhow::Result<()> {
+        self.ui_run_key = Some(v.into());
+        Ok(())
+    }
+    fn ui_run_key_delete(&mut self) -> anyhow::Result<bool> {
+        Ok(self.ui_run_key.take().is_some())
+    }
     fn write_file(&mut self, p: &Path, c: &str) -> anyhow::Result<()> {
         self.files.insert(p.into(), c.into());
         Ok(())
@@ -47,6 +58,10 @@ impl Host for Fake {
         self.running = true;
         Ok(())
     }
+    fn start_ui_detached(&mut self, d: &Path) -> anyhow::Result<()> {
+        self.started.push(d.into());
+        Ok(())
+    }
     fn node_running(&self) -> bool {
         self.running
     }
@@ -58,6 +73,7 @@ fn target(os: Os) -> Target {
         home: PathBuf::from("/home/u"),
         uid: 501,
         daemon: PathBuf::from("/opt/cf/crabfarmd"),
+        ui: PathBuf::from("/opt/cf/crabfarm-ui"),
         data_dir: PathBuf::from("/data/crabfarm"),
     }
 }
@@ -75,14 +91,26 @@ fn windows_run_value_is_the_quoted_daemon_path() {
 }
 
 #[test]
+fn windows_uninstall_removes_an_owned_tray_entry_even_if_the_node_entry_is_gone() {
+    let t = target(Os::Windows);
+    let mut h = Fake {
+        run_key: Some(run_value(&t.daemon)),
+        ui_run_key: Some(ui_run_value(&t.ui)),
+        ..Default::default()
+    };
+    uninstall(&mut h, &t).unwrap();
+    assert!(h.ui_run_key.is_none());
+}
+
+#[test]
 fn windows_install_starts_the_node_once_and_uninstall_removes_the_key() {
     let t = target(Os::Windows);
     let mut h = Fake::default();
     install(&mut h, &t).unwrap();
-    assert_eq!(h.started, vec![t.daemon.clone()]);
+    assert_eq!(h.started, vec![t.daemon.clone(), t.ui.clone()]);
     // A second install does not start a second node.
     install(&mut h, &t).unwrap();
-    assert_eq!(h.started.len(), 1);
+    assert_eq!(h.started.len(), 2);
     assert!(status(&h, &t).unwrap().autostart);
     uninstall(&mut h, &t).unwrap();
     assert!(h.run_key.is_none());

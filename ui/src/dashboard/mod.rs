@@ -285,6 +285,8 @@ pub(crate) struct Dashboard {
     status: text_editor::Content,
     wake: wake::Gate,
     tray: Option<crate::tray::Tray>,
+    #[cfg(windows)]
+    startup_window_pending: bool,
     show_back_to_top: bool,
 }
 
@@ -368,6 +370,8 @@ impl Dashboard {
             status: text_editor::Content::new(),
             wake,
             tray: None,
+            #[cfg(windows)]
+            startup_window_pending: false,
             show_back_to_top: false,
         };
         this.rebuild();
@@ -419,12 +423,21 @@ impl Dashboard {
         }
     }
 
-    pub(crate) fn boot(instance: std::sync::Arc<crabfarm::ui::Instance>) -> (Self, Task<Message>) {
+    pub(crate) fn boot(
+        instance: std::sync::Arc<crabfarm::ui::Instance>,
+        start_in_tray: bool,
+    ) -> (Self, Task<Message>) {
         let (id, open) = window::open(Self::window_settings());
         let open = open.map(Message::Opened);
         #[cfg(not(windows))]
         let open = Task::batch([open, iced::system::theme().map(Message::SystemTheme)]);
         let mut dashboard = Self::with_state(State::new(Worker::spawn(backend::handler())), id);
+        #[cfg(windows)]
+        if start_in_tray {
+            dashboard.startup_window_pending = true;
+            dashboard.hidden = true;
+            dashboard.active = false;
+        }
         dashboard.wake.instance = Some(instance);
         (dashboard, open)
     }
@@ -527,25 +540,28 @@ impl Dashboard {
             Message::Opened(id) => {
                 crate::diagnostics::event("window_opened");
                 self.window = id;
-                if self.tray.is_some() {
-                    return Task::none();
-                }
-                let running = self.state.snapshot.as_ref().is_some_and(|s| s.running);
                 #[cfg(any(windows, target_os = "macos"))]
                 {
-                    self.tray = crate::tray::Tray::new(self.wake.tray.clone(), running);
-                    crate::diagnostics::event(if self.tray.is_some() {
-                        "tray_ready"
-                    } else {
-                        "tray_unavailable"
-                    });
+                    let available = self.init_native_tray();
                     #[cfg(windows)]
-                    if self.tray.is_some() {
+                    if available {
+                        if self.startup_window_pending {
+                            self.hidden = true;
+                            self.active = false;
+                            self.startup_window_pending = false;
+                            return window::set_mode(self.window, window::Mode::Hidden);
+                        }
                         return self.sync_minimize_to_tray();
                     }
+                    #[cfg(target_os = "macos")]
+                    let _ = available;
                 }
                 #[cfg(target_os = "linux")]
                 {
+                    if self.tray.is_some() {
+                        return Task::none();
+                    }
+                    let running = self.state.snapshot.as_ref().is_some_and(|s| s.running);
                     Task::perform(
                         crate::tray::Tray::new(self.wake.tray.clone(), running),
                         Message::TrayReady,
@@ -895,6 +911,20 @@ impl Dashboard {
         self.state.tab = tab;
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    fn init_native_tray(&mut self) -> bool {
+        if self.tray.is_none() {
+            let running = self.state.snapshot.as_ref().is_some_and(|s| s.running);
+            self.tray = crate::tray::Tray::new(self.wake.tray.clone(), running);
+            crate::diagnostics::event(if self.tray.is_some() {
+                "tray_ready"
+            } else {
+                "tray_unavailable"
+            });
+        }
+        self.tray.is_some()
+    }
+
     #[cfg(windows)]
     fn sync_minimize_to_tray(&self) -> Task<Message> {
         if self.tray.is_none() {
@@ -910,8 +940,11 @@ impl Dashboard {
     fn restore(&mut self) -> Task<Message> {
         crate::diagnostics::event("restore_from_tray");
         self.active = true;
-        #[cfg(target_os = "linux")]
-        if self.hidden {
+        #[cfg(windows)]
+        let open_window = std::mem::take(&mut self.startup_window_pending);
+        #[cfg(not(windows))]
+        let open_window = cfg!(target_os = "linux") && self.hidden;
+        if open_window {
             self.hidden = false;
             let (id, open) = window::open(Self::window_settings());
             self.window = id;
