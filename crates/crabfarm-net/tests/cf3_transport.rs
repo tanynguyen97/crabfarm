@@ -529,6 +529,7 @@ async fn connect_retries_an_exact_legacy_rejection_over_authenticated_tls() {
                     // Independent legacy fixture: the key follows shared_cache.
                     // Protocol 15 additionally carries the Option<link_profile>
                     // byte (0 = None here) between shared_cache and the key.
+                    // Protocol 18 appends the Option<repo_name> (0 = None).
                     assert_eq!(frame.first(), Some(&9));
                     let (_, rest) =
                         postcard::take_from_bytes::<crabfarm_net::proto::LegacyJobSpec>(
@@ -540,6 +541,9 @@ async fn connect_retries_an_exact_legacy_rejection_over_authenticated_tls() {
                     } else {
                         let mut expected = vec![0];
                         expected.extend_from_slice(&[7; 32]);
+                        if protocol >= 18 {
+                            expected.push(0);
+                        }
                         assert_eq!(rest, expected.as_slice());
                     }
                     conn.stream
