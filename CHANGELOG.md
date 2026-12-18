@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.2.3
+
 - Fix a Windows Cargo dispatcher upgrade failure when a legacy dispatcher is
   still running, and show retry instructions if Windows blocks replacement.
 
