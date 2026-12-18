@@ -312,6 +312,7 @@ async fn cancel_running(client: &Path, member: &Path, addr: &str) {
         registry: false,
         symbol_root: None,
         runtime: vec![],
+        args: vec![],
     }))
     .await
     .unwrap();

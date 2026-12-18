@@ -237,6 +237,7 @@ impl Node {
                 registry: false,
                 symbol_root: None,
                 runtime: vec![],
+                args: vec![],
             },
             _ => bail!("expected Remote Build run request"),
         };
@@ -246,6 +247,16 @@ impl Node {
         );
         snapshot.validate_project(&request.project, &request.dir, request.registry)?;
         let outputs = ws::outputs(&request)?;
+        let nextest = if request.action == CargoAction::Nextest {
+            let path = std::env::current_exe()?.with_file_name("cargo-nextest.exe");
+            ensure!(
+                path.is_file(),
+                "install cargo-nextest.exe beside the coordinator executable; Remote Build never substitutes cargo test"
+            );
+            Some(path)
+        } else {
+            None
+        };
         let root = job.join("workspace");
         for parent in job.ancestors() {
             ensure!(
@@ -275,7 +286,7 @@ impl Node {
         if modern {
             ws::configure_native(&mut cmd, &env.rustc, &env.system)?;
         }
-        if warm && !request.json {
+        if warm && !request.json && nextest.is_none() {
             cmd.arg("--verbose");
         }
         let project = root.join(&request.project);
@@ -285,44 +296,29 @@ impl Node {
             .flat_map(|p| p.split('/'))
             .filter(|p| !p.is_empty())
             .fold(root.clone(), |base, p| base.join(p));
+        if request.action == CargoAction::Clippy {
+            ensure!(
+                env.rustc.with_file_name("cargo-clippy.exe").is_file()
+                    && env.rustc.with_file_name("clippy-driver.exe").is_file(),
+                "install Clippy on the coordinator"
+            );
+        }
+        if let Some(nextest) = nextest {
+            // Execute the exact operator-installed binary, not a Cargo plugin
+            // found in the workspace, private Cargo home or ambient PATH.
+            let mut direct = Command::new(nextest);
+            direct
+                .env_clear()
+                .envs(cmd.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))));
+            direct.env("CARGO", cmd.get_program());
+            cmd = direct;
+        }
         cmd.current_dir(cargo_path(&cwd)?)
-            .arg(match request.action {
-                CargoAction::Build => "build",
-                CargoAction::Check => "check",
-                CargoAction::Test => "test",
-                CargoAction::Clippy => {
-                    ensure!(
-                        env.rustc.with_file_name("cargo-clippy.exe").is_file()
-                            && env.rustc.with_file_name("clippy-driver.exe").is_file(),
-                        "install Clippy on the coordinator"
-                    );
-                    "clippy"
-                }
-            })
-            .args([
-                if request.registry {
-                    "--locked"
-                } else {
-                    "--offline"
-                },
-                if request.json {
-                    "--message-format=json"
-                } else {
-                    "--message-format=short"
-                },
-                "--color=never",
-                "-j2",
-            ]);
+            .args(ws::cargo_args(&request)?);
         if let Some(local) = &request.symbol_root {
             let remote = root.to_str().context("invalid debug source path")?;
             let ordinary = remote.trim_start_matches(r"\\?\");
             cmd.env("CARGO_ENCODED_RUSTFLAGS",format!("-Cdebuginfo=2\x1f--remap-path-prefix={remote}={local}\x1f--remap-path-prefix={ordinary}={local}"));
-        }
-        if request.release {
-            cmd.arg("--release");
-        }
-        if let Some(name) = &request.bin {
-            cmd.arg("--bin").arg(name);
         }
         let id: u128 = rand::random();
         if let Some(wrapper) = wrapper {

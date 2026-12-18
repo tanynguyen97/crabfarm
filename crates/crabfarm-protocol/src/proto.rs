@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 18;
+pub const PROTO_VERSION: u16 = 19;
 /// Continuous node inactivity required before an automatic desktop update.
 pub const AUTO_UPDATE_IDLE_SECS: u64 = 5 * 60;
 /// Oldest audited peer execution contract (result ownership and diagnostics).
@@ -689,6 +689,7 @@ pub enum CargoAction {
     Build,
     Test,
     Clippy,
+    Nextest,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -702,6 +703,8 @@ pub struct CargoRequest {
     pub registry: bool,
     pub symbol_root: Option<String>,
     pub runtime: Vec<String>,
+    /// Bounded Cargo verification arguments, independently validated by both peers.
+    pub args: Vec<String>,
 }
 
 /// Installed Rust 1.100.0 / x86_64-pc-windows-msvc, bundled linker, verified local SDK.
@@ -710,7 +713,7 @@ pub const REMOTE_BUILD_RETAINED: u16 = 2;
 pub const REMOTE_CARGO: u16 = 3;
 pub const REMOTE_CARGO_RETAINED: u16 = 4;
 pub const REMOTE_CARGO_WORKERS: u16 = 5;
-pub const REMOTE_BUILD_MAX_FILES: usize = 1024;
+pub const REMOTE_BUILD_MAX_FILES: usize = 8192;
 pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
 pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
 pub const REMOTE_BUILD_MAX_BINARY: usize = 32 << 20;

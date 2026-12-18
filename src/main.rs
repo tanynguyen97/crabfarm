@@ -117,6 +117,7 @@ fn real_main() -> anyhow::Result<i32> {
                     json,
                     symbols,
                     runtime: dlls,
+                    args: vec![],
                 },
             ))
         }

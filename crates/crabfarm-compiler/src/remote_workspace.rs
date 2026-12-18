@@ -5,6 +5,9 @@ use anyhow::{Context, Result, ensure};
 use crabfarm_platform::secfile::open_plain;
 use std::{collections::BTreeMap, io::Read, path::Path};
 
+mod cargo;
+pub use cargo::{cargo_args, verification_args};
+
 pub const TARGET: &str = "x86_64-pc-windows-msvc";
 pub const RELEASE: &str = "1.100.0";
 
@@ -58,7 +61,7 @@ pub fn relative(s: &str) -> bool {
         && s.split('/').all(|c| {
             valid_component(c)
                 && !c.contains('~')
-                && !c.starts_with('.')
+                && (!c.starts_with('.') || c == ".config")
                 && !c.eq_ignore_ascii_case("target")
         })
 }
@@ -148,6 +151,12 @@ impl Snapshot {
     pub fn insert(&mut self, path: String, contents: Vec<u8>) -> Result<()> {
         ensure!(relative(&path), "invalid workspace-relative file name");
         ensure!(
+            !path.split('/').any(|part| part.starts_with('.'))
+                || path == ".config/nextest.toml"
+                || path.ends_with("/.config/nextest.toml"),
+            "only .config/nextest.toml is an approved hidden input"
+        );
+        ensure!(
             contents.len() <= REMOTE_BUILD_MAX_FILE
                 && self.files.len() < REMOTE_BUILD_MAX_FILES
                 && self.bytes + contents.len() <= REMOTE_BUILD_MAX_BYTES,
@@ -221,12 +230,37 @@ impl Snapshot {
         let mut default_bin = None;
         for (path, bytes) in &self.files {
             let name = path.rsplit('/').next().unwrap();
-            if name.eq_ignore_ascii_case("rust-toolchain")
-                || name.eq_ignore_ascii_case("rust-toolchain.toml")
-            {
+            if name.eq_ignore_ascii_case("rust-toolchain") {
                 anyhow::bail!(
-                    "profile selects Rust {RELEASE}; do not include toolchain override files"
+                    "legacy toolchain overrides are unsupported; Remote Build uses Rust {RELEASE}"
                 );
+            }
+            if name.eq_ignore_ascii_case("rust-toolchain.toml") {
+                let value: toml::Table = std::str::from_utf8(bytes)?.parse()?;
+                allowed(&value, &["toolchain"])?;
+                let toolchain = value
+                    .get("toolchain")
+                    .and_then(toml::Value::as_table)
+                    .context("invalid toolchain file")?;
+                allowed(toolchain, &["channel", "profile", "components", "targets"])?;
+                ensure!(
+                    toolchain.get("channel").and_then(toml::Value::as_str) == Some(RELEASE),
+                    "Remote Build requires toolchain {RELEASE}; a different workspace toolchain cannot be silently substituted"
+                );
+                for (key, supported) in [
+                    ("components", &["clippy", "rustfmt"][..]),
+                    ("targets", &[TARGET][..]),
+                ] {
+                    if let Some(values) = toolchain.get(key) {
+                        ensure!(
+                            values.as_array().is_some_and(|items| items
+                                .iter()
+                                .all(|v| v.as_str().is_some_and(|v| supported.contains(&v)))),
+                            "unsupported Remote Build toolchain component or target"
+                        );
+                    }
+                }
+                continue;
             }
             if !name.eq_ignore_ascii_case("Cargo.toml") {
                 continue;
@@ -244,6 +278,11 @@ impl Snapshot {
                     "bin",
                     "features",
                     "lints",
+                    "target",
+                    "profile",
+                    "test",
+                    "example",
+                    "bench",
                 ],
             )?;
             let base = path
@@ -272,13 +311,26 @@ impl Snapshot {
             };
             if let Some(w) = manifest.get("workspace") {
                 let w = w.as_table().context("invalid workspace")?;
-                allowed(w, &["members", "default-members", "resolver"])?;
+                allowed(
+                    w,
+                    &[
+                        "members",
+                        "default-members",
+                        "resolver",
+                        "package",
+                        "dependencies",
+                        "lints",
+                    ],
+                )?;
                 for field in ["members", "default-members"] {
                     if let Some(values) = w.get(field) {
                         for item in values.as_array().context("invalid members")? {
                             check_manifest(item.as_str().context("invalid member")?)?;
                         }
                     }
+                }
+                if let Some(deps) = w.get("dependencies") {
+                    validate_dependencies(deps, registry, false, &check_manifest)?;
                 }
             }
             if let Some(package) = manifest.get("package") {
@@ -301,6 +353,13 @@ impl Snapshot {
                         "autoexamples",
                         "autotests",
                         "autobenches",
+                        "repository",
+                        "homepage",
+                        "documentation",
+                        "readme",
+                        "keywords",
+                        "categories",
+                        "metadata",
                     ],
                 )?;
                 if let Some(p) = package.get("build").and_then(|v| v.as_str()) {
@@ -319,42 +378,40 @@ impl Snapshot {
             }
             for field in ["dependencies", "dev-dependencies", "build-dependencies"] {
                 if let Some(deps) = manifest.get(field) {
-                    for dep in deps.as_table().context("invalid dependencies")?.values() {
-                        if registry && dep.is_str() {
-                            continue;
-                        }
-                        let dep = dep
-                            .as_table()
-                            .context("only self-contained path dependencies are supported")?;
-                        allowed(
-                            dep,
-                            &[
-                                "path",
-                                "version",
-                                "package",
-                                "features",
-                                "default-features",
-                                "optional",
-                            ],
-                        )?;
-                        if registry
-                            && !dep.contains_key("path")
-                            && dep.get("version").is_some_and(toml::Value::is_str)
-                        {
-                            continue;
-                        }
-                        check_manifest(
-                            dep.get("path")
-                                .and_then(|v| v.as_str())
-                                .context("dependency requires an approved path")?,
-                        )?;
+                    validate_dependencies(deps, registry, true, &check_manifest)?;
+                }
+            }
+            if let Some(targets) = manifest.get("target") {
+                for target in targets
+                    .as_table()
+                    .context("invalid target dependencies")?
+                    .values()
+                {
+                    let target = target.as_table().context("invalid target table")?;
+                    allowed(
+                        target,
+                        &["dependencies", "dev-dependencies", "build-dependencies"],
+                    )?;
+                    for deps in target.values() {
+                        validate_dependencies(deps, registry, true, &check_manifest)?;
                     }
+                }
+            }
+            if let Some(profiles) = manifest.get("profile") {
+                for profile in profiles
+                    .as_table()
+                    .context("invalid Cargo profiles")?
+                    .values()
+                {
+                    validate_profile(profile, true)?;
                 }
             }
             let mut targets = Vec::new();
             targets.extend(manifest.get("lib"));
-            if let Some(bins) = manifest.get("bin") {
-                targets.extend(bins.as_array().context("invalid bin targets")?);
+            for kind in ["bin", "test", "example", "bench"] {
+                if let Some(values) = manifest.get(kind) {
+                    targets.extend(values.as_array().context("invalid Cargo targets")?);
+                }
             }
             for target in targets {
                 let target = target.as_table().context("invalid target")?;
@@ -389,6 +446,7 @@ impl Snapshot {
 
 /// Wire order doubles as publication order: dependencies before the executable.
 pub fn outputs(req: &CargoRequest) -> Result<Vec<String>> {
+    cargo_args(req)?;
     ensure!(
         req.bin.as_deref().is_none_or(bin_name),
         "invalid binary name"
@@ -427,7 +485,96 @@ pub fn outputs(req: &CargoRequest) -> Result<Vec<String>> {
 fn allowed(t: &toml::Table, keys: &[&str]) -> Result<()> {
     ensure!(
         t.keys().all(|key| keys.contains(&key.as_str())),
-        "unsupported Cargo manifest field in remote profile 1"
+        "unsupported Cargo manifest field in Remote Build snapshot"
     );
+    Ok(())
+}
+
+fn validate_dependencies(
+    deps: &toml::Value,
+    registry: bool,
+    inherited: bool,
+    check_manifest: &impl Fn(&str) -> Result<()>,
+) -> Result<()> {
+    for dep in deps.as_table().context("invalid dependencies")?.values() {
+        if registry && dep.is_str() {
+            continue;
+        }
+        let dep = dep
+            .as_table()
+            .context("only approved path or crates.io dependencies supported")?;
+        allowed(
+            dep,
+            &[
+                "path",
+                "version",
+                "package",
+                "features",
+                "default-features",
+                "optional",
+                "workspace",
+            ],
+        )?;
+        if inherited && dep.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+            allowed(
+                dep,
+                &["workspace", "features", "default-features", "optional"],
+            )?;
+            continue;
+        }
+        if let Some(path) = dep.get("path") {
+            check_manifest(path.as_str().context("invalid dependency path")?)?;
+        } else {
+            ensure!(
+                registry && dep.get("version").is_some_and(toml::Value::is_str),
+                "dependency requires an approved path or checksummed registry policy"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn validate_profile(value: &toml::Value, nested: bool) -> Result<()> {
+    let table = value.as_table().context("invalid Cargo profile")?;
+    allowed(
+        table,
+        &[
+            "inherits",
+            "opt-level",
+            "debug",
+            "split-debuginfo",
+            "strip",
+            "debug-assertions",
+            "overflow-checks",
+            "lto",
+            "panic",
+            "incremental",
+            "codegen-units",
+            "rpath",
+            "package",
+            "build-override",
+        ],
+    )?;
+    for (key, value) in table {
+        if matches!(key.as_str(), "package" | "build-override") {
+            ensure!(nested, "nested profile overrides unsupported");
+            if key == "package" {
+                for value in value
+                    .as_table()
+                    .context("invalid profile package overrides")?
+                    .values()
+                {
+                    validate_profile(value, false)?;
+                }
+            } else {
+                validate_profile(value, false)?;
+            }
+        } else {
+            ensure!(
+                value.is_str() || value.is_bool() || value.is_integer(),
+                "invalid Cargo profile setting"
+            );
+        }
+    }
     Ok(())
 }

@@ -139,11 +139,13 @@ fn options(args: &[OsString]) -> Option<remote_build::Options> {
         "check" | "c" => CargoAction::Check,
         "test" | "t" => CargoAction::Test,
         "clippy" => CargoAction::Clippy,
+        "nextest" if args.next()? == "run" => CargoAction::Nextest,
         _ => return None,
     };
     let mut release = false;
     let mut bin = None;
     let mut json = false;
+    let mut verification = Vec::new();
     while let Some(arg) = args.next() {
         match arg.to_str()? {
             "--release" | "-r" if !release => release = true,
@@ -151,8 +153,20 @@ fn options(args: &[OsString]) -> Option<remote_build::Options> {
             flag if flag.starts_with("--bin=") && bin.is_none() => bin = Some(flag[6..].to_owned()),
             "--message-format=json" if !json => json = true,
             "--message-format" if !json && args.next()? == "json" => json = true,
-            _ => return None,
+            "--" => {
+                verification.push("--".into());
+                verification.extend(
+                    args.map(|arg| arg.to_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()?,
+                );
+                break;
+            }
+            value => verification.push(value.to_owned()),
         }
+    }
+    crabfarm_compiler::remote_workspace::verification_args(action, &verification, release).ok()?;
+    if action == CargoAction::Build && !verification.is_empty() {
+        return None;
     }
     Some(remote_build::Options {
         action,
@@ -161,6 +175,7 @@ fn options(args: &[OsString]) -> Option<remote_build::Options> {
         json,
         symbols: false,
         runtime: vec![],
+        args: verification,
     })
 }
 
@@ -182,11 +197,64 @@ fn submit(home: &Path, peer: &str, args: &[OsString]) -> Result<i32> {
     eprintln!("Remote Build coordinator: {peer} (no local fallback)");
     let Some(options) = options(args) else {
         bail!(
-            "unsupported Cargo invocation; use build, check, test or clippy with --release, --bin or --message-format=json from the approved directory"
+            "unsupported Cargo invocation for Remote Build; use bounded check, test, clippy or nextest run options (see docs/REMOTE-BUILD.md). Workspace input approval is a separate prerequisite; no local fallback"
         );
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(remote_build::submit_from(home, peer, options))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ccm_verification_invocations_are_supported() {
+        for command in [
+            vec!["check", "-p", "ccm-protocols", "--profile", "dev-run"],
+            vec!["check", "--all-targets", "--profile", "dev-run"],
+            vec![
+                "clippy",
+                "--all-targets",
+                "--profile",
+                "dev-run",
+                "--",
+                "-D",
+                "warnings",
+            ],
+            vec![
+                "nextest",
+                "run",
+                "--test",
+                "unit",
+                "--cargo-profile",
+                "dev-run",
+            ],
+            vec!["test", "-p", "ccm-routing", "--lib", "--profile", "dev-run"],
+        ] {
+            let args = command.iter().map(OsString::from).collect::<Vec<_>>();
+            assert!(options(&args).is_some(), "{command:?}");
+        }
+        for command in [
+            vec!["check", "--manifest-path", "Cargo.toml"],
+            vec!["check", "--config", "foo=bar"],
+            vec!["test", "--", "--format", "terse"],
+            vec![
+                "nextest",
+                "run",
+                "--cargo-profile",
+                "dev-run",
+                "--",
+                "--nocapture",
+            ],
+        ] {
+            let args = command.iter().map(OsString::from).collect::<Vec<_>>();
+            assert!(
+                options(&args).is_none(),
+                "dangerous or unsupported {command:?}"
+            );
+        }
+    }
 }

@@ -368,7 +368,7 @@ impl Observer {
             );
             matches!(&reply, Some(Message::Error { message }) if *message == rejection)
         });
-        let protocol = protocol.filter(|_| PROTO_VERSION == 18)?;
+        let protocol = protocol.filter(|_| PROTO_VERSION == 19)?;
         self.conn = connect_version(data_dir, protocol).await.ok();
         self.query_connected(&request).await
     }

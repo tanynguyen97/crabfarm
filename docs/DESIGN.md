@@ -114,7 +114,7 @@ otherwise the selected peer's verified profile-1 installation is accepted. An
 old peer closing this probe, a busy/offline peer, or a mismatched profile fails
 the command before any workspace files are sent.
 
-Both ends bound a snapshot to 1,024 files, 4 MiB per file and 32 MiB total.
+Both ends bound a snapshot to 8,192 files, 4 MiB per file and 32 MiB total.
 By default, the client requests ephemeral profile 1:
 The coordinator validates it before materializing it in a fresh job directory.
 It runs offline Cargo with two jobs, a fresh Cargo home, target directory and
@@ -1388,10 +1388,17 @@ On Windows, refreshing a running legacy dispatcher can rename its executable
 aside before publishing the staged copy, without terminating Cargo. For an
 already Remote Build-capable dispatcher, replacement must not leave a gap on
 PATH; if Windows blocks replacement, wait for running Cargo commands and retry.
-`build/b`, `check/c`, `test/t`, `clippy` accept `--release/-r`, `--bin NAME`
-and `--message-format=json`. Other build invocations (including manifest
-overrides, directory changes, toolchain selectors and unknown aliases) fail
-visibly. Version, top-level help, exact `build|check|test --help` (or `-h`),
+`build/b`, `check/c`, `test/t`, `clippy` and `nextest run` accept a closed,
+bounded verification grammar: package/workspace/exclusion and target
+selection, features, locked mode, custom Cargo profiles, and (for tests)
+bounded filters; Clippy preserves trailing lint levels such as `-- -D
+warnings`. `--release/-r`, `--bin NAME` and `--message-format=json` remain
+available where meaningful. The client and coordinator validate the same
+grammar independently. Nextest requires `cargo-nextest.exe` beside the
+coordinator and is never silently replaced with `cargo test`. Other build
+invocations (including manifest overrides, directory changes, toolchain
+selectors and unknown aliases) fail visibly. Version, top-level help, exact
+`build|check|test --help` (or `-h`),
 listing, metadata, locate-project, tree and clean remain local. External
 commands such as `fmt` and external-command help are not passed through because
 they can invoke aliases or plugins. An unrelated malformed Git pointer does not

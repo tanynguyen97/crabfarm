@@ -241,7 +241,7 @@ Run Doctor inside the affected project to include project checks.
 - **Everything runs locally (`NoPeer`)**: check that both nodes are running, the firewall (step 4) and the peer addresses (step 5).
 - **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
 - **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.
-- **Version mismatch**: protocol 18 nodes can work with peer protocols 12–17 for ordinary jobs; features requiring a newer execution contract fall back locally. An error like `peer speaks protocol 11, this node speaks 18` means the peer is outside the supported range. Update that machine and restart its node. Local wrappers and their node, and both Remote Build endpoints, still need matching protocols.
+- **Version mismatch**: protocol 19 nodes can work with peer protocols 12–17 for ordinary jobs; features requiring a newer execution contract fall back locally. An error like `peer speaks protocol 11, this node speaks 19` means the peer is outside the supported range. Update that machine and restart its node. Local wrappers and their node, and both Remote Build endpoints, still need matching protocols.
 - **`link.exe` not found on macOS**: the final Windows-target link runs on the Mac that submitted the build. Follow the [cargo-xwin setup](MACOS.md#link-windows-msvc-output-on-apple-silicon), including both Homebrew `llvm` and `lld`, or submit the build on Windows.
 - **The log**: `%APPDATA%\tanynguyen97\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
 

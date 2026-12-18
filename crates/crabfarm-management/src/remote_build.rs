@@ -30,6 +30,7 @@ pub async fn run(peer: &str, build: bool, release: bool, bin: Option<String>) ->
             json: false,
             symbols: false,
             runtime: vec![],
+            args: vec![],
         },
     )
     .await
@@ -42,6 +43,7 @@ pub struct Options {
     pub json: bool,
     pub symbols: bool,
     pub runtime: Vec<String>,
+    pub args: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +188,7 @@ async fn sample_build(home: &Path, peer: NodeId) -> Result<(), String> {
         registry: false,
         symbol_root: None,
         runtime: vec![],
+        args: vec![],
     };
     let expected = ws::outputs(&request).map_err(|_| "Invalid sample project.")?;
     for (path, source) in [
@@ -249,7 +252,9 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         json,
         symbols,
         runtime,
+        args,
     } = options;
+    ws::verification_args(action, &args, release)?;
     let build = action == CargoAction::Build;
     ensure!(
         ws::supported_host(),
@@ -334,6 +339,7 @@ pub(crate) async fn submit_from(home: &Path, peer: &str, options: Options) -> Re
         registry: policy.registry,
         symbol_root,
         runtime,
+        args,
     };
     let expected = ws::outputs(&request)?;
     let paths: Vec<_> = snapshot
