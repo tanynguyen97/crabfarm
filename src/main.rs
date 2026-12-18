@@ -121,8 +121,26 @@ fn real_main() -> anyhow::Result<i32> {
                 },
             ))
         }
-        Cmd::Ui => {
-            crabfarm_management::ui::launch(&std::env::current_exe()?)?;
+        Cmd::Ui { quit } => {
+            let exe = std::env::current_exe()?;
+            let home = config::data_dir()?;
+            if quit {
+                let ui = crabfarm_management::ui::companion_path(&exe)?;
+                // Bounded: an unresponsive UI must not hang an uninstall.
+                let still_running = crabfarm_management::ui::Instance::request_quit(
+                    &home,
+                    &ui,
+                    std::time::Duration::from_secs(15),
+                );
+                if still_running {
+                    anyhow::bail!(
+                        "the running companion UI did not quit; quit it from the tray, then retry"
+                    );
+                }
+                println!("No running companion UI to quit.");
+            } else {
+                crabfarm_management::ui::launch(&exe)?;
+            }
             Ok(0)
         }
         Cmd::Route { cmd } => {

@@ -184,6 +184,11 @@ Section "crabfarm (required)" SecCore
   ${If} ${Errors}
     !insertmacro FAIL 3 "The running crabfarm node did not stop, so crabfarm cannot be updated. Run `crabfarm node --stop` (or end crabfarmd.exe in Task Manager), then run setup again. Nothing was changed."
   ${EndIf}
+  ; A running companion UI holds its own image and the folder; ask it to quit
+  ; before any file is replaced. An unresponsive UI only costs the bounded wait.
+  nsExec::ExecToLog /TIMEOUT=30000 '"$INSTDIR\crabfarm.exe" ui --quit'
+  Pop $0
+  DetailPrint "crabfarm ui --quit: $0"
   SetOutPath "$INSTDIR"
   ; Leftovers of an earlier update that were still in use then.
   Delete "$INSTDIR\crabfarm.exe.old*"
@@ -337,6 +342,9 @@ Section "Uninstall"
     nsExec::ExecToLog /TIMEOUT=30000 '"$INSTDIR\crabfarm.exe" path remove'
     Pop $0
     DetailPrint "crabfarm path remove: $0"
+    nsExec::ExecToLog /TIMEOUT=30000 '"$INSTDIR\crabfarm.exe" ui --quit'
+    Pop $0
+    DetailPrint "crabfarm ui --quit: $0"
   ${EndIf}
   StrCpy $Remaining ""
   ; Leftovers of updates that were in use at the time.
@@ -375,23 +383,22 @@ Section "Uninstall"
   ${EndIf}
   Delete "$INSTDIR\uninstall.exe"
   ; A launch of the UI can land just before the folder goes; that launch exits
-  ; when it finds no installation above its own path. A transient lock on the
-  ; folder is retried before it is left for the next reboot.
-  ${Do}
-    RMDir "$INSTDIR"
-    ClearErrors
-    RMDir "$INSTDIR"
-    ${IfNot} ${Errors}
-      ${ExitDo}
+  ; when it finds no installation above its own path. Retry a transient lock a
+  ; few times, then leave an empty, still-locked folder to the next reboot.
+  StrCpy $R1 0
+  ClearErrors
+  RMDir "$INSTDIR"
+  ${While} ${Errors}
+    ${If} $R1 >= 5
+      StrCpy $R1 6
+      ${Break}
     ${EndIf}
     Sleep 2000
+    IntOp $R1 $R1 + 1
     ClearErrors
     RMDir "$INSTDIR"
-    ${IfNot} ${Errors}
-      ${ExitDo}
-    ${EndIf}
-  ${LoopUntil} 1 != 1
-  ${If} ${Errors}
+  ${EndWhile}
+  ${If} $R1 == 6
     RMDir /REBOOTOK "$INSTDIR"
   ${EndIf}
   DeleteRegKey HKCU "${UNINSTALL_KEY}"

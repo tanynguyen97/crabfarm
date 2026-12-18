@@ -24,7 +24,9 @@ impl Hash for Gate {
 
 impl Gate {
     pub fn due(&self, now: Instant) -> bool {
-        self.instance.as_ref().is_some_and(|i| i.open_requested())
+        self.instance
+            .as_ref()
+            .is_some_and(|i| i.open_requested() || i.quit_requested())
             || self.worker.load(Ordering::Acquire)
             || self.tray.load(Ordering::Acquire)
             || self

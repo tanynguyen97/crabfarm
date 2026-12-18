@@ -507,7 +507,7 @@ dependency feature resolution and test coverage; UI compilation retains isolated
 worktree output. Batching preserves the selected checks, fail-fast failures and
 self-host compiler routing; it does not cache successful gates or skip tests.
 
-## Desktop companion (development)
+## Desktop companion
 
 Repositories is a top-level tab immediately after Machines; repository selection,
 routing, checks and repair live there. Machine-wide controls live in Settings > Machine setup.
@@ -642,15 +642,19 @@ measurements, implementation choices and outstanding native acceptance checks.
 The optional `ui/` crate builds `crabfarm-ui`, a Rust-only iced desktop
 companion. Layout, interactions, presentation policy and background operations
 are Rust; there is no HTML/CSS/JavaScript frontend, Tauri or WebView. It adds no
-GUI dependencies to the CLI or node. Release installers do not yet ship it.
-`crabfarm ui` launches the sibling `crabfarm-ui` executable detached from the
+GUI dependencies to the CLI or node. `crabfarm ui` launches the sibling
+`crabfarm-ui` executable detached from the
 terminal, without inherited Windows handles. A missing companion reports an
 installation hint. Before opening a window, the companion takes an OS-managed
 exclusive file lock under `<home>/ui-instances`, keyed by its canonical executable
 path (case-insensitive on Windows). Repeated/concurrent launches exit successfully
 after leaving a coalesced `.open` file marker for the owner; its filtered transport
 timer consumes the marker and restores/focuses the existing window, including
-from the desktop tray. Opening the UI, including an explicit tray restore or
+from the desktop tray. `crabfarm ui --quit` writes a `.quit` marker instead and
+waits (bounded) until the owner releases the lock; the setup and uninstaller run
+it before replacing or removing files, so a tray instance started by sign-in
+startup cannot hold the installation folder. Opening the UI, including an
+explicit tray restore or
 repeat launch, requests a fresh status observation and starts the local companion
 daemon if a farm identity exists and the node is stopped. The observation and
 launch run on the background worker. A pending dialog or foreground operation

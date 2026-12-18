@@ -87,6 +87,50 @@ fn different_worktree_executables_and_homes_remain_independent() {
 }
 
 #[test]
+fn a_quit_request_releases_a_cooperating_owner_and_times_out_otherwise() {
+    let home = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let owner = Instance::acquire_or_notify(home.path(), &exe)
+        .unwrap()
+        .unwrap();
+    let quit_home = home.path().to_path_buf();
+    let quit_exe = exe.clone();
+    let waiter = std::thread::spawn(move || {
+        Instance::request_quit(&quit_home, &quit_exe, std::time::Duration::from_secs(5))
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !owner.quit_requested() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(owner.quit_requested(), "the owner must see the quit marker");
+    assert!(owner.take_quit_request());
+    assert!(!owner.quit_requested(), "the marker is consumed once");
+    drop(owner);
+    assert!(
+        !waiter.join().unwrap(),
+        "a closed owner ends the wait without reporting a stuck UI"
+    );
+
+    let stubborn = Instance::acquire_or_notify(home.path(), &exe)
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    assert!(
+        Instance::request_quit(home.path(), &exe, std::time::Duration::from_millis(250)),
+        "a UI that does not exit is reported as still running"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_millis(200));
+    assert!(stubborn.quit_requested(), "the marker stays for the owner");
+    assert!(stubborn.take_quit_request());
+    drop(stubborn);
+
+    assert!(
+        !Instance::request_quit(home.path(), &exe, std::time::Duration::from_secs(5)),
+        "no running owner needs no wait"
+    );
+}
+
+#[test]
 fn instance_owner_child() {
     let Some(home) = std::env::var_os("CRABFARM_TEST_UI_OWNER_HOME") else {
         return;

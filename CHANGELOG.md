@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix a Windows uninstall that could hang when a tray companion UI was started
+  at install; setup and uninstall now ask the companion to quit (`crabfarm ui --quit`).
+- Keep the automatic-update choice when saving appearance settings, and fix the
+  Remote Build dispatcher refusal test on CI.
+
 ## 1.2.3
 
 - Fix a Windows Cargo dispatcher upgrade failure when a legacy dispatcher is

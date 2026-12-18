@@ -37,7 +37,12 @@ pub(super) enum Cmd {
         bin: Option<String>,
     },
     /// Open the desktop companion in a detached process (one instance per install/home).
-    Ui,
+    Ui {
+        /// Ask the running companion to quit and wait until it has released its
+        /// files (used by the installer and uninstaller).
+        #[arg(long)]
+        quit: bool,
+    },
     /// Route plain Cargo for opted-in Git repositories and all their worktrees.
     Route {
         #[command(subcommand)]
