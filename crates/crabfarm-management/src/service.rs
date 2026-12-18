@@ -314,9 +314,17 @@ pub struct Status {
 pub fn status(host: &dyn Host, t: &Target) -> anyhow::Result<Status> {
     let (autostart, stale) = match t.os {
         Os::Windows => match (host.run_key_get()?, host.ui_run_key_get()?) {
-            (Some(v), Some(ui)) => (true, v != run_value(&t.daemon) || ui != ui_run_value(&t.ui)),
-            (Some(_), None) => (false, false),
-            (None, _) => (false, false),
+            // The node entry is what starts the node at sign-in. An install
+            // from before the tray existed, or one whose UI entry was never
+            // written, is still on; a wrong path for either entry is stale.
+            (Some(v), ui) => (
+                true,
+                v != run_value(&t.daemon) || ui.is_some_and(|ui| ui != ui_run_value(&t.ui)),
+            ),
+            // Only a tray entry: the node does not start, but a leftover is
+            // still worth reporting to the repair path.
+            (None, Some(ui)) => (false, ui != ui_run_value(&t.ui)),
+            (None, None) => (false, false),
         },
         Os::MacOs => match host.read_file(&t.plist_path()) {
             Some(c) => (true, c != plist(&t.daemon, &t.data_dir)),

@@ -281,6 +281,27 @@ fn status_flags_an_entry_for_another_install() {
     assert!(status(&h, &moved).unwrap().stale);
 }
 
+#[test]
+fn a_windows_install_from_before_the_tray_entry_still_reads_as_on() {
+    // Every install made before the tray companion wrote its own Run value has
+    // only the node entry; sign-in startup is still on, not silently "off".
+    let t = target(Os::Windows);
+    let h = Fake {
+        run_key: Some(run_value(&t.daemon)),
+        ..Default::default()
+    };
+    let on = status(&h, &t).unwrap();
+    assert!(on.autostart);
+    assert!(!on.stale);
+    // A leftover tray entry for another install is reported, not treated as on.
+    let leftover = Fake {
+        run_key: Some(run_value(&t.daemon)),
+        ui_run_key: Some(r"c:\elsewhere\crabfarm-ui.exe".into()),
+        ..Default::default()
+    };
+    assert!(status(&leftover, &t).unwrap().stale);
+}
+
 #[cfg(windows)]
 #[test]
 fn persistent_windows_data_home_is_covered_by_sign_in_startup() {
