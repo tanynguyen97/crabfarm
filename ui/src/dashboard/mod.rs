@@ -626,20 +626,20 @@ impl Dashboard {
             }
             Message::Tick => {
                 let mut tasks = Vec::new();
-                if self
-                    .wake
-                    .instance
-                    .as_ref()
-                    .is_some_and(|i| i.take_quit_request())
+                // Never interrupt an update that is itself installing: the
+                // setup's request stays pending until the install finishes.
+                if !self.updates.installing()
+                    && self
+                        .wake
+                        .instance
+                        .as_ref()
+                        .is_some_and(|i| i.take_quit_request())
                 {
                     // The installer, an update or an uninstall wants this
                     // instance gone so it can replace or remove the files.
-                    // Never interrupt an update that is itself installing.
-                    if !self.updates.installing() {
-                        crate::diagnostics::event("quit_requested");
-                        self.tray = None;
-                        return iced::exit();
-                    }
+                    crate::diagnostics::event("quit_requested");
+                    self.tray = None;
+                    return iced::exit();
                 }
                 if self
                     .wake
