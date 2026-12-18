@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const RUN_VALUE_NAME: &str = "crabfarm";
+pub const UI_RUN_VALUE_NAME: &str = "crabfarm-ui";
 pub const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const LAUNCHD_LABEL: &str = "dev.tanynguyen97.crabfarm";
 pub const SYSTEMD_UNIT: &str = "crabfarm.service";
@@ -46,6 +47,8 @@ pub struct Target {
     pub uid: u32,
     /// Absolute path of `crabfarmd`.
     pub daemon: PathBuf,
+    /// Absolute path of the companion desktop UI.
+    pub ui: PathBuf,
     pub data_dir: PathBuf,
 }
 
@@ -64,6 +67,10 @@ impl Target {
 /// The Run value: the quoted path, so a space in the profile path is safe.
 pub fn run_value(daemon: &Path) -> String {
     format!("\"{}\"", daemon.display())
+}
+
+pub fn ui_run_value(ui: &Path) -> String {
+    format!("\"{}\" --tray", ui.display())
 }
 
 fn xml_escape(s: &str) -> String {
@@ -139,6 +146,9 @@ pub trait Host {
     fn run_key_get(&self) -> anyhow::Result<Option<String>>;
     fn run_key_set(&mut self, value: &str) -> anyhow::Result<()>;
     fn run_key_delete(&mut self) -> anyhow::Result<bool>;
+    fn ui_run_key_get(&self) -> anyhow::Result<Option<String>>;
+    fn ui_run_key_set(&mut self, value: &str) -> anyhow::Result<()>;
+    fn ui_run_key_delete(&mut self) -> anyhow::Result<bool>;
     fn write_file(&mut self, path: &Path, content: &str) -> anyhow::Result<()>;
     fn remove_file(&mut self, path: &Path) -> anyhow::Result<bool>;
     fn read_file(&self, path: &Path) -> Option<String>;
@@ -146,6 +156,7 @@ pub trait Host {
     fn run(&mut self, program: &str, args: &[String]) -> anyhow::Result<CmdResult>;
     /// Start `crabfarmd` as the user's own detached process.
     fn start_detached(&mut self, daemon: &Path) -> anyhow::Result<()>;
+    fn start_ui_detached(&mut self, ui: &Path) -> anyhow::Result<()>;
     fn node_running(&self) -> bool;
 }
 
@@ -158,14 +169,22 @@ pub fn install(host: &mut dyn Host, t: &Target) -> anyhow::Result<Vec<String>> {
     let mut out = Vec::new();
     match t.os {
         Os::Windows => {
+            let ui_already_registered = host
+                .ui_run_key_get()?
+                .is_some_and(|value| value == ui_run_value(&t.ui));
             host.run_key_set(&run_value(&t.daemon))?;
-            out.push("Autostart on: crabfarmd starts when you sign in.".into());
+            host.ui_run_key_set(&ui_run_value(&t.ui))?;
+            out.push("Autostart on: crabfarmd and the Crabfarm UI start when you sign in.".into());
             // The Run key only acts at the next sign-in.
             if host.node_running() {
                 out.push("The node is already running.".into());
             } else {
                 host.start_detached(&t.daemon)?;
                 out.push("Started the node now.".into());
+            }
+            if !ui_already_registered {
+                host.start_ui_detached(&t.ui)?;
+                out.push("Started the UI in the tray now.".into());
             }
         }
         Os::MacOs => {
@@ -231,6 +250,7 @@ pub fn uninstall(host: &mut dyn Host, t: &Target) -> anyhow::Result<Vec<String>>
             ),
             Some(_) => {
                 host.run_key_delete()?;
+                host.ui_run_key_delete()?;
                 out.push("Autostart off.".to_string());
             }
         },
@@ -273,6 +293,7 @@ pub fn set_autostart(host: &mut dyn Host, t: &Target, enabled: bool) -> anyhow::
         // including an entry installed by a different Crabfarm executable.
         // CLI/uninstaller cleanup retains uninstall's install-ownership guard.
         host.run_key_delete()?;
+        host.ui_run_key_delete()?;
     } else {
         uninstall(host, t)?;
     }
@@ -292,9 +313,10 @@ pub struct Status {
 
 pub fn status(host: &dyn Host, t: &Target) -> anyhow::Result<Status> {
     let (autostart, stale) = match t.os {
-        Os::Windows => match host.run_key_get()? {
-            Some(v) => (true, v != run_value(&t.daemon)),
-            None => (false, false),
+        Os::Windows => match (host.run_key_get()?, host.ui_run_key_get()?) {
+            (Some(v), Some(ui)) => (true, v != run_value(&t.daemon) || ui != ui_run_value(&t.ui)),
+            (Some(_), None) => (false, false),
+            (None, _) => (false, false),
         },
         Os::MacOs => match host.read_file(&t.plist_path()) {
             Some(c) => (true, c != plist(&t.daemon, &t.data_dir)),
@@ -429,11 +451,16 @@ pub fn current_target() -> anyhow::Result<Target> {
     let uid = unsafe { libc::getuid() };
     #[cfg(not(unix))]
     let uid = 0;
+    let ui = exe
+        .parent()
+        .context("crabfarm has no parent directory")?
+        .join(format!("crabfarm-ui{}", std::env::consts::EXE_SUFFIX));
     Ok(Target {
         os: Os::current(),
         home,
         uid,
         daemon: daemon_path(&exe)?,
+        ui,
         data_dir: crate::config::data_dir()?,
     })
 }
@@ -527,6 +554,40 @@ pub(crate) fn launch_detached(daemon: &Path) -> anyhow::Result<()> {
     }
 }
 
+fn launch_detached_with_args(program: &Path, args: &[&str]) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+        let mut command = std::process::Command::new(program);
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::proctree::no_window(&mut command);
+        command
+            .spawn()
+            .with_context(|| format!("start {}", program.display()))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        let mut command = std::process::Command::new(program);
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        command
+            .spawn()
+            .with_context(|| format!("start {}", program.display()))?;
+        Ok(())
+    }
+}
+
 pub struct RealHost {
     data_dir: PathBuf,
 }
@@ -570,6 +631,43 @@ impl Host for RealHost {
         #[cfg(windows)]
         {
             crate::winreg::delete_value(RUN_SUBKEY, RUN_VALUE_NAME)
+        }
+        #[cfg(not(windows))]
+        bail!("the Run key exists on Windows only")
+    }
+
+    fn ui_run_key_get(&self) -> anyhow::Result<Option<String>> {
+        #[cfg(windows)]
+        {
+            Ok(crate::winreg::read_str(RUN_SUBKEY, UI_RUN_VALUE_NAME)?.map(|v| v.value))
+        }
+        #[cfg(not(windows))]
+        bail!("the Run key exists on Windows only")
+    }
+
+    fn ui_run_key_set(&mut self, value: &str) -> anyhow::Result<()> {
+        #[cfg(windows)]
+        {
+            crate::winreg::write_str(
+                RUN_SUBKEY,
+                UI_RUN_VALUE_NAME,
+                &crate::winreg::StrValue {
+                    value: value.to_string(),
+                    expand: false,
+                },
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = value;
+            bail!("the Run key exists on Windows only")
+        }
+    }
+
+    fn ui_run_key_delete(&mut self) -> anyhow::Result<bool> {
+        #[cfg(windows)]
+        {
+            crate::winreg::delete_value(RUN_SUBKEY, UI_RUN_VALUE_NAME)
         }
         #[cfg(not(windows))]
         bail!("the Run key exists on Windows only")
@@ -623,6 +721,10 @@ impl Host for RealHost {
 
     fn start_detached(&mut self, daemon: &Path) -> anyhow::Result<()> {
         launch_detached(daemon)
+    }
+
+    fn start_ui_detached(&mut self, ui: &Path) -> anyhow::Result<()> {
+        launch_detached_with_args(ui, &["--tray"])
     }
 
     fn node_running(&self) -> bool {

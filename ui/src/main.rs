@@ -36,8 +36,9 @@ fn main() -> std::process::ExitCode {
         }
     };
     let boot_instance = instance.clone();
+    let start_in_tray = std::env::args_os().any(|arg| arg == "--tray");
     let result = iced::daemon(
-        move || Dashboard::boot(boot_instance.clone()),
+        move || Dashboard::boot(boot_instance.clone(), start_in_tray),
         Dashboard::update,
         Dashboard::view,
     )
