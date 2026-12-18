@@ -553,10 +553,12 @@ fn saved_minimize_preference_loads_and_survives_appearance_changes() {
             theme: ThemeChoice::Dark,
             accent: AccentChoice::Blue,
             minimize_to_tray: true,
+            auto_install_updates: true,
         })))
         .unwrap();
     state.tick(false, false);
     assert!(state.minimize_to_tray);
+    assert!(state.auto_install_updates);
     assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
     replies.send(Ok(Reply::Message("fixture"))).unwrap();
     state.tick(false, false);
@@ -569,6 +571,7 @@ fn saved_minimize_preference_loads_and_survives_appearance_changes() {
             theme: ThemeChoice::Dark,
             accent: AccentChoice::Teal,
             minimize_to_tray: true,
+            auto_install_updates: true,
         }))
     ));
 }

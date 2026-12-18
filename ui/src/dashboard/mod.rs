@@ -492,7 +492,7 @@ impl Dashboard {
                 if self.updates.should_auto_restart() {
                     return self.restart_updated_ui();
                 }
-                if self.updates.auto_install()
+                if self.state.auto_install_updates_ready()
                     && self.updates.can_install()
                     && self.updates.auto_retry_ready()
                     && !self.state.busy
@@ -973,6 +973,7 @@ impl Dashboard {
                     | Action::CopyInvite
                     | Action::Theme(_)
                     | Action::Accent(_)
+                    | Action::AutoInstallUpdate(_)
                     | Action::ToggleRepository(_)
                     | Action::RepositoryFilter(_)
                     | Action::DiagnosticDetails
@@ -1002,7 +1003,10 @@ impl Dashboard {
                     );
                 }
             }
-            Action::AutoInstallUpdate(enabled) => self.updates.set_auto_install(enabled),
+            Action::AutoInstallUpdate(enabled) if self.updates.enabled() => {
+                self.state.set_auto_install_updates(enabled);
+            }
+            Action::AutoInstallUpdate(_) => {}
             Action::InstallUpdate => {
                 if !self.updates.can_install() {
                     return Task::none();

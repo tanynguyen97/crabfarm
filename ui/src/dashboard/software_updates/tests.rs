@@ -67,7 +67,6 @@ fn only_successful_automatic_install_requests_a_restart() {
     for success in [false, true] {
         let (mut updates, sender) = fixture();
         updates.installing = true;
-        updates.auto_install = true;
         updates.auto_restart = true;
         let result = if success {
             Ok(UpdateOutcome::Installed)
@@ -122,8 +121,6 @@ fn discovering_a_release_does_not_allow_installing_an_unsupported_build() {
     assert!(updates.tick());
     assert!(updates.message().contains("99.0.0"));
     assert!(!updates.can_install());
-    updates.set_auto_install(true);
-    assert!(!updates.auto_install());
 }
 
 #[test]
@@ -139,4 +136,34 @@ fn manual_checks_poll_only_while_the_worker_is_active() {
     assert_eq!(ui.subscription().units(), idle_subscriptions);
     assert!(ui.updates.last_checked().is_some());
     assert_eq!(ui.updates.message(), "Congrats, you're up to date!");
+}
+
+#[test]
+fn automatic_install_checkbox_queues_both_preference_values() {
+    use super::super::{Action, Block, Dashboard, Message, SettingsSection, Tab};
+    use crate::backend::{Reply, Request};
+    use crate::model::Appearance;
+
+    let (state, requests, replies) = crate::state::State::for_test();
+    let mut ui = Dashboard::with_state(state, iced::window::Id::unique());
+    ui.updates.supported = true;
+    let _ = ui.update(Message::Act(Action::SettingsSection(
+        SettingsSection::Updates,
+    )));
+    assert!(ui.state.tab == Tab::Settings);
+
+    for enabled in [true, false] {
+        let _ = ui.update(Message::Act(Action::AutoInstallUpdate(enabled)));
+        assert!(ui.blocks.iter().any(|block| matches!(block,
+            Block::Checkbox { checked, action: Action::AutoInstallUpdate(next), .. }
+                if *checked == enabled && *next != enabled
+        )));
+        let _ = ui.update(Message::Tick);
+        assert!(matches!(requests.try_recv(),
+            Ok(Request::SaveAppearance(Appearance { auto_install_updates, .. }))
+                if auto_install_updates == enabled
+        ));
+        replies.send(Ok(Reply::AppearanceSaved)).unwrap();
+        let _ = ui.update(Message::Tick);
+    }
 }

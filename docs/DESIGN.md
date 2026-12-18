@@ -802,9 +802,11 @@ selected navigation/choices, input highlights and keyboard focus, with quiet neu
 secondary actions. Settings > Appearance offers Orange (default), Blue, Teal and
 Violet, independently of System/Light/Dark. Each color has light/dark tokens that
 retain 4.5:1 enabled-control contrast, including hover and press. System mode
-follows OS theme changes. Appearance applies immediately and is saved by the
+follows OS theme changes. UI preferences apply immediately and are saved by the
 background worker to `ui-appearance.conf` in the current data home, separately
-from node configuration; missing or unknown values use System and Orange.
+from node configuration. This includes the automatic desktop-update install
+choice, which is off by default. Missing or unknown appearance values use System
+and Orange.
 Saves wait for ongoing work, run without marking the UI busy, retain the latest
 choice and report failures while keeping the current appearance. Status and cache
 refreshes wait for an in-flight save; explicit node actions can queue behind it
@@ -1276,7 +1278,7 @@ installations. Last checked shows the relative time since the latest automatic o
 manual check, including failed
 checks; before the first completion it shows Never. This timestamp is session-only.
 Supported installations show download/verification progress and explicit
-installation or session-only opt-in installation when the node is stopped or has
+installation or persistent opt-in installation when the node is stopped or has
 been idle for five minutes. The node tracks admitted local compiler sessions,
 remote reservations and machine tests, including queued and preparing work, and
 reports its continuous idle time. After staging, the automatic updater requests

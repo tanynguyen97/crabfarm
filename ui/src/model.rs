@@ -126,6 +126,7 @@ pub struct Appearance {
     pub theme: ThemeChoice,
     pub accent: AccentChoice,
     pub minimize_to_tray: bool,
+    pub auto_install_updates: bool,
 }
 
 /// A tray is optional; explicit Quit must never be intercepted as hide-to-tray.

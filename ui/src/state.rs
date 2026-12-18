@@ -89,6 +89,7 @@ pub struct State {
     pub theme: ThemeChoice,
     pub accent: AccentChoice,
     pub minimize_to_tray: bool,
+    pub auto_install_updates: bool,
     pending_appearance: Option<Appearance>,
     appearance_loaded: bool,
     pub snapshot: Option<Box<Snapshot>>,
@@ -201,6 +202,7 @@ impl State {
             theme: ThemeChoice::System,
             accent: AccentChoice::default(),
             minimize_to_tray: false,
+            auto_install_updates: false,
             pending_appearance: None,
             appearance_loaded: true,
             snapshot: None,
@@ -252,7 +254,24 @@ impl State {
             theme: self.theme,
             accent: self.accent,
             minimize_to_tray: self.minimize_to_tray,
+            auto_install_updates: false,
         });
+    }
+
+    pub fn can_change_auto_install_updates(&self) -> bool {
+        self.appearance_loaded && self.worker_available
+    }
+
+    pub fn set_auto_install_updates(&mut self, enabled: bool) {
+        if self.can_change_auto_install_updates() {
+            self.auto_install_updates = enabled;
+            self.appearance_changed();
+        }
+    }
+
+    pub fn auto_install_updates_ready(&self) -> bool {
+        // Give the worker a chance to save the opt-in before an update relaunches the UI.
+        self.auto_install_updates && self.pending_appearance.is_none() && !self.appearance_save
     }
 
     pub fn routing_loading(&self) -> bool {
@@ -520,6 +539,10 @@ impl State {
                         self.theme = value.theme;
                         self.accent = value.accent;
                         self.minimize_to_tray = value.minimize_to_tray;
+                    }
+                    self.auto_install_updates = value.auto_install_updates;
+                    if let Some(pending) = &mut self.pending_appearance {
+                        pending.auto_install_updates = value.auto_install_updates;
                     }
                     self.appearance_loaded = true;
                     self.send(Request::Snapshot);

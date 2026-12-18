@@ -60,7 +60,6 @@ pub(super) struct Updates {
     message: String,
     restart: bool,
     installing: bool,
-    auto_install: bool,
     auto_restart: bool,
     supported: bool,
     retry_auto_at: Instant,
@@ -76,7 +75,6 @@ impl Default for Updates {
             message: "Updates have not been checked.".into(),
             restart: false,
             installing: false,
-            auto_install: false,
             auto_restart: false,
             supported: Self::supported(),
             retry_auto_at: Instant::now(),
@@ -99,14 +97,6 @@ impl Updates {
 
     pub(super) fn installing(&self) -> bool {
         self.installing
-    }
-
-    pub(super) fn auto_install(&self) -> bool {
-        self.auto_install
-    }
-
-    pub(super) fn set_auto_install(&mut self, enabled: bool) {
-        self.auto_install = enabled && self.supported;
     }
 
     pub(super) fn auto_retry_ready(&self) -> bool {
@@ -241,7 +231,6 @@ impl Updates {
                     self.receiver = None;
                     self.installing = false;
                     if !matches!(&result, Ok(UpdateOutcome::Deferred)) {
-                        self.auto_install = false;
                         self.release = None;
                     }
                     self.message = match result {
@@ -275,7 +264,7 @@ impl Updates {
                     });
                     self.receiver = None;
                     self.installing = false;
-                    self.auto_install = false;
+                    self.release = None;
                     self.message = "Update worker stopped unexpectedly.".into();
                 }
             }

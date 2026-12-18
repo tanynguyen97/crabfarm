@@ -21,6 +21,9 @@ fn decode(text: &str) -> Appearance {
         if let Some(enabled) = line.strip_prefix("minimize_to_tray=") {
             value.minimize_to_tray = enabled == "true";
         }
+        if let Some(enabled) = line.strip_prefix("auto_install_updates=") {
+            value.auto_install_updates = enabled == "true";
+        }
         if let Some(accent) = line.strip_prefix("accent=") {
             value.accent = AccentChoice::ALL
                 .into_iter()
@@ -40,9 +43,10 @@ pub(super) fn save(dir: &Path, value: Appearance) -> anyhow::Result<()> {
     crabfarm::secfile::write_private(
         &dir.join("ui-appearance.conf"),
         format!(
-            "theme={theme}\naccent={}\nminimize_to_tray={}\n",
+            "theme={theme}\naccent={}\nminimize_to_tray={}\nauto_install_updates={}\n",
             value.accent.label(),
-            value.minimize_to_tray
+            value.minimize_to_tray,
+            value.auto_install_updates
         )
         .as_bytes(),
     )
