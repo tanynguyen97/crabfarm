@@ -16,12 +16,13 @@ use dashboard::Dashboard;
 pub(crate) static RESTART_UPDATED_UI: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// A tray launch from a folder whose `crabfarm.exe` is already gone belongs to
-/// an installation that is being removed (setup takes the CLI first, or the
+/// A tray launch from a folder whose CLI is already gone belongs to an
+/// installation that is being removed (setup takes the CLI first, or the
 /// uninstaller already deleted it). Such a launch exits instead of holding the
 /// folder; a windowed or development launch is unaffected.
 fn abandoned_install(exe: &std::path::Path, in_tray: bool) -> bool {
-    in_tray && !exe.with_file_name("crabfarm.exe").is_file()
+    let cli = format!("crabfarm{}", std::env::consts::EXE_SUFFIX);
+    in_tray && !exe.with_file_name(cli).is_file()
 }
 
 fn main() -> std::process::ExitCode {
@@ -96,24 +97,4 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::abandoned_install;
-
-    #[test]
-    fn a_tray_launch_without_its_cli_leaves_the_folder_to_the_removal() {
-        let root =
-            std::env::temp_dir().join(format!("crabfarm-abandoned-install-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let ui = root.join(format!("crabfarm-ui{}", std::env::consts::EXE_SUFFIX));
-        std::fs::write(&ui, b"fixture").unwrap();
-        assert!(abandoned_install(&ui, true));
-        assert!(!abandoned_install(&ui, false));
-        std::fs::write(
-            root.join(format!("crabfarm{}", std::env::consts::EXE_SUFFIX)),
-            b"fixture",
-        )
-        .unwrap();
-        assert!(!abandoned_install(&ui, true));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-}
+mod tests;

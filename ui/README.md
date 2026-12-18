@@ -131,7 +131,10 @@ fixture in Activity as `crabfarm_machine_test`.
 
 Run `crabfarm ui` with the companion installed beside the CLI to open a detached
 UI and return immediately to your terminal. Repeating the command restores the
-existing window, including one hidden in the desktop tray. Direct `crabfarm-ui`
+existing window, including one hidden in the desktop tray. `crabfarm ui --quit`
+asks a running companion to exit and waits (bounded) until it has released its
+instance; setup and the uninstaller use it so a tray instance started at sign-in
+cannot hold the installation folder. Direct `crabfarm-ui`
 launches use the same singleton guard. Each executable/data-home pair has one
 instance; separate worktree builds or explicit `CRABFARM_HOME` values stay
 independent. Opening the UI, including restoring it from the tray or launching it

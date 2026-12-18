@@ -145,12 +145,13 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
                 && refused.status.code() == Some(1),
             "{reason}"
         );
-        // A rejected invocation names its fuller reason (unsupported options
-        // or an unapproved workspace). Every reason says there is no retry.
+        // A rejected invocation names its fuller reason (unsupported options,
+        // an unapproved workspace or a coordinator profile for another
+        // platform). Every reason names the coordinator and says there is no
+        // retry, and no reason echoes the private feature list.
         assert!(
-            (reason.contains("unsupported") || reason.contains("workspace not approved"))
-                && reason.contains("no local retry"),
-            "{reason}"
+            reason.contains("Remote Build refused") && reason.contains("no local retry"),
+            "a refusal must say it is final: {reason}"
         );
         assert!(!reason.contains("private"));
     }
