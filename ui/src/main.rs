@@ -19,6 +19,16 @@ pub(crate) static RESTART_UPDATED_UI: std::sync::atomic::AtomicBool =
 fn main() -> std::process::ExitCode {
     let original_exe = std::env::current_exe();
     diagnostics::init();
+    // An installation that is being removed first takes its other files; a
+    // launch that starts just before that (autostart, a shortcut) must not
+    // keep the uninstaller from removing the folder.
+    if original_exe
+        .as_ref()
+        .is_ok_and(|exe| !exe.with_file_name("crabfarm.exe").is_file())
+    {
+        diagnostics::event("install_removed_exit exit_code=0");
+        return std::process::ExitCode::SUCCESS;
+    }
     let instance = match original_exe.as_ref().ok().and_then(|exe| {
         crabfarm::config::data_dir()
             .and_then(|home| crabfarm::ui::Instance::acquire_or_notify(&home, exe))

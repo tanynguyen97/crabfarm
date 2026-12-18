@@ -374,7 +374,26 @@ Section "Uninstall"
     !insertmacro FAIL 4 "crabfarm could not remove:$Remaining. Close cargo, rust-analyzer and editors that build Rust, then run the uninstaller again (the Installed apps entry was kept)."
   ${EndIf}
   Delete "$INSTDIR\uninstall.exe"
-  RMDir /REBOOTOK "$INSTDIR"
+  ; A launch of the UI can land just before the folder goes; that launch exits
+  ; when it finds no installation above its own path. A transient lock on the
+  ; folder is retried before it is left for the next reboot.
+  ${Do}
+    RMDir "$INSTDIR"
+    ClearErrors
+    RMDir "$INSTDIR"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    Sleep 2000
+    ClearErrors
+    RMDir "$INSTDIR"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+  ${LoopUntil} 1 != 1
+  ${If} ${Errors}
+    RMDir /REBOOTOK "$INSTDIR"
+  ${EndIf}
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ${If} $DeleteData == 1
     ; The folder `directories` uses for the node's data: keys, peers, cache.

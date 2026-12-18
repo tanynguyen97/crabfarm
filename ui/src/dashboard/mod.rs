@@ -425,7 +425,9 @@ impl Dashboard {
 
     pub(crate) fn boot(
         instance: std::sync::Arc<crabfarm::ui::Instance>,
-        start_in_tray: bool,
+        // Only the Windows window/tray integration starts hidden; the parameter
+        // stays in the signature on every platform so main.rs is unchanged.
+        #[cfg_attr(not(windows), allow(unused_variables))] start_in_tray: bool,
     ) -> (Self, Task<Message>) {
         let (id, open) = window::open(Self::window_settings());
         let open = open.map(Message::Opened);

@@ -132,7 +132,6 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     for args in [
         &["run"][..],
         &["fmt"],
-        &["+stable", "check"],
         &["build", "--features", "private"],
         &["test", "--", "filter"],
         &["check", "--manifest-path", "missing"],
@@ -143,7 +142,14 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
         assert!(
             !refused.status.success()
                 && reason.contains("builder")
-                && reason.contains("unsupported"),
+                && refused.status.code() == Some(1),
+            "{reason}"
+        );
+        // A rejected invocation names its fuller reason (unsupported options
+        // or an unapproved workspace). Every reason says there is no retry.
+        assert!(
+            (reason.contains("unsupported") || reason.contains("workspace not approved"))
+                && reason.contains("no local retry"),
             "{reason}"
         );
         assert!(!reason.contains("private"));

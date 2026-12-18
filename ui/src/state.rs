@@ -254,7 +254,7 @@ impl State {
             theme: self.theme,
             accent: self.accent,
             minimize_to_tray: self.minimize_to_tray,
-            auto_install_updates: false,
+            auto_install_updates: self.auto_install_updates,
         });
     }
 

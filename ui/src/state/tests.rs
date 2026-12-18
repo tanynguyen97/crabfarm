@@ -577,6 +577,38 @@ fn saved_minimize_preference_loads_and_survives_appearance_changes() {
 }
 
 #[test]
+fn an_appearance_change_keeps_the_saved_automatic_update_choice() {
+    let (mut state, requests, replies) = State::for_test();
+    assert!(!state.auto_install_updates);
+    state.accent = AccentChoice::Teal;
+    state.appearance_changed();
+    state.tick(false, false);
+    let saved = matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(Appearance {
+            accent: AccentChoice::Teal,
+            auto_install_updates: false,
+            ..
+        }))
+    );
+    assert!(saved, "the first save must keep automatic install off");
+    replies.send(Ok(Reply::AppearanceSaved)).unwrap();
+    state.tick(false, false);
+    state.set_auto_install_updates(true);
+    state.appearance_changed();
+    state.tick(false, false);
+    let saved = matches!(
+        requests.try_recv(),
+        Ok(Request::SaveAppearance(Appearance {
+            accent: AccentChoice::Teal,
+            auto_install_updates: true,
+            ..
+        }))
+    );
+    assert!(saved, "a later appearance change must not clear the opt-in");
+}
+
+#[test]
 fn status_notices_expire_while_inactive_without_refresh_extending_them() {
     let (mut state, requests, replies) = State::for_test();
     let now = state.last_poll;
