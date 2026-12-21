@@ -8,9 +8,17 @@ use iced::{
     Element, Length,
     widget::{button, pick_list, row, scrollable, text, text_editor, text_input},
 };
+use std::collections::{HashMap, HashSet};
 use zeroize::Zeroizing;
 
 const ACTIVITY_PAGE_SIZES: [usize; 5] = [20, 50, 100, 200, 500];
+// A job row is 32px high, followed by the column's 4px spacing.
+const ACTIVITY_ROW_EXTENT: f32 = 36.;
+// Rows above the viewport also absorb the page header and filters.
+const ACTIVITY_VIRTUAL_BUFFER: usize = 16;
+
+// None identifies the selectable header. Entries stay cached while rows move out of view.
+pub(crate) type ActivityCells = HashMap<Option<crabfarm::proto::JobId>, [text_editor::Content; 7]>;
 
 impl Dashboard {
     pub(super) fn activity_filters(&self, interactive: bool) -> Element<'_, Message> {
@@ -106,7 +114,7 @@ impl Dashboard {
         .into()
     }
 
-    pub(super) fn compose_activity(&self, b: &mut Vec<Block>) {
+    pub(super) fn compose_activity(&self, b: &mut Vec<Block>, activity_cells: &mut ActivityCells) {
         let s = &self.state;
         if let Some(jobs) = s
             .snapshot
@@ -144,16 +152,18 @@ impl Dashboard {
             b.push(Block::JobRow {
                 id: None,
                 started_at: None,
-                cells: [
-                    "Repo",
-                    "Crate",
-                    "Destination",
-                    "Status",
-                    "Start time",
-                    "Elapsed",
-                    "Local reason",
-                ]
-                .map(text_editor::Content::with_text),
+                cells: activity_cells.remove(&None).unwrap_or_else(|| {
+                    [
+                        "Repo",
+                        "Crate",
+                        "Destination",
+                        "Status",
+                        "Start time",
+                        "Elapsed",
+                        "Local reason",
+                    ]
+                    .map(text_editor::Content::with_text)
+                }),
             });
             if filtered.is_empty() && !jobs.is_empty() {
                 note(
@@ -162,11 +172,36 @@ impl Dashboard {
                 );
             }
             let now_unix_ms = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
-            for job in filtered
+            let page_jobs: Vec<_> = filtered
                 .into_iter()
                 .skip(index * self.activity_page_size)
                 .take(self.activity_page_size)
-            {
+                .collect();
+            let page_ids: HashSet<_> = page_jobs.iter().map(|job| Some(job.job_id)).collect();
+            activity_cells.retain(|id, _| id.is_none() || page_ids.contains(id));
+            // Virtualization requires the existing fixed-height row layout. Longer crate
+            // names retain the wrapping path below, so their variable row heights stay exact.
+            let can_virtualize = page_jobs.len() > 100
+                && page_jobs
+                    .iter()
+                    .all(|job| job.crate_name.chars().count() <= 10);
+            let (first_row, last_row) = if can_virtualize {
+                let estimated_row = (self.activity_scroll_y / ACTIVITY_ROW_EXTENT) as usize;
+                (
+                    estimated_row
+                        .saturating_sub(ACTIVITY_VIRTUAL_BUFFER)
+                        .min(page_jobs.len()),
+                    (estimated_row + 24 + ACTIVITY_VIRTUAL_BUFFER).min(page_jobs.len()),
+                )
+            } else {
+                (0, page_jobs.len())
+            };
+            if first_row > 0 {
+                b.push(Block::ActivitySpacer {
+                    height: first_row as f32 * ACTIVITY_ROW_EXTENT,
+                });
+            }
+            for job in page_jobs.iter().skip(first_row).take(last_row - first_row) {
                 let elapsed_ms = if matches!(
                     job.state,
                     crabfarm::proto::JobState::Queued | crabfarm::proto::JobState::Running
@@ -198,28 +233,43 @@ impl Dashboard {
                     Some(crabfarm::proto::JobDestination::Cache) => "Cache".into(),
                     None => "Pending".into(),
                 };
+                let values = [
+                    job.repo_name.clone().unwrap_or_else(|| "-".into()),
+                    job.crate_name.clone(),
+                    destination,
+                    format!("{:?}", job.state),
+                    relative_start_time(job.started_unix_ms, now_unix_ms),
+                    format!("{:.2}s", elapsed_ms as f64 / 1000.),
+                    job.local_reason.map_or_else(
+                        || "—".into(),
+                        |reason| {
+                            if reason == crabfarm::proto::LocalReason::NotEligible {
+                                return format!("{reason:?}");
+                            }
+                            let kind = crabfarm::local_guidance::for_reason(reason).kind;
+                            format!("{reason:?} · {}", kind.label())
+                        },
+                    ),
+                ];
+                let cells = if let Some(mut previous) = activity_cells.remove(&Some(job.job_id)) {
+                    for (cell, value) in previous.iter_mut().zip(values) {
+                        if cell.text() != value {
+                            *cell = text_editor::Content::with_text(&value);
+                        }
+                    }
+                    previous
+                } else {
+                    values.map(|value| text_editor::Content::with_text(&value))
+                };
                 b.push(Block::JobRow {
                     id: Some(job.job_id),
                     started_at: Some(local_time(job.started_unix_ms / 1000)),
-                    cells: [
-                        job.repo_name.clone().unwrap_or_else(|| "-".into()),
-                        job.crate_name.clone(),
-                        destination,
-                        format!("{:?}", job.state),
-                        relative_start_time(job.started_unix_ms, now_unix_ms),
-                        format!("{:.2}s", elapsed_ms as f64 / 1000.),
-                        job.local_reason.map_or_else(
-                            || "—".into(),
-                            |reason| {
-                                if reason == crabfarm::proto::LocalReason::NotEligible {
-                                    return format!("{reason:?}");
-                                }
-                                let kind = crabfarm::local_guidance::for_reason(reason).kind;
-                                format!("{reason:?} · {}", kind.label())
-                            },
-                        ),
-                    ]
-                    .map(|s| text_editor::Content::with_text(&s)),
+                    cells,
+                });
+            }
+            if last_row < page_jobs.len() {
+                b.push(Block::ActivitySpacer {
+                    height: (page_jobs.len() - last_row) as f32 * ACTIVITY_ROW_EXTENT,
                 });
             }
             if jobs.is_empty() {
