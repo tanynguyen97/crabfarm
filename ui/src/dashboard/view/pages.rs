@@ -2,6 +2,7 @@
 
 use super::super::dialogs::{heading, note};
 use super::super::{Action, Block, Dashboard, SettingsSection, Tab};
+use super::activity::ActivityCells;
 use super::machines::Metric;
 use iced::widget::text_editor;
 
@@ -31,10 +32,16 @@ impl Dashboard {
                 && self.state.tab == Tab::Activity
                 && self.state.dialog.is_none(),
         );
-        let mut blocks = self.compose_page();
+        let mut old = std::mem::take(&mut self.blocks);
+        let mut activity_cells = std::mem::take(&mut self.activity_cells);
+        if self.state.tab == Tab::Activity {
+            activity_cells.extend(take_activity_cells(&mut old));
+        }
+        let mut blocks = self.compose_page(&mut activity_cells);
         // Keep cursor/selection while unchanged metadata is refreshed.
-        preserve_text(&mut blocks, &mut self.blocks);
+        preserve_text(&mut blocks, &mut old);
         self.blocks = blocks;
+        self.activity_cells = activity_cells;
     }
 
     /// Recompose only the dialog. Main-page input does not need to diff it.
@@ -44,7 +51,7 @@ impl Dashboard {
         self.dialog_blocks = dialog;
     }
 
-    fn compose_page(&self) -> Vec<Block> {
+    fn compose_page(&self, activity_cells: &mut ActivityCells) -> Vec<Block> {
         let s = &self.state;
         let enabled = !s.busy;
         let mut b = vec![];
@@ -166,7 +173,9 @@ impl Dashboard {
             Tab::Machines => self.compose_machines(&mut b),
             Tab::Repositories => self.compose_projects(&mut b),
             Tab::Settings => self.compose_settings(&mut b),
-            Tab::Activity => self.compose_activity(&mut b),
+            Tab::Activity => {
+                self.compose_activity(&mut b, activity_cells);
+            }
         }
         b
     }
@@ -258,23 +267,22 @@ fn preserve_text(new: &mut [Block], old: &mut [Block]) {
             _ => {}
         }
     }
-    // Inserting at the top must keep selection attached to the same job.
-    for block in new {
-        if let Block::JobRow { id, cells, .. } = block
-            && let Some(Block::JobRow {
-                cells: previous, ..
-            }) = old
-                .iter_mut()
-                .find(|block| matches!(block, Block::JobRow { id: previous, .. } if previous == id))
+}
+
+// Leave a cheap placeholder so preserve_text can still match non-row blocks by position.
+fn take_activity_cells(blocks: &mut [Block]) -> ActivityCells {
+    let mut rows = ActivityCells::new();
+    for block in blocks {
+        if matches!(block, Block::JobRow { .. })
+            && let Block::JobRow { id, cells, .. } =
+                std::mem::replace(block, Block::ActivityFilters)
         {
-            for (cell, previous) in cells.iter_mut().zip(previous) {
-                if cell.text() == previous.text() {
-                    std::mem::swap(cell, previous);
-                }
-            }
+            rows.insert(id, cells);
         }
     }
+    rows
 }
+
 pub(super) fn utc(seconds: u64) -> String {
     time::OffsetDateTime::from_unix_timestamp(seconds as i64)
         .map(|d| {
