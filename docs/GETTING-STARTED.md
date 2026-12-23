@@ -406,15 +406,57 @@ Do not commit the file: it contains the path of `crabfarm.exe` on your machine. 
 
 **IDE and rust-analyzer.** With B or C, rust-analyzer's background `cargo check` also runs with crabfarm as the wrapper, so library crates it checks can be compiled by the farm too. If your editor behaves oddly, run `crabfarm disable` in the project and tell us. Tools that set the `RUSTC_WRAPPER` environment variable themselves (some CI scripts) override the config file; then crabfarm is simply not used.
 
-### Status and cache commands
+### Headless administration
 
 ```powershell
 crabfarm status
 crabfarm status --watch # live view while building
+crabfarm status --json
+crabfarm activity --search my-crate --destination remote --limit 20 --json
+crabfarm machines list
+crabfarm machines test worker --reverse
+crabfarm machines test-remote-build worker
+crabfarm machines check-coordinator worker --path .
+crabfarm farm addresses # candidate invite addresses; does not issue a code
+crabfarm node --start   # request a background start; check status for readiness
+crabfarm node --restart # interrupts active node work; does not change autostart
+crabfarm node --stop
+```
+
+Use names from `machines list` or use a full node ID if names are duplicated.
+The Remote Build sample and admission checks require Windows x64 MSVC.
+
+```powershell
+crabfarm settings show --json
+crabfarm settings build-mode adaptive
+crabfarm settings proc-macro-policy strict
+crabfarm settings capacity --slots 4 --local-slots 2 --accept-remote true
+crabfarm settings remote-build off
+crabfarm settings cache --enabled true --retain-blobs true --worktrees true --entries-max-gb 10 --max-gb 20 --max-age-days 3
 crabfarm cache stats    # entries, disk size and hit counters
 crabfarm cache clear    # clear cached results on this machine
-crabfarm node --stop    # stop without changing startup at sign-in
+crabfarm cache path
+crabfarm cache open
+crabfarm cache relocate D:/crabfarm-cache --migrate # stop the node first
 ```
+
+Settings changes apply live when the node confirms them; when it is stopped,
+they are saved for its next start. Capacity and cache policy flags replace the
+whole group. Cache relocation keeps the old folder; use `--empty` instead of
+`--migrate` if you don't want to copy its contents.
+
+```powershell
+crabfarm route remember --path .
+crabfarm route list --json
+crabfarm route status --path . --json
+crabfarm route test --path . --demo # after enabling the wrapper route
+crabfarm doctor --path .            # inspect without changing routing
+crabfarm doctor --maintain --path . # explicit opt-in to repair/setup routing
+```
+
+Run `crabfarm <command> --help` for all options. A repository test without
+`--demo` may run build scripts from the selected project; use it only on trusted
+code. A passing repository check does not prove remote execution; check `activity`.
 
 ## macOS and Linux
 

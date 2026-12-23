@@ -205,6 +205,9 @@ and defaults are documented in [DESIGN section 12](docs/DESIGN.md#12-configurati
 
 ```sh
 crabfarm status --watch
+crabfarm activity --destination remote --limit 20
+crabfarm machines list
+crabfarm settings show
 crabfarm route status
 crabfarm doctor
 crabfarm cache stats
@@ -215,6 +218,10 @@ In the companion, use **Settings → Cargo routing → Check only** for diagnosi
 and **Machines** for directional remote-compile tests. `crabfarm doctor --fix`
 applies supported repairs, including starting the node and correcting its
 autostart executable path.
+
+See the [headless administration reference](docs/GETTING-STARTED.md#headless-administration)
+for live settings changes, machine tests, repository probes, cache relocation,
+and JSON output for scripts.
 
 Routed Cargo builds print aggregate reports and save bounded history under
 `<home>/build-reports/history.json`. Set `CRABFARM_BUILD_REPORT=0` for an invocation

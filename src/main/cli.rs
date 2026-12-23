@@ -1,6 +1,8 @@
 //! Clap command schema.
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use crabfarm::config::{BuildMode, ProcMacroPolicy};
 use crabfarm::status;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
@@ -45,6 +47,9 @@ pub(super) enum Cmd {
     },
     /// Route plain Cargo for opted-in Git repositories and all their worktrees.
     Route {
+        /// Target repository directory (defaults to the current directory).
+        #[arg(long, global = true)]
+        path: Option<PathBuf>,
         #[command(subcommand)]
         cmd: RouteCmd,
     },
@@ -53,6 +58,12 @@ pub(super) enum Cmd {
         /// Ask the running node to shut down cleanly, then exit.
         #[arg(long)]
         stop: bool,
+        /// Start the sibling daemon in the background without enabling autostart.
+        #[arg(long, conflicts_with_all = ["stop", "restart"])]
+        start: bool,
+        /// Stop the node cleanly and start it in the background.
+        #[arg(long, conflicts_with = "stop")]
+        restart: bool,
     },
     /// Start the node when you sign in (per user, no admin rights).
     Service {
@@ -108,6 +119,21 @@ pub(super) enum Cmd {
             requires = "watch"
         )]
         interval: Option<std::time::Duration>,
+        /// Print a single machine-readable status snapshot.
+        #[arg(long, conflicts_with = "watch")]
+        json: bool,
+    },
+    /// Search and filter recent build activity from the local node.
+    Activity(ActivityArgs),
+    /// List farm peers and run directed diagnostics.
+    Machines {
+        #[command(subcommand)]
+        cmd: MachinesCmd,
+    },
+    /// Inspect saved and live node settings or apply changes without a restart.
+    Settings {
+        #[command(subcommand)]
+        cmd: SettingsCmd,
     },
     /// Check this machine's crabfarm setup, repair safe issues, or write a diagnostic dump.
     Doctor {
@@ -116,6 +142,12 @@ pub(super) enum Cmd {
         /// project files.
         #[arg(long)]
         fix: bool,
+        /// Run setup maintenance; with --path, may install the Cargo dispatcher and enable routing.
+        #[arg(long, conflicts_with_all = ["fix", "dump"])]
+        maintain: bool,
+        /// Inspect a specific project, or opt it into routing with --maintain.
+        #[arg(long, conflicts_with_all = ["fix", "dump"])]
+        path: Option<PathBuf>,
         /// Print a safe-to-share diagnostic dump (config, toolchains, peers,
         /// counters, recent node.log) to help debug build/routing issues.
         #[arg(long, conflicts_with = "fix")]
@@ -172,7 +204,24 @@ pub(super) enum RouteCmd {
     /// Disable routing for this repository and all its worktrees.
     Disable,
     /// Check dispatcher resolution and repository registration without changes.
-    Status,
+    Status {
+        /// Print machine-readable route status.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List known repositories and their routing modes.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remember a Git repository without enabling routing.
+    Remember,
+    /// Run a bounded offline check of an enabled wrapper route.
+    Test {
+        /// Check a fixed sample in a temporary Git worktree instead of project code.
+        #[arg(long)]
+        demo: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -181,6 +230,161 @@ pub(super) enum CacheCmd {
     Stats,
     /// Delete every cached result on this machine.
     Clear,
+    /// Print the current compile cache path.
+    Path,
+    /// Open the cache folder in the system file manager.
+    Open,
+    /// Switch to an empty folder while the node is stopped; keep the original.
+    #[command(group(clap::ArgGroup::new("mode").required(true).args(["migrate", "empty"])))]
+    Relocate {
+        path: PathBuf,
+        /// Copy and verify existing cache contents before switching.
+        #[arg(long)]
+        migrate: bool,
+        /// Start with an empty cache at the destination.
+        #[arg(long)]
+        empty: bool,
+    },
+}
+
+#[derive(Args)]
+pub(super) struct ActivityArgs {
+    /// Match a crate or repository name (case insensitive).
+    #[arg(long)]
+    pub(super) search: Option<String>,
+    /// Limit results to one execution destination.
+    #[arg(long, value_enum)]
+    pub(super) destination: Option<Destination>,
+    /// Show only queued and running jobs.
+    #[arg(long)]
+    pub(super) active: bool,
+    /// Maximum number of rows after filtering (newest first).
+    #[arg(long, default_value_t = 50)]
+    pub(super) limit: usize,
+    /// Print only a JSON array of activity records.
+    #[arg(long)]
+    pub(super) json: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(super) enum Destination {
+    Local,
+    Remote,
+    Serving,
+    Cache,
+    Unassigned,
+}
+
+#[derive(Subcommand)]
+pub(super) enum MachinesCmd {
+    /// List known peers, including offline machines, with their node IDs.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run the built-in compiler diagnostic against a peer name or node ID.
+    Test {
+        peer: String,
+        /// Ask the peer to test compilation in the opposite direction.
+        #[arg(long)]
+        reverse: bool,
+    },
+    /// Run a fixed Remote Build sample without publishing or executing outputs.
+    TestRemoteBuild { peer: String },
+    /// Check admission for this workspace without uploading any files.
+    CheckCoordinator {
+        peer: String,
+        #[arg(long)]
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SettingsCmd {
+    /// Show saved values and independently reported live values.
+    Show {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set the distributed compilation scheduling preference.
+    BuildMode {
+        #[arg(value_enum)]
+        mode: Mode,
+    },
+    /// Set the policy for crates that consume procedural macros.
+    ProcMacroPolicy {
+        #[arg(value_enum)]
+        policy: MacroPolicy,
+    },
+    /// Enable or disable hosting approved Remote Builds on this node.
+    RemoteBuild {
+        #[arg(value_enum)]
+        enabled: Toggle,
+    },
+    /// Replace the node's capacity settings as a group.
+    Capacity {
+        #[arg(long)]
+        slots: u32,
+        #[arg(long)]
+        local_slots: u32,
+        #[arg(long, action = clap::ArgAction::Set)]
+        accept_remote: bool,
+    },
+    /// Replace the local compile cache policy as a group.
+    Cache {
+        #[arg(long, action = clap::ArgAction::Set)]
+        enabled: bool,
+        #[arg(long, action = clap::ArgAction::Set)]
+        retain_blobs: bool,
+        #[arg(long, action = clap::ArgAction::Set)]
+        worktrees: bool,
+        #[arg(long)]
+        entries_max_gb: u64,
+        #[arg(long)]
+        max_gb: u64,
+        #[arg(long)]
+        max_age_days: u64,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum Toggle {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum Mode {
+    Automatic,
+    PreferRemote,
+    PreferLocal,
+    Adaptive,
+}
+
+impl From<Mode> for BuildMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Automatic => Self::Automatic,
+            Mode::PreferRemote => Self::PreferRemote,
+            Mode::PreferLocal => Self::PreferLocal,
+            Mode::Adaptive => Self::Adaptive,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum MacroPolicy {
+    Sandbox,
+    Strict,
+}
+
+impl From<MacroPolicy> for ProcMacroPolicy {
+    fn from(policy: MacroPolicy) -> Self {
+        match policy {
+            MacroPolicy::Sandbox => Self::Sandbox,
+            MacroPolicy::Strict => Self::Strict,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -215,6 +419,8 @@ pub(super) enum FarmCmd {
         #[arg(long)]
         addr: Option<String>,
     },
+    /// List candidate addresses for invitations without generating a join code.
+    Addresses,
     /// Join a farm with a code from `crabfarm farm invite`.
     Join {
         code: String,

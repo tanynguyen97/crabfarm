@@ -6,6 +6,9 @@
   at install; setup and uninstall now ask the companion to quit (`crabfarm ui --quit`).
 - Keep the automatic-update choice when saving appearance settings, and fix the
   Remote Build dispatcher refusal test on CI.
+- Expose companion administration in the CLI: live settings, filtered build
+  activity, directed machine tests, repository inventory and probes, cache
+  relocation, and detached node start/restart. Add JSON to the main inspection commands.
 
 ## 1.2.3
 

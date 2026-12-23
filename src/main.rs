@@ -6,15 +6,42 @@ use clap::Parser;
 
 #[path = "main/cli.rs"]
 mod cli;
+#[path = "main/inspect.rs"]
+mod inspect;
+#[path = "main/routes.rs"]
+mod routes;
+#[path = "main/settings.rs"]
+mod settings;
 #[path = "main/setup.rs"]
 mod setup;
-use cli::{CacheCmd, Cli, Cmd, FarmCmd, RouteCmd};
+use cli::{CacheCmd, Cli, Cmd, FarmCmd};
 use crabfarm::config::{self, Config};
 use crabfarm::farm::{self, JoinCode};
 use crabfarm::{cargo_cmd, node, status, wrapper};
 use crabfarm_management::farm_admin;
 use setup::{disable_cmd, enable_cmd, path_cmd, service_cmd, start_node_after_setup};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+fn doctor_project(path: Option<PathBuf>, maintain: bool) -> anyhow::Result<i32> {
+    use crabfarm::doctor::{Level, diagnose, gather_for_project, render};
+    let home = config::data_dir()?;
+    let path = path.map(std::path::absolute).transpose()?;
+    if maintain {
+        let result = crabfarm::doctor::maintain(&home, path.as_deref(), &std::env::current_exe()?)?;
+        print!("{}", render(&result.findings));
+        println!("{} repair(s), {} failed.", result.repaired, result.failed);
+        return Ok(i32::from(
+            result.blocked
+                || result.failed > 0
+                || result.findings.iter().any(|f| f.level == Level::Problem),
+        ));
+    }
+    let findings = diagnose(&gather_for_project(&home, path.as_deref())?);
+    print!("{}", render(&findings));
+    Ok(i32::from(
+        findings.iter().any(|f| f.level == Level::Problem),
+    ))
+}
 
 fn is_wrapper_invocation(arg1: &str) -> bool {
     let stem = Path::new(arg1)
@@ -64,6 +91,66 @@ fn stop_cmd() -> anyhow::Result<i32> {
         println!("The node has stopped.");
     } else {
         println!("No node is running.");
+    }
+    Ok(0)
+}
+
+fn start_cmd(restart: bool) -> anyhow::Result<i32> {
+    use crabfarm_management::{daemon, service};
+    let home = config::data_dir()?;
+    anyhow::ensure!(
+        farm::has_identity(&home),
+        "join or create a farm before starting the node"
+    );
+    if !restart && daemon::node_running(&home) {
+        println!("A node already owns this data home. Check `crabfarm status` for readiness.");
+        return Ok(0);
+    }
+    let target = service::current_target()?;
+    if restart {
+        daemon::stop_node(&home, daemon::STOP_TIMEOUT)?;
+    }
+    match daemon::request_start(&home, &target.daemon)? {
+        daemon::Launch::Requested => {
+            println!("Node start requested. Check `crabfarm status` for readiness.")
+        }
+        daemon::Launch::HomeAlreadyOwned => {
+            println!("This data home is already owned. Check `crabfarm status`.")
+        }
+    }
+    Ok(0)
+}
+
+fn absolute(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    Ok(match path {
+        Some(path) => std::path::absolute(path)?,
+        None => std::env::current_dir()?,
+    })
+}
+
+fn cache_cmd(cmd: CacheCmd) -> anyhow::Result<i32> {
+    use crabfarm_management::{cache_admin, ccache, shell};
+    match cmd {
+        CacheCmd::Stats => return Ok(status::cache_stats()),
+        CacheCmd::Clear => return Ok(status::cache_clear()),
+        CacheCmd::Path => println!("{}", ccache::try_root_dir(&config::data_dir()?)?.display()),
+        CacheCmd::Open => {
+            let path = ccache::try_root_dir(&config::data_dir()?)?;
+            std::fs::create_dir_all(&path)?;
+            shell::open_directory(&path)?;
+        }
+        CacheCmd::Relocate { path, migrate, .. } => {
+            let mode = if migrate {
+                cache_admin::ChangeMode::Migrate
+            } else {
+                cache_admin::ChangeMode::Empty
+            };
+            cache_admin::change_location(&config::data_dir()?, &absolute(Some(path))?, mode)
+                .context("could not relocate the cache; the node must be stopped")?;
+            println!(
+                "Cache folder changed. The original folder was retained; the node was not started."
+            );
+        }
     }
     Ok(0)
 }
@@ -143,47 +230,20 @@ fn real_main() -> anyhow::Result<i32> {
             }
             Ok(0)
         }
-        Cmd::Route { cmd } => {
-            let home = config::data_dir()?;
-            let cwd = std::env::current_dir()?;
-            match cmd {
-                RouteCmd::Remote { peer } => {
-                    crabfarm::route::set_remote(&home, &cwd, &peer)?;
-                    println!("Remote Build coordinator: {peer} (all worktrees; no local fallback)");
-                    println!("{}", crabfarm::route::status(&home, &cwd).summary());
-                }
-                RouteCmd::Install => println!(
-                    "{}",
-                    crabfarm::route::install(&home, &std::env::current_exe()?)?
-                ),
-                RouteCmd::Uninstall => println!("{}", crabfarm::route::uninstall(&home)?),
-                RouteCmd::Enable | RouteCmd::Disable => {
-                    crabfarm::route::set_enabled(&home, &cwd, matches!(cmd, RouteCmd::Enable))?;
-                    println!("Routing saved for all worktrees. No project files changed.");
-                    println!("{}", crabfarm::route::status(&home, &cwd).summary());
-                }
-                RouteCmd::Status => {
-                    let status = crabfarm::route::status(&home, &cwd);
-                    println!("{}", status.summary());
-                    if let Some(peer) = status.coordinator {
-                        println!("Remote Build coordinator: {peer} (no local fallback)");
-                    }
-                    if let Some(common) = status.common_dir {
-                        println!("Git common directory: {}", common.display());
-                    }
-                    println!("Cannot verify shell aliases/functions or absolute IDE Cargo paths.");
-                }
-            }
-            Ok(0)
-        }
+        Cmd::Route { cmd, path } => routes::run(cmd, path),
         Cmd::Cargo { args } => Ok(cargo_cmd::run_os(&args)),
+        Cmd::Status { json: true, .. } => inspect::status_json(),
         Cmd::Status { watch: false, .. } => Ok(status::run()),
         Cmd::Status {
             watch: true,
             interval,
+            ..
         } => Ok(status::run_watch(
             interval.unwrap_or(status::DEFAULT_WATCH_INTERVAL),
         )),
+        Cmd::Activity(args) => inspect::activity(args),
+        Cmd::Machines { cmd } => inspect::machines(cmd),
+        Cmd::Settings { cmd } => settings::run(cmd),
         Cmd::Doctor {
             dump: true,
             out,
@@ -193,16 +253,18 @@ fn real_main() -> anyhow::Result<i32> {
             out.as_deref(),
             log_lines.unwrap_or(crabfarm::doctor::DEFAULT_DUMP_LOG_LINES),
         ),
+        Cmd::Doctor { path, maintain, .. } if path.is_some() || maintain => {
+            doctor_project(path, maintain)
+        }
         Cmd::Doctor { fix, .. } => crabfarm::doctor::run(fix),
         Cmd::Update { check, pre, force } => {
             crabfarm::update::run(crabfarm::update::Options { check, pre, force })
         }
-        Cmd::Cache { cmd } => Ok(match cmd {
-            CacheCmd::Stats => status::cache_stats(),
-            CacheCmd::Clear => status::cache_clear(),
-        }),
-        Cmd::Node { stop: true } => stop_cmd(),
-        Cmd::Node { stop: false } => {
+        Cmd::Cache { cmd } => cache_cmd(cmd),
+        Cmd::Node { stop: true, .. } => stop_cmd(),
+        Cmd::Node { start: true, .. } => start_cmd(false),
+        Cmd::Node { restart: true, .. } => start_cmd(true),
+        Cmd::Node { .. } => {
             crabfarm::daemon::run_node()?;
             Ok(0)
         }
@@ -225,6 +287,16 @@ fn farm_cmd(cmd: FarmCmd) -> anyhow::Result<i32> {
     let data_dir = config::data_dir()?;
     let cfg = Config::load(&data_dir)?;
     match cmd {
+        FarmCmd::Addresses => {
+            for address in farm_admin::invite_addresses(
+                &data_dir,
+                &cfg.listen,
+                crabfarm_management::daemon::node_running(&data_dir),
+            ) {
+                println!("{}", inspect::clean(&address));
+            }
+            Ok(0)
+        }
         FarmCmd::Create { name } => {
             let name = name.unwrap_or_else(|| cfg.node_name.clone());
             let id = farm_admin::create(&data_dir, &name)?;

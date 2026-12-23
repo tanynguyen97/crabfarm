@@ -25,7 +25,8 @@ fn status_watch_cli_flags_parse_and_validate() {
         plain.cmd,
         Cmd::Status {
             watch: false,
-            interval: None
+            interval: None,
+            ..
         }
     ));
 
@@ -34,7 +35,8 @@ fn status_watch_cli_flags_parse_and_validate() {
         watch.cmd,
         Cmd::Status {
             watch: true,
-            interval: None
+            interval: None,
+            ..
         }
     ));
 
@@ -43,7 +45,7 @@ fn status_watch_cli_flags_parse_and_validate() {
         short.cmd,
         Cmd::Status {
             watch: true,
-            interval: Some(d)
+            interval: Some(d), ..
         } if d == Duration::from_millis(500)
     ));
 
@@ -62,7 +64,8 @@ fn doctor_dump_cli_flags_parse_and_validate() {
             fix: false,
             dump: false,
             out: None,
-            log_lines: None
+            log_lines: None,
+            ..
         }
     ));
 
@@ -82,7 +85,8 @@ fn doctor_dump_cli_flags_parse_and_validate() {
             fix: false,
             dump: true,
             out: Some(_),
-            log_lines: Some(50)
+            log_lines: Some(50),
+            ..
         }
     ));
 
@@ -96,4 +100,42 @@ fn doctor_dump_cli_flags_parse_and_validate() {
 fn ui_cli_command_is_available_without_flags() {
     assert!(Cli::try_parse_from(["crabfarm", "ui"]).is_ok());
     assert!(Cli::try_parse_from(["crabfarm", "ui", "--wait"]).is_err());
+}
+
+#[test]
+fn management_commands_are_discoverable_and_validate_arguments() {
+    for args in [
+        "settings show --json",
+        "settings build-mode prefer-local",
+        "settings capacity --slots 4 --local-slots 2 --accept-remote false",
+        "activity --destination serving --limit 10 --search demo --json",
+        "status --json",
+        "machines test worker --reverse",
+        "machines check-coordinator worker --path .",
+        "route test --demo --path .",
+        "cache relocate ./cache --empty",
+        "node --restart",
+        "doctor --maintain --path .",
+        "farm addresses",
+    ] {
+        assert!(
+            Cli::try_parse_from(std::iter::once("crabfarm").chain(args.split_whitespace())).is_ok(),
+            "{args}"
+        );
+    }
+    for args in [
+        "status --watch --json",
+        "node --stop --restart",
+        "cache relocate ./cache --empty --migrate",
+        "cache relocate ./cache",
+        "settings capacity --slots 4",
+        "settings remote-build",
+        "doctor --fix --maintain",
+    ] {
+        assert!(
+            Cli::try_parse_from(std::iter::once("crabfarm").chain(args.split_whitespace()))
+                .is_err(),
+            "{args}"
+        );
+    }
 }

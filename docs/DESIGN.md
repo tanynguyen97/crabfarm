@@ -1262,6 +1262,37 @@ Non-goals (v1)
 
 Two programs from one crate: `crabfarm` (CLI, below) and `crabfarmd` (CF-22), the same node as `crabfarm node` but built with `windows_subsystem = "windows"` on Windows so autostart and the installer can run it without a console window. It logs to `<data>/logs/node.log` and takes the same `node.lock`; a second node exits with code 0 after logging why, so service managers do not restart it in a loop.
 
+### Headless administration
+
+The CLI exposes companion workflows through the same management library, without
+depending on the UI or adding a network endpoint:
+
+- `status --json` provides one authenticated snapshot; the existing text watch is
+  separate. `activity` filters the node's bounded, metadata-only history by crate
+  or repository name, destination, and active state before applying a newest-first
+  limit. Unavailable activity is an error, not an empty result.
+- `machines list` includes offline peers and their full node IDs. Machine tests,
+  Remote Build sample tests, and coordinator admission checks accept a full ID or
+  an unambiguous exact peer name from the local node. They use the companion's
+  bounded probes; a coordinator check uploads nothing and reserves no slot.
+- `settings show` keeps saved and reported active values separate and treats
+  missing live values as unknown. Settings mutations use the same serialized
+  save/reload/confirm transactions as the companion. Capacity and cache policy
+  edits take all values in the group together. Saved changes that cannot be
+  confirmed on a running node report a nonzero exit status.
+- `route remember`, `route list` and `route test` share the desktop repository
+  inventory and bounded offline checks. Repository commands accept `--path`,
+  defaulting to the working directory. Listing, remembering and testing do not
+  enable routing. An ordinary probe runs trusted project build code; `--demo`
+  probes a fixed sample in an isolated worktree. Neither proves remote execution.
+- `node --start` and `node --restart` request a detached daemon start, without
+  changing sign-in startup, and distinguish the request from readiness. Cache
+  relocation requires an explicit empty or migrate mode, takes the exclusive home
+  lock, and retains the source. `doctor --maintain --path` is an explicit setup
+  operation that may install the dispatcher and enable routing for that project;
+  `doctor --path` alone only reports findings. `farm addresses` lists candidate
+  invite addresses without issuing a join code.
+
 The per-user Windows installer renames in-use executables aside before replacing
 them. Once the original path is free, failure to schedule deletion of the renamed
 leftover at reboot does not fail the update; the next install or uninstall retries
