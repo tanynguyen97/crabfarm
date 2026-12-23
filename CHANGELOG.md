@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.2.4
+
+- Virtualize large Activity pages so rendering stays responsive while preserving
+  exact row heights for wrapped crate names.
 - Fix a Windows uninstall that could hang when a tray companion UI was started
   at install; setup and uninstall now ask the companion to quit (`crabfarm ui --quit`).
 - Keep the automatic-update choice when saving appearance settings, and fix the
