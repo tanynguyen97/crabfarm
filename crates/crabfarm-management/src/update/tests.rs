@@ -1,4 +1,9 @@
+use super::install::{
+    backup_files, binary_names, install_files, managed_names, record_version, replace_file,
+    update_directory,
+};
 use super::*;
+use std::path::{Path, PathBuf};
 
 fn v(s: &str) -> Version {
     Version::parse(s).unwrap()
