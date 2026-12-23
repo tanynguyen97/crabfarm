@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use super::host::{autostart_homes_match, spawn_detached_windows};
 use super::*;
 use std::collections::BTreeMap;
 

@@ -10,6 +10,7 @@ mod pages;
 mod projects;
 mod widgets;
 
+pub(super) use activity::ActivityCells;
 pub(super) use pages::{buttons, display_path, relative_time};
 #[cfg(test)]
 pub(in crate::dashboard) use widgets::ACTIVITY_REASON_SIZE;

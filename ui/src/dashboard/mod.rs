@@ -235,6 +235,9 @@ pub(super) enum Block {
     SettingsNavigation,
     ActivityFilters,
     ActivityPagination(text_editor::Content),
+    ActivitySpacer {
+        height: f32,
+    },
     LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     Input(Input, &'static str),
     CoordinatorPicker(Vec<CoordinatorPeer>),
@@ -276,7 +279,9 @@ pub(crate) struct Dashboard {
     code_generation: usize,
     activity_page: usize,
     activity_page_size: usize,
+    activity_scroll_y: f32,
     activity_highlights: activity_highlights::Highlights,
+    activity_cells: view::ActivityCells,
     filters: JobFilters,
     expanded: std::collections::HashSet<crabfarm::proto::NodeId>,
     farm_map: bool,
@@ -289,6 +294,9 @@ pub(crate) struct Dashboard {
     startup_window_pending: bool,
     show_back_to_top: bool,
 }
+
+// Rebuild the virtual Activity window once scrolling has moved a few rows.
+const ACTIVITY_SCROLL_REBUILD: f32 = 240.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum SettingsSection {
@@ -361,7 +369,9 @@ impl Dashboard {
             code_generation: 0,
             activity_page: 0,
             activity_page_size: 20,
+            activity_scroll_y: 0.,
             activity_highlights: Default::default(),
+            activity_cells: Default::default(),
             filters: JobFilters::default(),
             expanded: Default::default(),
             farm_map: true,
@@ -745,6 +755,13 @@ impl Dashboard {
             }
             Message::PageScrolled(viewport) => {
                 self.show_back_to_top = viewport.absolute_offset().y > 240.;
+                if self.state.tab == Tab::Activity && self.activity_page_size > 100 {
+                    let offset = viewport.absolute_offset().y;
+                    if (self.activity_scroll_y - offset).abs() > ACTIVITY_SCROLL_REBUILD {
+                        self.activity_scroll_y = offset;
+                        self.rebuild_page();
+                    }
+                }
                 return Task::none();
             }
             Message::Input(input, value) => {
@@ -805,6 +822,7 @@ impl Dashboard {
                         Input::Search if self.state.dialog.is_none() => {
                             self.search = value.to_string();
                             self.activity_page = 0;
+                            self.activity_scroll_y = 0.;
                             changed = true;
                         }
                         _ => {}
@@ -1071,6 +1089,7 @@ impl Dashboard {
             Action::Tab(tab) => {
                 if self.state.tab != tab {
                     self.show_back_to_top = false;
+                    self.activity_scroll_y = 0.;
                 }
                 self.state.tab = tab;
             }
@@ -1111,25 +1130,32 @@ impl Dashboard {
                         .set_progress_message("Running a remote compile test…");
                 }
             }
-            Action::ActivityPage(page) => self.activity_page = page,
+            Action::ActivityPage(page) => {
+                self.activity_page = page;
+                self.activity_scroll_y = 0.;
+            }
             Action::ActivityPageSize(size) => {
                 if [20, 50, 100, 200, 500].contains(&size) {
                     self.activity_page_size = size;
                     self.activity_page = 0;
+                    self.activity_scroll_y = 0.;
                 }
             }
             Action::Destination(filter) => {
                 self.filters.destination = filter;
                 self.activity_page = 0;
+                self.activity_scroll_y = 0.;
             }
             Action::Status(filter) => {
                 self.filters.status = filter;
                 self.activity_page = 0;
+                self.activity_scroll_y = 0.;
             }
             Action::ClearFilters => {
                 self.filters = Default::default();
                 self.search.clear();
                 self.activity_page = 0;
+                self.activity_scroll_y = 0.;
             }
             Action::Theme(theme) => {
                 #[cfg(windows)]
@@ -1409,6 +1435,7 @@ impl Dashboard {
             Action::RevealInvite => self.state.reveal = !self.state.reveal,
             Action::BackToTop => {
                 self.show_back_to_top = false;
+                self.activity_scroll_y = 0.;
                 return Self::scroll_page_to_top();
             }
             Action::CopyInvite => {

@@ -3130,3 +3130,169 @@ fn overview_activity_link_remains_available_without_a_live_node() {
             .any(|b| matches!(b, Block::MachineMetrics(_)))
     );
 }
+
+#[test]
+fn activity_refresh_preserves_selection_after_a_page_shift() {
+    let (mut state, _, _) = State::for_test();
+    state.tab = Tab::Activity;
+    let mut saved = snapshot();
+    saved.in_farm = true;
+    saved.running = true;
+    saved.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    saved.jobs = Some(
+        (0..100)
+            .map(|i| crabfarm::proto::JobActivity {
+                job_id: crabfarm::proto::JobId([i as u8; 16]),
+                crate_name: format!("crate_{i}"),
+                started_unix_ms: 1,
+                elapsed_ms: 1,
+                destination: Some(crabfarm::proto::JobDestination::Local),
+                state: crabfarm::proto::JobState::Succeeded,
+                local_reason: None,
+                repo_name: Some(format!("repo_{i}")),
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    state.snapshot = Some(Box::new(saved));
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.activity_page_size = 100;
+    ui.rebuild();
+    let row_index = ui
+        .blocks
+        .iter()
+        .position(|block| {
+            matches!(
+                block,
+                Block::JobRow { id: Some(id), .. }
+                    if *id == crabfarm::proto::JobId([98; 16])
+            )
+        })
+        .unwrap();
+    let _ = ui.update(Message::Cell(
+        row_index,
+        1,
+        iced::widget::text_editor::Action::SelectAll,
+    ));
+    std::sync::Arc::make_mut(ui.state.snapshot.as_mut().unwrap().jobs.as_mut().unwrap()).insert(
+        0,
+        crabfarm::proto::JobActivity {
+            job_id: crabfarm::proto::JobId([200; 16]),
+            crate_name: "new_crate".into(),
+            started_unix_ms: 1,
+            elapsed_ms: 1,
+            destination: Some(crabfarm::proto::JobDestination::Local),
+            state: crabfarm::proto::JobState::Succeeded,
+            local_reason: None,
+            repo_name: Some("new_repo".into()),
+        },
+    );
+    ui.rebuild();
+    let cells = ui
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::JobRow {
+                id: Some(id),
+                cells,
+                ..
+            } if *id == crabfarm::proto::JobId([98; 16]) => Some(cells),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(cells[1].selection().as_deref(), Some("crate_98"));
+}
+
+#[test]
+fn large_activity_pages_virtualize_rows_while_retaining_the_page() {
+    let (mut state, _, _) = State::for_test();
+    state.tab = Tab::Activity;
+    let mut saved = snapshot();
+    saved.in_farm = true;
+    saved.running = true;
+    saved.local = Some(crabfarm::proto::Status {
+        node_id: crabfarm::proto::NodeId([1; 16]),
+        node_name: "fixture".into(),
+        host_triple: "fixture".into(),
+        slots_total: 1,
+        slots_busy: 0,
+        queue_len: 0,
+        speed: 100,
+        toolchains: vec![],
+        targets: vec![],
+        accepting: true,
+    });
+    saved.jobs = Some(
+        (0..500)
+            .map(|i| crabfarm::proto::JobActivity {
+                job_id: crabfarm::proto::JobId((i as u128).to_le_bytes()),
+                crate_name: format!("crate_{i}"),
+                started_unix_ms: 1,
+                elapsed_ms: 1,
+                destination: Some(crabfarm::proto::JobDestination::Local),
+                state: crabfarm::proto::JobState::Succeeded,
+                local_reason: None,
+                repo_name: Some("repo".into()),
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    state.snapshot = Some(Box::new(saved));
+    let mut ui = Dashboard::with_state(state, window::Id::unique());
+    ui.activity_page_size = 500;
+    ui.rebuild_page();
+    let row_count = |ui: &Dashboard| {
+        ui.blocks
+            .iter()
+            .filter(|block| matches!(block, Block::JobRow { id: Some(_), .. }))
+            .count()
+    };
+    assert!(row_count(&ui) < 100);
+    assert!(ui.blocks.iter().any(|block| {
+        matches!(block, Block::JobRow { id: Some(id), .. } if *id == crabfarm::proto::JobId([0; 16]))
+    }));
+    let first_row = ui
+        .blocks
+        .iter()
+        .position(|block| {
+            matches!(
+                block,
+                Block::JobRow { id: Some(id), .. }
+                    if *id == crabfarm::proto::JobId([0; 16])
+            )
+        })
+        .unwrap();
+    let _ = ui.update(Message::Cell(
+        first_row,
+        1,
+        iced::widget::text_editor::Action::SelectAll,
+    ));
+    ui.activity_scroll_y = 8_000.;
+    ui.rebuild_page();
+    assert!(row_count(&ui) < 100);
+    assert!(ui.blocks.iter().any(|block| {
+        matches!(block, Block::JobRow { id: Some(id), .. } if *id == crabfarm::proto::JobId(220u128.to_le_bytes()))
+    }));
+    ui.activity_scroll_y = 0.;
+    ui.rebuild_page();
+    let selected = ui.blocks.iter().find_map(|block| match block {
+        Block::JobRow {
+            id: Some(id),
+            cells,
+            ..
+        } if *id == crabfarm::proto::JobId([0; 16]) => Some(cells[1].selection()),
+        _ => None,
+    });
+    assert_eq!(selected.flatten().as_deref(), Some("crate_0"));
+}

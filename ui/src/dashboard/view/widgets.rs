@@ -45,7 +45,7 @@ impl Dashboard {
         for (offset, block) in blocks.iter().enumerate() {
             // Split Settings header/body views still address the original metadata blocks.
             let index = first_index + offset;
-            if !matches!(block, Block::JobRow { .. })
+            if !matches!(block, Block::JobRow { .. } | Block::ActivitySpacer { .. })
                 && let Some(rows) = table.take()
             {
                 section = section.push(super::activity_table::pass_wheel(rows));
@@ -788,6 +788,16 @@ impl Dashboard {
                 .size(style::BODY_SIZE)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .into(),
+                Block::ActivitySpacer { height } => {
+                    table = Some(
+                        table
+                            .take()
+                            .unwrap_or_else(|| widget::Column::new().spacing(4).width(Length::Fill))
+                            .push(Space::new().height(Length::Fixed(*height))),
+                    );
+                    section_len += 1;
+                    continue;
+                }
                 Block::JobRow {
                     id,
                     cells,
@@ -884,10 +894,8 @@ impl Dashboard {
                     table = Some(
                         table
                             .take()
-                            .unwrap_or_else(|| {
-                                widget::keyed::Column::new().spacing(4).width(Length::Fill)
-                            })
-                            .push(*id, row),
+                            .unwrap_or_else(|| widget::Column::new().spacing(4).width(Length::Fill))
+                            .push(row),
                     );
                     section_len += 1;
                     continue;
