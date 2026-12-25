@@ -14,8 +14,8 @@ update it with each behavior change.
 The goal is to delegate more useful Cargo work while preserving equivalence to
 local compilation, then reduce the overhead of preparing, placing and replaying
 that work. Judge performance by total build time, not the number of remote jobs.
-Correctness is the first gate. Broader crate eligibility and remote linking take
-priority over broad cache and input optimizations.
+Correctness is the first gate. The batch priorities below are historical;
+the current roadmap retires remote linking and prioritizes additional languages.
 
 ## Current baseline
 
