@@ -24,6 +24,15 @@ justify it. A worker owns a task, not the whole build.
 
 ## 1. Return to assist-only execution
 
+**Decision: remove remote linking.** The [MSVC loopback fixture](../tests/cf28_cache.rs)
+passed on one Windows machine with a shared SDK. It verified executable bytes,
+local test execution and fallback when the worker disabled linking. The
+[independent-machine check](MSVC-MACHINES.md) is still pending, and aggregate
+remote job counts cannot establish a linking success rate. The narrow no-debug
+profile excludes incremental builds and PDBs, with no demonstrated build-time
+gain. Run the entire final `rustc` invocation for binaries and test harnesses
+on the host. Keep metadata-only checks eligible for delegation.
+
 Migrate existing remote routes explicitly to wrapper routing. Report affected
 repositories and require confirmation before starting local builds: old routes
 promised zero local build processes. Reject obsolete commands and settings with
