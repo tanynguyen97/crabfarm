@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 1.2.5
+
+- Retire whole-project Remote Build and remote linking. Existing legacy routes
+  are refused before Cargo starts and can be migrated explicitly with
+  `crabfarm route migrate` and `--yes`; wrapper routing keeps eligible library
+  and metadata compilation on the farm while Cargo orchestration, native linking,
+  proc-macro builds and tests stay local.
+- Remove Remote Build hosting, approvals and route controls from the CLI,
+  management layer and desktop UI, preserving compatibility refusals for older
+  peers and saved routes.
+- Add experimental local `crabfarm js` commands for a pinned esbuild transform
+  of one JavaScript or TypeScript source file, with tool hash/version checks and
+  atomic output publication.
+- Show confirmed setup-repair actions in repairable Crabfarm diagnostics and
+  keep inline feedback while repairs run.
+
 ## 1.2.4
 
 - Virtualize large Activity pages so rendering stays responsive while preserving
