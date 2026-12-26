@@ -2,7 +2,9 @@
 
 > Preserved as a technical record only. Milestone 1 keeps final native linking
 > on the host and does not claim physical mixed-release validation for retired
-> Remote Build or linking workflows.
+> Remote Build or linking workflows. The `msvc_linking` module, `msvc-profile`
+> example, and `scripts/validate-msvc-machines.py` harness referenced below have
+> been removed from the workspace.
 
 Status: **gate pending**. A successful loopback test or a farm peer advertisement
 does not establish independent installation equivalence. This procedure exercises

@@ -791,7 +791,7 @@ fn metadata_only_binary_and_test_peer_guards_require_explicit_nonlinking_outputs
 #[test]
 fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_policy() {
     let mut job = spec(vec![], &[]);
-    job.toolchain.host = crate::msvc_linking::TARGET.into();
+    job.toolchain.host = "x86_64-pc-windows-msvc".into();
     job.target = job.toolchain.host.clone();
     job.args = vec![
         p("--crate-name=x"),
@@ -813,7 +813,7 @@ fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_po
     job.link_profile = Some(crate::proto::BlobHash::of(b"profile"));
     let none = |_: &str| false;
     let policy = Policy {
-        peer_host: crate::msvc_linking::TARGET,
+        peer_host: "x86_64-pc-windows-msvc",
         accept_env: &[],
         node_has: &none,
         case_insensitive: true,
@@ -853,7 +853,7 @@ fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_po
 #[test]
 fn legacy_same_host_proc_macro_without_profile_is_rejected() {
     let mut job = spec(vec![], &[]);
-    job.toolchain.host = crate::msvc_linking::TARGET.into();
+    job.toolchain.host = "x86_64-pc-windows-msvc".into();
     job.target = job.toolchain.host.clone();
     job.args = vec![
         p("--crate-name=legacy_macro"),
@@ -866,7 +866,7 @@ fn legacy_same_host_proc_macro_without_profile_is_rejected() {
     ];
     job.link_profile = None;
     let policy = Policy {
-        peer_host: crate::msvc_linking::TARGET,
+        peer_host: "x86_64-pc-windows-msvc",
         accept_env: &[],
         node_has: &|_| false,
         case_insensitive: true,

@@ -13,17 +13,11 @@ pub struct Config {
     pub listen: String,
     pub slots: u32,
     pub accept_remote_jobs: bool,
-    /// Retired compatibility field. Legacy values are accepted but ignored.
-    #[serde(skip)]
-    pub remote_build: bool,
     pub peers: Vec<String>,
     pub auto_install: bool,
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
     pub max_auto_toolchains: usize,
     pub remote_incremental: RemoteIncremental,
-    /// Retired compatibility field. Legacy values are accepted but ignored.
-    #[serde(skip)]
-    pub remote_linking: bool,
     /// Strict keeps jobs with proc macros in their dependency closure local
     /// and bypasses result caching until their inputs can be verified.
     pub proc_macro_policy: ProcMacroPolicy,
@@ -31,9 +25,6 @@ pub struct Config {
     pub sensitive: Vec<String>,
     /// Operator-approved extra files for exact package directories.
     pub extra_inputs: Vec<ExtraInputs>,
-    /// Retired compatibility field. Legacy values are accepted but ignored.
-    #[serde(skip)]
-    pub remote_workspaces: Vec<RemoteWorkspace>,
     pub retain_blobs: bool,
     pub cache_max_gb: u64,
     /// The compile cache (DESIGN section 16, CF-28): store every successful
@@ -80,27 +71,6 @@ pub struct ExtraInputs {
     pub files: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RemoteWorkspace {
-    #[serde(default)]
-    pub coordinators: Vec<String>,
-    #[serde(default)]
-    pub workers: bool,
-    #[serde(default)]
-    pub registry: bool,
-    /// Exact sibling paths relative to the parent of root.
-    #[serde(default)]
-    pub external_files: Vec<String>,
-    pub root: PathBuf,
-    pub files: Vec<String>,
-    /// Allow this approved snapshot and derived Cargo state to persist on the peer.
-    #[serde(default)]
-    pub retain: bool,
-    /// Optional pin of the coordinator's verified installation fingerprint.
-    pub environment: Option<String>,
-}
-
 pub use crabfarm_protocol::status::{BuildMode, ProcMacroPolicy};
 
 /// Canonical serialized spelling and closest legacy preference for a build mode.
@@ -129,17 +99,14 @@ impl Default for Config {
             listen: format!("0.0.0.0:{}", crate::proto::DEFAULT_PORT),
             slots,
             accept_remote_jobs: true,
-            remote_build: false,
             peers: Vec::new(),
             auto_install: true,
             max_auto_toolchains: DEFAULT_MAX_AUTO_TOOLCHAINS,
             remote_incremental: RemoteIncremental::Local,
-            remote_linking: false,
             proc_macro_policy: ProcMacroPolicy::Sandbox,
             local_only: Vec::new(),
             sensitive: Vec::new(),
             extra_inputs: Vec::new(),
-            remote_workspaces: Vec::new(),
             retain_blobs: true,
             cache_max_gb: 20,
             cache: true,

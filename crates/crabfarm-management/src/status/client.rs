@@ -91,7 +91,6 @@ impl ActiveSettings {
                 .cache_entries_max_gb
                 .unwrap_or(saved.cache_entries_max_gb),
             cache_max_age_days: self.cache_max_age_days.unwrap_or(saved.cache_max_age_days),
-            remote_build: self.remote_build.unwrap_or(saved.remote_build),
             ..saved.clone()
         }
     }

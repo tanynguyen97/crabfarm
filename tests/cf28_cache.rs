@@ -2366,7 +2366,7 @@ fn native_linking_stays_on_host_while_libraries_delegate() {
         "fn main() { assert_eq!(middle::value(), 42); println!(\"ok\"); }\n#[test] fn local_test() { assert_eq!(middle::value(), 42); }\n",
     );
     let query = crabfarm_compiler::toolchain::query(Path::new("rustc")).unwrap();
-    assert_eq!(query.host, crabfarm_compiler::msvc_linking::TARGET);
+    assert_eq!(query.host, "x86_64-pc-windows-msvc");
     let (node, _peer) = two_nodes(
         tmp.path(),
         "prefer_remote = true\nremote_linking = true\ncache = false\ncache_worktrees = false",

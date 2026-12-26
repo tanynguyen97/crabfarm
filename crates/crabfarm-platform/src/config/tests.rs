@@ -19,9 +19,6 @@ fn legacy_retired_settings_are_inert_on_load() {
         ]
     );
     assert_eq!(config.slots, 3);
-    assert!(!config.remote_build);
-    assert!(!config.remote_linking);
-    assert!(config.remote_workspaces.is_empty());
     assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     assert!(!dir.path().join("settings.lock").exists());
 }

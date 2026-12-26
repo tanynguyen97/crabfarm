@@ -67,6 +67,24 @@ async fn legacy_remote_build_is_refused_before_project_payload() {
         conn.recv().await.unwrap().is_none(),
         "listener accepted project payload after refusal"
     );
+
+    let (_, _, mut query_conn) = transport::connect(&tls, &identity, addr.trim())
+        .await
+        .unwrap();
+    query_conn
+        .send(&Message::RemoteQuery {
+            id: 1,
+            cancel: false,
+        })
+        .await
+        .unwrap();
+    let reply = query_conn.recv().await.unwrap().unwrap();
+    assert!(matches!(reply, Message::Error { ref message } if message.contains("retired")));
+    assert!(
+        query_conn.recv().await.unwrap().is_none(),
+        "listener kept connection open after refusing RemoteQuery"
+    );
+
     let _ = child.kill();
     let _ = child.wait();
 }

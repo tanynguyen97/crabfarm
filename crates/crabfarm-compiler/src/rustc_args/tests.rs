@@ -1105,7 +1105,6 @@ fn native_cdylib_is_local_and_peer_guard_refuses_it() {
         crate::guard::validate_args(&candidate.args, true).is_err(),
         "peer must reject a mapped cdylib, not accept an executable's artifact plan"
     );
-    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
 }
 
 #[test]
@@ -1136,7 +1135,6 @@ fn native_dylib_is_local_and_peer_guard_refuses_it() {
         }
     }
     assert!(crate::guard::validate_args(&candidate.args, true).is_err());
-    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
 }
 
 #[test]

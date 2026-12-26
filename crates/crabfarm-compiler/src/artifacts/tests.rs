@@ -104,7 +104,7 @@ fn executable_job_plan_rejects_input_collisions_and_output_directory_disagreemen
     let candidate = crate::rustc_args::classify_typed(
         &args,
         &crate::rustc_args::ClassifyOptions {
-            host_triple: crate::msvc_linking::TARGET,
+            host_triple: "x86_64-pc-windows-msvc",
             cwd: std::path::Path::new(r"C:\src"),
             style: PathStyle::Windows,
             strip_incremental: false,

@@ -42,226 +42,32 @@ merely widening the supported range or silently dropping required fields.
 
 ## Explicit Remote Build (Windows x64 MSVC, profile 1)
 
-> **Historical implementation (not a current setup path).** The profiles below
-> describe retired behavior. See [repository routing](#repository-scoped-cargo-routing)
-> for upgrades and [Remote Build history](REMOTE-BUILD-HISTORY.md) for validation.
-
-> The coordinator, hosting, retained-workspace and worker procedures in this
-> section are preserved for technical history only. They are not active
-> admission, migration or release instructions.
-
-**Machines > Test Remote Build** submits a built-in dependency-free Cargo binary
-to the selected online Windows x64 MSVC peer using the ephemeral profile. It
-checks delivery of the executable and discards it without writing or running it.
-The test has a three-minute deadline and displays the last result per peer.
-It sends no repository files and does not grant workspace approval or change routing.
-
-From an approved workspace root or member directory, use `crabfarm remote --peer
-legion-5-pro check` or `crabfarm remote --peer legion-5-pro build --release --bin app`.
-This CLI reads farm identity and the peer book directly. It never launches a
-subprocess, probes a local toolchain, starts a local daemon, or retries locally.
-`crabfarm cargo`, ordinary Cargo dispatch and wrapper fallback remain separate.
-
-**Coordinator opt-in:** on the coordinator machine, use **Settings > Builds >
-Remote Build hosting** in the companion UI, or set `remote_build = true` in
-its `config.toml`. This is the only hosting opt-in and defaults to false.
-It permits retained workspaces, crates.io downloads and worker delegation when
-the client workspace and profile prerequisites allow them. The former coordinator
-keys `remote_build_retain`, `remote_build_registry` and `remote_build_workers`
-are ignored, even if explicitly false. On startup or settings reload, the node
-removes those obsolete top-level keys from a writable `config.toml` without
-changing `remote_build`, client workspace approvals or other settings. Set
-`remote_build = false` before upgrading a coordinator if this broader
-permission is not acceptable. If you downgrade, restore any old flags you
-still need from a backup.
-**Apply** saves and reloads the flag on a running node; a stopped node uses it on
-its next start. The UI confirms the saved flag against the active value; a missing
-report on an older node remains unknown. Disabling hosting refuses new and waiting
-admissions without stopping running Cargo processes, rejects sessions still uploading
-when they reach the pre-build policy check, and lets the node clean up inactive
-retained workspaces. Hosting allows trusted farm members to run Cargo
-**and arbitrary build-script code as the node's OS account**. The temporary directory and process
-tree are for isolation between builds and cleanup, not a security sandbox. Use a
-dedicated account for this role. Profile 1 requires installed Rust 1.100.0 for
-`x86_64-pc-windows-msvc`, the toolchain's direct Cargo/rustc and bundled rust-lld,
-and a discoverable x64 MSVC/Windows SDK library installation. No auto-install.
-
-**Client approval:** add an exact file list in the client's machine `config.toml`,
-outside the submitted project. For example:
-
-```toml
-[[remote_workspaces]]
-root = 'C:\work\demo'
-files = ['Cargo.toml', 'Cargo.lock', 'app/Cargo.toml', 'app/build.rs',
-         'app/src/main.rs', 'app/message.txt']
-# environment = '<approved 64-character lowercase installation fingerprint>'
-```
-
-The file list defines the build inputs. It reads current contents, independent of
-Git status: include new and edited files needed by the build and remove deleted
-entries. No recursive checkout scan, home directory copy, Cargo config, client
-environment forwarding, or Git/Cargo invocation. Protected `local_only` **or**
-`sensitive` inputs refuse the whole build. Use a single non-overlapping absolute
-workspace root, portable ASCII relative file names with `/`, no dot-prefixed
-components, `target`, device paths, links or reparse points. The initial manifest
-subset supports standalone packages, literal workspace members and in-tree path
-dependencies. Registry/Git dependencies, external path dependencies and other
-unsupported manifest keys are refused. Build scripts must be self-contained.
-The declared profile, not the client's ambient Cargo/Rustup configuration, defines
-the build. Run builds needing a different environment through another workflow.
-
-**Session order:** resolve a unique known peer name or full node ID and connect
-directly using mutual TLS 1.3. Check the certificate ID (and certificate name
-for name-based selection), authenticated Hello protocol and host triple. Optional
-appended protocol-15 frames on this dedicated connection leave existing frames
-unchanged. A capability probe carries only a profile number. The coordinator
-checks opt-in, queues at most 30 seconds for one of its two complete-build slots, and
-verifies the toolchain, linker and native library roots. Ready binds the profile
-and installation fingerprint. Pin `environment` to require an exact match;
-otherwise the selected peer's verified profile-1 installation is accepted. An
-old peer closing this probe, a busy/offline peer, or a mismatched profile fails
-the command before any workspace files are sent.
-
-Both ends bound a snapshot to 8,192 files, 4 MiB per file and 32 MiB total.
-By default, the client requests ephemeral profile 1:
-The coordinator validates it before materializing it in a fresh job directory.
-It runs offline Cargo with two jobs, a fresh Cargo home, target directory and
-temp directory, verified linker environment, and no rustc wrapper. Working
-directory is relative to the approved root. The coordinator owns the session
-deadline (`job_timeout_min`, clamped to 1–60 minutes); disconnect, cancellation
-or shutdown terminates its private Windows Job Object and drains/reaps the
-owned tree. The job directory is removed or handed to the node's cleanup worker.
-The coordinator keeps canonical workspace paths for internal file handling, but
-passes ordinary drive paths to Cargo and its native tools for the working
-directory, Cargo home, target and temp directories. Use a short coordinator data
-directory if native tools hit Windows path-length limits.
-
-Cargo's short diagnostics stream to the client. Known workspace source locations
-are rendered against the client root; command status is Cargo's exit code after
-a completed execution. `check` returns no file. `build` selects `--bin NAME`,
-or the package's `default-run`/name; specify `--bin` at a virtual workspace root.
-Only that executable (at most 32 MiB) is returned. After checking the BLAKE3
-digest and receiving success, the client stages and renames it into
-`<root>/target/{debug,release}/NAME.exe`. No target cache, symbols or DLL delivery
-in this profile. A transport or publication failure reports an error.
+> **Retired (milestone 1).** Whole-project Remote Build (profiles 1–5) is no
+> longer supported or compiled into active runtime paths. The coordinator
+> hosting controls, **Machines > Test Remote Build**, **Settings > Builds >
+> Remote Build hosting**, `crabfarm remote`, `crabfarm settings remote-build`,
+> `remote_workspace`, and `recv_remote_build()` have been removed or replaced
+> with retirement errors. See [repository routing](#repository-scoped-cargo-routing)
+> for migrating legacy routes and [Remote Build history](REMOTE-BUILD-HISTORY.md)
+> for the historical design record and validation history.
 
 ### Retained Remote Build (profile 2)
 
-For incremental builds, set `retain = true` in the client's approved
-`[[remote_workspaces]]` entry and `remote_build = true` on the coordinator.
-Both sides must allow `retain_blobs` and `cache_worktrees`; the coordinator also
-requires positive `cache_max_gb`. Existing approvals continue to request profile 1.
-A retained request to a profile-1-only peer or a retention-disabled coordinator
-fails at negotiation. File approval, protected paths, optional environment pin,
-offline toolchain, deadline and artifact rules are the same as profile 1.
-
-After Ready, the CLI sends the hash of the canonical root and a manifest of
-approved paths, BLAKE3 hashes and lengths. A coordinator directory is keyed by
-the certificate-bound client ID, root hash and verified environment fingerprint.
-It requests only unique contents absent from that directory's verified blob set.
-The CLI reads and hashes the full approved input set even on a warm hit. Its
-reported source bytes exclude manifest, protocol, diagnostics and artifact traffic.
-Nothing is fetched from the client's Cargo home or a farm-wide content cache.
-
-A lease serializes sync through Cargo exit and binary delivery. Coordinators
-admit up to two complete builds, with a 30-second wait for a slot or a
-busy workspace. Only a complete, validated Run publishes source. The coordinator
-stages precisely the manifest, preserves matching input mtimes, then renames the
-old and staged directories under the lease. A later apply recovers an interrupted
-rename before starting Cargo. Atomicity is with respect to build sessions, not
-arbitrary OS observers or power-loss durability. Extra files generated in the
-source tree are discarded on the next apply. Cargo home, target, fingerprints
-and incremental outputs stay private to that worktree. Changing the approved
-path set clears its target conservatively (build scripts can discover files).
-The offline profile still admits only in-tree path dependencies; no registry
-download workflow is claimed. Use the same trusted dedicated OS account as for
-profile 1; private directories and process ownership are not a code sandbox.
-
-`<node home>/remote-workspaces/` is created owner-only, including inherited
-permissions for Cargo output. Cleanup scans at startup, after a retained session,
-on retention-policy changes and every ten minutes. It keeps up to 16 recently
-used workspaces for up to three days, newest first, within a **separate** byte
-budget of `min(cache_max_gb, 4)` GiB. Active leases are skipped. This bounds
-retained state after cleanup, not peak disk consumption of running build scripts.
-Disabling coordinator retention evicts idle workspaces; an admitted build may
-finish before its state is reclaimed. Client approval changes affect future
-submissions; to erase previous state immediately, stop that coordinator and
-remove its `remote-workspaces` directory. Do not remove an active workspace.
+Retired. Retained remote workspaces (`remote-workspaces/`, `retain = true`) and
+their coordinator hosting controls are no longer part of current nodes. See
+[Remote Build history](REMOTE-BUILD-HISTORY.md).
 
 ### Coordinator selection and workers (profile 5)
 
-For `crabfarm remote --peer auto check` (or another build action), add
-`coordinators = ["builder-a", "builder-b"]` to the approved `[[remote_workspaces]]`
-entry. Use 1–8 names or full node IDs. Each candidate has ten seconds for
-authenticated admission, toolchain, environment pin and registry policy checks.
-Candidates receive a worktree hash before selection. The first compatible peer
-with an existing output directory for this client, root and environment wins;
-otherwise the first compatible peer wins. This is an affinity hint, not a
-freshness guarantee. Only the selected session receives the snapshot. Use the
-reported peer for status and cancellation. Explicit selections skip affinity.
-
-Separately, set `workers = true` alongside `retain = true` in the workspace
-approval to permit eligible compiler inputs to reach other trusted farm members.
-The coordinator must enable hosting and have a
-matching `crabfarm.exe` beside the daemon. Profile 5 uses that wrapper and the
-coordinator's scheduling settings (`prefer_remote = true` favors workers).
-The node resolves the wrapper's build ID to the authenticated requesting node
-and excludes it from both scheduling passes and retries. Jobs bypass result
-caching and request no worker retention. Ineligible jobs and failed worker
-attempts use the coordinator. Profile 5 disables rustc incremental compilation
-so workspace crates can be delegated. Cargo still reuses fresh outputs.
+Retired. Automatic coordinator selection (`--peer auto`, `coordinators = [...]`)
+and coordinator-to-worker delegation (`workers = true`) are no longer part of
+current nodes. Use `crabfarm cargo` or wrapper routing on the checkout host.
 
 ### Cargo workflows (profiles 3 disposable and 4 retained)
 
-The current CLI negotiates these profiles before uploading. Profiles 1 and 2
-remain available to older clients. New frames append to the protocol enum;
-older coordinators must be upgraded. Approval, environment pin, retention,
-snapshot limits, owned process tree and no-client-build rules still apply.
-
-```text
-crabfarm remote --peer NAME check|test|clippy [--release] [--bin NAME] [--json]
-crabfarm remote --peer NAME build [--release] [--bin NAME] [--symbols] [--runtime native.dll]
-crabfarm remote --peer NAME status|cancel ID
-```
-
-The coordinator runs direct Cargo, including build scripts, proc macros, tests
-and installed Clippy, with MSVC x64 tools and discovered INCLUDE directories.
-The existing installation pin covers Rust binaries, linker and library profile,
-not native headers or all native tool versions. Short human diagnostics use
-client paths for known workspace files. `--json` forwards Cargo stdout verbatim
-by line (including coordinator paths and any non-JSON test output); stderr
-remains separate. This does not install or run tools on the client.
-
-Optional `external_files = ['shared/Cargo.toml', 'shared/src/lib.rs']` in the
-workspace approval lists exact paths **relative to the project's parent**.
-The snapshot mirrors only the approved project and sibling files. Manifests
-may use relative paths within this layout. Protected paths and link restrictions
-apply to both sets. Absolute dependencies and traversal above the layout fail.
-
-Cargo runs offline unless the workspace explicitly sets `registry = true`
-and the coordinator has hosting enabled. Include
-the root Cargo.lock in approved files. Cargo uses `--locked`, a private Cargo
-home and checksummed crates.io dependencies only; no git, custom registry,
-credential or client cache forwarding. This controls Cargo options, not network
-access by arbitrary trusted build scripts or tests.
-
-Only build requests return files. Repeat `--runtime` for up to four named DLLs
-placed beside the binary by the project. `--symbols` explicitly sends the local
-source root (parent for siblings), enables Rust debug info and remaps source
-prefixes for the PDB. Each file is limited to 32 MiB (up to 192 MiB across six
-files). The client verifies the
-ordered selection and BLAKE3 digests, waits for success, stages and rereads all
-files, then renames each into the client profile directory, executable last.
-An interrupted transfer publishes nothing. Renames are individually atomic;
-a local publication error may leave some sidecars updated and fails the CLI.
-
-The node assigns a random ID before launching Cargo. Status and cancellation
-are separate authenticated requests restricted to the submitting identity.
-The node holds up to 256 records in memory, evicting oldest completed entries.
-Cancel requests signal the owned process tree; query again for terminal state.
-Disconnect during execution interrupts the build. Finished(code) records Cargo
-exit, not download success. Reconnection neither replays outputs nor launches
-another build. Node restart clears history.
+Retired. Whole-project Cargo verification, `external_files`, `registry = true`,
+`--runtime`, and `--symbols` delivery are no longer supported; run Cargo on the
+checkout host. See [Remote Build history](REMOTE-BUILD-HISTORY.md).
 
 ## Crate architecture
 
@@ -1774,23 +1580,23 @@ spellings remain in the existing result key; no wire or cache-format change is
 needed. This evidence covers loopback Rust 1.100 on the test host; it does not
 measure performance or validate arbitrary LLVM options.
 
-**Host-only native linking (milestone 1).** `remote_linking` is retained as a
-legacy configuration and wire/status field for interoperability, but is no
-longer an admission control. Final executable and test-harness linking,
-proc-macro builds, and every other native link run on the checkout host.
+**Host-only native linking (milestone 1).** `remote_linking` is no longer an
+active config field or admission control. Final executable and test-harness
+linking, proc-macro builds, and every other native link run on the checkout host.
 The wrapper never submits those invocations. The executor rejects a legacy
 `link_profile` job before input transfer, so an older peer cannot make this
 node link; the submitter then performs its normal counted local fallback.
-Whole-project Remote Build probes are likewise refused with migration guidance.
-Ordinary library and metadata-only rustc jobs retain their existing wire
-messages, cache keys, artifact semantics and older-peer interoperability.
+Whole-project Remote Build probes and queries are likewise refused with
+migration guidance. Ordinary library and metadata-only rustc jobs retain their
+existing wire messages, cache keys, artifact semantics and older-peer
+interoperability.
 
 The former controlled executable-linking profile, its MSVC fingerprint/archive
-checks and executable artifact transfer are retired from runtime admission. The
-artifact-contract code remains available for reading old cache/job records, but
-new workers reject `link_profile` before transfer. `remote_linking` may remain
-in old configuration files until the management migration removes it; it has no
-effect on placement.
+checks (`msvc_linking`), the `msvc-profile` example, and executable artifact
+transfer have been retired and removed from the workspace. New workers reject
+`link_profile` before transfer. The loader recognizes retired keys in old
+`config.toml` files without rewriting them and warns so the user can remove
+them manually.
 
 **Historical MSVC linking investigation (retired).** The following technical record
 describes the former profile, not a supported setup or validation requirement.
@@ -2006,22 +1812,10 @@ same-size native-library changes, foreign linker inputs and profile/policy
 mismatches. These checks use Windows x64 MSVC and the installed SDK on one physical
 machine; equivalence between different SDK contents is intentionally refused.
 
-The independent physical-machine gate is specified in
-[MSVC-MACHINES.md](MSVC-MACHINES.md). `scripts/validate-msvc-machines.py` runs a
-bounded offline two-library binary/test fixture against an independent local
-baseline at identical paths, preserving SHA-256 input/executable/dep-info hashes,
-structured diagnostics, returned local execution and exact remote/fallback
-counter deltas. It uses disjoint evidence and farm-home trees and pins the fixture
-to the directly invoked Cargo and compiler from the profiled toolchain. The
-`msvc-profile` example rechecks the live production profile before and after each
-run, including ordered SDK/MSVC inputs. Automated evidence leaves the physical
-gate pending. Operators must attest the mapping between the independent profiles,
-physical assets and authenticated node identities, correlate fixture activity and
-the executable-specific `executable linking disabled` refusal, and sign off in
-both directions. The current environment has an advertised Windows peer but no
-remote-management access to prepare and
-inspect its isolated installation; this gate remains pending. Neither this harness
-nor its tests change production admission or enable executable caching.
+The historical physical-machine validation procedure is archived in
+[MSVC-MACHINES.md](MSVC-MACHINES.md). Its former `msvc-profile` example and
+`scripts/validate-msvc-machines.py` harness were retired with remote linking
+and removed from the workspace.
 
 The retired profile used `remote_linking = true` in each node's
 `config.toml` and used `[profile.dev]` / `[profile.test]` with `incremental = false`
@@ -2330,7 +2124,7 @@ rejected local replay invalidates only the specific entry served.
 
 ## 11. Wire protocol
 
-- Frame: `u32` little-endian length + postcard-encoded `Message`. Max frame 16 MiB, with a historical exception for retired Remote Build artifact responses (up to 33 MiB including encoding overhead). New nodes do not serve those requests. Blob chunks are `BlobChunk { hash, offset, last, data }` frames.
+- Frame: `u32` little-endian length + postcard-encoded `Message`. Max frame 16 MiB. Current nodes no longer serve or accept oversized retired Remote Build artifact frames (the historical `REMOTE_BUILD_MAX_FRAME` constant remains in `proto.rs` only for reference). Blob chunks are `BlobChunk { hash, offset, last, data }` frames.
 - Every connection starts with `Hello { proto: u16, node_id, node_name, host_triple, crabfarm_version }` from both sides; a different `proto` closes the connection with `Error`.
 - Job connection (P1: one TLS connection per job, rustls session resumption on): `JobRequest` → (`NeedBlobs` ↔ `BlobChunk`*) → `Started` → (`Stderr` | `Output` + `BlobChunk`*)* → `Exit`. Either side may send `Cancel`/`Error`.
 - IPC (wrapper to node): `IpcAuth`, then `Submit` (spec, dependency products, planned output destinations, externs, plus the primary input, `-L` dirs and `-l` libraries the node needs to collect inputs). The node answers `RunLocal` (the wrapper runs rustc, then sends `LocalDone`; the connection stays open meanwhile and holds the local slot) or relays `PublishOutput`/`Stderr`/`Stdout`/`Exit` (see section 10 for acknowledgement). While a `Submit` is in flight (input collection, waiting for a peer or for a local slot) the node sends `Keepalive` every 5 s (protocol 3, appended at the end of `Message`), but while a peer runs the job only as long as a frame from that peer arrived in the last 30 s (CF-25), and no longer once it sent `RunLocal` or the final `Exit` (a `RetryLocal` resumes them); a wrapper that receives no frame for 30 s concludes that the node is hung or gone and runs rustc itself, like for a lost connection (CF-19). `Submit.force_local` (protocol 3) tells the node to skip the peers: it answers `RunLocal` once a local slot is free. The wrapper may send `RetryLocal { reason }` after `Exit`, or earlier if relayed diagnostics exceed its budget (section 10). `Shutdown` (CF-22, appended) makes the node shut down cleanly (`crabfarm node --stop`). `LocalDone` carries `capture` (protocol 6): the lines rustc printed, only when the wrapper judged the run cacheable (section 16). Between peers, `CacheQuery`/`CacheHave`/`CacheMiss`/`CacheFetch` (protocol 6) are the first frames of a connection that asks for a cache entry (section 16). `DialBack`/`Dialed` (protocol 7, CF-34) let a peer open a job or cache connection the other way round (section 1). `QueryStatus` is answered with `FarmStatus`, whose counters are `(name, value)` pairs (`remote_ok`, `remote_failed`, `remote_exit_nonzero`, `local.<Reason>`, `bytes_up`, `bytes_down`, `served`, `running_local`, `running_remote`, `local_slots`).

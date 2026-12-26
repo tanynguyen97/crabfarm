@@ -436,7 +436,6 @@ crabfarm settings show --json
 crabfarm settings build-mode adaptive
 crabfarm settings proc-macro-policy strict
 crabfarm settings capacity --slots 4 --local-slots 2 --accept-remote true
-crabfarm settings remote-build off
 crabfarm settings cache --enabled true --retain-blobs true --worktrees true --entries-max-gb 10 --max-gb 20 --max-age-days 3
 crabfarm cache stats    # entries, disk size and hit counters
 crabfarm cache clear    # clear cached results on this machine

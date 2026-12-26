@@ -115,35 +115,7 @@ async fn split_links_retain_the_negotiated_job_codec() {
 }
 
 #[tokio::test]
-async fn remote_build_has_a_separate_response_frame_ceiling() {
-    use crate::proto::REMOTE_BUILD_MAX_BINARY;
-
-    let artifact = Message::RemoteOutput {
-        name: format!("{}.exe", "a".repeat(100)),
-        hash: BlobHash([0; 32]),
-        contents: vec![0; REMOTE_BUILD_MAX_BINARY],
-    };
-    let (a, b) = tokio::io::duplex(64 << 10);
-    let mut sender = FramedConn::new(a);
-    let mut receiver = FramedConn::new(b);
-    let (sent, received) = tokio::join!(sender.send(&artifact), receiver.recv_remote_build());
-    sent.unwrap();
-    assert_eq!(received.unwrap(), Some(artifact));
-
-    let (a, _) = tokio::io::duplex(64);
-    let mut old = FramedConn::with_protocol(a, 16);
-    let artifact = Message::RemoteBuildBinary {
-        hash: BlobHash([0; 32]),
-        contents: vec![0; MAX_FRAME],
-    };
-    assert!(
-        old.send(&artifact)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("exceeds")
-    );
-
+async fn oversized_peer_frames_are_rejected() {
     let (mut a, b) = tokio::io::duplex(64);
     let mut receiver = FramedConn::new(b);
     a.write_all(&((MAX_FRAME + 1) as u32).to_le_bytes())
@@ -151,10 +123,18 @@ async fn remote_build_has_a_separate_response_frame_ceiling() {
         .unwrap();
     assert!(receiver.recv().await.is_err());
 
-    let (mut a, b) = tokio::io::duplex(64);
-    let mut receiver = FramedConn::new(b);
-    a.write_all(&((REMOTE_BUILD_MAX_FRAME + 1) as u32).to_le_bytes())
-        .await
-        .unwrap();
-    assert!(receiver.recv_remote_build().await.is_err());
+    let (a, _) = tokio::io::duplex(64);
+    let mut sender = FramedConn::new(a);
+    let artifact = Message::RemoteBuildBinary {
+        hash: BlobHash([0; 32]),
+        contents: vec![0; MAX_FRAME],
+    };
+    assert!(
+        sender
+            .send(&artifact)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds")
+    );
 }

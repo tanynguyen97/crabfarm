@@ -334,7 +334,7 @@ fn executable_link_candidate_is_classified_as_local() {
     let result = crate::rustc_args::classify_typed(
         &args,
         &crate::rustc_args::ClassifyOptions {
-            host_triple: crabfarm_compiler::msvc_linking::TARGET,
+            host_triple: "x86_64-pc-windows-msvc",
             cwd: dir.path(),
             style: crate::proto::PathStyle::Windows,
             strip_incremental: false,
