@@ -1041,7 +1041,6 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::ChangeCache) => "ChangeCache".into(),
                         Some(Dialog::ChangeCacheConfirm) => "ChangeCacheConfirm".into(),
                         Some(Dialog::RouteEnable(enabled)) => format!("RouteEnable-{enabled}"),
-                        Some(Dialog::MigrationConfirm) => "MigrationConfirm".into(),
                         Some(Dialog::Confirm(Confirmation::RouteInstall(enabled))) =>
                             format!("RouteInstall-{enabled}"),
                         Some(Dialog::Confirm(Confirmation::ClearCache)) => "ClearCache".into(),

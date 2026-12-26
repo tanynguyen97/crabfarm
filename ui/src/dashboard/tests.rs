@@ -2427,11 +2427,16 @@ fn repository_status(registered: bool) -> crabfarm::route::Status {
 }
 
 #[test]
-fn retired_repository_route_disables_compile_probes_and_offers_migration() {
+fn legacy_repository_route_does_not_expose_saved_peer_or_migration() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
     let path = std::path::absolute("fixture-repository").unwrap();
     ui.expanded_repository = Some(path.clone());
+    ui.project = view::display_path(&path);
+    let mut routing = repository_status(true);
+    routing.installed = false;
+    routing.coordinator = Some("builder".into());
+    ui.state.routing = Some(routing);
     let mut saved = snapshot();
     saved.repositories.push(crabfarm::repositories::Repository {
         path,
@@ -2441,9 +2446,15 @@ fn retired_repository_route_disables_compile_probes_and_offers_migration() {
     });
     ui.state.snapshot = Some(Box::new(saved));
     ui.rebuild();
-    assert!(page_text(&ui).contains("retired and blocked"));
-    assert!(page_text(&ui).contains("Retired coordinator: builder"));
-    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "Preview migration" && *enabled && matches!(action, Action::Repository(0, RepositoryAction::Migrate))))));
+    let text = page_text(&ui);
+    assert!(
+        text.contains("Saved route: Wrapper routing unavailable"),
+        "{text}"
+    );
+    for hidden in ["remote build", "builder", "coordinator", "migration"] {
+        assert!(!text.to_lowercase().contains(hidden), "{text}");
+    }
+    assert!(!ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)| *enabled && matches!(action, Action::RouteEnable(_) | Action::Maintenance | Action::Repository(0, RepositoryAction::RouteEnable(_) | RepositoryAction::Maintenance))))));
     for demo in [false, true] {
         assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
             matches!(action, Action::Confirm(Confirmation::RepositoryTest(0, is_demo)) if *is_demo == demo) && !enabled))));

@@ -335,9 +335,10 @@ repositories can be filtered by registration or availability. Unavailable paths
 retain their enabled/disabled status, and filtered actions use the original
 inventory index. One shared list shows selectable names and absolute paths,
 availability/routing badges and per-repository probe results. Actions expands
-one row at a time, tracked by path across refreshes. Legacy routes remain visible even when unavailable. An available legacy route can
-be previewed and explicitly migrated to wrapper routing; it cannot select a
-coordinator or run a wrapper-only compile probe before migration. Ordinary rows
+one row at a time, tracked by path across refreshes. Repositories with an
+incompatible saved route show wrapper routing as unavailable. The UI does not
+display the old route or allow routing changes, repair, or compile probes for
+that repository; legacy route migration remains CLI-only. Ordinary rows
 offer Enable/Disable repository (with confirmation), Check only, Set up & repair and
 both compile-test actions directly; there is no Select repository button or
 Selected badge. Row actions bind the shared repository context to that row's

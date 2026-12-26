@@ -208,6 +208,13 @@ impl Dashboard {
                 "Cargo routing is bypassed for this app. Repository registration does not override a routing bypass.",
             );
         }
+        if route.coordinator.is_some() {
+            note(
+                b,
+                "Wrapper routing unavailable for this repository. See Repositories for status.",
+            );
+            return;
+        }
         if route.registered {
             return;
         }

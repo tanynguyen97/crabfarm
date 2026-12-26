@@ -119,12 +119,6 @@ impl Dashboard {
                 path: self.project.trim().into(),
                 enabled,
             },
-            Some(Dialog::MigrationConfirm) => {
-                let Some(migration) = self.state.migration.clone() else {
-                    return false;
-                };
-                Request::MigrateToWrapper(migration)
-            }
             Some(Dialog::Confirm(Confirmation::RepositoryTest(_, demo))) => {
                 Request::RepositoryTest {
                     path: self.project.trim().into(),
@@ -280,37 +274,10 @@ impl Dashboard {
                 note(
                     &mut b,
                     if enabled {
-                        "Enable only repositories you trust. This replaces any Remote Build route for all current and future worktrees on this machine; no project files change. With the dispatcher ready, build, check, test and clippy use wrapper routing. Cargo orchestration, executable linking, program execution, and test execution stay on this machine."
+                        "Enable only repositories you trust. This applies to all current and future worktrees on this machine; no project files change. With the dispatcher ready, build, check, test and clippy use wrapper routing. Cargo orchestration, executable linking, program execution, and test execution stay on this machine."
                     } else {
                         "Stop repository routing for all current and future worktrees on this machine. No project files change. Other repositories and the Cargo dispatcher are unaffected."
                     },
-                );
-            }
-            Dialog::MigrationConfirm => {
-                heading(&mut b, "Migrate repository to wrapper routing?");
-                if let Some(migration) = &self.state.migration {
-                    note(
-                        &mut b,
-                        format!(
-                            "Repository/worktree: {}",
-                            view::display_path(migration.repository())
-                        ),
-                    );
-                    note(
-                        &mut b,
-                        format!(
-                            "All linked worktrees share route: {}",
-                            view::display_path(migration.common_dir())
-                        ),
-                    );
-                    note(
-                        &mut b,
-                        format!("Saved coordinator: {}", migration.coordinator()),
-                    );
-                }
-                note(
-                    &mut b,
-                    "This migration replaces the retired coordinator route for the repository and every linked worktree. It allows local Cargo execution and may delegate eligible compiler steps. No build is started by migration. A refreshed dispatcher that blocks legacy routes is required.",
                 );
             }
             Dialog::NodeControl => {

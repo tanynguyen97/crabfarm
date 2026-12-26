@@ -59,7 +59,6 @@ pub(super) enum Action {
     Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
-    PreviewMigration,
     EnableRepositoryRouting,
     CheckMachine,
     MaintainMachine,
@@ -98,7 +97,6 @@ pub(super) enum Action {
 
 #[derive(Clone, Copy)]
 pub(super) enum RepositoryAction {
-    Migrate,
     RouteEnable(bool),
     Diagnostics,
     Maintenance,
@@ -1199,14 +1197,6 @@ impl Dashboard {
             Action::NodeControl => return self.open_dialog(Dialog::NodeControl),
             Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
             Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
-            Action::PreviewMigration => {
-                if let Some(path) = self.selected_repository()
-                    && self.state.try_send(Request::PreviewMigration(path))
-                {
-                    self.state
-                        .set_progress_message("Previewing repository migration.");
-                }
-            }
             Action::EnableRepositoryRouting => {
                 if self.selected_repository().is_some()
                     && let Some(path) = self
@@ -1294,7 +1284,6 @@ impl Dashboard {
                     self.state.select_repository(Some(path.clone()));
                     self.checked_row = Some(path.clone());
                     match operation {
-                        RepositoryAction::Migrate => return self.act(Action::PreviewMigration),
                         RepositoryAction::RouteEnable(enabled) => {
                             return self.act(Action::RouteEnable(enabled));
                         }

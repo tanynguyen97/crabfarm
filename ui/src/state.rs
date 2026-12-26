@@ -19,7 +19,6 @@ const STATUS_ERROR_DURATION: Duration = Duration::from_secs(15);
 #[derive(Clone, Copy)]
 pub enum Dialog {
     RouteEnable(bool),
-    MigrationConfirm,
     Setup,
     JoinFarm,
     JoinFarmConfirm,
@@ -53,7 +52,6 @@ enum RequestContext {
     Cache,
     AppearanceSave,
     RoutingStatus(u64),
-    MigrationPreview,
 }
 
 #[derive(Default)]
@@ -76,7 +74,6 @@ pub struct State {
     testing_repository: Option<std::path::PathBuf>,
     pub repository_tests: std::collections::HashMap<std::path::PathBuf, &'static str>,
     pub routing: Option<crabfarm::route::Status>,
-    pub migration: Option<crabfarm::route::Migration>,
     pub enabling_routing: bool,
     routing_repository: Option<std::path::PathBuf>,
     routing_generation: u64,
@@ -186,7 +183,6 @@ impl State {
             testing_repository: None,
             repository_tests: Default::default(),
             routing: None,
-            migration: None,
             enabling_routing: false,
             routing_repository: None,
             routing_generation: 0,
@@ -282,7 +278,6 @@ impl State {
 
     pub fn select_repository(&mut self, path: Option<std::path::PathBuf>) {
         self.reset_checks();
-        self.migration = None;
         self.routing_repository = path;
         self.routing_generation = self.routing_generation.wrapping_add(1);
         self.routing_pending = self.worker_available && self.routing_repository.is_some();
@@ -344,7 +339,6 @@ impl State {
         );
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
-        let migration_preview = matches!(request, Request::PreviewMigration(_));
         let dispatcher = matches!(request, Request::RouteInstall(_));
         let repository = matches!(
             request,
@@ -386,8 +380,6 @@ impl State {
                     } else if dispatcher {
                         self.dispatcher_message = "Updating dispatcher…".into();
                         RequestContext::Dispatcher
-                    } else if migration_preview {
-                        RequestContext::MigrationPreview
                     } else {
                         RequestContext::Foreground {
                             invite_generation: invite.then_some(self.dialog_generation),
@@ -557,11 +549,6 @@ impl State {
                     if current_routing {
                         self.routing = Some(status);
                     }
-                }
-                Ok(Reply::MigrationPreview(migration)) => {
-                    self.migration = Some(migration);
-                    self.dialog = Some(Dialog::MigrationConfirm);
-                    self.set_message("Migration preview ready. Review and confirm.", now);
                 }
                 Ok(Reply::Route(status)) => {
                     self.enabling_routing = false;

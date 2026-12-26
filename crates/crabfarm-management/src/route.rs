@@ -320,6 +320,25 @@ fn lock_registrations(home: &Path) -> anyhow::Result<std::fs::File> {
     Ok(lock)
 }
 
+#[derive(Debug)]
+pub enum LegacyRouteBlocked {
+    Change,
+    Uninstall,
+    Probe,
+}
+
+impl std::fmt::Display for LegacyRouteBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Change => "Remote Build is retired; use `crabfarm route migrate` and confirm wrapper routing",
+            Self::Uninstall => "cannot uninstall the Cargo dispatcher while a retired Remote Build route remains; run `crabfarm route migrate` first (CRABFARM_ROUTE=off is only a process-local routing bypass)",
+            Self::Probe => "repository probes are wrapper-only; migrate the retired route first, then use `crabfarm route test`",
+        })
+    }
+}
+
+impl std::error::Error for LegacyRouteBlocked {}
+
 pub fn set_enabled(home: &Path, cwd: &Path, enabled: bool) -> anyhow::Result<()> {
     let (_, common) = repository_dirs(cwd)?;
     let _lock = lock_registrations(home)?;
@@ -328,7 +347,7 @@ pub fn set_enabled(home: &Path, cwd: &Path, enabled: bool) -> anyhow::Result<()>
             registered(home, &common)?,
             Some(Registration::Remote { .. })
         ),
-        "Remote Build is retired; use `crabfarm route migrate` and confirm wrapper routing"
+        LegacyRouteBlocked::Change
     );
     let file = registration(home, &common);
     if enabled {
@@ -510,7 +529,7 @@ pub fn uninstall(home: &Path) -> anyhow::Result<String> {
     // process-local bypass; it does not authorize removing the guard.
     anyhow::ensure!(
         !legacy_registration_exists(home),
-        "cannot uninstall the Cargo dispatcher while a retired Remote Build route remains; run `crabfarm route migrate` first (CRABFARM_ROUTE=off is only a process-local routing bypass)"
+        LegacyRouteBlocked::Uninstall
     );
     if shim.exists() {
         let install = load_install(home).context("unrecognized dispatcher; not removing it")?;

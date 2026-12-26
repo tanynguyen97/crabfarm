@@ -5,11 +5,12 @@ use super::super::{Action, Badge, Block, Dashboard, Input, RepositoryAction, Rep
 use super::machines::Tone;
 use super::pages::{buttons, display_path};
 use crate::state::Confirmation;
-use crabfarm::proto;
 
-fn route_label(enabled: bool, coordinator: Option<&str>) -> &'static str {
-    if coordinator.is_some() {
-        "Retired / blocked"
+const ROUTING_UNAVAILABLE: &str = "Wrapper routing unavailable";
+
+fn route_label(enabled: bool, blocked: bool) -> &'static str {
+    if blocked {
+        ROUTING_UNAVAILABLE
     } else if enabled {
         "Wrapper routing"
     } else {
@@ -42,30 +43,16 @@ impl Dashboard {
         } else {
             match &s.routing {
                 Some(route) if route.common_dir.is_some() => {
+                    let blocked = route.coordinator.is_some();
                     note(
                         b,
-                        format!(
-                            "Saved route: {}",
-                            route_label(route.registered, route.coordinator.as_deref())
-                        ),
+                        format!("Saved route: {}", route_label(route.registered, blocked)),
                     );
-                    if let Some(peer) = &route.coordinator {
-                        heading(b, "Retired Remote Build route");
-                        note(b, format!("Saved coordinator: {}", proto::log_safe(peer)));
-                        note(
-                            b,
-                            "This route is blocked. Migration changes only the saved repository route; it never starts Cargo and never falls back silently.",
-                        );
-                        buttons(
-                            b,
-                            vec![("Preview migration", Action::PreviewMigration, enabled)],
-                        );
-                    }
                     heading(b, "Repository routing & repair");
-                    if route.coordinator.is_some() {
+                    if blocked {
                         note(
                             b,
-                            "The retired route is blocked. Preview migration to restore wrapper routing.",
+                            "Use `crabfarm route status` in the repository to check its routing configuration.",
                         );
                     } else if route.registered {
                         note(
@@ -81,27 +68,23 @@ impl Dashboard {
                             "This repository is not covered by Crabfarm routing. Enable it to route eligible builds to your farm.",
                         );
                     }
-                    buttons(
-                        b,
-                        vec![(
-                            if s.enabling_routing {
-                                "Enabling repository…"
-                            } else if route.coordinator.is_some() && route.registered {
-                                "Preview migration"
-                            } else if route.registered {
-                                "Disable repository…"
-                            } else {
-                                "Enable repository…"
-                            },
-                            if route.coordinator.is_some() {
-                                Action::PreviewMigration
-                            } else {
-                                Action::RouteEnable(!route.registered)
-                            },
-                            enabled,
-                        )],
-                    );
-                    if !route.installed || !route.on_path || route.bypassed {
+                    if !blocked {
+                        buttons(
+                            b,
+                            vec![(
+                                if s.enabling_routing {
+                                    "Enabling repository…"
+                                } else if route.registered {
+                                    "Disable repository…"
+                                } else {
+                                    "Enable repository…"
+                                },
+                                Action::RouteEnable(!route.registered),
+                                enabled,
+                            )],
+                        );
+                    }
+                    if !blocked && (!route.installed || !route.on_path || route.bypassed) {
                         note(b, route.summary());
                         note(
                             b,
@@ -122,11 +105,16 @@ impl Dashboard {
                     },
                 ),
             }
-            buttons(b, vec![("Set up & repair", Action::Maintenance, enabled)]);
-            note(
-                b,
-                "Repair enables this repository and all its worktrees and installs a missing dispatcher, updating user PATH on Windows. Only repair trusted folders.",
-            );
+            if s.routing
+                .as_ref()
+                .is_none_or(|route| route.coordinator.is_none())
+            {
+                buttons(b, vec![("Set up & repair", Action::Maintenance, enabled)]);
+                note(
+                    b,
+                    "Repair enables this repository and all its worktrees and installs a missing dispatcher, updating user PATH on Windows. Only repair trusted folders.",
+                );
+            }
             if self.checked_row.is_none() {
                 self.compose_check_results(b, true);
             }
@@ -229,7 +217,10 @@ impl Dashboard {
             return;
         }
         let total = repositories.len();
-        let enabled_count = repositories.iter().filter(|r| r.enabled).count();
+        let enabled_count = repositories
+            .iter()
+            .filter(|r| r.enabled && r.coordinator.is_none())
+            .count();
         let unavailable = repositories.iter().filter(|r| !r.available).count();
         note(
             b,
@@ -263,10 +254,12 @@ impl Dashboard {
         let start = b.len();
         // Filter after enumeration: confirmations and backend actions use snapshot indices.
         for (index, repository) in repositories.iter().enumerate() {
+            let blocked = repository.coordinator.is_some();
+            let routed = repository.enabled && !blocked;
             if !match self.repository_filter {
                 RepositoryFilter::All => true,
-                RepositoryFilter::Enabled => repository.enabled,
-                RepositoryFilter::Disabled => !repository.enabled,
+                RepositoryFilter::Enabled => routed,
+                RepositoryFilter::Disabled => !routed,
                 RepositoryFilter::Unavailable => !repository.available,
             } {
                 continue;
@@ -288,79 +281,50 @@ impl Dashboard {
 
             let (label, tone) = if !repository.available {
                 (
-                    if repository.enabled {
+                    if routed {
                         "Unavailable · enabled"
                     } else {
                         "Unavailable · disabled"
                     },
                     Tone::Attention,
                 )
-            } else if repository.enabled {
-                (
-                    route_label(true, repository.coordinator.as_deref()),
-                    Tone::Success,
-                )
+            } else if blocked {
+                (ROUTING_UNAVAILABLE, Tone::Attention)
+            } else if routed {
+                (route_label(true, false), Tone::Success)
             } else {
-                (route_label(false, None), Tone::Neutral)
+                (route_label(false, false), Tone::Neutral)
             };
             b.push(Block::Badges(vec![Badge::Status(label, tone)]));
             if !repository.available {
-                note(
-                    b,
-                    format!(
-                        "Saved route: {}",
-                        route_label(repository.enabled, repository.coordinator.as_deref())
-                    ),
-                );
-            }
-            if let Some(peer) = &repository.coordinator {
-                note(b, format!("Retired coordinator: {}", proto::log_safe(peer)));
+                note(b, format!("Saved route: {}", route_label(routed, blocked)));
             }
             let readable = display_path(&repository.path);
             note(b, &readable);
-            if repository.coordinator.is_some() {
-                buttons(
-                    b,
-                    vec![(
-                        "Preview migration",
-                        Action::Repository(index, RepositoryAction::Migrate),
-                        enabled && repository.available,
-                    )],
-                );
-            }
             if !repository.available {
                 note(
                     b,
                     "Path missing: choose an existing repository or worktree above to check again.",
                 );
-            } else if repository.coordinator.is_some() {
+            } else if blocked {
                 note(
                     b,
-                    "Remote Build is retired and blocked. Preview migration to wrapper routing.",
+                    "Wrapper routing unavailable. Check with `crabfarm route status`.",
                 );
-            } else if !repository.enabled {
+            } else if !routed {
                 note(b, "Enable routing to run compile tests.");
             }
             buttons(
                 b,
                 vec![
                     (
-                        if repository.coordinator.is_some() {
-                            "Preview migration"
-                        } else if repository.enabled {
+                        if routed {
                             "Disable repository…"
                         } else {
                             "Enable repository…"
                         },
-                        if repository.coordinator.is_some() {
-                            Action::Repository(index, RepositoryAction::Migrate)
-                        } else {
-                            Action::Repository(
-                                index,
-                                RepositoryAction::RouteEnable(!repository.enabled),
-                            )
-                        },
-                        enabled && repository.available && repository.coordinator.is_none(),
+                        Action::Repository(index, RepositoryAction::RouteEnable(!routed)),
+                        enabled && repository.available && !blocked,
                     ),
                     (
                         "Check only",
@@ -370,23 +334,17 @@ impl Dashboard {
                     (
                         "Set up & repair",
                         Action::Repository(index, RepositoryAction::Maintenance),
-                        enabled && repository.available,
+                        enabled && repository.available && !blocked,
                     ),
                     (
                         "Test repository…",
                         Action::Confirm(Confirmation::RepositoryTest(index, false)),
-                        enabled
-                            && repository.available
-                            && repository.enabled
-                            && repository.coordinator.is_none(),
+                        enabled && repository.available && routed,
                     ),
                     (
                         "Test demo worktree…",
                         Action::Confirm(Confirmation::RepositoryTest(index, true)),
-                        enabled
-                            && repository.available
-                            && repository.enabled
-                            && repository.coordinator.is_none(),
+                        enabled && repository.available && routed,
                     ),
                 ],
             );

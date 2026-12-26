@@ -335,7 +335,7 @@ impl Dashboard {
             ));
             note(
                 b,
-                "Whole-project Remote Build hosting is retired. Cargo orchestration and linking stay on this machine; eligible compiler steps may use wrapper routing.",
+                "Cargo orchestration and linking stay on this machine; eligible compiler steps may use wrapper routing.",
             );
         } else {
             note(

@@ -99,8 +99,6 @@ pub enum Request {
         path: std::path::PathBuf,
         enabled: bool,
     },
-    PreviewMigration(std::path::PathBuf),
-    MigrateToWrapper(crabfarm::route::Migration),
     RouteStatus(std::path::PathBuf),
     RouteInstall(bool),
     Snapshot,
@@ -161,7 +159,6 @@ pub enum Reply {
     RoutingStatus(crabfarm::route::Status),
     RouteMessage(String),
     RouteDispatcherBlocked(String),
-    MigrationPreview(crabfarm::route::Migration),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
     Cleared(ccache::DiskUsage),
@@ -188,20 +185,11 @@ fn execute(request: Request, activity: &mut observation::ActivityCache) -> anyho
     let dir = config::data_dir()?;
     match request {
         Request::RepositoryTest { path, demo } => {
-            let message = crabfarm::repositories::test(&dir, &path, &cli_executable()?, demo)?;
+            let message = crabfarm::repositories::test(&dir, &path, &cli_executable()?, demo)
+                .map_err(routing::route_error)?;
             Ok(Reply::RepositoryTest { path, message })
         }
         Request::RouteEnable { path, enabled } => routing::enable(&dir, &path, enabled),
-        Request::PreviewMigration(path) => Ok(Reply::MigrationPreview(
-            crabfarm::route::preview_migration(&dir, &path)?,
-        )),
-        Request::MigrateToWrapper(migration) => {
-            crabfarm::route::migrate_to_wrapper(&dir, &migration)?;
-            Ok(Reply::Route(crabfarm::route::status(
-                &dir,
-                migration.repository(),
-            )))
-        }
         Request::RouteStatus(path) => {
             if crabfarm::route::common_dir(&path).is_some() {
                 crabfarm::repositories::remember(&dir, &path)?;
