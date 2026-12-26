@@ -52,45 +52,6 @@ impl ExactOutputContract {
         })
     }
 
-    /// Reconstruct the plan from the invocation at each execution boundary;
-    /// no new wire field or peer-supplied output manifest is trusted.
-    pub fn for_job(spec: &crate::proto::JobSpec) -> anyhow::Result<Option<Self>> {
-        if spec.link_profile.is_none() {
-            return Ok(None);
-        }
-        let args = crate::rustc_args::render_args(&spec.args, &|path| path.path.clone());
-        let candidate = crate::rustc_args::classify_typed(
-            &args,
-            &crate::rustc_args::ClassifyOptions {
-                host_triple: &spec.toolchain.host,
-                cwd: &spec.cwd.to_local(),
-                style: spec.cwd.style,
-                strip_incremental: false,
-            },
-        )
-        .map_err(|_| anyhow::anyhow!("invalid executable output plan"))?;
-        anyhow::ensure!(
-            candidate.links_executable && candidate.out_dir == spec.out_dir,
-            "executable output plan disagrees with job"
-        );
-        let contract = Self::new(&candidate.artifacts)?;
-        for output in &contract.required {
-            anyhow::ensure!(
-                output.starts_with(&spec.out_dir) && !same_destination(output, &spec.out_dir),
-                "executable output is not below the output directory"
-            );
-            anyhow::ensure!(
-                !spec
-                    .inputs
-                    .iter()
-                    .any(|input| destinations_overlap(output, &input.path))
-                    && !destinations_overlap(output, &candidate.input),
-                "executable output collides with an input"
-            );
-        }
-        Ok(Some(contract))
-    }
-
     /// Call before accepting bytes or creating a staging file. Even identical
     /// repeated announcements are refused; each required destination has one owner.
     pub fn announce(&mut self, path: &crate::proto::ClientPath) -> anyhow::Result<()> {
@@ -117,10 +78,6 @@ impl ExactOutputContract {
 
 fn destination_key(path: &crate::proto::ClientPath) -> String {
     crate::guard::collision_key(path, path.style == crate::proto::PathStyle::Windows)
-}
-
-fn same_destination(a: &crate::proto::ClientPath, b: &crate::proto::ClientPath) -> bool {
-    destination_key(a) == destination_key(b)
 }
 
 fn destinations_overlap(a: &crate::proto::ClientPath, b: &crate::proto::ClientPath) -> bool {
