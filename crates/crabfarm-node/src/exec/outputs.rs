@@ -109,7 +109,6 @@ pub(super) fn contains_bytes(hay: &[u8], needle: &[u8]) -> bool {
 pub(super) struct Emitter<'a> {
     pub(super) diagnostics: crabfarm_compiler::artifacts::DiagnosticBudget,
     pub(super) output_bytes: u64,
-    pub(super) contract: Option<crabfarm_compiler::artifacts::ExactOutputContract>,
     pub(super) cancel: &'a tokio_util::sync::CancellationToken,
     pub(super) deadline: tokio::time::Instant,
     pub(super) ctx: &'a ExecContext<'a>,
@@ -150,9 +149,6 @@ impl Emitter<'_> {
         path: ClientPath,
         mut data: Vec<u8>,
     ) -> anyhow::Result<()> {
-        if let Some(contract) = &mut self.contract {
-            contract.announce(&path)?;
-        }
         self.output_bytes = self.output_bytes.saturating_add(data.len() as u64);
         anyhow::ensure!(
             self.output_bytes <= crabfarm_compiler::artifacts::MAX_OUTPUT_BYTES,

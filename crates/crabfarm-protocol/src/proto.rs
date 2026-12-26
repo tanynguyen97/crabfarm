@@ -90,8 +90,6 @@ impl JobSpec {
 }
 /// Maximum encoded frame size in bytes.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
-/// Protocol 17 Remote Build artifact response only (including serialization).
-pub const REMOTE_BUILD_MAX_FRAME: usize = 33 << 20;
 /// Blob transfer chunk size (plaintext bytes before compression).
 pub const CHUNK_SIZE: usize = 1024 * 1024;
 /// Default TCP port for peer connections.
@@ -707,16 +705,8 @@ pub struct CargoRequest {
     pub args: Vec<String>,
 }
 
-/// Installed Rust 1.100.0 / x86_64-pc-windows-msvc, bundled linker, verified local SDK.
-pub const REMOTE_BUILD_PROFILE: u16 = 1;
-pub const REMOTE_BUILD_RETAINED: u16 = 2;
+/// Historical Remote Build Cargo profile identifier (retained for legacy refusal tests).
 pub const REMOTE_CARGO: u16 = 3;
-pub const REMOTE_CARGO_RETAINED: u16 = 4;
-pub const REMOTE_CARGO_WORKERS: u16 = 5;
-pub const REMOTE_BUILD_MAX_FILES: usize = 8192;
-pub const REMOTE_BUILD_MAX_FILE: usize = 4 << 20;
-pub const REMOTE_BUILD_MAX_BYTES: usize = 32 << 20;
-pub const REMOTE_BUILD_MAX_BINARY: usize = 32 << 20;
 
 /// Limits for metadata sent by the local-only library wrapper.
 pub const MAX_TRACKED_LOCAL_OUTPUTS: usize = 2;

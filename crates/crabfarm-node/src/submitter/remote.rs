@@ -265,13 +265,11 @@ impl Node {
         // Outputs are applied at `Exit`, except clean metadata and dep-info
         // files, which are applied at their notification line so cargo can
         // pipeline (CF-16). A tainted job leaves no other file behind.
-        let mut contract = crabfarm_compiler::artifacts::ExactOutputContract::for_job(spec)?;
-        let mut relay = Relay {
-            // No early publication, including dep-info, until the exact link
-            // artifact set has arrived and the peer reports success.
-            holding: contract.is_some(),
-            ..Default::default()
-        };
+        anyhow::ensure!(
+            spec.link_profile.is_none(),
+            "executable linking is host-only"
+        );
+        let mut relay = Relay::default();
         let mut budget = OutputBudget::default();
         // Started with the job: all `NeedBlobs` rounds share it.
         let upload_deadline = Instant::now() + UPLOAD_DEADLINE;
@@ -408,9 +406,6 @@ impl Node {
                     if pending.is_some() {
                         bail!("output started inside an output transfer");
                     }
-                    if let Some(contract) = &mut contract {
-                        contract.announce(&path)?;
-                    }
                     if !output_allowed(&spec.out_dir, &info.outputs, &path)
                         && !output_allowed(&spec.out_dir, &info.produces, &path)
                     {
@@ -505,17 +500,6 @@ impl Node {
                         bail!("cache replay returned an unsuccessful exit");
                     }
                     let ok = code == 0;
-                    if ok && let Some(contract) = &contract {
-                        contract.finish()?;
-                    }
-                    if !ok && contract.is_some() {
-                        // Failed links have no publishable artifacts. Preserve
-                        // diagnostics, but never announce discarded files.
-                        relay.held.retain(|message| {
-                            !matches!(message,
-                            Message::Stderr { line } if crate::rewrite::artifact(line).is_some())
-                        });
-                    }
                     let (held, staged) = relay.finish(ok)?;
                     live.stopped.store(true, Ordering::Release);
                     let delivered = tokio::time::timeout(WRAPPER_DELIVERY, async {
