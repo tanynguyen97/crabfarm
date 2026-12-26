@@ -8,6 +8,8 @@ use clap::Parser;
 mod cli;
 #[path = "main/inspect.rs"]
 mod inspect;
+#[path = "main/js.rs"]
+mod js;
 #[path = "main/routes.rs"]
 mod routes;
 #[path = "main/settings.rs"]
@@ -191,6 +193,7 @@ fn real_main() -> anyhow::Result<i32> {
             Ok(0)
         }
         Cmd::Route { cmd, path } => routes::run(cmd, path),
+        Cmd::Js { cmd } => js::run(cmd),
         Cmd::Cargo { args } => Ok(cargo_cmd::run_os(&args)),
         Cmd::Status { json: true, .. } => inspect::status_json(),
         Cmd::Status { watch: false, .. } => Ok(status::run()),

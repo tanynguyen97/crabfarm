@@ -140,3 +140,36 @@ fn management_commands_are_discoverable_and_validate_arguments() {
         );
     }
 }
+
+#[test]
+fn js_transform_cli_is_narrow() {
+    let base = [
+        "crabfarm",
+        "js",
+        "transform",
+        "--esbuild",
+        "/e",
+        "--esbuild-version",
+        "0.25.12",
+        "--esbuild-blake3",
+        "00",
+        "--target",
+        "es2020",
+        "--out",
+        "o.js",
+    ];
+    let with = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        Cli::try_parse_from(args)
+    };
+    assert!(with(&["--loader", "tsx", "a.tsx"]).is_ok());
+    assert!(with(&["--loader", "ts", "--sourcemap", "inline", "a.ts"]).is_ok());
+    // Only the four loaders, only the inline map, a positive bounded timeout.
+    assert!(with(&["--loader", "css", "a.css"]).is_err());
+    assert!(with(&["--loader", "ts", "--sourcemap", "external", "a.ts"]).is_err());
+    assert!(with(&["--loader", "ts", "--timeout-secs", "0", "a.ts"]).is_err());
+    assert!(with(&["--loader", "ts", "--bundle", "a.ts"]).is_err());
+    assert!(with(&["--loader", "ts"]).is_err());
+    assert!(Cli::try_parse_from(["crabfarm", "js", "pin", "esbuild"]).is_ok());
+}

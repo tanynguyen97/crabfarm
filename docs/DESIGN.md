@@ -2659,3 +2659,20 @@ failure to obtain capacity is a normal cache miss.
 Changing a storage limit or retention wakes a single tracked background maintenance task immediately after publishing the policy; Apply does not wait for a disk scan. It applies the current limits through the existing blob stores (never reopening the job-input store or losing its pins). Maintenance otherwise runs every ten minutes. Zero trims unpinned blobs on that pass, and pinned excess is reclaimed after jobs release it on a subsequent pass. Compiled-result indices keep their existing 512 MiB bound; entries with evicted blobs are discarded on lookup. Cache-folder relocation retains its stopped-node review/migration flow and is not part of live reload.
 
 **Trust.** Same as the rest of the farm: a member that serves a wrong result can poison another member's build; members trust each other fully (SECURITY.md). What the cache adds is that the result of a job a member ran for another stays readable to every member, so `sensitive` and `local_only` paths are excluded from it entirely.
+
+## 17. Local JS/TS transform (`crabfarm js`)
+
+An experimental, local-only command that runs one source file through a trusted, locally installed esbuild. It does not touch the farm: there is no cache, no worker, no `npx`/npm interception and no download. The adapter is `crabfarm_compiler::esbuild`; the Cargo/rustc path (sections 5 to 10) is unaffected.
+
+**Commands.**
+
+- `crabfarm js pin <esbuild>` prints `version=<v>` and `blake3=<hex>` for the binary as it is on disk now (absolute path after resolving against the current directory). It is a convenience for recording a binary you already trust.
+- `crabfarm js transform --esbuild <path> --esbuild-version <v> --esbuild-blake3 <hex> --loader js|jsx|ts|tsx --target esnext|es2015..es2024 [--sourcemap inline] --out <file> [--timeout-secs N] <source>`.
+
+**Tool identity.** The caller states the exact version and the BLAKE3 hash of the executable. Before every run the adapter hashes the file and then compares the version it reports, so a binary with another hash is never executed. The check happens immediately before the spawn and cannot exclude a replacement in between; keep the tool in a directory only you can write.
+
+**What runs.** esbuild's stdin transform mode with the fixed flags `--loader`, `--target`, `--sourcefile=<file name only>`, `--color=false` and, when asked, `--sourcemap=inline`. The environment is empty (Windows keeps `SystemRoot`). There is no bundling, plugin, config file, `tsconfig` or package resolution. The source read is capped at 16 MiB by the read itself, the output at 64 MiB, stderr at 1 MiB, and the run at `--timeout-secs` (default 60). On a timeout the whole process tree the adapter started is killed (a job object on Windows, a process group on Unix). This bounds the child; it is not a sandbox, and esbuild runs with the user's full file access.
+
+**Output.** One JavaScript file, with the source map inlined. After esbuild exits 0 the adapter writes a temporary file next to the output, syncs it and renames it over the output, so a reader sees the old or the new file. An empty result is valid and is published. On any failure the previous output stays and the temporary file is removed. The output may not name the source or the tool, directly, by case difference (Windows), through a symlink, or (Unix) through a hardlink. Hardlink aliases are not detected on Windows. The rename replaces a link instead of writing through it.
+
+**Status.** 0 published (esbuild warnings go to stderr). esbuild's own exit status when it fails, with its diagnostics on stderr and nothing published. 2 for a usage, pin, input or I/O error. 3 when esbuild timed out.

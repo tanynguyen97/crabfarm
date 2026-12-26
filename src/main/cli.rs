@@ -34,6 +34,11 @@ pub(super) enum Cmd {
         #[command(subcommand)]
         cmd: RouteCmd,
     },
+    /// Local JavaScript/TypeScript tools (experimental; runs on this machine only).
+    Js {
+        #[command(subcommand)]
+        cmd: JsCmd,
+    },
     /// Run the node daemon (serves peers and local builds).
     Node {
         /// Ask the running node to shut down cleanly, then exit.
@@ -399,5 +404,47 @@ pub(super) enum FarmCmd {
         /// it can then no longer be invited and must join a new farm.
         #[arg(long)]
         yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum JsCmd {
+    /// Print the version and BLAKE3 identity of an esbuild binary, to pin it.
+    Pin {
+        /// The esbuild executable (made absolute against the current directory).
+        esbuild: PathBuf,
+    },
+    /// Transform one source file with a pinned local esbuild (no bundling).
+    ///
+    /// Exit status: 0 published; esbuild's own status when it fails (nothing
+    /// is published, the previous output stays); 2 for a usage, pin, input or
+    /// I/O error; 3 when esbuild timed out and was killed.
+    Transform {
+        /// Trusted esbuild executable.
+        #[arg(long)]
+        esbuild: PathBuf,
+        /// Exact version the executable must report, from `js pin`.
+        #[arg(long)]
+        esbuild_version: String,
+        /// Exact BLAKE3 hash of the executable, from `js pin`.
+        #[arg(long)]
+        esbuild_blake3: String,
+        /// How the source is parsed.
+        #[arg(long, value_parser = ["js", "jsx", "ts", "tsx"])]
+        loader: String,
+        /// `esnext` or `es2015` to `es2024`.
+        #[arg(long)]
+        target: String,
+        /// Append the source map to the output file.
+        #[arg(long, value_parser = ["inline"])]
+        sourcemap: Option<String>,
+        /// The single JavaScript output file (replaced atomically on success).
+        #[arg(long)]
+        out: PathBuf,
+        /// Seconds before esbuild is killed.
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
+        timeout_secs: u64,
+        /// The source file.
+        source: PathBuf,
     },
 }
