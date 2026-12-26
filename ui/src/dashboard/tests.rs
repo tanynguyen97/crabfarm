@@ -196,25 +196,18 @@ fn filtered_repository_actions_keep_their_inventory_index() {
     )));
     assert!(!page_text(&ui).contains("hidden-folder"));
     assert!(page_text(&ui).contains("visible-folder"));
-    let remote = ui
+    let check = ui
         .blocks
         .iter()
         .find_map(|block| match block {
             Block::Buttons(actions) => actions.iter().find_map(|(label, action, enabled)| {
-                (*label == "Remote Build…" && *enabled).then_some(*action)
+                (*label == "Check only" && *enabled).then_some(*action)
             }),
             _ => None,
         })
-        .expect("Remote Build must be visible without expanding Actions");
-    let _ = ui.update(Message::Act(remote));
+        .expect("repository check must be visible without expanding Actions");
+    let _ = ui.update(Message::Act(check));
     assert!(ui.project.ends_with("visible-folder"));
-    assert!(ui.state.routing_loading());
-    assert!(
-        requests.try_recv().is_err(),
-        "no diagnostics or route writes"
-    );
-    let (action, _) = repository_row_action(&ui, 1, "Check only");
-    let _ = ui.update(Message::Act(action));
     assert!(
         matches!(requests.try_recv(), Ok(Request::Diagnostics(Some(path))) if path.ends_with("visible-folder"))
     );
@@ -1606,68 +1599,6 @@ fn capacity_apply_requires_changes_and_tracks_reported_values() {
 }
 
 #[test]
-fn coordinator_settings_save_only_after_an_explicit_action() {
-    let (state, requests, replies) = State::for_test();
-    let mut ui = Dashboard::with_state(state, window::Id::unique());
-    ui.state.snapshot = Some(Box::new(snapshot()));
-    let _ = ui.update(Message::Act(Action::SettingsSection(
-        SettingsSection::Builds,
-    )));
-    assert!(page_text(&ui).contains("saved setting takes effect on next start"));
-    assert!(page_text(&ui).contains("arbitrary code as the node’s OS account"));
-    assert!(page_text(&ui).contains("Node stopped"));
-    assert!(!page_text(&ui).contains("Restart the node"));
-    assert!(!page_text(&ui).contains("Save for next start"));
-    let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
-    let _ = ui.update(Message::Act(Action::HostRemoteBuild(true)));
-    assert!(requests.try_recv().is_err());
-    let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
-    assert!(matches!(
-        requests.try_recv(),
-        Ok(Request::RemoteBuildSettings(true))
-    ));
-
-    let mut saved = snapshot();
-    saved.settings.remote_build = true;
-    replies
-        .send(Ok(backend::Reply::Snapshot(Box::new(saved))))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    assert!(ui.remote_build_settings.is_none());
-}
-
-#[test]
-fn coordinator_settings_do_not_present_saved_values_as_active_on_older_nodes() {
-    let (mut ui, requests) = fixture();
-    let mut saved = snapshot();
-    saved.running = true;
-    saved.settings.remote_build = true;
-    saved.local = Some(crabfarm::proto::Status {
-        node_id: crabfarm::proto::NodeId([1; 16]),
-        node_name: "coordinator".into(),
-        host_triple: "host".into(),
-        slots_total: 2,
-        slots_busy: 0,
-        queue_len: 0,
-        speed: 100,
-        toolchains: vec![],
-        targets: vec![],
-        accepting: true,
-    });
-    ui.state.snapshot = Some(Box::new(saved));
-    let _ = ui.update(Message::Act(Action::SettingsSection(
-        SettingsSection::Builds,
-    )));
-    assert!(page_text(&ui).contains("Active hosting: unknown"));
-    assert!(page_text(&ui).contains("has not confirmed"));
-    let _ = ui.update(Message::Act(Action::ApplyRemoteBuildSettings));
-    assert!(matches!(
-        requests.try_recv(),
-        Ok(Request::RemoteBuildSettings(true))
-    ));
-}
-
-#[test]
 fn cache_apply_requires_changes_and_tracks_reported_values() {
     let (state, requests, replies) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());
@@ -2092,45 +2023,13 @@ fn machines_identifies_farm_host_even_when_node_is_stopped() {
 }
 
 #[test]
-fn machines_offer_remote_build_test_without_a_repository() {
-    let (mut ui, requests) = fixture();
-    let peer = crabfarm::proto::NodeId([7; 16]);
-    let mut saved = snapshot();
-    saved.peers.push((
-        crabfarm::proto::PeerInfo {
-            node_id: peer,
-            node_name: "Builder".into(),
-            addrs: vec![],
-            last_seen: 0,
-        },
-        None,
-    ));
-    ui.state.snapshot = Some(Box::new(saved));
-    ui.state.tab = Tab::Machines;
-    ui.rebuild();
-    let action = ui
-        .blocks
-        .iter()
-        .find_map(|block| match block {
-            Block::Buttons(actions) => actions
-                .iter()
-                .find(|(label, _, _)| *label == "Test Remote Build"),
-            _ => None,
-        })
-        .expect("each peer needs a Remote Build test");
-    assert!(!action.2);
-    let _ = ui.update(Message::Act(action.1));
-    assert!(requests.try_recv().is_err());
-}
-
-#[test]
 fn machines_routes_both_directions_and_keeps_their_results_separate() {
-    let (state, requests, replies) = State::for_test();
+    let (state, _, _) = State::for_test();
     let mut ui = Dashboard::with_state(state, window::Id::unique());
     let id = crabfarm::proto::NodeId([7; 16]);
     let windows = "x86_64-pc-windows-msvc".to_string();
     let mac = "aarch64-apple-darwin".to_string();
-    let mut local = crabfarm::proto::Status {
+    let local = crabfarm::proto::Status {
         node_id: crabfarm::proto::NodeId([1; 16]),
         node_name: "Garden PC".into(),
         host_triple: windows.clone(),
@@ -2179,87 +2078,6 @@ fn machines_routes_both_directions_and_keeps_their_results_separate() {
     };
     assert!(enabled(&ui, false));
     assert!(!enabled(&ui, true));
-    if crabfarm::remote_build::supported_host() {
-        let remote = &mut ui.state.snapshot.as_mut().unwrap().peers[0].1;
-        remote
-            .as_mut()
-            .unwrap()
-            .host_triple
-            .clone_from(&local.host_triple);
-        let _ = ui.update(Message::Act(Action::TestRemoteBuild(id)));
-        assert!(matches!(requests.try_recv(), Ok(Request::TestRemoteBuild(peer)) if peer == id));
-        assert_eq!(ui.state.testing_remote_build, Some(id));
-        replies
-            .send(Ok(backend::Reply::RemoteBuildTest(id, Ok(()))))
-            .unwrap();
-        let _ = ui.update(Message::Tick);
-        assert_eq!(ui.state.remote_build_tests.get(&id), Some(&Ok(())));
-        assert!(ui.state.coordinator_check.is_none());
-        ui.state.snapshot.as_mut().unwrap().peers[0]
-            .1
-            .as_mut()
-            .unwrap()
-            .host_triple
-            .clone_from(&mac);
-    }
-    local.targets[0].push(mac);
-    ui.state.snapshot.as_mut().unwrap().local = Some(local);
-    ui.rebuild();
-    let _ = ui.update(Message::Act(Action::MachineTest(id, false)));
-    assert!(matches!(
-        requests.try_recv(),
-        Ok(Request::MachineTest { peer, reverse: false }) if peer == id
-    ));
-    assert!(page_text(&ui).contains("Compiling remotely"));
-    replies
-        .send(Err(crate::state::Failure::MachineTest))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    assert!(ui.state.testing_machine.is_none());
-    assert_eq!(
-        ui.state.message,
-        "Could not read the machine test result. Check node status and retry."
-    );
-
-    for reverse in [false, true] {
-        assert!(enabled(&ui, reverse));
-        let _ = ui.update(Message::Act(Action::MachineTest(id, reverse)));
-        assert!(
-            matches!(requests.try_recv(), Ok(Request::MachineTest { peer, reverse: direction }) if peer == id && direction == reverse)
-        );
-        assert!(page_text(&ui).contains("Compiling remotely"));
-        replies
-            .send(Ok(backend::Reply::MachineTest {
-                peer: id,
-                reverse,
-                outcome: if reverse {
-                    crabfarm::proto::MachineTestOutcome::NoToolchain
-                } else {
-                    crabfarm::proto::MachineTestOutcome::Passed
-                },
-                elapsed_ms: 500,
-            }))
-            .unwrap();
-        let _ = ui.update(Message::Tick);
-        assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
-        ui.state.busy = false;
-        ui.rebuild();
-    }
-    let text = page_text(&ui);
-    assert!(text.contains("This machine → Worker Mac"));
-    assert!(text.contains("Worker Mac → this machine"));
-    assert!(text.contains("Passed"));
-    assert!(text.contains("install the same Rust compiler"));
-    ui.state.snapshot.as_mut().unwrap().local = None;
-    ui.rebuild();
-    assert!(ui.blocks.iter().all(|b| {
-        match b {
-            Block::MachineTest(test) => !test.enabled,
-            _ => true,
-        }
-    }));
-    let _ = ui.update(Message::Act(Action::MachineTest(id, false)));
-    assert!(requests.try_recv().is_err());
 }
 
 #[test]
@@ -2598,167 +2416,18 @@ fn tick_retains_tray_notifications_until_the_adapter_can_be_drained() {
 
 fn repository_status(registered: bool) -> crabfarm::route::Status {
     crabfarm::route::Status {
+        approval: crabfarm::route::RouteApproval::Unavailable,
         installed: true,
         on_path: true,
         registered,
-        coordinator: None,
-        remote_capable: true,
-        approval: crabfarm::remote_build::Approval::NotApproved,
         bypassed: false,
         common_dir: Some(std::path::absolute("fixture-repository/.git").unwrap()),
+        ..Default::default()
     }
 }
 
 #[test]
-#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
-fn repository_offers_remote_build_separately_from_wrapper_routing() {
-    use crabfarm::{
-        proto::{NodeId, PeerInfo},
-        remote_build::{CargoProfile, CoordinatorCheck},
-    };
-    let (state, requests, replies) = State::for_test();
-    let mut ui = Dashboard::with_state(state, window::Id::unique());
-    ui.state.tab = Tab::Repositories;
-    ui.project = "fixture-repository".into();
-    ui.state.routing = Some(repository_status(true));
-    let peer = NodeId([7; 16]);
-    let mut saved = snapshot();
-    saved.peers.push((
-        PeerInfo {
-            node_id: peer,
-            node_name: "builder".into(),
-            addrs: vec![],
-            last_seen: 0,
-        },
-        None,
-    ));
-    ui.state.snapshot = Some(Box::new(saved));
-    ui.rebuild();
-    assert!(page_text(&ui).contains("Saved route: Wrapper routing"));
-    assert!(page_text(&ui).contains("Selected worktree: not approved"));
-    assert!(ui.blocks.iter().any(|block| matches!(block, Block::CoordinatorPicker(peers) if peers.len() == 1 && peers[0].id == peer)));
-    assert!(ui.coordinator_peers()[0].label.contains("offline"));
-    assert!(!page_text(&ui).contains("Active hosting:"));
-    assert!(ui.blocks.iter().any(|block| {
-        match block {
-            Block::Buttons(actions) => actions
-                .iter()
-                .any(|(_, action, enabled)| matches!(action, Action::RouteRemote) && !enabled),
-            _ => false,
-        }
-    }));
-    let _ = ui.update(Message::Act(Action::SelectCoordinator(peer)));
-    assert!(
-        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == peer),
-        "choosing a coordinator should check it automatically"
-    );
-    let _ = ui.update(Message::Act(Action::RouteRemote));
-    assert!(
-        requests.try_recv().is_err(),
-        "unchecked coordinator must not be saved"
-    );
-    replies
-        .send(Ok(backend::Reply::CoordinatorChecked {
-            peer,
-            result: CoordinatorCheck::Unreachable,
-        }))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    assert!(page_text(&ui).contains("Could not connect to the coordinator"));
-    let _ = ui.update(Message::Act(Action::RouteRemote));
-    assert!(requests.try_recv().is_err());
-    let _ = ui.update(Message::Act(Action::CheckCoordinator));
-    assert!(matches!(
-        requests.try_recv(),
-        Ok(Request::CheckCoordinator { .. })
-    ));
-    replies
-        .send(Ok(backend::Reply::CoordinatorChecked {
-            peer,
-            result: CoordinatorCheck::NotReady(
-                CargoProfile::Ephemeral,
-                "coordinator refused: coordinator has not opted in: set remote_build = true in its config.toml, or select another peer".into(),
-            ),
-        }))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    let refused_text = page_text(&ui);
-    assert!(refused_text.contains("Coordinator did not accept Cargo profile 3 (ephemeral)"));
-    assert!(
-        refused_text.contains("remote_build = true"),
-        "{refused_text}"
-    );
-    let _ = ui.update(Message::Act(Action::RouteRemote));
-    assert!(requests.try_recv().is_err());
-    let _ = ui.update(Message::Act(Action::CheckCoordinator));
-    assert!(matches!(
-        requests.try_recv(),
-        Ok(Request::CheckCoordinator { .. })
-    ));
-    replies
-        .send(Ok(backend::Reply::CoordinatorChecked {
-            peer,
-            result: CoordinatorCheck::Ready(CargoProfile::Ephemeral),
-        }))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    assert!(page_text(&ui).contains("verified Cargo profile 3"));
-    // A successful check does not carry over to another peer.
-    let other = NodeId([8; 16]);
-    ui.state.snapshot.as_mut().unwrap().peers.push((
-        PeerInfo {
-            node_id: other,
-            node_name: "other-builder".into(),
-            addrs: vec![],
-            last_seen: 0,
-        },
-        None,
-    ));
-    let _ = ui.update(Message::Act(Action::SelectCoordinator(other)));
-    assert!(
-        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { peer: id, .. }) if id == other)
-    );
-    assert!(!page_text(&ui).contains("verified Cargo profile 3"));
-    let _ = ui.update(Message::Act(Action::RouteRemote));
-    assert!(requests.try_recv().is_err());
-
-    // Changing worktrees while the check is in flight discards its reply.
-    ui.project = "linked-worktree".into();
-    ui.state.select_repository(ui.selected_repository());
-    replies
-        .send(Ok(backend::Reply::CoordinatorChecked {
-            peer: other,
-            result: CoordinatorCheck::Ready(CargoProfile::Ephemeral),
-        }))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    assert!(ui.state.coordinator_check.is_none());
-    assert!(
-        matches!(requests.try_recv(), Ok(Request::RouteStatus(path)) if path.ends_with("linked-worktree"))
-    );
-    replies
-        .send(Ok(backend::Reply::RoutingStatus(repository_status(true))))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    let _ = ui.update(Message::Act(Action::SelectCoordinator(peer)));
-    assert!(
-        matches!(requests.try_recv(), Ok(Request::CheckCoordinator { path, peer: id }) if id == peer && path.ends_with("linked-worktree"))
-    );
-    replies
-        .send(Ok(backend::Reply::CoordinatorChecked {
-            peer,
-            result: CoordinatorCheck::Ready(CargoProfile::Ephemeral),
-        }))
-        .unwrap();
-    let _ = ui.update(Message::Tick);
-    let _ = ui.update(Message::Act(Action::RouteRemote));
-    assert!(
-        matches!(requests.try_recv(), Ok(Request::RouteRemote { path, peer: id }) if id == peer.to_hex() && path.ends_with("linked-worktree"))
-    );
-}
-
-#[test]
-fn remote_repository_does_not_offer_wrapper_compile_probes() {
+fn retired_repository_route_disables_compile_probes_and_offers_migration() {
     let (mut ui, requests) = fixture();
     ui.state.tab = Tab::Repositories;
     let path = std::path::absolute("fixture-repository").unwrap();
@@ -2772,8 +2441,9 @@ fn remote_repository_does_not_offer_wrapper_compile_probes() {
     });
     ui.state.snapshot = Some(Box::new(saved));
     ui.rebuild();
-    assert!(page_text(&ui).contains("compile tests are wrapper-only"));
-    assert!(page_text(&ui).contains("Saved coordinator: builder"));
+    assert!(page_text(&ui).contains("retired and blocked"));
+    assert!(page_text(&ui).contains("Retired coordinator: builder"));
+    assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(label, action, enabled)| *label == "Preview migration" && *enabled && matches!(action, Action::Repository(0, RepositoryAction::Migrate))))));
     for demo in [false, true] {
         assert!(ui.blocks.iter().any(|block| matches!(block, Block::Buttons(actions) if actions.iter().any(|(_, action, enabled)|
             matches!(action, Action::Confirm(Confirmation::RepositoryTest(0, is_demo)) if *is_demo == demo) && !enabled))));

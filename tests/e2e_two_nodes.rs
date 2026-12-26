@@ -186,18 +186,6 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-fn counter(status: &str, label: &str) -> u64 {
-    // "jobs: 3 remote ok, 0 remote failed, ..."
-    status
-        .lines()
-        .flat_map(|l| l.split(','))
-        .find_map(|part| {
-            let part = part.trim().trim_start_matches("jobs:").trim();
-            part.strip_suffix(label).and_then(|n| n.trim().parse().ok())
-        })
-        .unwrap_or_else(|| panic!("no `{label}` in status:\n{status}"))
-}
-
 fn cargo_build(home: &Path, work: &Path, target: &Path) -> Output {
     let mut c = crabfarm(home);
     c.args([
@@ -337,11 +325,28 @@ fn two_nodes_build_the_fixture_remotely() {
         st.stdout,
         dump()
     );
-    let remote_ok = counter(&st.stdout, "remote ok");
+    // Placement is asserted per crate rather than inferred from the aggregate
+    // count. The proc-macro crate is compiled locally; ordinary `util` and
+    // `core_lib` jobs are served by the peer. `embed` first runs remotely but
+    // is then retried locally after its sandbox path is detected above.
+    let peer_log = node_log(&home2);
+    for crate_name in ["util", "core_lib"] {
+        assert!(
+            peer_log.contains(&format!("served job crate_name=\"{crate_name}\"")),
+            "{crate_name} was not served by the peer:\n{}",
+            dump()
+        );
+    }
     assert!(
-        remote_ok >= 3,
-        "expected derive_mac, util and core_lib to run remotely, got {remote_ok}\n{}\n{}",
-        st.stdout,
+        b1.stderr.contains("Compiling derive_mac")
+            && !peer_log.contains("served job crate_name=\"derive_mac\""),
+        "derive_mac should compile locally, not be served by the peer:\n{}",
+        dump()
+    );
+    assert!(
+        peer_log.contains("output embeds the sandbox path crate_name=\"embed\"")
+            && node_log(&home1).contains("rerunning locally crate_name=\"embed\""),
+        "embed should be rejected for its sandbox path and retried locally:\n{}",
         dump()
     );
 
@@ -527,10 +532,25 @@ fn one_way_reachability_runs_jobs_over_dial_back() {
         node_log(&home2)
     );
     assert!(b.ok, "build failed\n{dump}");
-    let remote_ok = counter(&st.stdout, "remote ok");
+    // Dial-back placement must still serve the ordinary libraries. The
+    // proc-macro remains local, and embed's sandbox-path result is retried
+    // locally; aggregate remote counts are not sufficient evidence here.
+    let peer_log = node_log(&home2);
+    for crate_name in ["util", "core_lib"] {
+        assert!(
+            peer_log.contains(&format!("served job crate_name=\"{crate_name}\"")),
+            "dial-back did not serve {crate_name}:\n{dump}"
+        );
+    }
     assert!(
-        remote_ok >= 3,
-        "jobs did not run on the peer that only connects one way ({remote_ok})\n{dump}"
+        b.stderr.contains("Compiling derive_mac")
+            && !peer_log.contains("served job crate_name=\"derive_mac\""),
+        "dial-back should compile derive_mac locally:\n{dump}"
+    );
+    assert!(
+        peer_log.contains("output embeds the sandbox path crate_name=\"embed\"")
+            && node_log(&home1).contains("rerunning locally crate_name=\"embed\""),
+        "dial-back embed should be rejected for its sandbox path and retried locally:\n{dump}"
     );
     let row = st
         .stdout

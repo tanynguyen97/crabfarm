@@ -23,9 +23,6 @@ impl Node {
     }
 
     pub(crate) fn evict_caches(&self) {
-        if let Err(e) = self.prune_retained() {
-            tracing::warn!("remote workspace eviction failed: {e:#}");
-        }
         let settings = self.settings();
         let input_limit = if settings.retain_blobs {
             settings.cache_max_gb.saturating_mul(1 << 30)

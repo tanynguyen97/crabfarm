@@ -1330,7 +1330,7 @@ async fn executable_profile_mismatch_is_refused_before_running_rustc() {
         CancellationToken::new(),
     )
     .await;
-    assert!(format!("{:#}", result.unwrap_err()).contains("link profile changed"));
+    assert!(format!("{:#}", result.unwrap_err()).contains("executable linking"));
     assert!(
         events.is_empty(),
         "a mismatched profile must not run rustc or publish artifacts"
@@ -1343,8 +1343,6 @@ async fn executable_profile_mismatch_is_refused_before_running_rustc() {
             *path = cp(&f.root.join("rust-lld.exe"));
         }
     });
-    let map = SandboxMap::new(f.jobs.join("checked-linker"));
-    assert!(super::command::checked_link_args(&spec, &map, &f.tc, &f.jobs).is_err());
 }
 
 #[test]

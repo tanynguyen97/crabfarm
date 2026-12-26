@@ -53,11 +53,7 @@ pub(super) fn install_conflict(x: &Facts) -> Option<Finding> {
 pub fn diagnose(x: &Facts) -> Vec<Finding> {
     let mut out = Vec::new();
     if let Some(status) = &x.routing {
-        let installed = if status.coordinator.is_some() {
-            status.remote_capable
-        } else {
-            status.installed
-        };
+        let installed = status.installed;
         let ready = installed && status.on_path && status.registered && !status.bypassed;
         let next = if !installed {
             "`crabfarm route install` installs the dispatcher"

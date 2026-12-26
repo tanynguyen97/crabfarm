@@ -141,7 +141,7 @@ fn link_args_ok(link_args: &[String], proc_macro: bool) -> Result<(), String> {
 ///
 /// `same_host` is true when this peer's toolchain has the host triple of the
 /// submitter's. A proc macro must use that host even without linker options.
-pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
+pub fn validate_args(args: &[Arg], _same_host: bool) -> Result<(), String> {
     let mut v: Vec<String> = Vec::with_capacity(args.len());
     let mut structured = Vec::with_capacity(args.len());
     for a in args {
@@ -324,12 +324,14 @@ pub fn validate_args(args: &[Arg], same_host: bool) -> Result<(), String> {
         && emits
             .iter()
             .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
-    if !(same_host && crate::msvc_linking::eligible_args(args)) {
-        crate::rustc_args::output_types_ok(&crate_types, test, metadata_only)?;
-    }
+    // The worker is an assist-only compiler.  Do not let the old controlled
+    // MSVC-link exception bypass the output policy: a legacy peer can omit
+    // `link_profile`, so admission must independently reject executable/test
+    // linking. Metadata-only bin/test checks remain valid.
+    crate::rustc_args::output_types_ok(&crate_types, test, metadata_only)?;
     let proc_macro = crate_types.iter().any(|t| t == "proc-macro");
-    if proc_macro && !same_host {
-        return Err("proc-macro compilation requires a matching host".into());
+    if proc_macro {
+        return Err("proc-macro compilation is host-only".into());
     }
     link_args_ok(&link_args, proc_macro)?;
     Ok(())

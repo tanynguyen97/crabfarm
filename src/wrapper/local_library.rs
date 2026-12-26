@@ -20,6 +20,18 @@ pub(super) fn track(
     data_dir: &Path,
 ) -> Option<i32> {
     let plan = rustc_args::incremental_library(expanded, opts)?;
+    track_plan(rustc, args, expanded, opts, cfg, data_dir, plan)
+}
+
+pub(super) fn track_plan(
+    rustc: &str,
+    args: &[String],
+    expanded: &[String],
+    opts: &ClassifyOptions<'_>,
+    cfg: &crate::config::Config,
+    data_dir: &Path,
+    plan: rustc_args::RemoteCandidate,
+) -> Option<i32> {
     let out = std::env::var("OUT_DIR").ok();
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR")
         .and_then(|path| ClientPath::from_local(Path::new(&path), opts.cwd));

@@ -45,7 +45,6 @@ pub(super) enum Action {
     PeerDetails(crabfarm::proto::NodeId),
     FarmMap,
     MachineTest(crabfarm::proto::NodeId, bool),
-    TestRemoteBuild(crabfarm::proto::NodeId),
     ActivityPage(usize),
     ActivityPageSize(usize),
     Destination(DestinationFilter),
@@ -60,9 +59,7 @@ pub(super) enum Action {
     Restart,
     Confirm(Confirmation),
     RouteEnable(bool),
-    SelectCoordinator(crabfarm::proto::NodeId),
-    CheckCoordinator,
-    RouteRemote,
+    PreviewMigration,
     EnableRepositoryRouting,
     CheckMachine,
     MaintainMachine,
@@ -90,8 +87,6 @@ pub(super) enum Action {
     RetainBlobs(bool),
     CacheWorktrees(bool),
     ApplyCacheSettings,
-    HostRemoteBuild(bool),
-    ApplyRemoteBuildSettings,
     CloseDialog,
     Submit,
     GenerateInvite,
@@ -103,7 +98,7 @@ pub(super) enum Action {
 
 #[derive(Clone, Copy)]
 pub(super) enum RepositoryAction {
-    RemoteBuild,
+    Migrate,
     RouteEnable(bool),
     Diagnostics,
     Maintenance,
@@ -194,12 +189,6 @@ impl Badge {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct CoordinatorPeer {
-    pub(super) id: crabfarm::proto::NodeId,
-    pub(super) label: String,
-}
-
 pub(super) enum Block {
     RepositoryRow {
         index: usize,
@@ -240,7 +229,6 @@ pub(super) enum Block {
     },
     LocalDecisions(Vec<crabfarm::local_guidance::LocalDecision>),
     Input(Input, &'static str),
-    CoordinatorPicker(Vec<CoordinatorPeer>),
     CapacityInputs,
     Chart,
     CompileChart(view::compile_chart::CompileChart),
@@ -261,7 +249,6 @@ pub(crate) struct Dashboard {
     hidden: bool,
     system_dark: bool,
     cache_settings: settings::CacheDraft,
-    remote_build_settings: Option<bool>,
     serving_slots: Option<String>,
     local_slots: Option<String>,
     accepting: Option<bool>,
@@ -351,7 +338,6 @@ impl Dashboard {
             #[cfg(not(windows))]
             system_dark: false,
             cache_settings: Default::default(),
-            remote_build_settings: Default::default(),
             serving_slots: None,
             local_slots: None,
             accepting: None,
@@ -724,14 +710,6 @@ impl Dashboard {
                             == Some(crabfarm::settings::CacheSettings::from(&snapshot.settings))
                     {
                         self.cache_settings = Default::default();
-                    }
-                    if !self.state.busy
-                        && let Some(snapshot) = &self.state.snapshot
-                        && self
-                            .remote_build_settings_changes(&snapshot.settings)
-                            .is_none()
-                    {
-                        self.remote_build_settings = Default::default();
                     }
                     if self.name.is_empty()
                         && self.state.dialog.is_none()
@@ -1106,15 +1084,6 @@ impl Dashboard {
                     self.expanded.insert(id);
                 }
             }
-            Action::TestRemoteBuild(peer) => {
-                if self.remote_build_blocker(peer).is_none()
-                    && self.state.try_send(Request::TestRemoteBuild(peer))
-                {
-                    self.state.testing_remote_build = Some(peer);
-                    self.state.remote_build_tests.remove(&peer);
-                    self.state.set_progress_message("Testing Remote Build…");
-                }
-            }
             Action::MachineTest(peer, reverse) => {
                 if self.state.snapshot.as_ref().is_some_and(|s| {
                     s.supports_machine_tests()
@@ -1176,12 +1145,6 @@ impl Dashboard {
                 self.state.appearance_changed();
             }
             Action::CacheEnabled(value) => self.cache_settings.enabled = Some(value),
-            Action::HostRemoteBuild(value) => self.remote_build_settings = Some(value),
-            Action::ApplyRemoteBuildSettings => {
-                if let Some(settings) = self.remote_build_settings_to_apply() {
-                    self.state.send(Request::RemoteBuildSettings(settings));
-                }
-            }
             Action::CacheWorktrees(value) => self.cache_settings.worktrees = Some(value),
             Action::RetainBlobs(value) => self.cache_settings.retain = Some(value),
             Action::ApplyCacheSettings => {
@@ -1236,46 +1199,12 @@ impl Dashboard {
             Action::NodeControl => return self.open_dialog(Dialog::NodeControl),
             Action::Confirm(c) => return self.open_dialog(Dialog::Confirm(c)),
             Action::RouteEnable(enabled) => return self.open_dialog(Dialog::RouteEnable(enabled)),
-            Action::SelectCoordinator(peer) => {
-                if !self.state.busy
-                    && self.is_coordinator_peer(peer)
-                    && self.state.coordinator != Some(peer)
-                {
-                    self.state.coordinator = Some(peer);
-                    self.state.coordinator_check = None;
-                    return self.act(Action::CheckCoordinator);
-                }
-            }
-            Action::CheckCoordinator => {
-                if let Some((path, peer, _)) = self.coordinator_target()
-                    && self
-                        .state
-                        .try_send(Request::CheckCoordinator { path, peer })
-                {
-                    self.state.set_progress_message(
-                        "Checking coordinator (admission and toolchain; up to 150 seconds)...",
-                    );
-                }
-            }
-            Action::RouteRemote => {
-                if let Some((path, peer, profile)) = self.coordinator_target()
-                    && self
-                        .state
-                        .routing
-                        .as_ref()
-                        .is_some_and(|route| route.remote_capable)
-                    && self.state.coordinator_check
-                        == Some((
-                            peer,
-                            crabfarm::remote_build::CoordinatorCheck::Ready(profile),
-                        ))
-                    && self.state.try_send(Request::RouteRemote {
-                        path,
-                        peer: peer.to_hex(),
-                    })
+            Action::PreviewMigration => {
+                if let Some(path) = self.selected_repository()
+                    && self.state.try_send(Request::PreviewMigration(path))
                 {
                     self.state
-                        .set_progress_message("Saving Remote Build route...");
+                        .set_progress_message("Previewing repository migration.");
                 }
             }
             Action::EnableRepositoryRouting => {
@@ -1365,11 +1294,7 @@ impl Dashboard {
                     self.state.select_repository(Some(path.clone()));
                     self.checked_row = Some(path.clone());
                     match operation {
-                        RepositoryAction::RemoteBuild => {
-                            self.checked_row = None;
-                            self.expanded_repository = None;
-                            return Self::scroll_page_to_top();
-                        }
+                        RepositoryAction::Migrate => return self.act(Action::PreviewMigration),
                         RepositoryAction::RouteEnable(enabled) => {
                             return self.act(Action::RouteEnable(enabled));
                         }

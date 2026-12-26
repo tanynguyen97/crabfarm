@@ -307,6 +307,7 @@ impl Dashboard {
                 Dialog::JoinFarmConfirm => "Leave and join",
                 Dialog::ChangeCache => "Review change…",
                 Dialog::ChangeCacheConfirm => "Change folder",
+                Dialog::MigrationConfirm => "Migrate route",
                 _ => "Confirm",
             };
             let mut controls = row![].spacing(10);
@@ -342,7 +343,14 @@ impl Dashboard {
                 let mut submit = button(text(label).size(style::LABEL_SIZE).font(style::LABEL))
                     .padding([10, 16])
                     .style(move |theme, status| style::control(theme, status, role));
+                let migration_ready = !matches!(dialog, Dialog::MigrationConfirm)
+                    || self.state.snapshot.as_ref().is_some_and(|snapshot| {
+                        crabfarm::route::dispatcher_blocks_legacy(
+                            &crabfarm::config::data_dir().unwrap_or_default(),
+                        ) && snapshot.running
+                    });
                 let message = (!s.busy
+                    && migration_ready
                     && (!matches!(
                         dialog,
                         Dialog::JoinFarm
@@ -399,6 +407,7 @@ impl Dashboard {
                 Dialog::Invite => 640,
                 Dialog::NodeControl | Dialog::Confirm(_) => 260,
                 Dialog::RouteEnable(_) => 340,
+                Dialog::MigrationConfirm => 360,
                 Dialog::JoinFarmConfirm => 360,
                 Dialog::ChangeCache | Dialog::ChangeCacheConfirm => 480,
                 _ => 480,

@@ -150,7 +150,7 @@ fn semantic_contract_preserves_order_and_peer_policy() {
         "--crate-name foo src/lib.rs --crate-type proc-macro --emit=link --out-dir E:/w/tgt -Clink-arg=-s",
     );
     let pm = remote(&pm, &opts(false));
-    assert!(crate::guard::validate_args(&pm.args, true).is_ok());
+    assert!(crate::guard::validate_args(&pm.args, true).is_err());
     assert!(crate::guard::validate_args(&pm.args, false).is_err());
     let pm_path = v(
         "--crate-name foo src/lib.rs --crate-type proc-macro --emit=link --out-dir E:/w/tgt -Clink-arg=/tmp/x",
@@ -1045,7 +1045,7 @@ fn metadata_only_outputs_preserve_explicit_paths_and_reject_link_requests() {
 }
 
 #[test]
-fn staticlib_cannot_borrow_the_controlled_executable_profile() {
+fn native_staticlib_is_local_and_peer_guard_refuses_it() {
     let base = "--crate-name archive src/lib.rs --crate-type staticlib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
     for extra in [
         "",
@@ -1056,22 +1056,24 @@ fn staticlib_cannot_borrow_the_controlled_executable_profile() {
         let args = v(&format!("{base}{extra}"));
         assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
     }
-    // Use structured paths from an admitted executable to exercise the peer's
-    // independent guard, not merely an unmapped plain-path rejection.
-    let mut candidate = remote(&v(&base.replace("staticlib", "bin")), &opts(false));
-    for arg in &mut candidate.args {
+    let mut forged = remote(
+        &v(&base
+            .replace("staticlib", "lib")
+            .replace("dep-info,link", "dep-info,metadata,link")),
+        &opts(false),
+    );
+    for arg in &mut forged.args {
         if let crate::proto::Arg::Plain(value) = arg
-            && value == "bin"
+            && value == "lib"
         {
             *value = "staticlib".into();
         }
     }
-    assert!(!crate::msvc_linking::eligible_args(&candidate.args));
-    assert!(crate::guard::validate_args(&candidate.args, true).is_err());
+    assert!(crate::guard::validate_args(&forged.args, true).is_err());
 }
 
 #[test]
-fn cdylib_cannot_borrow_the_controlled_executable_profile() {
+fn native_cdylib_is_local_and_peer_guard_refuses_it() {
     let base = "--crate-name shared src/lib.rs --crate-type cdylib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
     for extra in [
         "",
@@ -1086,10 +1088,15 @@ fn cdylib_cannot_borrow_the_controlled_executable_profile() {
     }
     // Structured paths exercise the peer guard independently of plain-path
     // rejection, even when a submitter forges the executable profile.
-    let mut candidate = remote(&v(&base.replace("cdylib", "bin")), &opts(false));
+    let mut candidate = remote(
+        &v(&base
+            .replace("cdylib", "lib")
+            .replace("dep-info,link", "dep-info,metadata,link")),
+        &opts(false),
+    );
     for arg in &mut candidate.args {
         if let crate::proto::Arg::Plain(value) = arg
-            && value == "bin"
+            && value == "lib"
         {
             *value = "cdylib".into();
         }
@@ -1102,7 +1109,7 @@ fn cdylib_cannot_borrow_the_controlled_executable_profile() {
 }
 
 #[test]
-fn dylib_cannot_borrow_the_controlled_executable_profile() {
+fn native_dylib_is_local_and_peer_guard_refuses_it() {
     let base = "--crate-name shared src/lib.rs --crate-type dylib --target x86_64-pc-windows-msvc --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE";
     for extra in [
         "",
@@ -1115,10 +1122,15 @@ fn dylib_cannot_borrow_the_controlled_executable_profile() {
         let args = v(&format!("{base}{extra}"));
         assert!(classify_typed(&args, &opts(false)).is_err(), "{args:?}");
     }
-    let mut candidate = remote(&v(&base.replace("dylib", "bin")), &opts(false));
+    let mut candidate = remote(
+        &v(&base
+            .replace("dylib", "lib")
+            .replace("dep-info,link", "dep-info,metadata,link")),
+        &opts(false),
+    );
     for arg in &mut candidate.args {
         if let crate::proto::Arg::Plain(value) = arg
-            && value == "bin"
+            && value == "lib"
         {
             *value = "dylib".into();
         }
@@ -1152,7 +1164,7 @@ fn msvc_debug_and_export_companions_remain_local() {
 }
 
 #[test]
-fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links() {
+fn native_executable_links_are_classified_local() {
     let o = opts(false);
     let base = "--crate-name app --edition=2024 src/main.rs --crate-type bin --emit=dep-info,link --out-dir E:/o -Clinker=E:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE -Ldependency=E:/o/deps";
     for args in [
@@ -1161,15 +1173,7 @@ fn controlled_msvc_executable_profile_has_exact_outputs_and_rejects_other_links(
         v(&format!("{base} --extern dep=E:/o/libdep.rlib")),
         v(&format!("{base} --extern dep=E:/o/libdep.rmeta")),
     ] {
-        let candidate = remote(&args, &o);
-        assert!(candidate.links_executable);
-        assert!(candidate.produces.is_empty());
-        assert_eq!(
-            candidate.artifacts.required,
-            vec![cp(r"E:\o\app.exe"), cp(r"E:\o\app.d")]
-        );
-        assert_eq!(crate::guard::validate_args(&candidate.args, true), Ok(()));
-        assert!(crate::guard::validate_args(&candidate.args, false).is_err());
+        local(&args, &o);
     }
     for unsupported in [
         base.replace("-Clink-arg=/DEBUG:NONE", ""),

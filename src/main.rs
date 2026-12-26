@@ -165,49 +165,9 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 fn real_main() -> anyhow::Result<i32> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Remote {
-            peer,
-            action,
-            id,
-            json,
-            symbols,
-            runtime: dlls,
-            release,
-            bin,
-        } => {
-            use cli::RemoteAction::*;
-            use crabfarm_management::{proto::CargoAction, remote_build};
-            let action = match action {
-                Check => CargoAction::Check,
-                Build => CargoAction::Build,
-                Test => CargoAction::Test,
-                Clippy => CargoAction::Clippy,
-                Status | Cancel => {
-                    anyhow::ensure!(
-                        !release && !json && !symbols && bin.is_none() && dlls.is_empty(),
-                        "unexpected build options"
-                    );
-                    return runtime()?.block_on(remote_build::query(
-                        &peer,
-                        &id.context("provide build ID")?,
-                        matches!(action, Cancel),
-                    ));
-                }
-            };
-            anyhow::ensure!(id.is_none(), "unexpected build ID");
-            runtime()?.block_on(remote_build::submit(
-                &peer,
-                remote_build::Options {
-                    action,
-                    release,
-                    bin,
-                    json,
-                    symbols,
-                    runtime: dlls,
-                    args: vec![],
-                },
-            ))
-        }
+        Cmd::Remote { .. } => anyhow::bail!(
+            "`crabfarm remote` is retired; run `crabfarm cargo build` (or check, test, or clippy) in the checkout to keep Cargo and linking on this host"
+        ),
         Cmd::Ui { quit } => {
             let exe = std::env::current_exe()?;
             let home = config::data_dir()?;

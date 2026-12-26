@@ -317,215 +317,31 @@ async fn compile_timing_remote_requires_a_successful_accepted_job() {
     }
 }
 
-/// A link result must be complete and unambiguous before any publication,
-/// even if a peer labels dep-info as an early artifact.
+/// Executable linking is refused by host classification before submission.
 #[cfg(windows)]
-#[tokio::test]
-async fn executable_contract_rejects_incomplete_duplicate_and_companion_results() {
-    use crate::proto::{JobId, PathStyle, ToolchainId};
-    for case in [
-        "missing",
-        "duplicate",
-        "case-alias",
-        "pdb",
-        "lib",
-        "exp",
-        "failed",
-        "complete",
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let identity = crate::farm::create(dir.path(), "output-contract").unwrap();
-        let node = crate::node::tests::make_test_node(dir.path(), identity, 1);
-        let cwd = ClientPath::from_local(dir.path(), dir.path()).unwrap();
-        let out = ClientPath::from_local(&dir.path().join("outputs"), dir.path()).unwrap();
-        let args = vec![
-            "--crate-name".into(),
-            "app".into(),
-            "src/main.rs".into(),
-            "--crate-type".into(),
-            "bin".into(),
-            "--emit=dep-info,link".into(),
-            "--out-dir".into(),
-            out.path.clone(),
-            "-Clinker=C:/rust/bin/rust-lld.exe".into(),
-            "-Cdebuginfo=0".into(),
-            "-Clink-arg=/Brepro".into(),
-            "-Clink-arg=/DEBUG:NONE".into(),
-        ];
-        let candidate = crate::rustc_args::classify_typed(
-            &args,
-            &crate::rustc_args::ClassifyOptions {
-                host_triple: crabfarm_compiler::msvc_linking::TARGET,
-                cwd: dir.path(),
-                style: PathStyle::Windows,
-                strip_incremental: false,
-            },
-        )
-        .unwrap();
-        let spec = JobSpec {
-            job_id: JobId([0; 16]),
-            toolchain: ToolchainId {
-                release: String::new(),
-                commit_hash: String::new(),
-                commit_date: String::new(),
-                host: crabfarm_compiler::msvc_linking::TARGET.into(),
-            },
-            target: crabfarm_compiler::msvc_linking::TARGET.into(),
-            args: candidate.args.clone(),
-            cwd,
-            env: vec![],
-            extra_env: vec![],
-            build_env: vec![],
-            inputs: vec![],
-            dirs: vec![],
-            out_dir: out.clone(),
-            crate_name: "app".into(),
-            no_retain: true,
-            needs_host: true,
-            cache_paths: vec![],
-            shared_cache: false,
-            link_profile: Some(BlobHash([0; 32])),
-        };
-        let info = SubmitInfo {
-            repo_name: None,
-            produces: vec![],
-            outputs: candidate.artifacts.required.clone(),
-            externs: vec![],
-            input: candidate.input,
-            search_dirs: vec![],
-            link_libs: vec![],
-        };
-        let exe = info.outputs[0].clone();
-        let dep = info.outputs[1].clone();
-        let mut files = vec![dep.clone()];
-        match case {
-            "missing" => {}
-            "duplicate" => files.extend([exe.clone(), exe.clone()]),
-            "case-alias" => files.extend([
-                exe.clone(),
-                ClientPath::parse(PathStyle::Windows, &exe.path.to_uppercase()).unwrap(),
-            ]),
-            "complete" | "failed" => files.push(exe.clone()),
-            extension => files.extend([
-                exe.clone(),
-                ClientPath::parse(
-                    PathStyle::Windows,
-                    &format!("{}\\app.{extension}", out.path),
-                )
-                .unwrap(),
-            ]),
-        }
-        let (mut link, mut peer) = duplex_link();
-        let (mut wrapper, mut client) = duplex_link();
-        let plan = Plan {
-            spec: spec.clone(),
-            targets: vec![],
-            files: Default::default(),
-            pending: Default::default(),
-        };
-        let feeder = tokio::spawn(async move {
-            assert!(matches!(
-                peer.recv().await.unwrap(),
-                Some(Message::JobRequest { .. })
-            ));
-            for (index, path) in files.into_iter().enumerate() {
-                let data = format!("output-{index}").into_bytes();
-                let hash = BlobHash::of(&data);
-                peer.send(&Message::Output {
-                    path: path.clone(),
-                    hash,
-                    size: data.len() as u64,
-                })
-                .await
-                .unwrap();
-                for (offset, last, data) in cas::chunks(&data) {
-                    peer.send(&Message::BlobChunk {
-                        hash,
-                        offset,
-                        last,
-                        data,
-                    })
-                    .await
-                    .unwrap();
-                }
-                // Misleading early notices must not let a partial result escape.
-                if index == 0 && case != "missing" {
-                    peer.send(&Message::Stderr {
-                        line: serde_json::json!({
-                            "artifact": path.path, "emit": "dep-info"
-                        })
-                        .to_string(),
-                    })
-                    .await
-                    .unwrap();
-                }
-            }
-            peer.send(&Message::Exit {
-                code: if case == "failed" { 1 } else { 0 },
-            })
-            .await
-            .unwrap();
-        });
-        let result = node
-            .drive_remote_inner(
-                &mut wrapper,
-                &mut link,
-                &spec,
-                &info,
-                Source::Job {
-                    plan: &plan,
-                    target: NodeId([1; 16]),
-                },
-                false,
-                &Liveness::new(),
-            )
-            .await;
-        if case == "complete" {
-            let RemoteEnd::Done(done) = result.unwrap() else {
-                panic!("complete link refused")
-            };
-            let first = client.recv().await.unwrap().unwrap();
-            assert!(matches!(first, Message::PublishOutput { early: false, .. }));
-            let second = client.recv().await.unwrap().unwrap();
-            assert!(matches!(
-                second,
-                Message::PublishOutput { early: false, .. }
-            ));
-            assert!(matches!(
-                client.recv().await.unwrap(),
-                Some(Message::Stderr { .. })
-            ));
-            assert_eq!(
-                client.recv().await.unwrap(),
-                Some(Message::Exit { code: 0 })
-            );
-            drop(done);
-        } else if case == "failed" {
-            let RemoteEnd::Done(done) = result.unwrap() else {
-                panic!("failed link was not delivered")
-            };
-            assert_eq!(
-                client.recv().await.unwrap(),
-                Some(Message::Exit { code: 1 })
-            );
-            drop(done);
-        } else {
-            assert!(result.is_err(), "{case} result accepted");
-            assert!(
-                tokio::time::timeout(Duration::from_millis(50), client.recv())
-                    .await
-                    .is_err(),
-                "{case} result published or announced before rejection"
-            );
-        }
-        assert!(!exe.to_local().exists() && !dep.to_local().exists());
-        if out.to_local().exists() {
-            assert_eq!(
-                std::fs::read_dir(out.to_local()).unwrap().count(),
-                0,
-                "staging leaked for {case}"
-            );
-        }
-        feeder.await.unwrap();
-    }
+#[test]
+fn executable_link_candidate_is_classified_as_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = vec![
+        "--crate-name".into(),
+        "app".into(),
+        "--crate-type".into(),
+        "bin".into(),
+        "--emit".into(),
+        "dep-info,link".into(),
+        "-Clinker=C:/rust/bin/rust-lld.exe".into(),
+    ];
+    let result = crate::rustc_args::classify_typed(
+        &args,
+        &crate::rustc_args::ClassifyOptions {
+            host_triple: crabfarm_compiler::msvc_linking::TARGET,
+            cwd: dir.path(),
+            style: crate::proto::PathStyle::Windows,
+            strip_incremental: false,
+        },
+    );
+    assert!(
+        result.is_err(),
+        "executable linking must not produce a remote candidate"
+    );
 }

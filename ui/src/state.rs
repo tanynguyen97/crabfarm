@@ -19,6 +19,7 @@ const STATUS_ERROR_DURATION: Duration = Duration::from_secs(15);
 #[derive(Clone, Copy)]
 pub enum Dialog {
     RouteEnable(bool),
+    MigrationConfirm,
     Setup,
     JoinFarm,
     JoinFarmConfirm,
@@ -52,7 +53,7 @@ enum RequestContext {
     Cache,
     AppearanceSave,
     RoutingStatus(u64),
-    CoordinatorCheck(u64),
+    MigrationPreview,
 }
 
 #[derive(Default)]
@@ -75,11 +76,7 @@ pub struct State {
     testing_repository: Option<std::path::PathBuf>,
     pub repository_tests: std::collections::HashMap<std::path::PathBuf, &'static str>,
     pub routing: Option<crabfarm::route::Status>,
-    pub coordinator: Option<crabfarm::proto::NodeId>,
-    pub coordinator_check: Option<(
-        crabfarm::proto::NodeId,
-        crabfarm::remote_build::CoordinatorCheck,
-    )>,
+    pub migration: Option<crabfarm::route::Migration>,
     pub enabling_routing: bool,
     routing_repository: Option<std::path::PathBuf>,
     routing_generation: u64,
@@ -117,8 +114,6 @@ pub struct State {
         (crabfarm::proto::MachineTestOutcome, u64),
     >,
     pub testing_machine: Option<(crabfarm::proto::NodeId, bool)>,
-    pub testing_remote_build: Option<crabfarm::proto::NodeId>,
-    pub remote_build_tests: std::collections::HashMap<crabfarm::proto::NodeId, Result<(), String>>,
     worker: Worker,
     worker_available: bool,
     background_poll: bool,
@@ -191,8 +186,7 @@ impl State {
             testing_repository: None,
             repository_tests: Default::default(),
             routing: None,
-            coordinator: None,
-            coordinator_check: None,
+            migration: None,
             enabling_routing: false,
             routing_repository: None,
             routing_generation: 0,
@@ -224,8 +218,6 @@ impl State {
             sampled_at: Instant::now(),
             machine_tests: Default::default(),
             testing_machine: None,
-            testing_remote_build: None,
-            remote_build_tests: Default::default(),
             worker,
             worker_available: true,
             background_poll: false,
@@ -290,8 +282,7 @@ impl State {
 
     pub fn select_repository(&mut self, path: Option<std::path::PathBuf>) {
         self.reset_checks();
-        self.coordinator = None;
-        self.coordinator_check = None;
+        self.migration = None;
         self.routing_repository = path;
         self.routing_generation = self.routing_generation.wrapping_add(1);
         self.routing_pending = self.worker_available && self.routing_repository.is_some();
@@ -353,7 +344,7 @@ impl State {
         );
         let enabling_routing = matches!(request, Request::RouteEnable { enabled: true, .. });
         let invite = matches!(request, Request::Invite(_));
-        let coordinator_check = matches!(request, Request::CheckCoordinator { .. });
+        let migration_preview = matches!(request, Request::PreviewMigration(_));
         let dispatcher = matches!(request, Request::RouteInstall(_));
         let repository = matches!(
             request,
@@ -395,9 +386,8 @@ impl State {
                     } else if dispatcher {
                         self.dispatcher_message = "Updating dispatcher…".into();
                         RequestContext::Dispatcher
-                    } else if coordinator_check {
-                        self.coordinator_check = None;
-                        RequestContext::CoordinatorCheck(self.routing_generation)
+                    } else if migration_preview {
+                        RequestContext::MigrationPreview
                     } else {
                         RequestContext::Foreground {
                             invite_generation: invite.then_some(self.dialog_generation),
@@ -419,11 +409,8 @@ impl State {
     }
 
     fn worker_disconnected(&mut self, now: Instant) {
-        self.coordinator_check = None;
         self.testing_repository = None;
         self.testing_machine = None;
-        self.testing_remote_build = None;
-        self.remote_build_tests.clear();
         self.machine_tests.clear();
         self.worker_available = false;
         self.routing_pending = false;
@@ -496,7 +483,6 @@ impl State {
             }
             if !background && !cache_poll && !appearance_save && !routing_poll {
                 self.busy = false;
-                self.testing_remote_build = None;
                 if self.status_progress {
                     // Every foreground reply ends the progress notice, even if
                     // that reply has no replacement text of its own.
@@ -548,17 +534,6 @@ impl State {
                     self.send(Request::Snapshot);
                 }
                 Ok(Reply::AppearanceSaved) => {}
-                Ok(Reply::RemoteBuildTest(peer, result)) => {
-                    if result.is_ok() {
-                        self.set_message("Remote Build test passed.", now);
-                    } else {
-                        self.set_error_message(
-                            "Remote Build test failed. See Machines for details.",
-                            now,
-                        );
-                    }
-                    self.remote_build_tests.insert(peer, result);
-                }
                 Ok(Reply::MachineTest {
                     peer,
                     reverse,
@@ -583,18 +558,14 @@ impl State {
                         self.routing = Some(status);
                     }
                 }
-                Ok(Reply::CoordinatorChecked { peer, result }) => {
-                    if matches!(context, RequestContext::CoordinatorCheck(generation) if generation == self.routing_generation)
-                        && self.coordinator == Some(peer)
-                    {
-                        self.coordinator_check = Some((peer, result));
-                        self.set_message("Coordinator check complete.", now);
-                    }
+                Ok(Reply::MigrationPreview(migration)) => {
+                    self.migration = Some(migration);
+                    self.dialog = Some(Dialog::MigrationConfirm);
+                    self.set_message("Migration preview ready. Review and confirm.", now);
                 }
                 Ok(Reply::Route(status)) => {
                     self.enabling_routing = false;
                     self.reset_checks();
-                    self.coordinator_check = None;
                     self.set_message(status.summary(), now);
                     if let Some(repository) = self.snapshot.as_mut().and_then(|snapshot| {
                         snapshot.repositories.iter_mut().find(|repository| {
@@ -658,7 +629,6 @@ impl State {
                         != s.local.as_ref().map(|s| s.node_id)
                     {
                         self.machine_tests.clear();
-                        self.remote_build_tests.clear();
                     }
                     self.sampled_at = now;
                     self.snapshot = Some(s);

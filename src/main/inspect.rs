@@ -2,7 +2,7 @@
 
 use super::cli::{ActivityArgs, Destination, MachinesCmd};
 use anyhow::Context;
-use crabfarm_management::{config, machine_tests, proto::*, remote_build, status};
+use crabfarm_management::{config, machine_tests, proto::*, status};
 use serde_json::json;
 
 pub(super) fn status_json() -> anyhow::Result<i32> {
@@ -97,6 +97,11 @@ fn select_peer(peers: &[(PeerInfo, Option<Status>)], selector: &str) -> anyhow::
 
 pub(super) fn machines(cmd: MachinesCmd) -> anyhow::Result<i32> {
     use MachinesCmd::*;
+    if matches!(cmd, TestRemoteBuild { .. } | CheckCoordinator { .. }) {
+        anyhow::bail!(
+            "Remote Build coordinator and sample commands are retired; use `crabfarm machines test <peer>` to check compiler assistance"
+        );
+    }
     let home = config::data_dir()?;
     let reply =
         status::query_status(&home).context("could not read the local node's machine list")?;
@@ -140,32 +145,7 @@ pub(super) fn machines(cmd: MachinesCmd) -> anyhow::Result<i32> {
             println!("{outcome:?} ({ms} ms)");
             return Ok(i32::from(outcome != MachineTestOutcome::Passed));
         }
-        TestRemoteBuild { peer } => {
-            let id = select_peer(&reply.peers, &peer)?;
-            remote_build::test_machine(&home, id).map_err(|e| anyhow::anyhow!("{}", clean(&e)))?;
-            println!("Remote Build sample passed; no artifact was installed or executed.");
-        }
-        CheckCoordinator { peer, path } => {
-            let id = select_peer(&reply.peers, &peer)?;
-            use remote_build::CoordinatorCheck::*;
-            match remote_build::check_coordinator(&home, &super::absolute(path)?, id) {
-                Ready(profile) => println!(
-                    "Coordinator ready for {}; no build slot reserved.",
-                    profile.label()
-                ),
-                Unreachable => anyhow::bail!("coordinator unreachable"),
-                NotReady(profile, reason) => anyhow::bail!(
-                    "coordinator not ready for {}: {}",
-                    profile.label(),
-                    clean(&reason)
-                ),
-                EnvironmentMismatch => {
-                    anyhow::bail!("coordinator does not match the pinned build environment")
-                }
-                WorkspaceUnavailable => anyhow::bail!("could not determine workspace approval"),
-                UnsupportedHost => anyhow::bail!("Remote Build requires Windows x64 MSVC"),
-            }
-        }
+        TestRemoteBuild { .. } | CheckCoordinator { .. } => unreachable!(),
     }
     Ok(0)
 }

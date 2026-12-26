@@ -1,4 +1,8 @@
-# Physical Windows executable-linking validation
+# Historical physical Windows executable-linking validation
+
+> Preserved as a technical record only. Milestone 1 keeps final native linking
+> on the host and does not claim physical mixed-release validation for retired
+> Remote Build or linking workflows.
 
 Status: **gate pending**. A successful loopback test or a farm peer advertisement
 does not establish independent installation equivalence. This procedure exercises

@@ -13,6 +13,8 @@ struct Install {
     home: PathBuf,
     #[serde(default)]
     remote_build: bool,
+    #[serde(default)]
+    blocks_legacy_remote: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -21,24 +23,37 @@ pub struct Status {
     pub on_path: bool,
     pub registered: bool,
     pub coordinator: Option<String>,
-    pub approval: crate::remote_build::Approval,
+    /// Legacy JSON compatibility key. Whole-project coordinator approval no
+    /// longer exists, so status always reports this as unavailable.
+    pub approval: RouteApproval,
+    /// Legacy JSON compatibility key. Always false after coordinator retirement.
     pub remote_capable: bool,
     pub bypassed: bool,
     pub common_dir: Option<PathBuf>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RouteApproval {
+    #[default]
+    Unavailable,
+}
+
+impl RouteApproval {
+    pub fn profile(self) -> Option<&'static str> {
+        None
+    }
+}
+
 impl Status {
     pub fn summary(&self) -> &'static str {
-        if self.coordinator.is_some() && !self.remote_capable {
-            "Remote Build route saved; dispatcher missing or outdated. Run crabfarm route install before building."
-        } else if !self.installed && self.coordinator.is_none() {
+        if self.coordinator.is_some() {
+            "Remote Build is retired for this repository and all its worktrees. Use `crabfarm route migrate` to preview wrapper routing; refresh an old dispatcher with `crabfarm route install` first."
+        } else if !self.installed {
             "Cargo dispatcher is not installed."
         } else if !self.on_path {
             "Cargo dispatcher installed, but not first on this process's PATH. Open a new terminal; check aliases and IDE Cargo paths."
         } else if self.bypassed {
             "Cargo routing is bypassed by CRABFARM_ROUTE=off."
-        } else if self.coordinator.is_some() {
-            "Remote Build enabled for all worktrees. No local fallback."
         } else if self.registered {
             "Cargo routing enabled for this repository and all its worktrees (build, check, test, clippy)."
         } else {
@@ -93,9 +108,10 @@ fn load_install(home: &Path) -> anyhow::Result<Install> {
     )?)?)
 }
 
-fn supports_remote(home: &Path) -> bool {
+pub fn dispatcher_blocks_legacy(home: &Path) -> bool {
     // This capability is written by the installer only after publishing its shim.
-    load_install(home).is_ok_and(|install| install.remote_build && same(&install.home, home))
+    load_install(home)
+        .is_ok_and(|install| install.blocks_legacy_remote && same(&install.home, home))
         && shim_dir(home).join(cargo_name()).is_file()
 }
 
@@ -195,15 +211,13 @@ fn validate_peer(peer: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn set_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result<()> {
-    validate_peer(peer)?;
-    anyhow::ensure!(
-        supports_remote(home),
-        "run `crabfarm route install` to install or refresh the Remote Build dispatcher"
-    );
-    save_remote(home, cwd, peer)
+pub fn set_remote(_home: &Path, _cwd: &Path, _peer: &str) -> anyhow::Result<()> {
+    bail!(
+        "`crabfarm route remote` is retired. Use `crabfarm route migrate` for a saved Remote Build route, or `crabfarm route enable` for a new wrapper route."
+    )
 }
 
+#[cfg(test)]
 pub(crate) fn save_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         cwd.is_absolute() && cwd.is_dir(),
@@ -219,12 +233,103 @@ pub(crate) fn save_remote(home: &Path, cwd: &Path, peer: &str) -> anyhow::Result
     )
 }
 
-pub fn set_enabled(home: &Path, cwd: &Path, enabled: bool) -> anyhow::Result<()> {
+fn repository_dirs(cwd: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
     anyhow::ensure!(
         cwd.is_absolute() && cwd.is_dir(),
         "choose an absolute repository directory"
     );
-    let common = common_dir(cwd).context("choose a directory inside a Git repository")?;
+    let repository = cwd.canonicalize()?;
+    let common = common_dir(&repository).context("choose a directory inside a Git repository")?;
+    Ok((repository, common))
+}
+
+/// Read-only snapshot of the exact route the user is being asked to migrate.
+#[derive(Clone, Debug)]
+pub struct Migration {
+    home: PathBuf,
+    repository: PathBuf,
+    common: PathBuf,
+    coordinator: String,
+}
+
+impl Migration {
+    pub fn repository(&self) -> &Path {
+        &self.repository
+    }
+
+    pub fn common_dir(&self) -> &Path {
+        &self.common
+    }
+
+    pub fn coordinator(&self) -> &str {
+        &self.coordinator
+    }
+}
+
+pub fn preview_migration(home: &Path, cwd: &Path) -> anyhow::Result<Migration> {
+    let (repository, common) = repository_dirs(cwd)?;
+    let Some(Registration::Remote { peer, .. }) = registered(home, &common)? else {
+        bail!("this repository has no retired Remote Build route to migrate");
+    };
+    Ok(Migration {
+        home: home.canonicalize()?,
+        repository,
+        common,
+        coordinator: peer,
+    })
+}
+
+/// Call only after explicit consent to allow local builds in all worktrees.
+pub fn migrate_to_wrapper(home: &Path, migration: &Migration) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        same(home, &migration.home),
+        "route home changed; preview again"
+    );
+    anyhow::ensure!(
+        shim_dir(home).is_dir(),
+        "refresh the Cargo dispatcher with `crabfarm route install` before migrating"
+    );
+    let _installer = lock_dispatcher(&shim_dir(home))?;
+    anyhow::ensure!(
+        dispatcher_blocks_legacy(home),
+        "refresh the Cargo dispatcher with `crabfarm route install` before migrating"
+    );
+    let _routes = lock_registrations(home)?;
+    let current = preview_migration(home, &migration.repository)
+        .context("route changed or is unavailable; preview again")?;
+    anyhow::ensure!(
+        current.common == migration.common && current.coordinator == migration.coordinator,
+        "route changed; preview again"
+    );
+    write_setting(
+        &registration(home, &current.common),
+        &serde_json::to_vec(&current.common)?,
+    )
+}
+
+fn lock_registrations(home: &Path) -> anyhow::Result<std::fs::File> {
+    let dir = home.join("cargo-route-repos");
+    std::fs::create_dir_all(&dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("registrations.lock"))?;
+    lock.try_lock()
+        .context("another route update is in progress")?;
+    Ok(lock)
+}
+
+pub fn set_enabled(home: &Path, cwd: &Path, enabled: bool) -> anyhow::Result<()> {
+    let (_, common) = repository_dirs(cwd)?;
+    let _lock = lock_registrations(home)?;
+    anyhow::ensure!(
+        !matches!(
+            registered(home, &common)?,
+            Some(Registration::Remote { .. })
+        ),
+        "Remote Build is retired; use `crabfarm route migrate` and confirm wrapper routing"
+    );
     let file = registration(home, &common);
     if enabled {
         write_setting(&file, &serde_json::to_vec(&common)?)?;
@@ -261,12 +366,8 @@ pub fn status(home: &Path, cwd: &Path) -> Status {
             .as_ref()
             .and_then(Registration::coordinator)
             .map(str::to_owned),
-        approval: if common.is_some() {
-            crate::remote_build::approval(home, cwd)
-        } else {
-            Default::default()
-        },
-        remote_capable: supports_remote(home),
+        approval: RouteApproval::Unavailable,
+        remote_capable: false,
         bypassed: std::env::var_os("CRABFARM_ROUTE").is_some_and(|v| v == "off"),
         common_dir: common,
     }
@@ -288,12 +389,12 @@ pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
     // whose dispatch depends on argv[0] being `cargo`, not `rustup`.
     let cargo = std::env::current_dir()?.join(real_cargo(home)?);
     anyhow::ensure!(!same(&cargo, &shim), "refusing recursive Cargo routing");
-    let legacy = if shim.exists() {
-        !load_install(home)
-            .context("unrecognized cargo dispatcher; not overwriting it")?
-            .remote_build
+    let old = if shim.exists() {
+        let old =
+            load_install(home).context("unrecognized cargo dispatcher; not overwriting it")?;
+        Some(old)
     } else {
-        false
+        None
     };
     anyhow::ensure!(
         !same(&crabfarm, &shim),
@@ -311,7 +412,12 @@ pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
         dest.sync_all()?;
         drop(dest);
         std::fs::set_permissions(&temporary, std::fs::metadata(&crabfarm)?.permissions())?;
-        publish_dispatcher(&temporary, &shim, legacy)
+        publish_dispatcher(
+            &temporary,
+            &shim,
+            old.as_ref()
+                .is_some_and(|install| install.remote_build && !install.blocks_legacy_remote),
+        )
     })();
     if let Err(error) = publish {
         let _ = std::fs::remove_file(&temporary);
@@ -323,7 +429,9 @@ pub fn install(home: &Path, crabfarm: &Path) -> anyhow::Result<String> {
             cargo,
             crabfarm,
             home: home.canonicalize()?,
+            // Keep old installers from treating this shim as safe to displace.
             remote_build: true,
+            blocks_legacy_remote: true,
         })?,
     )?;
     #[cfg(windows)]
@@ -396,8 +504,20 @@ pub fn uninstall(home: &Path) -> anyhow::Result<String> {
     let dir = shim_dir(home);
     let _lock = dir.is_dir().then(|| lock_dispatcher(&dir)).transpose()?;
     let shim = dir.join(cargo_name());
+    // Never remove the refusal-capable layer while a legacy route still
+    // exists.  Otherwise the next Cargo invocation would silently fall back
+    // to ordinary local Cargo.  CRABFARM_ROUTE=off remains an explicit
+    // process-local bypass; it does not authorize removing the guard.
+    anyhow::ensure!(
+        !legacy_registration_exists(home),
+        "cannot uninstall the Cargo dispatcher while a retired Remote Build route remains; run `crabfarm route migrate` first (CRABFARM_ROUTE=off is only a process-local routing bypass)"
+    );
     if shim.exists() {
-        load_install(home).context("unrecognized dispatcher; not removing it")?;
+        let install = load_install(home).context("unrecognized dispatcher; not removing it")?;
+        anyhow::ensure!(
+            !install.remote_build || install.blocks_legacy_remote,
+            "refresh this legacy dispatcher with `crabfarm route install` before uninstalling it"
+        );
     }
     #[cfg(windows)]
     crate::pathenv::remove(&mut crate::pathenv::RegistryEnv, &dir.to_string_lossy())?;
@@ -409,6 +529,19 @@ pub fn uninstall(home: &Path) -> anyhow::Result<String> {
         }
     }
     Ok("Cargo dispatcher removed. Repository registrations retained. On Unix remove its PATH line if you added one.".into())
+}
+
+fn legacy_registration_exists(home: &Path) -> bool {
+    let Ok(files) = std::fs::read_dir(home.join("cargo-route-repos")) else {
+        return false;
+    };
+    files.flatten().any(|entry| {
+        entry.path().extension().is_some_and(|ext| ext == "json")
+            && std::fs::read(entry.path())
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Registration>(&bytes).ok())
+                .is_some_and(|record| matches!(record, Registration::Remote { .. }))
+    })
 }
 
 pub fn supported(args: &[OsString]) -> bool {
@@ -470,15 +603,11 @@ pub fn dispatch(exe: &Path, args: &[OsString]) -> anyhow::Result<i32> {
     )?)?;
     let cwd = std::env::current_dir()?;
     let target = target_dir(&cwd, args);
-    if std::env::var_os("CRABFARM_ROUTE").is_none_or(|v| v != "off") {
-        match remote::dispatch(&install.home, &cwd, args) {
-            Ok(Some(code)) => return Ok(code),
-            Ok(None) => (),
-            Err(error) => {
-                eprintln!("crabfarm: Remote Build refused: {error:#}; no local retry");
-                return Ok(1);
-            }
-        }
+    if std::env::var_os("CRABFARM_ROUTE").is_none_or(|v| v != "off")
+        && let Err(error) = remote::refuse(&install.home, &cwd, args)
+    {
+        eprintln!("crabfarm: Remote Build refused: {error:#}; no local retry");
+        return Ok(1);
     }
     anyhow::ensure!(
         install.cargo.is_file() && !same(&install.cargo, exe),

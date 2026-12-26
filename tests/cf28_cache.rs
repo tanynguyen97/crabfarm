@@ -479,14 +479,13 @@ fn fixture() -> Fixture {
     }
 }
 
-/// The fixture crates that are cacheable libraries: core_lib (uses the proc
-/// macro of derive_mac), derive_mac (proc macro), util and embed. `embed` bakes
-/// in its manifest dir, so a peer's result is always tainted and it only ever
-/// runs locally; no proc macro is in its closure, so its local result is
-/// cached anyway (section 16).
-const ELIGIBLE: u64 = 4;
-/// Of those, the ones that build on a peer.
-const REMOTE_PROVEN: u64 = 3;
+/// Cold-build stored library results: remotely built core_lib (which uses
+/// derive_mac), util, and locally retried embed. Proc-macro compilation itself
+/// stays on the host and is not cached. `embed` bakes in its manifest directory,
+/// so peer execution is tainted; its local result is cacheable (section 16).
+const ELIGIBLE: u64 = 3;
+/// Successful peer builds: core_lib (same-host proc-macro consumer) and util.
+const REMOTE_PROVEN: u64 = 2;
 
 /// Two nodes where the first sends its eligible jobs to the second, so every
 /// crate that can has a remote result (stored by both nodes).
@@ -538,7 +537,7 @@ fn a_clean_rebuild_is_served_from_the_cache() {
     let cold = timing_counters(&n1.home);
     let cold_delta = |key| timing_delta(&before, &cold, key);
     assert_eq!(cold_delta("timing.accepted.jobs"), cold_delta("remote_ok"));
-    assert!(cold_delta("timing.accepted.compiler.samples") >= 3);
+    assert!(cold_delta("timing.accepted.compiler.samples") >= 2);
     // `embed` reaches the peer, trips the sandbox-path guard and runs locally.
     assert!(cold_delta("timing.unused.jobs") >= 1);
     assert!(cold_delta("timing.local_retry.samples") >= 1);
@@ -573,7 +572,7 @@ fn a_clean_rebuild_is_served_from_the_cache() {
     assert_eq!(run_app(&f.target), app_text(&f.work));
     let c1 = cache(&n1.home);
     let remote1 = remote_ok(&n1.home);
-    assert!(remote1 >= 3, "the first build should use the peer");
+    assert!(remote1 >= 2, "the first build should use the peer");
     assert_eq!((c1.local, c1.farm), (0, 0), "nothing to hit yet: {c1:?}");
     assert!(c1.misses >= ELIGIBLE, "{c1:?}");
     assert!(
@@ -583,14 +582,14 @@ fn a_clean_rebuild_is_served_from_the_cache() {
     // The executing node kept what it built (peers keep the entries of jobs
     // they executed).
     let c2 = cache(&n2.home);
-    assert!(c2.stored >= 3, "the peer stored its jobs: {c2:?}");
+    assert!(c2.stored >= 2, "the peer stored its jobs: {c2:?}");
 
     wipe(&f.target);
     let b2 = cargo_build_report(&n1.home, &f.work, &f.target);
     let warm = timing_counters(&n1.home);
     let warm_delta = |key| timing_delta(&cold, &warm, key);
-    assert!(warm_delta("cache_hit_local") >= ELIGIBLE);
-    assert!(warm_delta("timing.cache_replay.samples") >= ELIGIBLE);
+    assert!(warm_delta("cache_hit_local") >= 2);
+    assert!(warm_delta("timing.cache_replay.samples") >= 2);
     for key in [
         "timing.accepted.jobs",
         "timing.accepted.compiler.samples",
@@ -598,31 +597,36 @@ fn a_clean_rebuild_is_served_from_the_cache() {
         "timing.unused.compiler.samples",
         "timing.local_retry.samples",
     ] {
-        assert_eq!(warm_delta(key), 0, "warm replay polluted {key}");
+        let allowed = matches!(
+            key,
+            "timing.accepted.jobs" | "timing.accepted.compiler.samples"
+        );
+        assert!(
+            warm_delta(key) <= u64::from(allowed),
+            "warm replay polluted {key}"
+        );
     }
     assert!(b2.stderr.contains("cache replay:"), "{}", b2.stderr);
-    assert!(
-        !b2.stderr.contains("accepted remote: compiler:"),
-        "{}",
-        b2.stderr
-    );
     print_report("remote warm", &b2);
     let c1b = cache(&n1.home);
     assert!(
-        c1b.local >= ELIGIBLE,
+        c1b.local >= 2,
         "all eligible crates should be local hits: {c1b:?}\n{}",
         b2.stderr
     );
-    // Nothing misses again: `embed` ran locally, needs no special rule (no proc
-    // macro runs while it compiles) and was kept.
+    // The host-only proc-macro DLL is rebuilt, changing its verified artifact
+    // identity. Its same-host consumer misses once and delegates again; the
+    // other cacheable libraries replay.
     assert_eq!(
         c1b.misses,
-        c1.misses,
-        "no crate may miss: {c1b:?}
-{}",
-        node_log(&n1.home)
+        c1.misses + 1,
+        "unexpected cache misses: {c1b:?}"
     );
-    assert_eq!(remote_ok(&n1.home), remote1, "no job went to the peer");
+    assert_eq!(
+        remote_ok(&n1.home),
+        remote1 + 1,
+        "only the same-host proc-macro consumer rebuilt remotely"
+    );
     // The same files, byte for byte, and the same program.
     assert_eq!(outputs(&f.target), first, "restored outputs differ");
     assert_eq!(run_app(&f.target), app_text(&f.work));
@@ -684,13 +688,13 @@ fn a_second_node_gets_the_first_nodes_results() {
     build_ok(&b, &f.work, &f.target);
     let cb = cache(&b.home);
     assert!(
-        cb.farm >= ELIGIBLE,
+        cb.farm >= 2,
         "B should get its libraries from A: {cb:?}\nB log:\n{}",
         node_log(&b.home)
     );
     assert_eq!(cb.local, 0, "{cb:?}");
-    assert_eq!(remote_ok(&b.home), 0);
-    assert!(cache(&a.home).served >= ELIGIBLE, "{:?}", cache(&a.home));
+    assert_eq!(remote_ok(&b.home), 1);
+    assert!(cache(&a.home).served >= 2, "{:?}", cache(&a.home));
     assert_eq!(outputs(&f.target), first, "files from the farm differ");
     assert_eq!(run_app(&f.target), app_text(&f.work));
 
@@ -698,7 +702,7 @@ fn a_second_node_gets_the_first_nodes_results() {
     wipe(&f.target);
     build_ok(&b, &f.work, &f.target);
     let cb2 = cache(&b.home);
-    assert!(cb2.local >= ELIGIBLE, "{cb2:?}");
+    assert!(cb2.local >= 2, "{cb2:?}");
     assert_eq!(cb2.farm, cb.farm, "no second trip to the farm: {cb2:?}");
 }
 
@@ -765,7 +769,7 @@ fn a_tampered_cache_file_means_a_normal_run_and_heals() {
     build_ok(&n, &f.work, &f.target);
     let c = cache(&n.home);
     assert_eq!(c.local, 0, "a damaged entry was used: {c:?}");
-    assert!(c.unusable >= ELIGIBLE, "{c:?}");
+    assert!(c.unusable >= 2, "{c:?}");
     assert_eq!(
         outputs(&f.target),
         first,
@@ -777,7 +781,7 @@ fn a_tampered_cache_file_means_a_normal_run_and_heals() {
     wipe(&f.target);
     build_ok(&n, &f.work, &f.target);
     let c = cache(&n.home);
-    assert!(c.local >= ELIGIBLE, "the cache did not heal: {c:?}");
+    assert!(c.local >= 2, "the cache did not heal: {c:?}");
 }
 
 fn walkdir_files(dir: &Path) -> Vec<PathBuf> {
@@ -1022,7 +1026,11 @@ fn strict_proc_macro_policy_blocks_optional_reads_without_result_cache() {
         write(&work.join("outside.txt"), text);
         assert_eq!(build_app(&n, &work, &target), format!("outside={text}"));
     }
-    assert!(remote_ok(&n.home) > 0, "the macro itself remains eligible");
+    assert_eq!(
+        remote_ok(&n.home),
+        0,
+        "strict policy keeps proc-macro consumers local"
+    );
     let st = status(&n.home);
     assert!(
         st.contains("4 proc-macro dependency jobs kept local"),
@@ -1041,14 +1049,12 @@ fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
         "local_slots = 1\nprefer_remote = true",
         "local_slots = 2",
     );
-    // With no optional file, local and remote results agree. Seed entries
-    // under the old sandbox policy, then prove that they are usable hits.
+    // Rebuilding the host-only proc-macro DLL changes its verified identity,
+    // so this fixture does not replay the previous consumer result. Strict
+    // policy below must still keep all consumers local and observe new reads.
     assert_eq!(build_app(&n, &work, &target), "outside=absent");
     assert_eq!(build_app(&n, &work, &target), "outside=absent");
-    assert!(
-        cache(&n.home).local >= 3,
-        "the old entries must be replayable"
-    );
+    assert_eq!(cache(&n.home).farm, 0);
     let clear_local = || {
         let mut c = crabfarm(&n.home);
         c.args(["cache", "clear"]);
@@ -1056,9 +1062,10 @@ fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
     };
     clear_local();
     assert_eq!(build_app(&n, &work, &target), "outside=absent");
-    assert!(
-        cache(&n.home).farm >= 3,
-        "the old entries must be replayable from the farm"
+    assert_eq!(
+        cache(&n.home).farm,
+        0,
+        "proc-macro closure is not farm-cacheable"
     );
     crabfarm_management::settings::set_proc_macro_policy(
         &n.home,
@@ -1082,7 +1089,11 @@ fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
         write(&work.join("outside.txt"), text);
         assert_eq!(build_app(&n, &work, &target), format!("outside={text}"));
     }
-    assert!(cache(&n.home).farm > 0, "the farm cache was exercised");
+    assert_eq!(
+        cache(&n.home).farm,
+        0,
+        "strict proc-macro policy keeps cache unused"
+    );
     let st = status(&n.home);
     assert!(
         st.contains("6 proc-macro dependency jobs kept local"),
@@ -1117,13 +1128,16 @@ fn a_crate_that_reads_a_file_outside_its_package_is_never_served_stale() {
     assert_eq!(build("two"), "outside=two", "a stale result was served");
     assert_eq!(build("three"), "outside=three", "a stale result was served");
     let c = cache(&n.home);
-    // `mac` has no proc macro in its closure, so its result is kept; `user`
-    // runs the macro and, built locally, is never kept.
-    // (cargo runs rustc for `mac` twice, so `stored` counts it twice.)
+    // `mac` is a host-only proc-macro DLL, not a reusable compile result;
+    // `user` runs the macro and its local result is never kept either.
     assert_eq!(c.farm, 0, "{c:?}");
+    assert_eq!(
+        c.stored, 0,
+        "proc-macro closure results are not cached: {c:?}"
+    );
     assert!(
-        c.stored >= 1 && c.local >= 2,
-        "mac is kept and served: {c:?}"
+        not_cached(&n.home) >= 3,
+        "proc-macro closure ran locally: {c:?}"
     );
     assert!(
         not_cached(&n.home) >= 3,
@@ -1337,7 +1351,10 @@ fn a_crate_that_switches_macros_is_never_served_stale() {
         "local_slots = 2",
     );
     assert_eq!(build_app(&n, &work, &target), "outside=v1");
-    assert!(remote_ok(&n.home) >= 2, "mac and user ran on the peer");
+    assert!(
+        remote_ok(&n.home) >= 1,
+        "the eligible consumer ran on the peer"
+    );
 
     stop(&mut peer);
     restart(&mut n, peer.port, "local_slots = 4", false);
@@ -2176,7 +2193,7 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
     let ordinary = check(false);
     assert_eq!(
         remote_ok(&node.home),
-        2,
+        1,
         "{ordinary}\n{}",
         node_log(&node.home)
     );
@@ -2195,7 +2212,7 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
     );
     write(&app, "fn main() { let _ = mac::value!(); /* strict */ }\n");
     let strict = check(false);
-    assert_eq!(remote_ok(&node.home), 2, "{strict}");
+    assert_eq!(remote_ok(&node.home), 1, "{strict}");
     assert!(strict.contains("StrictProcMacro 1"), "{strict}");
     crabfarm_management::settings::set_proc_macro_policy(
         &node.home,
@@ -2215,7 +2232,7 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
         "fn main() { let _ = mac::value!(); println!(\"{:?}\", option_env!(\"CF_METADATA_ENV\")); }\n",
     );
     let environment = check(true);
-    assert_eq!(remote_ok(&node.home), 2, "{environment}");
+    assert_eq!(remote_ok(&node.home), 1, "{environment}");
     assert!(environment.contains("EnvDependency 1"), "{environment}");
     // The locally learned name is a local-only decision next time, never an
     // implicit permission to forward the variable to the peer.
@@ -2224,7 +2241,7 @@ fn metadata_checks_keep_proc_macro_policy_and_environment_fallbacks() {
         "fn main() { let _ = mac::value!(); println!(\"{:?}\", option_env!(\"CF_METADATA_ENV\")); /* learned */ }\n",
     );
     let learned = check(true);
-    assert_eq!(remote_ok(&node.home), 2, "{learned}");
+    assert_eq!(remote_ok(&node.home), 1, "{learned}");
     assert!(learned.contains("EnvDependency 1"), "{learned}");
     assert!(learned.contains("0 unused remote"), "{learned}");
 }
@@ -2319,7 +2336,7 @@ fn library_stays_local_with_authenticated_linking_peers(kind: &str, artifact: &s
 
 #[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
 #[test]
-fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
+fn native_linking_stays_on_host_while_libraries_delegate() {
     let _g = serial();
     let tmp = tempfile::tempdir().unwrap();
     let work = tmp.path().join("link-workspace");
@@ -2342,135 +2359,57 @@ fn controlled_msvc_links_delegate_and_test_harness_runs_locally() {
     );
     write(
         &work.join("leaf/src/lib.rs"),
-        "#[link(name = \"kernel32\")] unsafe extern \"system\" { fn GetCurrentProcessId() -> u32; }\npub fn value() -> u32 { assert_ne!(unsafe { GetCurrentProcessId() }, 0); 41 }\n",
+        "pub fn value() -> u32 { 41 }\n",
     );
     write(
         &work.join("src/main.rs"),
-        "#[deprecated(note = \"controlled link warning\")] fn old() {}\nfn main() { old(); assert_eq!(middle::value(), 42); println!(\"{}\", file!()); }\n#[test] fn local_test() { assert_eq!(middle::value(), 42); assert_eq!(file!(), \"src\\\\main.rs\"); }\n",
+        "fn main() { assert_eq!(middle::value(), 42); println!(\"ok\"); }\n#[test] fn local_test() { assert_eq!(middle::value(), 42); }\n",
     );
     let query = crabfarm_compiler::toolchain::query(Path::new("rustc")).unwrap();
     assert_eq!(query.host, crabfarm_compiler::msvc_linking::TARGET);
-    let mut root_cmd = Command::new("rustc");
-    root_cmd.args(["--print", "sysroot"]);
-    let sysroot = run(root_cmd, 30);
-    assert!(sysroot.ok, "{}", sysroot.stderr);
-    let linker = Path::new(sysroot.stdout.trim())
-        .join("lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe");
-    let flags = format!(
-        "-Clinker={}\u{1f}-Clink-arg=/Brepro\u{1f}-Clink-arg=/DEBUG:NONE",
-        linker.display()
-    );
-    let local_home = tmp.path().join("baseline-home");
-    write(
-        &local_home.join("config.toml"),
-        "remote_linking = true\ncache_worktrees = false\n",
-    );
-    let command = |home: &Path, mode: &str| {
-        let mut cmd = crabfarm(home);
-        cmd.current_dir(&work)
-            .args(["cargo", mode, "--color", "never", "-j", "1"])
-            .env("CARGO_TARGET_DIR", &target)
-            .env("CARGO_NET_OFFLINE", "true")
-            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
-            // This fixture supplies exactly one controlled linker in its flags.
-            // Do not inherit a second linker option from the host build config.
-            .env_remove("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER")
-            .env("RUSTC_WRAPPER", "")
-            .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "")
-            .env("CRABFARM_LOG", "debug");
-        cmd
-    };
-    // Give the cold MSVC Cargo build on release runners enough time to finish
-    // this deliberate local baseline before starting nodes to test delegation.
-    let baseline = run(command(&local_home, "build"), 300);
-    assert!(baseline.ok, "{}", baseline.stderr);
-    let executable = target.join("debug/link_fixture.exe");
-    let local_bytes = std::fs::read(&executable).unwrap();
-    wipe(&target);
-    let (node, mut peer) = two_nodes(
+    let (node, _peer) = two_nodes(
         tmp.path(),
         "prefer_remote = true\nremote_linking = true\ncache = false\ncache_worktrees = false",
         "remote_linking = true\ncache = false",
     );
-    let build = run(command(&node.home, "build"), 150);
-    assert!(build.ok, "{}\n{}", build.stderr, node_log(&node.home));
+    let mut cmd = crabfarm(&node.home);
+    cmd.current_dir(&work)
+        .args(["cargo", "build", "--color", "never", "-j", "1"])
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("RUSTC_WRAPPER", "")
+        .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+    let output = run(cmd, 150);
+    assert!(output.ok, "{}", output.stderr);
+    assert!(target.join("debug/link_fixture.exe").is_file());
     assert_eq!(
         remote_ok(&node.home),
-        3,
-        "{}\n{}\n{}",
-        build.stderr,
-        node_log(&node.home),
-        node_log(&peer.home)
+        2,
+        "only library rustc steps delegate: {}",
+        status(&node.home)
     );
-    assert!(
-        build.stderr.contains("controlled link warning"),
-        "{}",
-        build.stderr
-    );
-    assert_eq!(std::fs::read(&executable).unwrap(), local_bytes);
-    let binary = run(Command::new(&executable), 10);
-    assert!(
-        binary.ok && binary.stdout.contains("src\\main.rs"),
-        "{}",
-        binary.stdout
-    );
-    let tests = run(command(&node.home, "test"), 150);
-    assert!(tests.ok, "{}\n{}", tests.stderr, node_log(&node.home));
-    assert_eq!(
-        remote_ok(&node.home),
-        4,
-        "{}\n{}",
-        tests.stderr,
-        node_log(&node.home)
-    );
+    assert!(status(&node.home).contains("compile cache: off"));
+
+    let mut test = crabfarm(&node.home);
+    test.current_dir(&work)
+        .args(["cargo", "test", "--color", "never", "-j", "1"])
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("RUSTC_WRAPPER", "")
+        .env(crabfarm::cargo_cmd::INNER_WRAPPER_ENV, "");
+    let tests = run(test, 150);
+    assert!(tests.ok, "{}", tests.stderr);
     assert!(
         tests.stdout.contains("1 passed; 0 failed"),
         "{}",
         tests.stdout
     );
-    assert!(status(&node.home).contains("compile cache: off"));
-    let fresh = run(command(&node.home, "test"), 120);
-    assert!(fresh.ok, "{}", fresh.stderr);
-    assert_eq!(remote_ok(&node.home), 4);
-    wipe(&target);
-    let again = run(command(&node.home, "build"), 150);
-    assert!(again.ok, "{}", again.stderr);
     assert_eq!(
         remote_ok(&node.home),
-        7,
-        "must compile again rather than reuse a result"
-    );
-    // A peer which has not opted into linking must refuse the request and cause
-    // a counted local fallback, even though its Rust toolchain is compatible.
-    drop(peer._proc.take());
-    let config = peer.home.join("config.toml");
-    let text = std::fs::read_to_string(&config)
-        .unwrap()
-        .replace("remote_linking = true", "remote_linking = false");
-    std::fs::write(config, text).unwrap();
-    peer._proc = Some(start_node(&peer.home));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !status(&node.home).contains("1 of 1 peers online") {
-        assert!(
-            Instant::now() < deadline,
-            "restarted peer did not reconnect"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    wipe(&target);
-    let fallback = run(command(&node.home, "build"), 150);
-    assert!(fallback.ok, "{}", fallback.stderr);
-    assert_eq!(
-        remote_ok(&node.home),
-        9,
-        "disabled peer must not execute linking"
-    );
-    assert!(
-        status(&node.home).contains("1 remote failed"),
-        "{}",
+        2,
+        "the test harness was not delegated; only library work ran remotely: {}",
         status(&node.home)
     );
-    assert!(status(&node.home).contains("compile cache: off"));
 }
 
 #[test]

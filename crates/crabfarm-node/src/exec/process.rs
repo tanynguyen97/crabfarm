@@ -1,6 +1,6 @@
 //! Sandbox materialization and cancellable, timed compiler execution.
 
-use super::command::{checked_link_args, dylib_install_name_args, is_build_var};
+use super::command::{dylib_install_name_args, is_build_var, render_job_args};
 use super::outputs::{Emitter, Line, sandbox_needles, spawn_reader};
 use super::portable::{Portable, is_rust_source};
 use super::sandbox::{
@@ -77,31 +77,13 @@ async fn run_in_sandbox(
 ) -> anyhow::Result<()> {
     let contract = crabfarm_compiler::artifacts::ExactOutputContract::for_job(spec)?;
     let preparation_started = std::time::Instant::now();
-    let link_profile = if let Some(expected) = spec.link_profile {
-        let profile =
-            super::blocking_io(|| crabfarm_compiler::msvc_linking::discover(&toolchain.rustc))?;
-        anyhow::ensure!(
-            profile.fingerprint == expected,
-            "link profile changed before execution"
-        );
-        Some(profile)
-    } else {
-        None
-    };
+    anyhow::ensure!(
+        spec.link_profile.is_none(),
+        "executable linking is host-only"
+    );
     let style = spec.cwd.style;
     let remaps = map.remaps(spec_paths(spec));
-    let mut compiler_spec = spec.clone();
-    if let Some(profile) = &link_profile {
-        for arg in &mut compiler_spec.args {
-            if let crate::proto::Arg::PrefixedPath { prefix, path } = arg
-                && prefix.ends_with("linker=")
-            {
-                *path = ClientPath::from_local(&profile.linker, std::path::Path::new("."))
-                    .context("invalid local linker path")?;
-            }
-        }
-    }
-    let mut job_args = checked_link_args(&compiler_spec, map, toolchain, &ctx.jobs_dir)?;
+    let mut job_args = render_job_args(spec, map, toolchain, &ctx.jobs_dir);
     let mut compiler_remaps = remaps.clone();
     let portable = Portable::prepare(spec, map, &mut job_args, &mut compiler_remaps)?;
 
@@ -129,9 +111,6 @@ async fn run_in_sandbox(
             let size = data.len() as u64;
             if written.saturating_add(size) > guard::MAX_MATERIALIZED_BYTES {
                 bail!("job inputs exceed {} bytes", guard::MAX_MATERIALIZED_BYTES);
-            }
-            if spec.link_profile.is_some() && input.path.path.ends_with(".rlib") {
-                crabfarm_compiler::msvc_linking::verify_rust_rlib(&data)?;
             }
             std::fs::write(&dst, &data)?;
             #[cfg(unix)]
@@ -164,19 +143,8 @@ async fn run_in_sandbox(
         args.push("--remap-path-prefix".into());
         args.push(format!("{}={}", map.render(physical), logical.path));
     }
-    if let Some(profile) = &link_profile {
-        args.extend(profile.args());
-    }
     args.extend(job_args);
     args.extend(dylib_install_name_args(spec));
-    let link_repro = if link_profile.is_some() {
-        let dir = map.root.parent().context("missing job root")?.join("link");
-        std::fs::create_dir(&dir)?;
-        args.push(format!("-Clink-arg=/linkrepro:{}", dir.display()));
-        Some(dir.join("repro.tar"))
-    } else {
-        None
-    };
 
     let mut diagnostic_remaps = remaps;
     diagnostic_remaps.extend(
@@ -228,9 +196,6 @@ async fn run_in_sandbox(
             EnvValue::Plain(s) => cmd.env(k, s),
             EnvValue::Path(p) => cmd.env(k, map.render(p)),
         };
-    }
-    if let Some(profile) = &link_profile {
-        profile.configure(&mut cmd)?;
     }
     // After the environment: configure() sets the MAKEFLAGS family.
     let jobserver = ctx.jobserver.snapshot();
@@ -293,7 +258,6 @@ async fn run_in_sandbox(
         stored: Vec::new(),
     };
 
-    let mut held_link_stderr = Vec::new();
     let outcome = async {
         em.send(ExecEvent::Started).await?;
         em.send(ExecEvent::Timing {
@@ -309,8 +273,7 @@ async fn run_in_sandbox(
                 line = rx.recv() => match line {
                     Some(Line::Err(l)) => {
                         em.diagnostics.admit(l.len())?;
-                        if link_profile.is_some() { held_link_stderr.push(l); }
-                        else { em.stderr_line(&l).await?; }
+                        em.stderr_line(&l).await?;
                     },
                     Some(Line::Out(l)) => { em.diagnostics.admit(l.len())?; em.send(ExecEvent::Stdout(rewriter.text(&l))).await?; },
                     Some(Line::Oversized) => bail!("diagnostic line exceeds budget"),
@@ -352,22 +315,6 @@ async fn run_in_sandbox(
         elapsed_ms: compiler_elapsed.as_millis() as u64,
     })
     .await?;
-
-    if code == 0
-        && let (Some(profile), Some(archive)) = (&link_profile, &link_repro)
-    {
-        super::blocking_io(|| {
-            crabfarm_compiler::msvc_linking::verify_archive_with_dependencies(
-                profile,
-                archive,
-                &map.root,
-                &spec.inputs,
-            )
-        })?;
-    }
-    for line in held_link_stderr {
-        em.stderr_line(&line).await?;
-    }
 
     // 4. Outputs. After a failed compile the out-dir only holds partial files
     // that cargo would ignore, so nothing is collected.

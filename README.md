@@ -112,7 +112,7 @@ running node to shut down.
 | --- | --- | --- |
 | One build at a time | None beyond a running, configured node | `crabfarm cargo build --release` |
 | A Git repository and its worktrees | `crabfarm route install`, then `crabfarm route enable` inside the repository | `cargo build --release` |
-| [Remote Build](docs/DESIGN.md#repository-scoped-cargo-routing) only (approved Windows x64 MSVC workspaces) | `crabfarm route install`, then `crabfarm route remote --peer NAME` | `cargo check` (no local fallback) |
+| Retired Remote Build route | Refresh with `crabfarm route install`, then run `crabfarm route migrate` and review; repeat with `--yes` to confirm wrapper routing | Legacy routes refuse before Cargo starts |
 | Cargo configuration for a workspace | `crabfarm enable` inside the workspace | `cargo build --release` |
 
 Routing handles `build`, `check`, `test`, `clippy` and their built-in short forms
@@ -126,6 +126,14 @@ and IDEs using an absolute Cargo path can bypass the dispatcher. The dispatcher
 installs `cargo` routing; `crabfarm path add` separately adds the Crabfarm command
 folder to PATH. Set `CRABFARM_ROUTE=off` for a process to bypass routing, or use
 `crabfarm route disable` to opt out a repository.
+
+Older installations may have a PATH dispatcher that predates the Remote Build
+retirement. Run `crabfarm route install` to refresh it before acting on a saved
+legacy route. `crabfarm route migrate` is a read-only preview; only
+`crabfarm route migrate --yes` converts that repository and all linked
+worktrees to wrapper routing. Legacy routes refuse before Cargo starts and are
+never silently retried locally. `crabfarm route uninstall` is refused while
+legacy routes remain, so the refusal layer cannot be removed accidentally.
 
 `crabfarm enable` instead edits the workspace's `.cargo/config.toml`; its
 `--global` option applies to all projects on that machine. Use `crabfarm disable`
@@ -151,8 +159,10 @@ The native UI shows sample settings; see [screenshot sources](assets/screenshots
 
 Release builds are a useful first test: incremental workspace compilation stays
 local by default. Linking, build-script execution, test harnesses and
-`clippy-driver` also stay local, while eligible dependency compilation can still
-use the farm. More machines help most when there is enough parallel compilation
+the final test harness link and `clippy-driver` also stay local, while eligible
+library and metadata-only compilation can still use the farm. Proc-macro
+consumers stay local under the strict policy; the macro's own eligible library
+compilation may still be delegated. More machines help most when there is enough parallel compilation
 to offset input transfer and returned artifact costs.
 
 **Settings → Cache** distinguishes input reuse from compiled-result hits. A
@@ -164,8 +174,8 @@ MSVC with Rust 1.100+, and is enabled by default. It can change paths represente
 in debug information; turn it off with `cache_worktrees = false` when needed.
 
 Proc macros can read files outside tracked inputs. The default **Sandbox** policy
-permits eligible remote proc-macro consumers, with limitations for optional
-external files. Choose **Settings → Builds → Proc-macro inputs → Strict** to keep
+permits eligible consumer crates to use the farm when their inputs are eligible, with limitations for optional
+external files. The proc-macro crate itself always compiles on the checkout host. Choose **Settings → Builds → Proc-macro inputs → Strict** to keep
 those consumers local and bypass Crabfarm result reuse for them. See the
 [cache design and limitations](docs/DESIGN.md#16-compile-cache-cf-28).
 

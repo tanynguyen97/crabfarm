@@ -373,24 +373,9 @@ pub(super) fn classify_inner(
         .all(|kind| matches!(kind.as_str(), "metadata" | "dep-info"));
     let links_executable =
         !metadata_only && (is_test || crate_types.iter().any(|kind| kind == "bin"));
-    let controlled_link = links_executable
-        && opts.host_triple == crate::msvc_linking::TARGET
-        && target.as_deref().unwrap_or(opts.host_triple) == crate::msvc_linking::TARGET;
-    // The target is added below; validate the same complete args the peer sees.
-    let mut profile_args = out.clone();
-    if target.is_none() {
-        profile_args.extend([
-            Arg::Plain("--target".into()),
-            Arg::Plain(opts.host_triple.into()),
-        ]);
-    }
-    let controlled_link = controlled_link && crate::msvc_linking::eligible_args(&profile_args);
-    (if controlled_link {
-        Ok(())
-    } else {
-        super::output_types_ok(&crate_types, is_test, metadata_only)
-    })
-    .map_err(|why| {
+    // Native linking is host-only in milestone 1. Do not let the retired
+    // controlled MSVC profile make an executable/test invocation remote.
+    super::output_types_ok(&crate_types, is_test, metadata_only).map_err(|why| {
         let reason = if is_test {
             LocalReason::TestHarness
         } else if crate_types

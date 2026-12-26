@@ -1,17 +1,29 @@
 use super::*;
 
 #[test]
-fn legacy_remote_build_cleanup_does_not_create_or_repair_config() {
+fn legacy_retired_settings_are_inert_on_load() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
-    Config::remove_legacy_remote_build_flags(dir.path()).unwrap();
-    assert!(!path.exists());
+    let text = "remote_build = true\nremote_linking = true\nremote_build_retain = true\nremote_build_registry = true\nremote_build_workers = true\nslots = 3\n[[remote_workspaces]]\nroot = 'checkout'\nfiles = ['Cargo.toml']\n";
+    std::fs::write(&path, text).unwrap();
+    let (config, retired) = Config::load_with_retired_settings(dir.path()).unwrap();
+    assert_eq!(
+        retired,
+        [
+            "remote_build",
+            "remote_linking",
+            "remote_build_retain",
+            "remote_build_registry",
+            "remote_build_workers",
+            "remote_workspaces",
+        ]
+    );
+    assert_eq!(config.slots, 3);
+    assert!(!config.remote_build);
+    assert!(!config.remote_linking);
+    assert!(config.remote_workspaces.is_empty());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     assert!(!dir.path().join("settings.lock").exists());
-
-    let invalid = "remote_build = 'not a boolean'\nremote_build_workers = true\n";
-    std::fs::write(&path, invalid).unwrap();
-    assert!(Config::remove_legacy_remote_build_flags(dir.path()).is_err());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
 }
 
 #[test]

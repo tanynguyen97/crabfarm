@@ -168,7 +168,11 @@ Classifier and peer-guard regressions preserve rejection of executable linking,
 static/shared outputs and unsupported combinations. See
 [DESIGN.md section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper).
 
-## Batch 3: remote executable linking
+## Batch 3: remote executable linking (historical; retired in milestone 1)
+
+This section records the former controlled-linking experiment. It is not a
+current capability or setup path: final executable and test-harness linking is
+host-only, and old whole-project routes are refused pending explicit migration.
 
 Delegate the entire final `rustc` invocation, including its linker child. Keep
 Cargo orchestration and test execution on the submitting machine:

@@ -71,8 +71,11 @@ of 600), retaining filters, paging and selectable metadata. Software rendering
 and unoptimized worktree builds still have runtime costs; no measured speedup is
 claimed without native profiling.
 
-The **Repositories** tab lists remembered repositories together. Click **Remote Build…**
-on a saved repository to open setup directly. Expand **Actions** on a row for its
+The **Repositories** tab lists remembered repositories together. Retired coordinator
+routes are marked blocked and offer **Preview migration**. Review the selected
+repository and shared worktree scope, then confirm after refreshing the dispatcher.
+Migration changes only the saved route, starts no Cargo process, and does not
+silently fall back. Expand **Actions** on a row for its
 **Enable repository…** / **Disable repository…**, **Check only**, **Set up & repair**,
 **Test repository…** and **Test demo worktree…** buttons. Actions use that row's
 path directly, without a Select repository button or Selected badge. Routing
@@ -94,17 +97,7 @@ dispatcher, PATH and bypass problems are shown separately. Installation/removal
 live in the visible **Cargo dispatcher** section in Machine setup, with their
 existing confirmations and an explanation of their machine-wide scope.
 
-**Build placement (rustc wrapper)** schedules eligible compiler jobs. It does
-not choose how a repository dispatches Cargo. **Repositories** shows
-Not routed, Wrapper routing, or Remote Build and the saved coordinator. For
-Remote Build, choose a coordinator to automatically verify admission,
-toolchain and profile, then **Apply Remote Build route**. Refused checks show
-the coordinator's reason. The check sends no
-workspace files and does not guarantee future availability. The route covers all
-current and future worktrees, but each needs its own `[[remote_workspaces]]`
-approval; the selected worktree's state is shown separately. Supported `build`,
-`check`, `test` and `clippy` invocations run on the coordinator and fail without
-local fallback if it cannot build. See [DESIGN](../docs/DESIGN.md#repository-scoped-cargo-routing).
+**Build placement (rustc wrapper)** schedules eligible compiler jobs. It does not choose how a repository dispatches Cargo. Repositories show Not routed, Wrapper routing, or a retired blocked coordinator route. To migrate a retired route, preview the named repository and all linked worktrees, refresh the dispatcher if asked, then confirm. Migration writes wrapper routing only; Cargo orchestration, linking, and program/test execution remain local. See [DESIGN](../docs/DESIGN.md#repository-scoped-cargo-routing).
 Startup has its own Settings subtab. Farm creation/joining still uses its dedicated dialog. All maintenance runs on the background worker;
 changing the selected folder clears previous repository check results.
 
@@ -306,12 +299,7 @@ prioritizes capacity and health, with connection/toolchain details expanded on
 demand. Settings has subtabs beneath its heading for **Appearance**, **Builds**,
 **Machine setup**, **Cache**, **Startup**, and **Updates**. Appearance contains theme, main color
 and window behavior; Builds contains capacity, scheduling, proc-macro input policy,
-and **Remote Build hosting**. Configure hosting on the coordinator
-machine using the single **Host Remote Builds** switch and click **Apply** to
-update the running node. Hosting permits retention, crates.io downloads and
-worker delegation when their prerequisites are met. A stopped node uses the
-saved setting at its next start. The UI shows reported active hosting separately
-from the saved setting and shows unknown when an older node doesn't report it.
+and local farm capacity. Whole-project Remote Build hosting controls have been retired. Eligible compiler steps may use wrapper routing; Cargo orchestration and linking remain local.
 Subtabs wrap in compact windows and remember the
 selected section and unapplied edits during the session. A compact readiness summary and setup-check action stay
 above the fold; verification results sit with their action, and diagnostic findings

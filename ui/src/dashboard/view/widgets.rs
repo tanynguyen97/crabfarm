@@ -365,8 +365,6 @@ impl Dashboard {
                             | Action::GenerateInvite
                             | Action::ApplyCapacity
                             | Action::ApplyCacheSettings
-                            | Action::ApplyRemoteBuildSettings
-                            | Action::RouteRemote
                             | Action::RouteEnable(true)
                             | Action::Repository(
                                 _,
@@ -530,28 +528,6 @@ impl Dashboard {
                         inputs
                     ]
                     .spacing(12)
-                    .into()
-                }
-                Block::CoordinatorPicker(peers) => {
-                    let selected = peers
-                        .iter()
-                        .find(|peer| self.state.coordinator == Some(peer.id))
-                        .cloned();
-                    let options = if self.state.busy || !interactive {
-                        &[][..]
-                    } else {
-                        peers.as_slice()
-                    };
-                    widget::pick_list(options, selected, |peer| {
-                        Message::Act(Action::SelectCoordinator(peer.id))
-                    })
-                    .placeholder("Choose a coordinator to check")
-                    .text_size(style::BODY_SIZE)
-                    .font(style::BODY)
-                    .padding([10, 12])
-                    .width(Length::Fill)
-                    .style(style::dropdown)
-                    .menu_style(style::dropdown_menu)
                     .into()
                 }
                 Block::Input(input, placeholder) => {

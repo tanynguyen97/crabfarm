@@ -16,10 +16,9 @@ fn route(message: &Message) -> Route {
         | Message::ReloadSettings
         | Message::Shutdown
         | Message::ShutdownIfIdle => Route::Admin,
-        Message::CoordinatorSubmit { .. }
-        | Message::Submit { .. }
-        | Message::QueueLocal { .. }
-        | Message::TrackLocalLibrary { .. } => Route::Compiler,
+        Message::Submit { .. } | Message::QueueLocal { .. } | Message::TrackLocalLibrary { .. } => {
+            Route::Compiler
+        }
         Message::RunMachineTest { .. } => Route::MachineTest,
         _ => Route::Close,
     }

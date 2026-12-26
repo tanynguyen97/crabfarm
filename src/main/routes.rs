@@ -1,7 +1,7 @@
 //! Repository inventory and routing commands.
 
 use super::{absolute, cli::RouteCmd, inspect::clean};
-use crabfarm_management::{config, remote_build::Approval, repositories, route};
+use crabfarm_management::{config, repositories, route};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -20,11 +20,26 @@ pub(super) fn run(cmd: RouteCmd, path: Option<PathBuf>) -> anyhow::Result<i32> {
     match cmd {
         RouteCmd::Remote { peer } => {
             route::set_remote(&home, &cwd, &peer)?;
+        }
+        RouteCmd::Migrate { yes } => {
+            let migration = route::preview_migration(&home, &cwd)?;
             println!(
-                "Remote Build coordinator: {} (all worktrees; no local fallback)",
-                clean(&peer)
+                "Retired Remote Build route: {} (former coordinator: {}).",
+                clean(&migration.repository().to_string_lossy()),
+                clean(migration.coordinator())
             );
-            println!("{}", route::status(&home, &cwd).summary());
+            println!(
+                "Wrapper routing allows subsequent builds to run locally in all current and future worktrees."
+            );
+            if yes {
+                route::migrate_to_wrapper(&home, &migration)?;
+                println!("Wrapper route saved. No build was started and no project files changed.");
+            } else {
+                if !route::dispatcher_blocks_legacy(&home) {
+                    println!("Refresh the Cargo dispatcher with `crabfarm route install` first.");
+                }
+                println!("No changes made. Repeat with `--yes` for this repository to confirm.");
+            }
         }
         RouteCmd::Install => println!("{}", route::install(&home, &std::env::current_exe()?)?),
         RouteCmd::Uninstall => println!("{}", route::uninstall(&home)?),
@@ -35,17 +50,15 @@ pub(super) fn run(cmd: RouteCmd, path: Option<PathBuf>) -> anyhow::Result<i32> {
         }
         RouteCmd::Status { json } => {
             let status = route::status(&home, &cwd);
-            let (approval, profile) = match status.approval {
-                Approval::Approved(profile) => ("approved", Some(profile.label())),
-                Approval::NotApproved => ("not_approved", None),
-                Approval::Unavailable => ("unavailable", None),
-            };
+            let (approval, profile) = ("unavailable", status.approval.profile());
             if json {
                 println!(
                     "{}",
                     json!({
                         "installed": status.installed, "on_path": status.on_path,
                         "registered": status.registered, "coordinator": status.coordinator,
+                        "route_kind": route_kind(status.registered, status.coordinator.is_some()),
+                        "dispatcher_blocks_legacy": route::dispatcher_blocks_legacy(&home),
                         "approval": approval, "profile": profile, "remote_capable": status.remote_capable,
                     "bypassed": status.bypassed, "common_dir": status.common_dir.as_deref().map(std::path::Path::to_string_lossy),
                     })
@@ -53,14 +66,7 @@ pub(super) fn run(cmd: RouteCmd, path: Option<PathBuf>) -> anyhow::Result<i32> {
             } else {
                 println!("{}", status.summary());
                 if let Some(peer) = status.coordinator {
-                    println!(
-                        "Remote Build coordinator: {} (no local fallback)",
-                        clean(&peer)
-                    );
-                    println!(
-                        "Workspace approval: {approval}{}",
-                        profile.map_or(String::new(), |p| format!(" ({p})"))
-                    );
+                    println!("Former Remote Build coordinator: {}", clean(&peer));
                 }
                 if let Some(common) = status.common_dir {
                     println!("Git common directory: {}", common.display());
@@ -77,6 +83,7 @@ pub(super) fn run(cmd: RouteCmd, path: Option<PathBuf>) -> anyhow::Result<i32> {
                         json!({
                         "path": r.path.to_string_lossy(), "enabled": r.enabled, "available": r.available,
                             "coordinator": r.coordinator,
+                            "route_kind": route_kind(r.enabled, r.coordinator.is_some()),
                         })
                     })
                     .collect();
@@ -88,7 +95,7 @@ pub(super) fn run(cmd: RouteCmd, path: Option<PathBuf>) -> anyhow::Result<i32> {
             } else {
                 for r in entries {
                     let mode = match r.coordinator {
-                        Some(peer) => format!("remote: {}", clean(&peer)),
+                        Some(peer) => format!("retired Remote Build: {}", clean(&peer)),
                         None if r.enabled => "wrapper".into(),
                         None => "disabled".into(),
                     };
@@ -109,4 +116,12 @@ pub(super) fn run(cmd: RouteCmd, path: Option<PathBuf>) -> anyhow::Result<i32> {
         }
     }
     Ok(0)
+}
+
+fn route_kind(registered: bool, retired: bool) -> &'static str {
+    match (registered, retired) {
+        (_, true) => "legacy_remote",
+        (true, false) => "wrapper",
+        (false, false) => "disabled",
+    }
 }

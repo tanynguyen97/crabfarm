@@ -21,7 +21,9 @@ pub(super) fn valid_plan(produces: &[ClientPath], externs: &[ClientPath]) -> boo
         && externs.len() <= MAX_TRACKED_LOCAL_EXTERNS
         && produces.iter().all(|path| {
             valid_path(path)
-                && (path.path.ends_with(".rmeta") || path.path.ends_with(".rlib"))
+                && (path.path.ends_with(".rmeta")
+                    || path.path.ends_with(".rlib")
+                    || crate::depgraph::is_proc_macro_lib(path))
                 && !externs.contains(path)
         })
         && externs.iter().all(valid_path)

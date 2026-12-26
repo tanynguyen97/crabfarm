@@ -58,12 +58,10 @@ pub(super) fn snapshot(
         .as_ref()
         .and_then(Revision::from_status)
         .zip(jobs.clone());
-    let mut settings = status
+    let settings = status
         .as_ref()
         .map(|status| status.effective_settings(&saved))
         .unwrap_or_else(|| saved.clone());
-    // The coordinator editor edits saved values; its active values come from the counters.
-    settings.remote_build = saved.remote_build;
     let (local, mut peers, counters) = status
         .map(|s| (Some(s.local), s.peers, s.counters))
         .unwrap_or_default();

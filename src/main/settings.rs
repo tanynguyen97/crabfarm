@@ -1,18 +1,26 @@
 //! CLI views of saved and live node settings.
 
-use super::cli::{SettingsCmd, Toggle};
+use super::cli::SettingsCmd;
 use crabfarm_management::{config, settings, status};
 use serde_json::{Value, json};
 
+const REMOTE_BUILD_RETIRED: &str = "`crabfarm settings remote-build` is retired; remove `remote_build` from config.toml manually. For Rust compiler assistance, use `crabfarm settings capacity` to set `accept_remote_jobs` with `--accept-remote`";
+
 pub(super) fn run(cmd: SettingsCmd) -> anyhow::Result<i32> {
     use SettingsCmd::*;
+    if matches!(cmd, RemoteBuild { .. }) {
+        anyhow::bail!(REMOTE_BUILD_RETIRED);
+    }
     let home = config::data_dir()?;
     let outcome = match cmd {
         Show { json } => {
-            let cfg = config::Config::load(&home)?;
+            let (cfg, retired) = config::Config::load_with_retired_settings(&home)?;
+            if !retired.is_empty() {
+                eprintln!("{}", config::retired_settings_guidance(&retired));
+            }
             let saved = json!({
                 "build_mode": cfg.build_mode(), "proc_macro_policy": cfg.proc_macro_policy,
-                "remote_build": cfg.remote_build, "slots": cfg.slots,
+                "slots": cfg.slots,
                 "local_slots": cfg.local_slots, "accept_remote_jobs": cfg.accept_remote_jobs,
                 "cache": cfg.cache, "retain_blobs": cfg.retain_blobs,
                 "cache_worktrees": cfg.cache_worktrees, "cache_max_gb": cfg.cache_max_gb,
@@ -23,7 +31,7 @@ pub(super) fn run(cmd: SettingsCmd) -> anyhow::Result<i32> {
                 let s = reply.active_settings();
                 json!({
                     "build_mode": s.build_mode, "proc_macro_policy": s.proc_macro_policy,
-                    "remote_build": s.remote_build, "slots": s.slots,
+                    "slots": s.slots,
                     "local_slots": s.local_slots, "accept_remote_jobs": s.accepting,
                     "cache": s.cache, "retain_blobs": s.retain_blobs,
                     "cache_worktrees": s.cache_worktrees, "cache_max_gb": s.cache_max_gb,
@@ -52,9 +60,7 @@ pub(super) fn run(cmd: SettingsCmd) -> anyhow::Result<i32> {
         }
         BuildMode { mode } => settings::update_build_mode(&home, mode.into())?,
         ProcMacroPolicy { policy } => settings::update_proc_macro_policy(&home, policy.into())?,
-        RemoteBuild { enabled } => {
-            settings::update_remote_build(&home, matches!(enabled, Toggle::On))?
-        }
+        RemoteBuild { .. } => unreachable!(),
         Capacity {
             slots,
             local_slots,

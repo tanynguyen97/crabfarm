@@ -1,4 +1,8 @@
-# Physical Remote Build validation on the Legion
+# Historical physical Remote Build validation on the Legion
+
+> Preserved as a technical record only. Milestone 1 no longer admits
+> whole-project Remote Build or remote linking. This is not a current setup or
+> release-validation procedure.
 
 The Acer submits; the Legion coordinates. This procedure exercises Remote Build
 over the private tailnet without touching the installed farm. It does not cover

@@ -13,15 +13,16 @@ pub struct Config {
     pub listen: String,
     pub slots: u32,
     pub accept_remote_jobs: bool,
-    /// Host complete Remote Builds from authenticated peers, including supported
-    /// retained, registry and worker workflows. Applied live; off by default.
+    /// Retired compatibility field. Legacy values are accepted but ignored.
+    #[serde(skip)]
     pub remote_build: bool,
     pub peers: Vec<String>,
     pub auto_install: bool,
     /// Most toolchains this node installs on its own for peers (DESIGN section 7).
     pub max_auto_toolchains: usize,
     pub remote_incremental: RemoteIncremental,
-    /// Opt in to the verified, dependency-free Windows MSVC executable profile.
+    /// Retired compatibility field. Legacy values are accepted but ignored.
+    #[serde(skip)]
     pub remote_linking: bool,
     /// Strict keeps jobs with proc macros in their dependency closure local
     /// and bypasses result caching until their inputs can be verified.
@@ -30,7 +31,8 @@ pub struct Config {
     pub sensitive: Vec<String>,
     /// Operator-approved extra files for exact package directories.
     pub extra_inputs: Vec<ExtraInputs>,
-    /// Exact file allow-lists for whole-workspace submission. Machine-owned; no globs.
+    /// Retired compatibility field. Legacy values are accepted but ignored.
+    #[serde(skip)]
     pub remote_workspaces: Vec<RemoteWorkspace>,
     pub retain_blobs: bool,
     pub cache_max_gb: u64,
@@ -238,50 +240,49 @@ impl Config {
     }
     /// Load `<data>/config.toml`; defaults when the file does not exist.
     pub fn load(data_dir: &Path) -> anyhow::Result<Config> {
+        Self::load_with_retired_settings(data_dir).map(|(config, _)| config)
+    }
+
+    /// Load and report retired keys from the same file snapshot, without writing it.
+    pub fn load_with_retired_settings(
+        data_dir: &Path,
+    ) -> anyhow::Result<(Config, Vec<&'static str>)> {
         let path = data_dir.join("config.toml");
         match std::fs::read_to_string(&path) {
             Ok(s) => {
                 let cfg: Config = toml::from_str(&s)?;
                 cfg.validate()?;
-                Ok(cfg)
+                Ok((cfg, Self::retired_settings(&s)?))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Config::default(), vec![])),
             Err(e) => Err(e.into()),
         }
     }
 
-    /// Remove only the obsolete top-level Remote Build flags from a valid config.
-    /// Do not create a file or rewrite a config that is already migrated.
-    pub fn remove_legacy_remote_build_flags(data_dir: &Path) -> anyhow::Result<()> {
-        const KEYS: [&str; 3] = [
+    /// Names of recognized retired settings at the document root.
+    fn retired_settings(text: &str) -> anyhow::Result<Vec<&'static str>> {
+        const KEYS: [&str; 6] = [
+            "remote_build",
+            "remote_linking",
             "remote_build_retain",
             "remote_build_registry",
             "remote_build_workers",
+            "remote_workspaces",
         ];
-        let path = data_dir.join("config.toml");
-        let read = || match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-            Err(error) => Err(error),
-        };
-        let document: toml_edit::DocumentMut = read()?.parse()?;
-        if !KEYS.iter().any(|key| document.contains_key(key)) {
-            return Ok(());
-        }
-
-        let _lock = crate::settings_lock::SettingsLock::acquire(data_dir)?;
-        let text = read()?;
-        toml::from_str::<Config>(&text)?.validate()?;
-        let mut document: toml_edit::DocumentMut = text.parse()?;
-        let mut changed = false;
-        for key in KEYS {
-            changed |= document.remove(key).is_some();
-        }
-        if changed {
-            crate::secfile::write_private(&path, document.to_string().as_bytes())?;
-        }
-        Ok(())
+        let document: toml_edit::DocumentMut = text.parse()?;
+        Ok(KEYS
+            .into_iter()
+            .filter(|key| document.contains_key(key))
+            .collect())
     }
+}
+
+/// Only key names are supplied, never values or workspace paths.
+pub fn retired_settings_guidance(keys: &[&str]) -> String {
+    format!(
+        "config.toml: retired settings ignored: {}; remove these entries manually. Use `crabfarm cargo` for host-led builds.",
+        keys.join(", ")
+    )
 }
 
 /// Data directory: `CRABFARM_HOME` if set (tests, multiple nodes on one

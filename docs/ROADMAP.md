@@ -17,10 +17,13 @@ justify it. A worker owns a task, not the whole build.
 - Retire whole-project Remote Build and remote linking. Keep the original
   wrapper model: the host delegates individual compiler steps and can finish
   the build itself. Keep proc-macro builds local because they link a library.
-- [DESIGN.md](DESIGN.md) describes shipped behavior. The
+- [DESIGN.md](DESIGN.md) describes the behavior of the code it ships with. The
+  published v1.2.4 release predates the retirement of Remote Build and remote
+  linking. The retirement (section 1, M1) is implemented on this branch and
+  is not part of any published release. The new adapters (sections 2 and 3)
+  are planned, not current runtime behavior. The
   [explicit Remote Build history](REMOTE-BUILD-HISTORY.md) preserves the
-  coordinator milestones and validation. The retirement and new adapters below
-  are planned changes, not current runtime behavior.
+  coordinator milestones and validation.
 
 ## 1. Return to assist-only execution
 
@@ -45,6 +48,36 @@ transport and storage. Audit wire compatibility and update DESIGN with the chang
 **Gate:** ordinary Cargo builds delegate eligible libraries and metadata while
 all native linking runs on the host. Verify process placement, local fallback,
 legacy route refusal and ordinary Rust interoperability with older peers.
+
+### M1 status: implementation and loopback gate complete
+
+The M1 implementation is complete on this branch. The loopback gate passed on
+one Windows machine. The evidence comes from two different builds:
+
+- **Tagged v1.2.4:** an authentic debug build from tag `v1.2.4`, commit
+  `389acf2`, built in a separate detached worktree.
+- **M1 debug binaries:** `crabfarm` and `crabfarmd` built from the M1 changes.
+  They are not the tagged release.
+
+Each run used disposable isolated homes, distinct loopback ports, static peers,
+mutually authenticated TLS and cold copies of `tests/fixture`.
+
+- **Mixed pair (tagged v1.2.4 and M1):** the peers connected. Ordinary library
+  jobs (`util`, `core_lib`) were served by the peer in both directions, with
+  per-node log evidence. Both builds exited 0.
+- **Same-build control (v1.2.4 on both nodes):** it passed in both directions.
+- **Host fallback:** `embed` was rejected for a sandbox path in its output and
+  rebuilt on the host. In the mixed pair a `derive_mac` job was refused by the
+  peer and run locally. Final linking, including the final invocation for
+  binaries and test harnesses, stays on the host. Eligible metadata-only
+  compiler steps may still be delegated; this smoke did not exercise them
+  separately.
+- **Verification:** the packages and the UI were checked in segments, not as
+  one full-workspace gate run.
+
+Limits: debug builds and a single machine, with no physical hosts. No release
+was built, installed or tagged. Timing and load were not measured, and no
+claim is made about the installed `1.0.0-rc.9` build.
 
 ## 2. Add JavaScript and TypeScript support
 

@@ -53,33 +53,6 @@ pub(crate) struct CompileTest {
 }
 
 impl Dashboard {
-    pub(in crate::dashboard) fn remote_build_blocker(
-        &self,
-        peer: crabfarm::proto::NodeId,
-    ) -> Option<&'static str> {
-        if !crabfarm::remote_build::supported_host() || !self.is_coordinator_peer(peer) {
-            return Some(
-                "Remote Build requires a Windows x64 MSVC client and a separate coordinator.",
-            );
-        }
-        let status = self
-            .state
-            .snapshot
-            .as_ref()?
-            .peers
-            .iter()
-            .find(|(info, _)| info.node_id == peer)?
-            .1
-            .as_ref();
-        match status {
-            None => Some("Bring this machine online to test Remote Build."),
-            Some(s) if s.host_triple != crabfarm::remote_build::CARGO_TOOLCHAIN.1 => {
-                Some("Remote Build requires a Windows x64 MSVC coordinator.")
-            }
-            _ => None,
-        }
-    }
-
     pub(in crate::dashboard) fn compose_machines(&self, b: &mut Vec<Block>) {
         let s = &self.state;
         let Some(snapshot) = &s.snapshot else {
@@ -371,37 +344,6 @@ impl Dashboard {
                         b,
                         "Start the remote node to refresh its connection and installed toolchains.",
                     );
-                }
-            }
-            let blocked = self.remote_build_blocker(info.node_id);
-            let running = s.testing_remote_build == Some(info.node_id);
-            buttons(
-                b,
-                vec![(
-                    if running {
-                        "Testing Remote Build…"
-                    } else {
-                        "Test Remote Build"
-                    },
-                    Action::TestRemoteBuild(info.node_id),
-                    !s.busy && blocked.is_none(),
-                )],
-            );
-            note(
-                b,
-                blocked.unwrap_or(
-                    "Builds a sample Cargo project on this machine. No repository files are sent.",
-                ),
-            );
-            if running {
-                note(b, "Waiting for the executable · up to 3 minutes");
-            } else if let Some(result) = s.remote_build_tests.get(&info.node_id) {
-                match result {
-                    Ok(()) => b.push(Block::Badges(vec![Badge::Status(
-                        "Remote Build passed",
-                        Tone::Success,
-                    )])),
-                    Err(reason) => note(b, format!("Remote Build failed: {reason}")),
                 }
             }
             // Keep both directions and their last outcomes visible, even after a disconnect.

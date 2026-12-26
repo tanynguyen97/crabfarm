@@ -180,21 +180,6 @@ impl Node {
     /// Run a compiler request to completion; its connection is no longer available
     /// for unrelated requests while the wrapper owns the job lifecycle.
     async fn handle_compiler_session(self: &Arc<Self>, link: &mut Link, request: Message) {
-        let (request, excluded) = if let Message::CoordinatorSubmit { id } = request {
-            let Some(mut request @ Message::Submit { .. }) = link.recv().await else {
-                return;
-            };
-            let Some(client) = self.coordinator_client(id) else {
-                return;
-            };
-            // Keep this submission out of farm cache lookup and worker storage.
-            if let Message::Submit { spec, .. } = &mut request {
-                spec.no_retain = true;
-            }
-            (request, Some(client))
-        } else {
-            (request, None)
-        };
         match request {
             Message::QueueLocal {
                 job_id,
@@ -274,7 +259,7 @@ impl Node {
                 let gate = live.clone();
                 let _ticker = link
                     .keepalive_ticker(crate::ipc::KEEPALIVE_INTERVAL, move || gate.keepalive_due());
-                self.handle_submit(link, spec, info, force_local, &live, excluded)
+                self.handle_submit(link, spec, info, force_local, &live, None)
                     .await;
             }
             _ => unreachable!("only compiler requests enter this session"),

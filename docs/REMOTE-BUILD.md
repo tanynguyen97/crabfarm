@@ -1,4 +1,10 @@
-# Remote Build Cargo verification
+# Retired Remote Build Cargo verification (historical)
+
+> This document preserves the old bounded verification contract and links for
+> technical recordkeeping. Whole-project Remote Build is retired in milestone
+> 1. Existing routes refuse before Cargo starts; use `crabfarm route install`,
+> `crabfarm route migrate`, then explicit `--yes` confirmation to move to
+> wrapper routing. Do not use the commands below as current setup instructions.
 
 Repository-scoped Remote Build routing remains opt-in and has two independent
 controls: the route registration and an explicit `remote_workspaces` approval

@@ -55,11 +55,5 @@ pub(super) fn capacity(
     )?))
 }
 
-pub(super) fn remote_build(dir: &std::path::Path, settings: bool) -> anyhow::Result<Reply> {
-    Ok(settings_reply(crabfarm::settings::update_remote_build(
-        dir, settings,
-    )?))
-}
-
 #[cfg(test)]
 mod tests;

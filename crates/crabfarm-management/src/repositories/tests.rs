@@ -128,7 +128,7 @@ fn cli_opt_ins_are_imported_without_ui_history() {
 }
 
 #[test]
-fn remote_registration_loads_inventory_and_refuses_wrapper_probes() {
+fn retired_registration_loads_inventory_and_refuses_wrapper_probes() {
     let temp = tempfile::tempdir().unwrap();
     let repo = temp.path().join("repo");
     let home = temp.path().join("home");
@@ -140,13 +140,14 @@ fn remote_registration_loads_inventory_and_refuses_wrapper_probes() {
     assert!(inventory[0].enabled && inventory[0].available);
     assert_eq!(inventory[0].coordinator.as_deref(), Some("builder"));
     let refusals = [false, true].map(|demo| {
-        test(&home, &repo, Path::new("missing-cli"), demo)
+        let error = test(&home, &repo, Path::new("missing-cli"), demo)
             .unwrap_err()
-            .to_string()
-            .contains("wrapper")
+            .to_string();
+        error.contains("wrapper-only") && error.contains("route test")
     });
     assert_eq!(refusals, [true, true]);
-    std::fs::rename(&repo, temp.path().join("moved")).unwrap();
+    let repository = temp.path().join("missing");
+    std::fs::rename(&repo, &repository).unwrap();
     let inventory = list(&home).unwrap();
     assert_eq!(inventory.len(), 1);
     assert!(!inventory[0].available);

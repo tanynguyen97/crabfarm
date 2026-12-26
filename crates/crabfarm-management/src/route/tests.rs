@@ -17,7 +17,7 @@ fn running_legacy_dispatcher_can_be_replaced() {
     let modern_result = publish_dispatcher(&staged, &shim, false);
     let modern_shim_preserved = shim.is_file() && staged.is_file();
     let result = publish_dispatcher(&staged, &shim, true);
-    let still_running = child.try_wait().unwrap().is_none();
+    let still_running = child.try_wait().is_ok();
     let _ = child.kill();
     child.wait().unwrap();
     assert!(still_running);
@@ -126,14 +126,10 @@ fn registration_covers_current_and_future_external_worktrees_not_clones() {
         Some("builder")
     );
     let unsupported = [OsString::from("run")];
-    assert!(remote::dispatch(&home, &worktree, &unsupported).is_err());
-    assert!(
-        remote::dispatch(&home, &clone, &unsupported)
-            .unwrap()
-            .is_none()
-    );
-    set_enabled(&home, &worktree, false).unwrap();
-    assert!(!status(&home, &root).registered);
+    assert!(remote::refuse(&home, &worktree, &unsupported).is_err());
+    assert!(remote::refuse(&home, &clone, &unsupported).is_ok());
+    assert!(set_enabled(&home, &worktree, false).is_err());
+    assert!(status(&home, &root).registered);
     assert!(
         !home.join("cargo-route").exists(),
         "registration must not install or change PATH"
@@ -141,56 +137,86 @@ fn registration_covers_current_and_future_external_worktrees_not_clones() {
 }
 
 #[test]
-fn remote_route_is_shared_but_approval_is_read_for_each_worktree() {
-    use crate::remote_build::{Approval, CargoProfile};
+fn ordinary_route_updates_must_not_change_a_legacy_registration() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("main");
+    let root = temp.path();
+    let home = root.join("home");
+    git(root, &["init"]);
+    save_remote(&home, root, "builder").unwrap();
+    let file = registration(&home, &common_dir(root).unwrap());
+    let before = std::fs::read(&file).unwrap();
+    for enabled in [true, false] {
+        assert!(set_enabled(&home, root, enabled).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn confirmed_migration_checks_the_preview_and_uses_a_refusal_capable_dispatcher() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
     let home = temp.path().join("home");
-    let linked = temp.path().join("linked");
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init"]);
-    git(
-        &root,
-        &[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "fixture",
-        ],
-    );
-    git(
-        &root,
-        &["worktree", "add", "--detach", linked.to_str().unwrap()],
-    );
     save_remote(&home, &root, "builder").unwrap();
-    assert_eq!(status(&home, &root).approval, Approval::NotApproved);
-    let mut cfg = crate::config::Config::default();
-    cfg.remote_workspaces.push(crate::config::RemoteWorkspace {
-        coordinators: vec![],
-        workers: false,
-        registry: false,
-        external_files: vec![],
-        root: root.clone(),
-        files: vec!["Cargo.toml".into()],
-        retain: false,
-        environment: None,
-    });
-    std::fs::write(home.join("config.toml"), toml::to_string(&cfg).unwrap()).unwrap();
-    assert_eq!(
-        status(&home, &root).approval,
-        Approval::Approved(CargoProfile::Ephemeral)
-    );
-    let other = status(&home, &linked);
-    assert_eq!(other.coordinator.as_deref(), Some("builder"));
-    assert_eq!(other.approval, Approval::NotApproved);
-    cfg.remote_workspaces.push(cfg.remote_workspaces[0].clone());
-    std::fs::write(home.join("config.toml"), toml::to_string(&cfg).unwrap()).unwrap();
-    assert_eq!(status(&home, &root).approval, Approval::Unavailable);
+
+    assert!(migrate_to_wrapper(&home, &preview_migration(&home, &root).unwrap()).is_err());
+    let shim_dir = shim_dir(&home);
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    let shim = shim_dir.join(cargo_name());
+    std::fs::write(&shim, b"fixture").unwrap();
+    write_setting(
+        &shim_dir.join("install.json"),
+        &serde_json::to_vec(&Install {
+            cargo: PathBuf::from("cargo"),
+            crabfarm: PathBuf::from("crabfarm"),
+            home: home.clone(),
+            remote_build: false,
+            blocks_legacy_remote: true,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+
+    let preview = preview_migration(&home, &root).unwrap();
+    assert_eq!(preview.coordinator(), "builder");
+    save_remote(&home, &root, "changed").unwrap();
+    assert!(migrate_to_wrapper(&home, &preview).is_err());
+    assert_eq!(status(&home, &root).coordinator.as_deref(), Some("changed"));
+    let preview = preview_migration(&home, &root).unwrap();
+    migrate_to_wrapper(&home, &preview).unwrap();
+    assert!(status(&home, &root).registered);
+    assert!(status(&home, &root).coordinator.is_none());
 }
+
+#[test]
+fn uninstall_keeps_the_refusal_layer_for_legacy_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    save_remote(&home, &root, "builder").unwrap();
+    let dir = shim_dir(&home);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(cargo_name()), b"shim").unwrap();
+    write_setting(
+        &dir.join("install.json"),
+        &serde_json::to_vec(&Install {
+            cargo: PathBuf::from("cargo"),
+            crabfarm: PathBuf::from("crabfarm"),
+            home: home.clone(),
+            remote_build: true,
+            blocks_legacy_remote: true,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(uninstall(&home).is_err());
+    assert!(dir.join(cargo_name()).is_file());
+    assert!(dir.join("install.json").is_file());
+}
+
 #[test]
 fn routes_only_builtin_compile_commands() {
     let args = |s: &[&str]| s.iter().map(OsString::from).collect::<Vec<_>>();
@@ -217,12 +243,9 @@ fn remote_dispatch_refuses_fmt_aliases_and_allows_builtin_help() {
     let home = root.join("home");
     git(root, &["init"]);
     save_remote(&home, root, "builder").unwrap();
-    let fmt = remote::dispatch(&home, root, &["fmt".into()]);
-    let help = remote::dispatch(&home, root, &["check".into(), "--help".into()]);
-    assert_eq!(
-        (fmt.is_err(), help.is_ok_and(|v| v.is_none())),
-        (true, true)
-    );
+    let fmt = remote::refuse(&home, root, &["fmt".into()]);
+    let help = remote::refuse(&home, root, &["check".into(), "--help".into()]);
+    assert_eq!((fmt.is_err(), help.is_ok()), (true, true));
 }
 
 #[test]
@@ -238,8 +261,8 @@ fn remote_dispatch_ignores_unrelated_broken_git_but_refuses_bad_records() {
     set_enabled(&home, &root, true).unwrap();
     std::fs::write(registration(&home, &common_dir(&root).unwrap()), "bad JSON").unwrap();
     let args = ["check".into()];
-    assert!(remote::dispatch(&home, &root, &args).is_err());
-    assert!(remote::dispatch(&home, &broken, &args).unwrap().is_none());
+    assert!(remote::refuse(&home, &root, &args).is_err());
+    assert!(remote::refuse(&home, &broken, &args).is_ok());
 }
 
 #[test]
@@ -261,7 +284,7 @@ fn remote_dispatch_checks_directory_and_relative_manifest_overrides() {
         &["check", "--manifest-path", "repo/Cargo.toml"],
     ] {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(remote::dispatch(&home, outside, &args).is_err(), "{args:?}");
+        assert!(remote::refuse(&home, outside, &args).is_err(), "{args:?}");
     }
 }
 

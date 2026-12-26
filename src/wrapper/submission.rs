@@ -33,21 +33,9 @@ pub(super) fn submit(
     cwd: &Path,
     expanded: &[String],
 ) -> i32 {
-    let link_profile = if cand.links_executable {
-        let profile = crabfarm_compiler::msvc_linking::discover(Path::new(rustc));
-        let Ok(profile) = profile else {
-            return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
-        };
-        if !cand.args.iter().any(|arg| {
-            matches!(arg, crate::proto::Arg::PrefixedPath { prefix, path }
-            if prefix.ends_with("linker=") && profile.matches_linker(&path.path))
-        }) {
-            return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
-        }
-        Some(profile.fingerprint)
-    } else {
-        None
-    };
+    if cand.links_executable {
+        return super::adaptive_passthrough(rustc, args, LocalReason::Linking);
+    }
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -146,7 +134,7 @@ pub(super) fn submit(
         needs_host: cand.is_proc_macro || cand.links_executable,
         cache_paths,
         shared_cache: false,
-        link_profile,
+        link_profile: None,
     };
     let submit = Message::Submit {
         spec,
@@ -160,17 +148,6 @@ pub(super) fn submit(
         force_local,
         repo_name: super::repository::activity_name(cwd, Some(&cand.out_dir.to_local())),
     };
-    if let Some(value) = std::env::var_os("CRABFARM_COORDINATOR_BUILD") {
-        let Some(id) = value.to_str().and_then(|s| s.parse().ok()) else {
-            return passthrough(rustc, args);
-        };
-        if rt
-            .block_on(conn.send(&Message::CoordinatorSubmit { id }))
-            .is_err()
-        {
-            return passthrough(rustc, args);
-        }
-    }
     if rt.block_on(conn.send(&submit)).is_err() {
         return passthrough(rustc, args);
     }

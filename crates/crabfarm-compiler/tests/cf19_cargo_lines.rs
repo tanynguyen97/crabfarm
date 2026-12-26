@@ -31,7 +31,7 @@ fn render(line: &str, root: &str) -> Vec<String> {
 }
 
 #[test]
-fn what_cargo_passes_is_classified_remote_and_accepted_by_the_guard() {
+fn what_cargo_passes_is_classified_and_guarded_by_job_kind() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp
         .path()
@@ -44,17 +44,37 @@ fn what_cargo_passes_is_classified_remote_and_accepted_by_the_guard() {
         style: host_style(),
         strip_incremental: false,
     };
+    let mut proc_macro_rejections = 0;
+    let mut ordinary_acceptances = 0;
     for line in LINES {
         let args = render(line, &root);
         let Classified::Remote(cand) = classify(&args, &opts) else {
             panic!("not remote-eligible: {line}");
         };
-        assert_eq!(
-            validate_args(&cand.args, true),
-            Ok(()),
-            "the guard refuses what cargo passes: {line}"
-        );
+        if cand.is_proc_macro {
+            assert_eq!(
+                validate_args(&cand.args, true),
+                Err("proc-macro compilation is host-only".into()),
+                "the guard must reject proc-macro compilation: {line}"
+            );
+            proc_macro_rejections += 1;
+        } else {
+            assert_eq!(
+                validate_args(&cand.args, true),
+                Ok(()),
+                "the guard refuses an eligible ordinary library: {line}"
+            );
+            ordinary_acceptances += 1;
+        }
     }
+    assert!(
+        proc_macro_rejections > 0,
+        "no proc-macro line exercised rejection"
+    );
+    assert!(
+        ordinary_acceptances > 0,
+        "no ordinary library line exercised acceptance"
+    );
 }
 
 #[test]

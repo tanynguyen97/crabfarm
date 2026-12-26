@@ -1041,6 +1041,7 @@ fn styled_pages_render_in_light_and_dark_without_a_window() {
                         Some(Dialog::ChangeCache) => "ChangeCache".into(),
                         Some(Dialog::ChangeCacheConfirm) => "ChangeCacheConfirm".into(),
                         Some(Dialog::RouteEnable(enabled)) => format!("RouteEnable-{enabled}"),
+                        Some(Dialog::MigrationConfirm) => "MigrationConfirm".into(),
                         Some(Dialog::Confirm(Confirmation::RouteInstall(enabled))) =>
                             format!("RouteInstall-{enabled}"),
                         Some(Dialog::Confirm(Confirmation::ClearCache)) => "ClearCache".into(),
@@ -1312,7 +1313,7 @@ fn settings_checkboxes_stay_in_one_row_and_support_keyboard_without_modal_action
             }
         }
     }
-    assert_eq!(checkbox_count, if cfg!(windows) { 7 } else { 6 });
+    assert_eq!(checkbox_count, if cfg!(windows) { 6 } else { 5 });
 }
 
 #[test]

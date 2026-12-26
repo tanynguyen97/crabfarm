@@ -95,9 +95,15 @@ pub fn run(rustc: &str, args: &[String]) -> i32 {
             adaptive_passthrough(rustc, args, rejection.reason)
         }
         Ok(cand) => {
-            if cand.links_executable
-                && (!cfg.remote_linking || rustc_args::has_incremental(&expanded))
-            {
+            if cand.is_proc_macro {
+                return local_library::track_plan(
+                    rustc, args, &expanded, &opts, &cfg, &data_dir, cand,
+                )
+                .unwrap_or_else(|| adaptive_passthrough(rustc, args, LocalReason::Linking));
+            }
+            // Native linking belongs to the checkout host. This includes
+            // binaries, test harnesses and proc-macro DLLs.
+            if cand.links_executable {
                 return adaptive_passthrough(rustc, args, LocalReason::Linking);
             }
             if !cand.artifacts.complete || cand.artifacts.dep_info.is_none() {
@@ -174,41 +180,6 @@ fn local_command_with_policy(
     } else {
         effective.extend_from_slice(args);
     }
-    let local_link = (|| {
-        let dir = config::data_dir().ok()?;
-        if !Config::load(&dir).ok()?.remote_linking {
-            return None;
-        }
-        let cwd = std::env::current_dir().ok()?;
-        let expanded = rustc_args::expand_argfiles(args).ok()?;
-        if rustc_args::has_incremental(&expanded) {
-            return None;
-        }
-        let candidate = rustc_args::classify_typed(
-            &expanded,
-            &ClassifyOptions {
-                host_triple: crabfarm_compiler::msvc_linking::TARGET,
-                cwd: &cwd,
-                style: host_style(),
-                strip_incremental: false,
-            },
-        )
-        .ok()?;
-        if !candidate.links_executable {
-            return None;
-        }
-        let profile = crabfarm_compiler::msvc_linking::discover(Path::new(rustc)).ok()?;
-        if !candidate.args.iter().any(|arg| {
-            matches!(arg, crate::proto::Arg::PrefixedPath { prefix, path }
-            if prefix.ends_with("linker=") && profile.matches_linker(&path.path))
-        }) {
-            return None;
-        }
-        Some(profile)
-    })();
-    if let Some(profile) = &local_link {
-        effective.extend(profile.args());
-    }
     let args = &effective;
     let inner = std::env::var(crate::cargo_cmd::INNER_WRAPPER_ENV)
         .ok()
@@ -216,7 +187,7 @@ fn local_command_with_policy(
             !w.is_empty()
                 && !crate::cargo_cmd::is_crabfarm(w, std::env::current_exe().ok().as_deref())
         });
-    let mut command = match inner {
+    match inner {
         Some(w) => {
             let mut c = Command::new(w);
             c.arg(rustc).args(args);
@@ -227,12 +198,7 @@ fn local_command_with_policy(
             c.args(args);
             c
         }
-    };
-    if let Some(profile) = local_link {
-        // Discovery already validated the short list of absolute native roots.
-        let _ = profile.configure(&mut command);
     }
-    command
 }
 
 /// Compute the policy without contacting the node; fallback has identical semantics.

@@ -99,19 +99,12 @@ pub enum Request {
         path: std::path::PathBuf,
         enabled: bool,
     },
-    RouteRemote {
-        path: std::path::PathBuf,
-        peer: String,
-    },
-    CheckCoordinator {
-        path: std::path::PathBuf,
-        peer: proto::NodeId,
-    },
+    PreviewMigration(std::path::PathBuf),
+    MigrateToWrapper(crabfarm::route::Migration),
     RouteStatus(std::path::PathBuf),
     RouteInstall(bool),
     Snapshot,
     ActivitySnapshot,
-    TestRemoteBuild(proto::NodeId),
     MachineTest {
         peer: proto::NodeId,
         reverse: bool,
@@ -134,7 +127,6 @@ pub enum Request {
     BuildMode(config::BuildMode),
     ProcMacroPolicy(config::ProcMacroPolicy),
     CacheSettings(crabfarm::settings::CacheSettings),
-    RemoteBuildSettings(bool),
     Capacity {
         slots: u32,
         local_slots: u32,
@@ -152,7 +144,6 @@ pub enum Request {
 }
 
 pub enum Reply {
-    RemoteBuildTest(proto::NodeId, Result<(), String>),
     RepositoryTest {
         path: std::path::PathBuf,
         message: &'static str,
@@ -168,12 +159,9 @@ pub enum Reply {
     MachineTestUnavailable,
     Route(crabfarm::route::Status),
     RoutingStatus(crabfarm::route::Status),
-    CoordinatorChecked {
-        peer: proto::NodeId,
-        result: crabfarm::remote_build::CoordinatorCheck,
-    },
     RouteMessage(String),
     RouteDispatcherBlocked(String),
+    MigrationPreview(crabfarm::route::Migration),
     Snapshot(Box<Snapshot>),
     Cache(ccache::DiskUsage),
     Cleared(ccache::DiskUsage),
@@ -199,24 +187,21 @@ pub fn handler() -> impl FnMut(Request) -> anyhow::Result<Reply> {
 fn execute(request: Request, activity: &mut observation::ActivityCache) -> anyhow::Result<Reply> {
     let dir = config::data_dir()?;
     match request {
-        Request::TestRemoteBuild(peer) => Ok(Reply::RemoteBuildTest(
-            peer,
-            crabfarm::remote_build::test_machine(&dir, peer),
-        )),
         Request::RepositoryTest { path, demo } => {
             let message = crabfarm::repositories::test(&dir, &path, &cli_executable()?, demo)?;
             Ok(Reply::RepositoryTest { path, message })
         }
         Request::RouteEnable { path, enabled } => routing::enable(&dir, &path, enabled),
-        Request::RouteRemote { path, peer } => {
-            crabfarm::repositories::remember(&dir, &path)?;
-            crabfarm::route::set_remote(&dir, &path, &peer)?;
-            Ok(Reply::Route(crabfarm::route::status(&dir, &path)))
+        Request::PreviewMigration(path) => Ok(Reply::MigrationPreview(
+            crabfarm::route::preview_migration(&dir, &path)?,
+        )),
+        Request::MigrateToWrapper(migration) => {
+            crabfarm::route::migrate_to_wrapper(&dir, &migration)?;
+            Ok(Reply::Route(crabfarm::route::status(
+                &dir,
+                migration.repository(),
+            )))
         }
-        Request::CheckCoordinator { path, peer } => Ok(Reply::CoordinatorChecked {
-            peer,
-            result: crabfarm::remote_build::check_coordinator(&dir, &path, peer),
-        }),
         Request::RouteStatus(path) => {
             if crabfarm::route::common_dir(&path).is_some() {
                 crabfarm::repositories::remember(&dir, &path)?;
@@ -246,7 +231,6 @@ fn execute(request: Request, activity: &mut observation::ActivityCache) -> anyho
         Request::BuildMode(mode) => settings::build_mode(&dir, mode),
         Request::ProcMacroPolicy(policy) => settings::proc_macro_policy(&dir, policy),
         Request::CacheSettings(settings) => settings::cache(&dir, settings),
-        Request::RemoteBuildSettings(settings) => settings::remote_build(&dir, settings),
         Request::Capacity {
             slots,
             local_slots,

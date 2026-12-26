@@ -17,27 +17,8 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Cmd {
-    /// Run Cargo exclusively on an opted-in coordinator using approved workspace files.
-    Remote {
-        #[arg(long)]
-        peer: String,
-        #[arg(value_enum)]
-        action: RemoteAction,
-        /// Build ID for status or cancel.
-        id: Option<String>,
-        #[arg(long)]
-        json: bool,
-        /// Include PDB and send the local source root for debug path mapping.
-        #[arg(long)]
-        symbols: bool,
-        /// Include a named DLL from the coordinator's profile directory.
-        #[arg(long)]
-        runtime: Vec<String>,
-        #[arg(long)]
-        release: bool,
-        #[arg(long)]
-        bin: Option<String>,
-    },
+    #[command(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    Remote { _args: Vec<std::ffi::OsString> },
     /// Open the desktop companion in a detached process (one instance per install/home).
     Ui {
         /// Ask the running companion to quit and wait until it has released its
@@ -178,22 +159,18 @@ pub(super) enum Cmd {
     },
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub(super) enum RemoteAction {
-    Check,
-    Build,
-    Test,
-    Clippy,
-    Status,
-    Cancel,
-}
-
 #[derive(Subcommand)]
 pub(super) enum RouteCmd {
-    /// Require Remote Build for this repository and its worktrees. No local fallback.
+    #[command(hide = true)]
     Remote {
         #[arg(long)]
         peer: String,
+    },
+    /// Preview migration of a retired Remote Build route to wrapper routing.
+    Migrate {
+        /// Confirm that subsequent builds may run locally in all worktrees.
+        #[arg(long)]
+        yes: bool,
     },
     /// Install the dispatcher (Windows: prepend user PATH; Unix: print setup line).
     Install,
@@ -289,14 +266,10 @@ pub(super) enum MachinesCmd {
         #[arg(long)]
         reverse: bool,
     },
-    /// Run a fixed Remote Build sample without publishing or executing outputs.
-    TestRemoteBuild { peer: String },
-    /// Check admission for this workspace without uploading any files.
-    CheckCoordinator {
-        peer: String,
-        #[arg(long)]
-        path: Option<PathBuf>,
-    },
+    #[command(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    TestRemoteBuild { _args: Vec<std::ffi::OsString> },
+    #[command(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    CheckCoordinator { _args: Vec<std::ffi::OsString> },
 }
 
 #[derive(Subcommand)]
@@ -316,11 +289,8 @@ pub(super) enum SettingsCmd {
         #[arg(value_enum)]
         policy: MacroPolicy,
     },
-    /// Enable or disable hosting approved Remote Builds on this node.
-    RemoteBuild {
-        #[arg(value_enum)]
-        enabled: Toggle,
-    },
+    #[command(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+    RemoteBuild { _args: Vec<std::ffi::OsString> },
     /// Replace the node's capacity settings as a group.
     Capacity {
         #[arg(long)]
@@ -345,12 +315,6 @@ pub(super) enum SettingsCmd {
         #[arg(long)]
         max_age_days: u64,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub(super) enum Toggle {
-    On,
-    Off,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

@@ -150,23 +150,6 @@ pub fn set_capacity(
     })
 }
 
-/// Save and apply the coordinator hosting opt-in while holding the administrative
-/// lock through the reload and active-value confirmation.
-pub fn update_remote_build(
-    dir: &Path,
-    enabled: bool,
-) -> anyhow::Result<SettingsTransactionOutcome> {
-    transaction(
-        dir,
-        || {
-            save(dir, |document| {
-                set_value(document, "remote_build", enabled.into())
-            })
-        },
-        || verify(dir, |active| active.remote_build == Some(enabled)),
-    )
-}
-
 /// Cache policy edited together by administration clients.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheSettings {

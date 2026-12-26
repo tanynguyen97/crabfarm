@@ -68,7 +68,7 @@ error: linker `link.exe` not found
 note: the msvc targets depend on the msvc linker but `link.exe` was not found
 ```
 
-Crabfarm's opt-in [controlled executable linking](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)
+Crabfarm's former [controlled executable linking](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)
 profile requires matching Windows hosts and a restricted build with recorded ordinary Rust dependencies.
 It does not offload a Mac submitter's Windows link.
 
@@ -143,7 +143,8 @@ links the Microsoft license terms and documents `XWIN_CACHE_DIR` and SDK options
 ## Build and execution limits
 
 - **Linking:** the farm does not accelerate or offload the Mac's final link.
-  Neither `prefer_remote` nor `remote_linking` changes that mixed-OS limit.
+  Final native linking is host-only; old `remote_linking` settings do not enable
+  a current remote-link workflow.
 - **Native dependencies:** build scripts execute on macOS. cargo-xwin configures
   `clang-cl` with xwin headers/libraries for compatible `cc` crate builds;
   Windows resources need `llvm-rc`. Projects that require Visual Studio,

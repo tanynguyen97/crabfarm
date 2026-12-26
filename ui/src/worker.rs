@@ -62,10 +62,7 @@ impl Worker {
                     Failure::RepositoryTest
                 } else if matches!(request, Request::RouteStatus(_)) {
                     Failure::RoutingStatus
-                } else if matches!(
-                    request,
-                    Request::RouteEnable { .. } | Request::RouteRemote { .. }
-                ) {
+                } else if matches!(request, Request::RouteEnable { .. }) {
                     Failure::RouteEnable
                 } else if matches!(request, Request::LoadAppearance) {
                     Failure::LoadAppearance
@@ -102,8 +99,11 @@ impl Worker {
         }
     }
 
-    pub fn try_send(&self, request: Request) -> Result<(), TrySendError<Request>> {
-        self.sender.try_send(request)
+    pub fn try_send(&self, request: Request) -> Result<(), TrySendError<()>> {
+        self.sender.try_send(request).map_err(|error| match error {
+            TrySendError::Full(_) => TrySendError::Full(()),
+            TrySendError::Disconnected(_) => TrySendError::Disconnected(()),
+        })
     }
 
     pub fn try_recv(&self) -> Result<WorkerReply, TryRecvError> {

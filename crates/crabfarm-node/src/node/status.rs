@@ -98,7 +98,10 @@ impl Node {
             cache_max_gb: Some(settings.cache_max_gb),
             cache_entries_max_gb: Some(settings.cache_entries_max_gb),
             cache_max_age_days: Some(settings.cache_max_age_days),
-            remote_build: Some(settings.remote_build),
+            // Remote Build hosting was retired in milestone 1. Keep the
+            // status key for older clients, but never advertise a capability
+            // that the listener will admit.
+            remote_build: Some(false),
         }
         .append_counters(&mut v);
         crabfarm_protocol::status::Capabilities {

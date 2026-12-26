@@ -15,31 +15,25 @@ struct PreparationContext {
     data_dir: PathBuf,
     dependencies: Arc<std::sync::Mutex<crate::depgraph::DepGraph>>,
     hashes: Arc<std::sync::Mutex<inputs::HashCache>>,
-    link_compiler: Option<crate::toolchain::Installed>,
 }
 
 struct PreparationPolicy {
     extra_inputs: Vec<crate::config::ExtraInputs>,
     local_only: Vec<String>,
     sensitive: Vec<String>,
-    remote_linking: bool,
 }
 
 impl PreparationContext {
-    fn from_node(node: &Node, spec: &JobSpec) -> Self {
+    fn from_node(node: &Node) -> Self {
         Self {
             policy: PreparationPolicy {
                 extra_inputs: node.cfg.extra_inputs.clone(),
                 local_only: node.cfg.local_only.clone(),
                 sensitive: node.cfg.sensitive.clone(),
-                remote_linking: node.cfg.remote_linking,
             },
             data_dir: node.data_dir.clone(),
             dependencies: node.depgraph.clone(),
             hashes: node.hashes.clone(),
-            link_compiler: spec
-                .link_profile
-                .and_then(|_| node.toolchains.installed_for(&spec.toolchain, &spec.target)),
         }
     }
 }
@@ -71,7 +65,6 @@ pub(super) fn covers_input(spec: &JobSpec, input: &ClientPath) -> bool {
 struct Built {
     inputs: Vec<InputFile>,
     files: HashMap<BlobHash, PathBuf>,
-    has_proc_macro: bool,
     macros: Vec<BlobHash>,
     has_declared: bool,
 }
@@ -210,42 +203,17 @@ fn build_inputs(
     info: &SubmitInfo,
     policy: crate::config::ProcMacroPolicy,
 ) -> Result<Built, PrepError> {
-    if let Some(expected) = spec.link_profile {
-        if !context.policy.remote_linking
-            || !info.link_libs.is_empty()
-            || info
-                .search_dirs
-                .iter()
-                .any(|(kind, _)| kind != "dependency")
-            || !spec.no_retain
-        {
-            return Err(PrepError::Local(LocalReason::Linking));
-        }
-        let installed = context
-            .link_compiler
-            .as_ref()
-            .ok_or(PrepError::Local(LocalReason::Linking))?;
-        let profile = crabfarm_compiler::msvc_linking::discover(&installed.rustc)
-            .map_err(|_| PrepError::Local(LocalReason::Linking))?;
-        if profile.fingerprint != expected {
-            return Err(PrepError::Local(LocalReason::Linking));
-        }
+    if spec.link_profile.is_some() {
+        return Err(PrepError::Local(LocalReason::Linking));
     }
     // Use the same verified closure for strict policy and for shipping inputs.
     // Unknown or changed dependencies cannot enter the cache or go remote.
-    let need_rlib = spec.link_profile.is_some() || is_proc_macro_crate(spec);
+    let need_rlib = is_proc_macro_crate(spec);
     let dependencies = lock(&context.dependencies).snapshot_for_and_touch(&info.externs, need_rlib);
     let closure = dependencies
         .closure_for(&info.externs, need_rlib)
         .map_err(PrepError::UnknownDep)?;
     let has_proc_macro = closure.iter().any(is_proc_macro_lib);
-    if spec.link_profile.is_some()
-        && closure
-            .iter()
-            .any(|path| !crabfarm_compiler::msvc_linking::is_rust_dependency(path))
-    {
-        return Err(PrepError::Local(LocalReason::Linking));
-    }
     if has_proc_macro && policy == crate::config::ProcMacroPolicy::Strict {
         return Err(PrepError::StrictProcMacro);
     }
@@ -376,7 +344,6 @@ fn build_inputs(
     Ok(Built {
         inputs: inputs_out,
         files,
-        has_proc_macro,
         macros,
         has_declared: !declared.is_empty(),
     })
@@ -409,7 +376,7 @@ impl Node {
             .acquire()
             .await
             .map_err(|_| PrepError::Local(LocalReason::NotEligible))?;
-        let context = PreparationContext::from_node(self, &spec);
+        let context = PreparationContext::from_node(self);
         let spec_for_build = spec.clone();
         let info_for_build = SubmitInfo {
             repo_name: None,
@@ -427,7 +394,17 @@ impl Node {
         self.time_since("prepare", started);
         let built = built.map_err(|_| PrepError::Local(LocalReason::NotEligible))??;
 
-        spec.needs_host |= built.has_proc_macro;
+        // A consumer that loads a proc-macro DLL must execute on an equivalent
+        // host. Keep this admission constraint separate from result caching:
+        // same-host peers remain eligible, while foreign peers are refused.
+        spec.needs_host |= built
+            .inputs
+            .iter()
+            .any(|input| is_proc_macro_lib(&input.path));
+
+        // The wrapper/classifier keeps proc-macro crate compilation on the
+        // checkout host. Consumers remain eligible when the peer is otherwise
+        // equivalent; strict policy is enforced by build_inputs above.
         spec.shared_cache = !spec.cache_paths.is_empty()
             && !built.has_declared
             && !spec.needs_host

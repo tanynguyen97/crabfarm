@@ -3,7 +3,6 @@ use super::dialogs::{heading, note};
 use super::view::{buttons, display_path, relative_time};
 use super::{AccentChoice, Action, Block, Dashboard, Input, SettingsSection, ThemeChoice};
 use crate::state::Confirmation;
-use crabfarm::config::Config;
 use crabfarm::settings::CacheSettings;
 
 #[derive(Default)]
@@ -17,84 +16,6 @@ pub(super) struct CacheDraft {
 }
 
 impl Dashboard {
-    pub(super) fn remote_build_settings_changes(&self, saved: &Config) -> Option<bool> {
-        self.remote_build_settings
-            .filter(|&host| host != saved.remote_build)
-    }
-
-    fn unconfirmed_remote_build(snapshot: &crate::backend::Snapshot) -> bool {
-        if let Some(local) = &snapshot.local {
-            let active = crabfarm::status::ReportedSettings::from_status(local, &snapshot.counters);
-            active.remote_build != Some(snapshot.settings.remote_build)
-        } else {
-            snapshot.running
-        }
-    }
-
-    pub(super) fn remote_build_settings_to_apply(&self) -> Option<bool> {
-        let snapshot = self.state.snapshot.as_ref()?;
-        self.remote_build_settings_changes(&snapshot.settings)
-            .or_else(|| {
-                Self::unconfirmed_remote_build(snapshot).then_some(snapshot.settings.remote_build)
-            })
-    }
-
-    fn compose_remote_build_settings(
-        &self,
-        blocks: &mut Vec<Block>,
-        snapshot: &crate::backend::Snapshot,
-    ) {
-        let saved = &snapshot.settings;
-        heading(blocks, "Remote Build hosting");
-        note(
-            blocks,
-            "Applies to this machine only. Active builds continue.",
-        );
-        note(
-            blocks,
-            "Trust every farm member: their builds can run arbitrary code as the node’s OS account.",
-        );
-        if let Some(local) = &snapshot.local {
-            let reported =
-                crabfarm::status::ReportedSettings::from_status(local, &snapshot.counters);
-            let flag = match reported.remote_build {
-                Some(true) => "on",
-                Some(false) => "off",
-                None => "unknown",
-            };
-            note(blocks, format!("Active hosting: {flag}"));
-            note(blocks, "Apply updates the running node now.");
-        } else if !snapshot.running {
-            note(
-                blocks,
-                "Node stopped. The saved setting takes effect on next start.",
-            );
-        }
-        let host = self.remote_build_settings.unwrap_or(saved.remote_build);
-        let enabled = !self.state.busy;
-        blocks.push(Block::CheckboxWithTooltip {
-            label: "Host Remote Builds",
-            checked: host,
-            action: Action::HostRemoteBuild(!host),
-            enabled,
-            tooltip: "Accept whole Cargo builds (remote_build), including retention, crates.io downloads and worker delegation when client approval and coordinator requirements allow. Turning off refuses new builds and cleans up idle retained workspaces.",
-        });
-        buttons(
-            blocks,
-            vec![(
-                "Apply",
-                Action::ApplyRemoteBuildSettings,
-                enabled && self.remote_build_settings_to_apply().is_some(),
-            )],
-        );
-        if Self::unconfirmed_remote_build(snapshot) {
-            note(
-                blocks,
-                "The running node has not confirmed this setting yet. Update the app and node, then retry Apply.",
-            );
-        }
-    }
-
     pub(super) fn cache_settings_values(&self) -> Option<CacheSettings> {
         let saved = &self.state.snapshot.as_ref()?.settings;
         let settings = CacheSettings {
@@ -367,7 +288,7 @@ impl Dashboard {
             );
             note(
                 b,
-                "Place eligible rustc jobs, not whole Cargo commands. Choose Cargo routes and Remote Build coordinators under Repositories.",
+                "Place eligible rustc jobs, not whole Cargo commands. Choose wrapper Cargo routes under Repositories.",
             );
             use crabfarm::config::BuildMode;
             b.push(Block::ButtonsWithTooltip(
@@ -412,7 +333,10 @@ impl Dashboard {
                 ],
                 "Sandbox permits remote proc-macro consumers, but optional external file reads may escape input tracking. Strict keeps these consumers local and bypasses crabfarm result reuse, reducing remote coverage. Selecting a policy saves it and applies it to new jobs. Active jobs keep their input policy. A stopped node uses it on next start. Cargo freshness and the inner compiler cache still apply.",
             ));
-            self.compose_remote_build_settings(b, snapshot);
+            note(
+                b,
+                "Whole-project Remote Build hosting is retired. Cargo orchestration and linking stay on this machine; eligible compiler steps may use wrapper routing.",
+            );
         } else {
             note(
                 b,

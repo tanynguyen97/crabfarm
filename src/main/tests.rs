@@ -15,7 +15,9 @@ fn explicit_remote_is_a_separate_command() {
         .is_ok()
     );
     assert!(Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "test"]).is_ok());
-    assert!(Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "run"]).is_err());
+    // Even an old or unknown action must reach the retirement message.
+    let legacy = Cli::try_parse_from(["crabfarm", "remote", "--peer", "worker", "run"]).unwrap();
+    assert!(matches!(legacy.cmd, Cmd::Remote { .. }));
 }
 
 #[test]
@@ -129,7 +131,6 @@ fn management_commands_are_discoverable_and_validate_arguments() {
         "cache relocate ./cache --empty --migrate",
         "cache relocate ./cache",
         "settings capacity --slots 4",
-        "settings remote-build",
         "doctor --fix --maintain",
     ] {
         assert!(

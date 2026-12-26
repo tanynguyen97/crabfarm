@@ -55,10 +55,13 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     let cargo = crabfarm::route::real_cargo(&home).unwrap();
     let shim = dir.join(if cfg!(windows) { "cargo.exe" } else { "cargo" });
     std::fs::copy(cli, &shim).unwrap();
-    let install = |remote_build: bool| {
+    let install = |remote_build: bool, blocks_legacy_remote: bool| {
         let mut metadata = serde_json::json!({"cargo": cargo, "crabfarm": cli, "home": home});
         if remote_build {
             metadata["remote_build"] = true.into();
+        }
+        if blocks_legacy_remote {
+            metadata["blocks_legacy_remote"] = true.into();
         }
         crabfarm::secfile::write_private(
             &dir.join("install.json"),
@@ -66,7 +69,7 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
         )
         .unwrap();
     };
-    install(false);
+    install(false, false);
     crabfarm::route::set_enabled(&home, &root, true).unwrap();
     let routed = output(
         Command::new(&shim)
@@ -90,10 +93,7 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
             .env("CRABFARM_HOME", &home)
             .args(["route", "remote", "--peer", "builder"]),
     );
-    assert!(
-        !stale.status.success(),
-        "legacy install metadata must not permit activation"
-    );
+    assert!(!stale.status.success());
     assert!(crabfarm::route::status(&home, &root).coordinator.is_none());
     let bypass = output(
         Command::new(&shim)
@@ -103,32 +103,63 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     );
     assert!(bypass.status.success());
     assert!(!String::from_utf8_lossy(&bypass.stderr).contains("node is not running"));
-    crabfarm::route::set_enabled(&home, &root, false).unwrap();
-    let disabled = output(
-        Command::new(&shim)
-            .current_dir(&root)
-            .args(["test", "--help"]),
-    );
-    assert!(disabled.status.success());
-    assert!(!String::from_utf8_lossy(&disabled.stderr).contains("node is not running"));
     let invalid = output(
         Command::new(&shim)
             .current_dir(&root)
             .arg("not-a-cargo-command"),
     );
     assert!(!invalid.status.success(), "Cargo errors must propagate");
-    install(true);
-    let remote = output(
-        Command::new(cli)
-            .current_dir(&root)
-            .env("CRABFARM_HOME", &home)
-            .args(["route", "remote", "--peer", "builder"]),
+    install(true, false);
+    let common = crabfarm::route::common_dir(&root).unwrap();
+    let registration_dir = home.join("cargo-route-repos");
+    let key = common.to_string_lossy();
+    let key = if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.into_owned()
+    };
+    let file = registration_dir.join(format!("{}.json", blake3::hash(key.as_bytes()).to_hex()));
+    let legacy =
+        serde_json::to_vec(&serde_json::json!({"common": common, "peer": "builder"})).unwrap();
+    std::fs::write(&file, &legacy).unwrap();
+    let refused = output(Command::new(&shim).current_dir(&root).args(["test"]));
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Remote Build refused"));
+    assert_eq!(std::fs::read(&file).unwrap(), legacy);
+    assert_eq!(
+        crabfarm::route::status(&home, &root).coordinator.as_deref(),
+        Some("builder")
     );
+    let cli_route = |args: &[&str]| {
+        output(
+            Command::new(cli)
+                .current_dir(&root)
+                .env("CRABFARM_HOME", &home)
+                .arg("route")
+                .args(args),
+        )
+    };
+    let retired = cli_route(&["remote", "--peer", "different"]);
+    assert!(!retired.status.success());
+    assert!(String::from_utf8_lossy(&retired.stderr).contains("route migrate"));
+    let preview = cli_route(&["migrate"]);
+    assert!(preview.status.success());
+    let preview = String::from_utf8_lossy(&preview.stdout);
     assert!(
-        remote.status.success(),
-        "{}",
-        String::from_utf8_lossy(&remote.stderr)
+        preview.contains("builder")
+            && preview.contains("run locally")
+            && preview.contains("route install")
     );
+    let blocked = cli_route(&["migrate", "--yes"]);
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("route install"));
+    for command in ["enable", "disable", "test"] {
+        assert!(!cli_route(&[command]).status.success());
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), legacy);
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&cli_route(&["list", "--json"]).stdout).unwrap();
+    assert_eq!(inventory[0]["route_kind"], "legacy_remote");
     for args in [
         &["run"][..],
         &["fmt"],
@@ -140,9 +171,7 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
         let refused = output(Command::new(&shim).current_dir(&root).args(args));
         let reason = String::from_utf8_lossy(&refused.stderr);
         assert!(
-            !refused.status.success()
-                && reason.contains("builder")
-                && refused.status.code() == Some(1),
+            !refused.status.success() && refused.status.code() == Some(1),
             "{reason}"
         );
         // A rejected invocation names its fuller reason (unsupported options,
@@ -176,9 +205,33 @@ fn dispatcher_routes_help_and_preserves_passthrough_without_recursion() {
     );
     assert!(bypass.status.success());
     assert!(!String::from_utf8_lossy(&bypass.stderr).contains("Remote Build"));
-    install(false);
     let stale = crabfarm::route::status(&home, &root);
     assert_eq!(stale.coordinator.as_deref(), Some("builder"));
     assert!(!stale.remote_capable);
-    assert!(stale.summary().contains("outdated"));
+    assert!(!crabfarm::route::dispatcher_blocks_legacy(&home));
+    install(true, true);
+    let original_manifest = std::fs::read(root.join("Cargo.toml")).unwrap();
+    let migrated = cli_route(&["migrate", "--yes"]);
+    assert!(
+        migrated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&migrated.stderr)
+    );
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        serde_json::to_vec(&common).unwrap()
+    );
+    assert_eq!(
+        std::fs::read(root.join("Cargo.toml")).unwrap(),
+        original_manifest
+    );
+    assert!(!root.join("Cargo.lock").exists());
+    assert!(!cli_route(&["migrate", "--yes"]).status.success());
+    let routed = output(
+        Command::new(&shim)
+            .current_dir(&root)
+            .args(["test", "--help"]),
+    );
+    assert!(routed.status.success());
+    assert!(String::from_utf8_lossy(&routed.stderr).contains("node is not running"));
 }

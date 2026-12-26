@@ -134,20 +134,23 @@ repository in the **Repository** section; enabled registration stays visible in
 green. Dispatcher install/remove actions are in **Cargo dispatcher** above Repository. The alternative wrapper
 commands and Cargo configuration options are in the [CLI reference](#cli-reference).
 
-**Remote Build** is a separate repository Cargo route, not a build placement mode
-like **Prefer remote**. On the Windows x64 MSVC machine that will host builds,
-open **Settings > Builds > Remote Build hosting**, enable **Host Remote Builds**,
-and click **Apply**. Changes apply live on a running node. Enable hosting only
-for trusted farm members: their builds can run code as the node's OS account.
-The same switch permits retained workspaces, crates.io downloads and worker
-delegation when the client's workspace approval and coordinator prerequisites allow them.
-On the sending machine, open **Repositories** and click **Remote Build…** beside
-the saved repository, or choose a folder. Pick a coordinator to check it automatically,
-then click **Apply Remote Build route** after the check succeeds. A
-refused check shows the coordinator's reason. The route applies to all linked worktrees on this machine, but each
-needs its own workspace approval before it can build. If the coordinator fails,
-the command fails instead of rebuilding locally. See the
-[Remote Build requirements and approval example](DESIGN.md#explicit-remote-build-windows-x64-msvc-profile-1).
+**Remote Build** is retired. A repository saved with that route is refused before
+Cargo starts and is never silently retried locally. Refresh an older PATH
+dispatcher first, then preview and explicitly confirm migration:
+
+```powershell
+crabfarm route install
+crabfarm route migrate
+crabfarm route migrate --yes
+```
+
+Confirmation replaces the saved route with wrapper routing for the repository's
+current and future linked worktrees. It does not edit project files or start a
+build. `crabfarm route uninstall` refuses while any legacy route remains. Use
+`CRABFARM_ROUTE=off` only as an explicit per-process routing bypass. The former
+Remote Build design and validation records remain available in
+[REMOTE-BUILD-HISTORY.md](REMOTE-BUILD-HISTORY.md), [REMOTE-BUILD.md](REMOTE-BUILD.md),
+and [MSVC-MACHINES.md](MSVC-MACHINES.md).
 
 ## 7. Work repositories
 
@@ -180,10 +183,13 @@ including local fallback reasons. **Machines** shows connection health and
 capacity; **Test this → remote** runs a tiny actual remote Rust compile to check
 the connection without building a project.
 
-Some work is expected to remain local: most linking, build scripts and incremental
-workspace compilation. Remote linking is opt-in and currently limited to
-Windows x64 MSVC binaries and test harnesses with recorded ordinary Rust dependencies and the verified
-linking profile (see [DESIGN section 5](DESIGN.md#5-classifying-a-rustc-invocation-wrapper)).
+Some work is expected to remain local: native linking (including the final test
+harness link), build scripts and incremental workspace compilation. Eligible
+library and metadata-only compiler steps may still use the farm. The proc-macro
+crate itself always compiles on the checkout host. Consumer crates may use the
+farm only when their eligibility and active policy permit it; Strict keeps consumers
+with a proc-macro dependency local. Ordinary libraries without that dependency
+remain eligible under the normal rules.
 Remote failures trigger a local retry rather than using an uncertain result. Repeated failures or missing peers warrant setup checks
 (step 9).
 
@@ -241,7 +247,7 @@ Run Doctor inside the affected project to include project checks.
 - **Everything runs locally (`NoPeer`)**: check that both nodes are running, the firewall (step 4) and the peer addresses (step 5).
 - **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
 - **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.
-- **Version mismatch**: protocol 19 nodes can work with peer protocols 12–17 for ordinary jobs; features requiring a newer execution contract fall back locally. An error like `peer speaks protocol 11, this node speaks 19` means the peer is outside the supported range. Update that machine and restart its node. Local wrappers and their node, and both Remote Build endpoints, still need matching protocols.
+- **Version mismatch**: protocol 19 nodes can work with peer protocols 12–17 for ordinary jobs; features requiring a newer execution contract fall back locally. An error like `peer speaks protocol 11, this node speaks 19` means the peer is outside the supported range. Update that machine and restart its node. Local wrappers and their node need matching behavior; retired Remote Build endpoints are not a current workflow.
 - **`link.exe` not found on macOS**: the final Windows-target link runs on the Mac that submitted the build. Follow the [cargo-xwin setup](MACOS.md#link-windows-msvc-output-on-apple-silicon), including both Homebrew `llvm` and `lld`, or submit the build on Windows.
 - **The log**: `%APPDATA%\tanynguyen97\crabfarm\data\logs\node.log` records crate names, sizes and timings, never job contents or environment values.
 
@@ -415,8 +421,6 @@ crabfarm status --json
 crabfarm activity --search my-crate --destination remote --limit 20 --json
 crabfarm machines list
 crabfarm machines test worker --reverse
-crabfarm machines test-remote-build worker
-crabfarm machines check-coordinator worker --path .
 crabfarm farm addresses # candidate invite addresses; does not issue a code
 crabfarm node --start   # request a background start; check status for readiness
 crabfarm node --restart # interrupts active node work; does not change autostart
@@ -424,7 +428,8 @@ crabfarm node --stop
 ```
 
 Use names from `machines list` or use a full node ID if names are duplicated.
-The Remote Build sample and admission checks require Windows x64 MSVC.
+The former Remote Build sample and coordinator admission checks are historical;
+they are not part of the assist-only workflow.
 
 ```powershell
 crabfarm settings show --json

@@ -60,9 +60,76 @@ fn settings_round_trip_distinguishes_saved_from_active_and_validates_before_writ
     let json: Value =
         serde_json::from_slice(&success(cli(home, &["settings", "show", "--json"]))).unwrap();
     assert_eq!(json["saved"]["build_mode"], "prefer_local");
-    assert_eq!(json["saved"]["remote_build"], false);
+    assert!(json["saved"].get("remote_build").is_none());
     assert!(json["active"].is_null());
     assert!(!cli(home, &["activity", "--json"]).status.success());
+}
+
+#[test]
+fn retired_commands_refuse_without_creating_or_editing_home() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let commands: &[(&[&str], &str)] = &[
+        (&["remote"], "crabfarm cargo build"),
+        (
+            &["remote", "--peer", "old", "build", "--release"],
+            "crabfarm cargo",
+        ),
+        (
+            &["remote", "--peer", "old", "cancel", "123"],
+            "crabfarm cargo",
+        ),
+        (&["settings", "remote-build", "on"], "config.toml"),
+        (&["settings", "remote-build", "off"], "config.toml"),
+        (
+            &["machines", "test-remote-build", "old"],
+            "crabfarm machines test",
+        ),
+        (
+            &["machines", "check-coordinator", "old", "--path", "missing"],
+            "crabfarm machines test",
+        ),
+    ];
+    let assert_refused = |args, guidance| {
+        let output = cli(&home, args);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {error}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            error.contains("retired") && error.contains(guidance),
+            "{args:?}: {error}"
+        );
+    };
+    for &(args, guidance) in commands {
+        assert_refused(args, guidance);
+        assert!(!home.exists());
+    }
+    std::fs::create_dir(&home).unwrap();
+    let path = home.join("config.toml");
+    let text = "# legacy config\nremote_build = true\n";
+    std::fs::write(&path, text).unwrap();
+    for &(args, guidance) in commands {
+        assert_refused(args, guidance);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn settings_show_reports_ignored_legacy_keys_without_rewriting() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let text = "# preserve me\nremote_build = true\nremote_linking = true\nslots = 3\n[future]\nremote_build = true\n";
+    std::fs::write(&path, text).unwrap();
+    let output = cli(home.path(), &["settings", "show", "--json"]);
+    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+    let json: Value = serde_json::from_slice(&success(output)).unwrap();
+    assert_eq!(json["saved"]["slots"], 3);
+    assert!(json["saved"].get("remote_build").is_none());
+    assert!(error.contains("remote_build"), "{error}");
+    assert!(error.contains("remote_linking"), "{error}");
+    assert!(error.contains("remove"), "{error}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
 }
 
 #[test]

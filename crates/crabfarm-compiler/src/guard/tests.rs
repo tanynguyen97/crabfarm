@@ -585,12 +585,9 @@ fn link_args_are_judged_by_what_gets_linked() {
     };
     // A library is not linked: nothing to check.
     assert_eq!(va(&with("rlib", "link-arg=-Wl,-rpath,/opt/lib")), Ok(()));
-    // A proc macro from the same host, without a path.
-    assert_eq!(va(&with("proc-macro", "link-arg=-fuse-ld=lld")), Ok(()));
-    assert_eq!(
-        va(&with("proc-macro", "link-args=-Wl,--as-needed -pthread")),
-        Ok(())
-    );
+    // Proc-macro linking is host-only, including for a same-host legacy peer.
+    assert!(va(&with("proc-macro", "link-arg=-fuse-ld=lld")).is_err());
+    assert!(va(&with("proc-macro", "link-args=-Wl,--as-needed -pthread")).is_err());
     // With a path (either separator), whatever it names.
     for bad in [
         "link-arg=-Wl,-rpath,/opt/lib",
@@ -822,7 +819,9 @@ fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_po
         case_insensitive: true,
         accept_build_env: true,
     };
-    validate_spec(&job, &policy).unwrap();
+    // The old profile is no longer admitted, even when it is otherwise a
+    // fully valid same-host controlled link.
+    assert!(validate_spec(&job, &policy).is_err());
     let mut proc_macro = job.clone();
     proc_macro.inputs.push(crate::proto::InputFile {
         path: cp(r"C:\w\macro.dll"),
@@ -849,6 +848,31 @@ fn executable_jobs_require_a_profile_and_cannot_relax_retention_host_or_cache_po
     let mut metadata = job;
     metadata.args = good();
     assert!(validate_spec(&metadata, &policy).is_err());
+}
+
+#[test]
+fn legacy_same_host_proc_macro_without_profile_is_rejected() {
+    let mut job = spec(vec![], &[]);
+    job.toolchain.host = crate::msvc_linking::TARGET.into();
+    job.target = job.toolchain.host.clone();
+    job.args = vec![
+        p("--crate-name=legacy_macro"),
+        p("--crate-type=proc-macro"),
+        p("--emit=dep-info,link"),
+        p("--out-dir"),
+        Arg::Path(job.out_dir.clone()),
+        p(&format!("--target={}", job.target)),
+        Arg::Path(cp(r"C:\w\macro.rs")),
+    ];
+    job.link_profile = None;
+    let policy = Policy {
+        peer_host: crate::msvc_linking::TARGET,
+        accept_env: &[],
+        node_has: &|_| false,
+        case_insensitive: true,
+        accept_build_env: true,
+    };
+    assert!(validate_spec(&job, &policy).is_err());
 }
 
 #[test]

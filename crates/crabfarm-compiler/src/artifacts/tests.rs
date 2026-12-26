@@ -98,8 +98,7 @@ fn executable_plan_bounds_and_exact_announcements() {
 
 #[test]
 fn executable_job_plan_rejects_input_collisions_and_output_directory_disagreement() {
-    use crate::proto::{BlobHash, ClientPath, InputFile, JobId, JobSpec, PathStyle, ToolchainId};
-    let path = |value| ClientPath::parse(PathStyle::Windows, value).unwrap();
+    use crate::proto::PathStyle;
     let args: Vec<String> = "--crate-name app src/main.rs --crate-type bin --emit=dep-info,link --out-dir C:/out -Clinker=C:/rust/bin/rust-lld.exe -Cdebuginfo=0 -Clink-arg=/Brepro -Clink-arg=/DEBUG:NONE"
         .split_whitespace().map(str::to_owned).collect();
     let candidate = crate::rustc_args::classify_typed(
@@ -110,49 +109,8 @@ fn executable_job_plan_rejects_input_collisions_and_output_directory_disagreemen
             style: PathStyle::Windows,
             strip_incremental: false,
         },
-    )
-    .unwrap();
-    let mut spec = JobSpec {
-        job_id: JobId([0; 16]),
-        toolchain: ToolchainId {
-            release: String::new(),
-            commit_hash: String::new(),
-            commit_date: String::new(),
-            host: crate::msvc_linking::TARGET.into(),
-        },
-        target: crate::msvc_linking::TARGET.into(),
-        args: candidate.args,
-        cwd: path(r"C:\src"),
-        env: vec![],
-        extra_env: vec![],
-        build_env: vec![],
-        inputs: vec![],
-        dirs: vec![],
-        out_dir: path(r"C:\out"),
-        crate_name: "app".into(),
-        no_retain: true,
-        needs_host: true,
-        cache_paths: vec![],
-        shared_cache: false,
-        link_profile: Some(BlobHash([0; 32])),
-    };
-    assert!(ExactOutputContract::for_job(&spec).unwrap().is_some());
-    for collision in [
-        r"C:\OUT\APP.EXE",
-        r"C:\out\app.d",
-        r"C:\out\app.exe\input.rlib",
-    ] {
-        spec.inputs = vec![InputFile {
-            path: path(collision),
-            hash: BlobHash([0; 32]),
-            size: 1,
-            executable: false,
-        }];
-        assert!(ExactOutputContract::for_job(&spec).is_err(), "{collision}");
-    }
-    spec.inputs.clear();
-    spec.out_dir = path(r"C:\other");
-    assert!(ExactOutputContract::for_job(&spec).is_err());
-    spec.link_profile = None;
-    assert!(ExactOutputContract::for_job(&spec).unwrap().is_none());
+    );
+    // Native executable invocations are host-only and no longer produce a
+    // remote artifact contract.
+    assert!(candidate.is_err());
 }

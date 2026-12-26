@@ -155,7 +155,7 @@ pub fn test(home: &Path, path: &Path, cli: &Path, demo: bool) -> anyhow::Result<
     let route = crate::route::status(home, path);
     anyhow::ensure!(
         route.coordinator.is_none(),
-        "repository probes are wrapper-only; use ordinary `cargo check` to verify Remote Build"
+        "repository probes are wrapper-only; migrate the retired route first, then use `crabfarm route test`"
     );
     anyhow::ensure!(
         route.registered && route.common_dir.is_some(),

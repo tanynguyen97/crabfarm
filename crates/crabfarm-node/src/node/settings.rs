@@ -18,14 +18,6 @@ pub(crate) struct RuntimeSettings {
     pub cache_max_gb: u64,
     pub cache_entries_max_gb: u64,
     pub cache_max_age_days: u64,
-    pub remote_build: bool,
-}
-
-impl RuntimeSettings {
-    /// Hosting admits two complete builds, independent of compiler slots.
-    pub(crate) fn remote_build_slots(&self) -> u32 {
-        if self.remote_build { 2 } else { 0 }
-    }
 }
 
 impl From<&Config> for RuntimeSettings {
@@ -45,17 +37,14 @@ impl From<&Config> for RuntimeSettings {
             cache_max_gb: config.cache_max_gb,
             cache_entries_max_gb: config.cache_entries_max_gb,
             cache_max_age_days: config.cache_max_age_days,
-            remote_build: config.remote_build,
         }
     }
 }
 
 pub(super) fn load_node_config(dir: &std::path::Path) -> anyhow::Result<Config> {
-    let config = Config::load(dir)?;
-    if Config::remove_legacy_remote_build_flags(dir).is_err() {
-        // A read-only config is still usable; obsolete keys have no effect.
-        // Do not print parse errors, which can contain config contents.
-        tracing::warn!("could not remove obsolete Remote Build flags from config.toml");
+    let (config, retired) = Config::load_with_retired_settings(dir)?;
+    if !retired.is_empty() {
+        tracing::warn!("{}", crate::config::retired_settings_guidance(&retired));
     }
     Ok(config)
 }
@@ -63,17 +52,6 @@ pub(super) fn load_node_config(dir: &std::path::Path) -> anyhow::Result<Config> 
 impl Node {
     pub(crate) fn settings(&self) -> RuntimeSettings {
         *lock(&self.live_settings)
-    }
-
-    pub(crate) fn try_reserve_remote_build(&self) -> anyhow::Result<Option<super::CapacityPermit>> {
-        // Use the same lock order as reload: the hosting decision and slot
-        // limit must come from the same published configuration.
-        let live = lock(&self.live_settings);
-        anyhow::ensure!(
-            live.remote_build,
-            "hosting disabled: on the coordinator, enable Settings > Builds > Host Remote Builds and Apply (remote_build = true), or choose another peer"
-        );
-        Ok(self.remote_build_sem.try_acquire())
     }
 
     pub(crate) fn reload_settings(&self) -> anyhow::Result<()> {
@@ -101,15 +79,12 @@ impl Node {
             || live.cache_worktrees != saved.cache_worktrees
             || live.cache_entries_max_gb != saved.cache_entries_max_gb
             || live.cache_max_age_days != saved.cache_max_age_days
-            || live.retain_blobs != saved.retain_blobs
-            || live.remote_build != saved.remote_build;
+            || live.retain_blobs != saved.retain_blobs;
         if let Some(cache) = opened {
             *self.ccache.write().unwrap_or_else(|e| e.into_inner()) = Some(cache);
         }
         *live = saved;
-        let remote_build_slots = saved.remote_build_slots();
         self.local_sem.resize(saved.local_slots);
-        self.remote_build_sem.resize(remote_build_slots);
         drop(live);
         if cache_changed {
             self.cache_maintenance.notify_one();

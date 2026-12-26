@@ -34,14 +34,11 @@ mod logging;
 mod machine_tests;
 mod maintenance;
 mod peers;
-mod retained;
 mod runtime;
 mod settings;
-pub(crate) use capacity::CapacityPermit;
 pub(crate) use settings::RuntimeSettings;
 mod status;
 mod update_idle;
-pub(crate) use update_idle::Work;
 
 use admission::RateLimitedLog;
 pub use admission::{InboundLimits, InboundPermit};
@@ -154,12 +151,6 @@ pub struct Node {
     /// Limits concurrent input collection and hashing.
     pub prep_sem: Semaphore,
     pub(crate) machine_test_sem: Semaphore,
-    /// Ideal Remote Build admission capacity: retained hosts admit two complete
-    /// builds, everything else (including disabled hosting) has one gate that
-    /// refuses before taking a permit.
-    pub(crate) remote_build_sem: Arc<capacity::Capacity>,
-    workspace_leases: retained::Leases,
-    build_history: Mutex<std::collections::VecDeque<remote_build::Record>>,
     status_tx: watch::Sender<u64>,
     pub shutdown: CancellationToken,
     pub listen_addr: SocketAddr,
@@ -220,6 +211,5 @@ pub fn lan_ipv4s() -> Vec<std::net::Ipv4Addr> {
 
 pub use crabfarm_platform::node_lock::NodeLock;
 
-mod remote_build;
 #[cfg(test)]
 pub(crate) mod tests;
