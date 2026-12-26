@@ -141,6 +141,18 @@ impl Dashboard {
         if repository && !s.maintenance_message.is_empty() {
             note(b, &s.maintenance_message);
         }
+        if let Some(message) = s.startup_message {
+            note(b, message);
+            if let Some(Block::Text { success, .. }) = b.last_mut() {
+                *success = true;
+            }
+        }
+        if let Some(message) = s.user_path_message {
+            note(b, message);
+            if let Some(Block::Text { success, .. }) = b.last_mut() {
+                *success = true;
+            }
+        }
         if !s.checked {
             return;
         }
@@ -198,7 +210,14 @@ impl Dashboard {
         }
         if repository && let Some(route) = &self.state.routing {
             if !route.installed || (!route.on_path && cfg!(windows)) {
-                note(b, route.summary());
+                note(
+                    b,
+                    if route.coordinator.is_some() {
+                        "Wrapper routing unavailable. Refresh the Cargo dispatcher, then check with `crabfarm route status`."
+                    } else {
+                        route.summary()
+                    },
+                );
                 buttons(
                     b,
                     vec![(

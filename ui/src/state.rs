@@ -15,6 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 const CACHE_REFRESH: Duration = Duration::from_secs(15);
 const STATUS_NOTICE_DURATION: Duration = Duration::from_secs(8);
 const STATUS_ERROR_DURATION: Duration = Duration::from_secs(15);
+const CHECKS_NO_CHANGES: &str = "Checks complete. No changes made.";
 
 #[derive(Clone, Copy)]
 pub enum Dialog {
@@ -61,6 +62,8 @@ pub struct CheckReport {
     pub findings: Vec<crabfarm::doctor::Finding>,
     pub checked: bool,
     pub maintenance_message: String,
+    pub startup_message: Option<&'static str>,
+    pub user_path_message: Option<&'static str>,
 }
 
 impl CheckReport {
@@ -568,8 +571,14 @@ impl State {
                     self.routing = Some(status);
                 }
                 Ok(Reply::RouteMessage(message)) => {
+                    let had_repository_checks = self.repository_checks.checked;
                     self.reset_checks();
                     self.machine_checks = CheckReport::default();
+                    if had_repository_checks {
+                        self.repository_checks
+                            .maintenance_message
+                            .clone_from(&message);
+                    }
                     self.dispatcher_message.clone_from(&message);
                     self.set_message(message, now);
                     self.routing_pending = self.routing_repository.is_some();
@@ -641,13 +650,26 @@ impl State {
                     self.set_message("Local compile cache cleared.", now);
                 }
                 Ok(Reply::Message(message)) => self.set_message(message, now),
+                Ok(Reply::UserPathAligned(message)) => {
+                    for report in [&mut self.machine_checks, &mut self.repository_checks] {
+                        if report.findings.iter().any(|f| f.can_align_user_path) {
+                            report.user_path_message = Some(message);
+                            if report.maintenance_message == CHECKS_NO_CHANGES {
+                                report.maintenance_message = "Setup updated.".into();
+                            }
+                        }
+                    }
+                    self.set_message(message, now);
+                }
                 Ok(Reply::Diagnostics { findings, routing }) => {
                     report.findings = findings;
                     if repository_check {
                         self.routing = routing;
                     }
                     report.checked = true;
-                    report.maintenance_message = "Checks complete. No changes made.".into();
+                    report.startup_message = None;
+                    report.user_path_message = None;
+                    report.maintenance_message = CHECKS_NO_CHANGES.into();
                 }
                 Ok(Reply::Maintenance(result)) => {
                     report.findings = result.findings;
@@ -655,6 +677,8 @@ impl State {
                         self.routing = result.routing;
                     }
                     report.checked = true;
+                    report.startup_message = None;
+                    report.user_path_message = None;
                     if result.blocked {
                         report.maintenance_message = "Maintenance stopped · another Crabfarm install is on PATH · no changes made. See setup details.".into();
                         let message = report.maintenance_message.clone();
@@ -694,9 +718,18 @@ impl State {
                         snapshot.autostart = Ok(enabled);
                     }
                     for report in [&mut self.machine_checks, &mut self.repository_checks] {
+                        let before = report.findings.len();
                         report
                             .findings
                             .retain(|f| f.fix != Some(crabfarm::doctor::Fix::RepairAutostart));
+                        if report.findings.len() != before {
+                            report.startup_message = Some(
+                                "Startup repaired. The sign-in entry now points to this install.",
+                            );
+                            if report.maintenance_message == CHECKS_NO_CHANGES {
+                                report.maintenance_message = "Setup updated.".into();
+                            }
+                        }
                     }
                     self.set_message("Startup configuration updated.", now);
                     self.send(Request::Snapshot);

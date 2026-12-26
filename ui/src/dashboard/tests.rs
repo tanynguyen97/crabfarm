@@ -1174,6 +1174,195 @@ fn repository_check_offers_dispatcher_repair_for_missing_dispatcher() {
 }
 
 #[test]
+fn legacy_repository_check_hides_remote_build_copy_when_dispatcher_needs_repair() {
+    let (mut ui, _) = fixture();
+    let path = std::path::absolute("legacy-repository").unwrap();
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: path.clone(),
+        available: true,
+        enabled: true,
+        coordinator: Some("0123456789abcdef0123456789abcdef".into()),
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.state.tab = Tab::Repositories;
+    ui.expanded_repository = Some(path.clone());
+    ui.checked_row = Some(path);
+    ui.state.repository_checks.checked = true;
+    ui.state.routing = Some(crabfarm::route::Status {
+        coordinator: Some("0123456789abcdef0123456789abcdef".into()),
+        installed: false,
+        on_path: false,
+        ..Default::default()
+    });
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(
+        !text.contains("Remote Build"),
+        "retired Remote Build wording leaked into repository diagnostics: {text}"
+    );
+    assert!(text.contains("Wrapper routing unavailable"));
+    assert!(ui.blocks.iter().any(|block| matches!(
+        block,
+        Block::Buttons(actions)
+            if actions.iter().any(|(label, action, enabled)| *label == "Repair Cargo dispatcher…"
+                && matches!(action, Action::Confirm(Confirmation::RouteInstall(true)))
+                && *enabled)
+    )));
+}
+
+#[test]
+fn startup_repair_replaces_no_changes_made_and_keeps_inline_feedback() {
+    use crabfarm::doctor::{Finding, Fix, Level};
+    let (mut state, requests, replies) = State::for_test();
+    let mut old = snapshot();
+    old.autostart = Ok(false);
+    state.snapshot = Some(Box::new(old));
+    state.repository_checks.checked = true;
+    state.repository_checks.maintenance_message = "Checks complete. No changes made.".into();
+    state.repository_checks.findings = vec![Finding {
+        level: Level::Warn,
+        text: "Autostart starts a different crabfarm install than this one.".into(),
+        hint: None,
+        fix: Some(Fix::RepairAutostart),
+        can_align_user_path: false,
+    }];
+    assert!(state.try_send(Request::Startup(true)));
+    assert!(matches!(requests.try_recv(), Ok(Request::Startup(true))));
+    replies
+        .send(Ok(backend::Reply::StartupConfigured(true)))
+        .unwrap();
+    state.tick(false, false);
+    assert_ne!(
+        state.repository_checks.maintenance_message,
+        "Checks complete. No changes made."
+    );
+    let (mut ui, _) = fixture();
+    ui.state.repository_checks = state.repository_checks;
+    ui.state.tab = Tab::Repositories;
+    let path = std::path::absolute("repair-repo").unwrap();
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: path.clone(),
+        available: true,
+        enabled: true,
+        coordinator: None,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.expanded_repository = Some(path.clone());
+    ui.checked_row = Some(path);
+    ui.state.message.clear();
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(
+        text.contains("Startup repaired"),
+        "missing inline startup repair confirmation after status bar expires: {text}"
+    );
+}
+
+#[test]
+fn dispatcher_repair_from_repository_check_keeps_result_inline() {
+    let (mut ui, _) = fixture();
+    let path = std::path::absolute("dispatcher-repo").unwrap();
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: path.clone(),
+        available: true,
+        enabled: true,
+        coordinator: None,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.state.tab = Tab::Repositories;
+    ui.expanded_repository = Some(path.clone());
+    ui.checked_row = Some(path);
+    ui.state.repository_checks.checked = true;
+    ui.state.repository_checks.maintenance_message = "Checks complete. No changes made.".into();
+    let (mut state, requests, replies) = State::for_test();
+    state.repository_checks.checked = true;
+    assert!(state.try_send(Request::RouteInstall(true)));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RouteInstall(true))
+    ));
+    let message = "Cargo dispatcher installed at the front of user PATH.";
+    replies
+        .send(Ok(backend::Reply::RouteMessage(message.into())))
+        .unwrap();
+    state.tick(false, false);
+    ui.state.repository_checks = state.repository_checks;
+    ui.state.message.clear();
+    ui.rebuild();
+    assert!(
+        page_text(&ui).contains(message),
+        "repository check lost dispatcher repair result inline: {}",
+        page_text(&ui)
+    );
+}
+
+#[test]
+fn user_path_and_startup_repairs_both_keep_inline_feedback() {
+    use crabfarm::doctor::{Finding, Fix, Level};
+    let (mut state, requests, replies) = State::for_test();
+    let mut old = snapshot();
+    old.autostart = Ok(false);
+    state.snapshot = Some(Box::new(old));
+    state.machine_checks.checked = true;
+    state.machine_checks.maintenance_message = "Checks complete. No changes made.".into();
+    state.machine_checks.findings = vec![
+        Finding {
+            level: Level::Warn,
+            text: "Autostart starts a different crabfarm install than this one.".into(),
+            hint: None,
+            fix: Some(Fix::RepairAutostart),
+            can_align_user_path: false,
+        },
+        Finding {
+            level: Level::Warn,
+            text: "The `crabfarm` on PATH is another install.".into(),
+            hint: None,
+            fix: None,
+            can_align_user_path: true,
+        },
+    ];
+    assert!(state.try_send(Request::Startup(true)));
+    assert!(matches!(requests.try_recv(), Ok(Request::Startup(true))));
+    replies
+        .send(Ok(backend::Reply::StartupConfigured(true)))
+        .unwrap();
+    state.tick(false, false);
+    assert!(matches!(requests.try_recv(), Ok(Request::Snapshot)));
+    replies
+        .send(Ok(backend::Reply::Snapshot(Box::new(snapshot()))))
+        .unwrap();
+    state.tick(false, false);
+
+    assert!(state.try_send(Request::AlignUserPath));
+    assert!(matches!(requests.try_recv(), Ok(Request::AlignUserPath)));
+    let path_message = "User PATH updated. Reopen Crabfarm from Explorer and run Check only again. System PATH entries can still take precedence.";
+    replies
+        .send(Ok(backend::Reply::UserPathAligned(path_message)))
+        .unwrap();
+    state.tick(false, false);
+
+    assert_eq!(state.machine_checks.maintenance_message, "Setup updated.");
+    let (mut ui, _) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::MachineSetup;
+    ui.state.machine_checks = state.machine_checks;
+    ui.state.message.clear();
+    ui.rebuild();
+    let text = page_text(&ui);
+    assert!(
+        text.contains("Startup repaired"),
+        "startup confirmation missing when both repairs run: {text}"
+    );
+    assert!(
+        text.contains(path_message),
+        "user PATH confirmation missing after status bar expires: {text}"
+    );
+}
+
+#[test]
 fn maintenance_queues_one_operation_and_checks_use_the_selected_repository() {
     let (mut ui, requests) = fixture();
     ui.project = "O:/trusted-repository".into();

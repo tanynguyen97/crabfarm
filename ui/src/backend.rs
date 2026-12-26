@@ -170,6 +170,7 @@ pub enum Reply {
     Maintenance(doctor::Maintenance),
     Invite(Zeroizing<String>),
     Message(&'static str),
+    UserPathAligned(&'static str),
     Done(&'static str),
     StartupConfigured(bool),
     NodeStarting {

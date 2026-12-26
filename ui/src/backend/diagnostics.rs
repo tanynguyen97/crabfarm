@@ -13,7 +13,7 @@ pub(super) fn align_user_path() -> anyhow::Result<Reply> {
             .and_then(|p| p.to_str())
             .context("Invalid CLI folder")?;
         let change = pathenv::add(&mut pathenv::RegistryEnv, folder)?;
-        Ok(Reply::Message(match change {
+        Ok(Reply::UserPathAligned(match change {
             Change::Changed | Change::Reordered => {
                 "User PATH updated. Reopen Crabfarm from Explorer and run Check only again. System PATH entries can still take precedence."
             }
