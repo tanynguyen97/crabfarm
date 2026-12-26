@@ -35,6 +35,8 @@ pub struct Finding {
     pub hint: Option<String>,
     /// What `--fix` does about it.
     pub fix: Option<Fix>,
+    /// An explicit Windows user PATH change, never performed by `--fix`.
+    pub can_align_user_path: bool,
 }
 
 fn f(level: Level, text: impl Into<String>) -> Finding {
@@ -43,6 +45,7 @@ fn f(level: Level, text: impl Into<String>) -> Finding {
         text: text.into(),
         hint: None,
         fix: None,
+        can_align_user_path: false,
     }
 }
 

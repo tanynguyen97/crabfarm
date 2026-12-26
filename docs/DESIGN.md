@@ -564,6 +564,12 @@ read-only findings (including both executable paths) and
 reports that no changes were made; the user must choose an install, align PATH,
 and restart the app before retrying. A missing CLI on PATH remains a warning,
 not an install conflict. Opening a page and status polling are read-only.
+Diagnostics expose confirmed actions next to the relevant findings: **Fix user
+PATH** prefers the UI's sibling CLI on Windows user PATH, **Repair startup**
+repoints an existing sign-in entry to this installation, and **Repair Cargo
+dispatcher** opens the dispatcher installer from a repository check. User PATH
+changes require reopening the app and do not override system PATH. These actions
+are separate from Check only and do not clean Cargo outputs.
 Maintenance never creates or joins a farm, stops an unresponsive node, changes
 startup settings, rewrites project configuration, or clears compile caches.
 Missing farm membership links to the existing create/join dialog. Startup controls

@@ -372,6 +372,7 @@ fn blocked_maintenance_preserves_checks_and_reports_no_changes_without_refresh()
                     .into(),
                 hint: Some("Choose an install and restart the app.".into()),
                 fix: None,
+                can_align_user_path: false,
             }],
             routing: Some(Default::default()),
             repaired: 0,

@@ -35,6 +35,8 @@ pub enum Confirmation {
     RouteInstall(bool),
     ClearCache,
     Startup(bool),
+    RepairStartup,
+    AlignUserPath,
     InstallUpdate,
 }
 
@@ -691,6 +693,11 @@ impl State {
                     if let Some(snapshot) = self.snapshot.as_mut() {
                         snapshot.autostart = Ok(enabled);
                     }
+                    for report in [&mut self.machine_checks, &mut self.repository_checks] {
+                        report
+                            .findings
+                            .retain(|f| f.fix != Some(crabfarm::doctor::Fix::RepairAutostart));
+                    }
                     self.set_message("Startup configuration updated.", now);
                     self.send(Request::Snapshot);
                 }
@@ -904,6 +911,8 @@ impl Confirmation {
             Self::ClearCache => "Clear local cache?",
             Self::Startup(true) => "Enable startup?",
             Self::Startup(false) => "Disable startup?",
+            Self::RepairStartup => "Repair Crabfarm startup?",
+            Self::AlignUserPath => "Use this Crabfarm install on PATH?",
             Self::InstallUpdate => "Stop node and install update?",
         }
     }
@@ -929,6 +938,12 @@ impl Confirmation {
                 "Install per-user node startup at sign-in? This also starts the node now."
             }
             Self::Startup(false) => "Remove the per-user node startup entry?",
+            Self::RepairStartup => {
+                "Replace the sign-in startup entry for the other Crabfarm install with this app's install? This can also start the node now."
+            }
+            Self::AlignUserPath => {
+                "Update Windows user PATH so it prefers the crabfarm command next to this app? This does not remove any other install or edit system PATH. Reopen this app and any terminals afterward."
+            }
             Self::InstallUpdate => {
                 "The node will stop now so the update can be installed. Active builds may fall back locally. The node and UI will restart automatically when the update finishes."
             }
@@ -941,6 +956,8 @@ impl Confirmation {
             Self::RouteInstall(enabled) => Request::RouteInstall(enabled),
             Self::ClearCache => Request::ClearCache,
             Self::Startup(on) => Request::Startup(on),
+            Self::RepairStartup => Request::Startup(true),
+            Self::AlignUserPath => Request::AlignUserPath,
             Self::InstallUpdate => Request::Stop,
         }
     }

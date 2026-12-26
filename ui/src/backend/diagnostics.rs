@@ -1,6 +1,31 @@
 use super::Reply;
 use crabfarm::doctor;
 
+pub(super) fn align_user_path() -> anyhow::Result<Reply> {
+    #[cfg(windows)]
+    {
+        use anyhow::Context;
+        use crabfarm::pathenv::{self, Change};
+        let cli = super::cli_executable()?;
+        anyhow::ensure!(cli.is_file(), "Crabfarm CLI unavailable");
+        let folder = cli
+            .parent()
+            .and_then(|p| p.to_str())
+            .context("Invalid CLI folder")?;
+        let change = pathenv::add(&mut pathenv::RegistryEnv, folder)?;
+        Ok(Reply::Message(match change {
+            Change::Changed | Change::Reordered => {
+                "User PATH updated. Reopen Crabfarm from Explorer and run Check only again. System PATH entries can still take precedence."
+            }
+            Change::Unchanged => {
+                "This install already has priority in user PATH. Reopen Crabfarm from Explorer. If the warning persists, another install may be earlier in system PATH."
+            }
+        }))
+    }
+    #[cfg(not(windows))]
+    anyhow::bail!("Editing user PATH is only supported on Windows")
+}
+
 pub(super) fn gather(
     dir: &std::path::Path,
     repository: Option<&std::path::Path>,

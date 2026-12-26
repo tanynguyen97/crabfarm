@@ -588,18 +588,21 @@ fn diagnostics_restore_attention_summary_and_human_severity_labels() {
             text: "Healthy".into(),
             hint: None,
             fix: None,
+            can_align_user_path: false,
         },
         Finding {
             level: Level::Warn,
             text: "Needs setup".into(),
             hint: Some("Repair hint".into()),
             fix: None,
+            can_align_user_path: false,
         },
         Finding {
             level: Level::Problem,
             text: "Unavailable".into(),
             hint: None,
             fix: None,
+            can_align_user_path: false,
         },
     ];
     ui.rebuild();
@@ -1058,6 +1061,7 @@ fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
         text: "Healthy internal check".into(),
         hint: Some("Verbose internal hint".into()),
         fix: None,
+        can_align_user_path: false,
     }];
     ui.rebuild();
     let text = page_text(&ui);
@@ -1077,6 +1081,96 @@ fn diagnostics_default_view_hides_healthy_checks_and_has_one_check_action() {
         .count();
     assert_eq!(checks, 1, "checks must not be repeated on the page");
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn diagnostics_offer_repair_without_opening_details() {
+    use crabfarm::doctor::{Finding, Fix, Level};
+    let (mut ui, requests) = fixture();
+    ui.state.tab = Tab::Settings;
+    ui.settings_section = SettingsSection::MachineSetup;
+    let mut saved = snapshot();
+    saved.autostart = Ok(false);
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.state.machine_checks.checked = true;
+    ui.state.machine_checks.findings = vec![Finding {
+        level: Level::Warn,
+        text: "Startup points at another install".into(),
+        hint: None,
+        fix: Some(Fix::RepairAutostart),
+        can_align_user_path: false,
+    }];
+    ui.state.machine_checks.findings.push(Finding {
+        level: Level::Warn,
+        text: "Another install is on PATH".into(),
+        hint: None,
+        fix: None,
+        can_align_user_path: true,
+    });
+    ui.rebuild();
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::Buttons(actions)
+        if actions.iter().any(|(label, action, enabled)| *label == "Repair startup…"
+            && matches!(action, Action::Confirm(Confirmation::RepairStartup)) && *enabled)))
+    );
+    let path_button = ui.blocks.iter().any(|block| {
+        matches!(block, Block::Buttons(actions)
+        if actions.iter().any(|(label, action, enabled)| *label == "Fix user PATH…"
+            && matches!(action, Action::Confirm(Confirmation::AlignUserPath)) && *enabled))
+    });
+    #[cfg(windows)]
+    {
+        assert!(path_button);
+        let _ = ui.update(Message::Act(Action::Confirm(Confirmation::AlignUserPath)));
+        assert!(requests.try_recv().is_err());
+        let _ = ui.update(Message::Act(Action::Submit));
+        assert!(matches!(requests.try_recv(), Ok(Request::AlignUserPath)));
+        ui.state.busy = false;
+    }
+    #[cfg(not(windows))]
+    assert!(!path_button);
+    let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RepairStartup)));
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::Submit));
+    assert!(matches!(requests.try_recv(), Ok(Request::Startup(true))));
+}
+
+#[test]
+fn repository_check_offers_dispatcher_repair_for_missing_dispatcher() {
+    let (mut ui, requests) = fixture();
+    let path = std::path::absolute("trusted-repository").unwrap();
+    let mut saved = snapshot();
+    saved.repositories.push(crabfarm::repositories::Repository {
+        path: path.clone(),
+        available: true,
+        enabled: false,
+        coordinator: None,
+    });
+    ui.state.snapshot = Some(Box::new(saved));
+    ui.state.tab = Tab::Repositories;
+    ui.expanded_repository = Some(path.clone());
+    ui.checked_row = Some(path);
+    ui.state.repository_checks.checked = true;
+    ui.state.routing = Some(Default::default());
+    ui.rebuild();
+    assert!(
+        ui.blocks
+            .iter()
+            .any(|block| matches!(block, Block::Buttons(actions)
+        if actions.iter().any(|(label, action, enabled)| *label == "Repair Cargo dispatcher…"
+            && matches!(action, Action::Confirm(Confirmation::RouteInstall(true))) && *enabled)))
+    );
+    let _ = ui.update(Message::Act(Action::Confirm(Confirmation::RouteInstall(
+        true,
+    ))));
+    assert!(requests.try_recv().is_err());
+    let _ = ui.update(Message::Act(Action::Submit));
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Request::RouteInstall(true))
+    ));
 }
 
 #[test]

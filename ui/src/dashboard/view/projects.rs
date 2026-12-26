@@ -123,7 +123,7 @@ impl Dashboard {
     }
 
     fn compose_check_results(&self, b: &mut Vec<Block>, repository: bool) {
-        use crabfarm::doctor::Level;
+        use crabfarm::doctor::{Fix, Level};
         let s = if repository {
             &self.state.repository_checks
         } else {
@@ -165,10 +165,54 @@ impl Dashboard {
                 Level::Ok => "OK",
             };
             note(b, format!("{label}: {}", f.text));
+            if f.can_align_user_path {
+                buttons(
+                    b,
+                    vec![(
+                        "Fix user PATH…",
+                        Action::Confirm(Confirmation::AlignUserPath),
+                        !self.state.busy,
+                    )],
+                );
+            }
+            if f.fix == Some(Fix::RepairAutostart) {
+                buttons(
+                    b,
+                    vec![(
+                        "Repair startup…",
+                        Action::Confirm(Confirmation::RepairStartup),
+                        !self.state.busy
+                            && self
+                                .state
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.autostart.is_ok()),
+                    )],
+                );
+            }
             if self.diagnostic_details
                 && let Some(hint) = &f.hint
             {
                 note(b, hint);
+            }
+        }
+        if repository && let Some(route) = &self.state.routing {
+            if !route.installed || (!route.on_path && cfg!(windows)) {
+                note(b, route.summary());
+                buttons(
+                    b,
+                    vec![(
+                        "Repair Cargo dispatcher…",
+                        Action::Confirm(Confirmation::RouteInstall(true)),
+                        !self.state.busy,
+                    )],
+                );
+            }
+            if route.bypassed {
+                note(
+                    b,
+                    "Routing is disabled by CRABFARM_ROUTE=off. Remove that environment override and reopen Crabfarm; reinstalling the dispatcher cannot override it.",
+                );
             }
         }
         if self.diagnostic_details && !repository {

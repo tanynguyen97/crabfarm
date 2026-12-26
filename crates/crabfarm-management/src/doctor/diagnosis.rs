@@ -32,22 +32,23 @@ pub(super) fn install_conflict(x: &Facts) -> Option<Finding> {
     if same_file(p, &x.exe) {
         return None;
     }
-    Some(
-        f(
-            Level::Warn,
-            format!(
-                "The `crabfarm` on PATH is another install: {} (this one is {}).",
-                p.display(),
-                x.exe.display()
-            ),
-        )
-        .hint(if cfg!(windows) {
-            "Keep one install: uninstall the other, or run `crabfarm path add` from the install you want \
-             (it moves that folder to the front of user PATH), then open a new terminal."
-        } else {
-            "Keep one install: uninstall the other, or run the one you want by its full path."
-        }),
+    let mut finding = f(
+        Level::Warn,
+        format!(
+            "The `crabfarm` on PATH is another install: {} (this one is {}).",
+            p.display(),
+            x.exe.display()
+        ),
     )
+    .hint(if cfg!(windows) {
+        "Fix user PATH in Crabfarm to prefer this install, then reopen the app and terminals. \
+             System PATH can still take precedence. `crabfarm path add` from the install you want \
+             (it moves that folder to the front of user PATH), then open a new terminal."
+    } else {
+        "Keep one install: uninstall the other, or run the one you want by its full path."
+    });
+    finding.can_align_user_path = cfg!(windows) && x.exe.is_file();
+    Some(finding)
 }
 
 pub fn diagnose(x: &Facts) -> Vec<Finding> {
