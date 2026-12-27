@@ -1234,3 +1234,116 @@ fn vectorization_switches_preserve_all_spellings_and_require_no_value() {
         }
     }
 }
+
+// ---- incremental local library tracking plans ----
+
+#[test]
+fn incremental_library_tracks_native_search_and_link_flags() {
+    let args = cargo_line(
+        r"C:\r\rustc.exe --crate-name foo --edition=2024 'foo\src\lib.rs' --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C embed-bitcode=no -C debuginfo=2 -C metadata=abc -C extra-filename=-hash --out-dir 'E:/w/tgt\debug\build\foo\hash\out' -C 'incremental=E:/w/tgt\debug\incremental' -L 'dependency=E:/w/tgt\debug\deps' --extern 'dep=E:/w/tgt\debug\deps\libdep-1.rmeta' -L 'native=E:/w/tgt\debug\build\blake3\out' -L 'native=E:/w/tgt\debug\build\blake3\out' -l static=blake3_sse2",
+    );
+    let plan = incremental_library(&args, &opts(false))
+        .expect("an incremental library with native inputs is trackable");
+    assert_eq!(plan.crate_name, "foo");
+    assert_eq!(
+        plan.externs,
+        vec![cp(r"E:\w\tgt\debug\deps\libdep-1.rmeta")]
+    );
+    assert_eq!(
+        plan.produces,
+        vec![
+            cp(r"E:\w\tgt\debug\build\foo\hash\out\libfoo-hash.rmeta"),
+            cp(r"E:\w\tgt\debug\build\foo\hash\out\libfoo-hash.rlib"),
+        ]
+    );
+    assert_eq!(
+        plan.search_dirs,
+        vec![
+            ("dependency".to_string(), cp(r"E:\w\tgt\debug\deps")),
+            ("native".to_string(), cp(r"E:\w\tgt\debug\build\blake3\out")),
+            ("native".to_string(), cp(r"E:\w\tgt\debug\build\blake3\out")),
+        ]
+    );
+    assert_eq!(
+        plan.link_libs,
+        vec![("static".into(), "blake3_sse2".into())]
+    );
+}
+
+#[test]
+fn incremental_library_tracks_proc_macro_outputs() {
+    let args = cargo_line(PM_LIB);
+    let plan = incremental_library(&args, &opts(false))
+        .expect("an incremental proc-macro library is trackable");
+    assert!(plan.is_proc_macro);
+    assert_eq!(
+        plan.produces,
+        vec![cp(r"E:\w\tgt\debug\deps\pm-9086cc66bfef8fef.dll")]
+    );
+}
+
+#[test]
+fn incremental_library_rejects_untracked_or_oversized_plans() {
+    let o = opts(false);
+    let base = "--crate-name foo src/lib.rs --crate-type lib --emit=dep-info,metadata,link --out-dir E:/w/tgt -C incremental=E:/i";
+    // No JSON artifact notices.
+    assert!(
+        incremental_library(&v(&format!("{base} --json=diagnostic-rendered-ansi")), &o).is_none()
+    );
+    // Not an incremental invocation.
+    assert!(
+        incremental_library(
+            &v("--crate-name foo src/lib.rs --crate-type lib --emit=metadata,link --out-dir E:/w/tgt --json=artifacts"),
+            &o
+        )
+        .is_none()
+    );
+    // Explicit output paths stay untracked.
+    assert!(
+        incremental_library(
+            &v(&format!("{base} --json=artifacts -o E:/w/tgt/libfoo.rlib")),
+            &o
+        )
+        .is_none()
+    );
+    assert!(
+        incremental_library(
+            &v(&format!(
+                "{base} --json=artifacts --emit=link=E:/w/tgt/libfoo.rlib"
+            )),
+            &o
+        )
+        .is_none()
+    );
+    // No extern-library product to record.
+    assert!(
+        incremental_library(
+            &v("--crate-name foo src/lib.rs --crate-type lib --emit=dep-info --out-dir E:/w/tgt -C incremental=E:/i --json=artifacts"),
+            &o
+        )
+        .is_none()
+    );
+    assert!(
+        incremental_library(
+            &v("--crate-name foo src/lib.rs --test --emit=dep-info,metadata --out-dir E:/w/tgt -C incremental=E:/i --json=artifacts"),
+            &o
+        )
+        .is_none()
+    );
+    // The local tracking plan is bounded.
+    let mut oversized = v(&format!("{base} --json=artifacts"));
+    for index in 0..=crate::proto::MAX_TRACKED_LOCAL_EXTERNS {
+        oversized.push(format!("--extern=dep{index}=E:/d/libdep{index}.rmeta"));
+    }
+    assert!(incremental_library(&oversized, &o).is_none());
+    let long_out = format!("E:/w/{}", "x".repeat(crate::proto::MAX_TRACKED_LOCAL_PATH));
+    assert!(
+        incremental_library(
+            &v(&format!(
+                "--crate-name foo src/lib.rs --crate-type lib --emit=metadata --out-dir {long_out} -C incremental=E:/i --json=artifacts"
+            )),
+            &o
+        )
+        .is_none()
+    );
+}

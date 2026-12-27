@@ -57,6 +57,91 @@ async fn tracked_local_library_disconnect_discards_record_and_counts_loss() {
     );
 }
 
+#[tokio::test]
+async fn tracked_local_library_completes_native_and_proc_macro_plans() {
+    use crate::transport::FramedConn;
+
+    let proc_macro = if cfg!(windows) {
+        "derive_mac.dll"
+    } else if cfg!(target_os = "macos") {
+        "libderive_mac.dylib"
+    } else {
+        "libderive_mac.so"
+    };
+    for (case, produces, externs) in [
+        (
+            "native",
+            vec!["libexample.rmeta", "libexample.rlib"],
+            vec!["libdep.rmeta"],
+        ),
+        ("proc_macro", vec![proc_macro], vec![]),
+    ] {
+        let (dir, node) = running_history_test_node(1);
+        let produces: Vec<_> = produces
+            .iter()
+            .map(|name| ClientPath::from_local(&dir.path().join(name), dir.path()).unwrap())
+            .collect();
+        let externs: Vec<_> = externs
+            .iter()
+            .map(|name| ClientPath::from_local(&dir.path().join(name), dir.path()).unwrap())
+            .collect();
+        for path in produces.iter().chain(&externs) {
+            std::fs::write(path.to_local(), b"before").unwrap();
+        }
+        let (client, server) = tokio::io::duplex(4096);
+        let handler = tokio::spawn(node.clone().handle_ipc(Link::new(FramedConn::new(server))));
+        let mut client = FramedConn::new(client);
+        client
+            .send(&Message::TrackLocalLibrary {
+                job_id: crate::proto::JobId([case.as_bytes()[0]; 16]),
+                crate_name: case.into(),
+                produces: produces.clone(),
+                externs,
+                repo_name: None,
+            })
+            .await
+            .unwrap();
+        let exchange = async {
+            assert!(matches!(
+                client.recv().await.unwrap(),
+                Some(Message::RunLocal { .. })
+            ));
+            for path in &produces {
+                std::fs::write(path.to_local(), b"fresh artifact").unwrap();
+                client
+                    .send(&Message::LocalArtifact { path: path.clone() })
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    client.recv().await.unwrap(),
+                    Some(Message::LocalArtifactChecked)
+                ));
+                assert_eq!(lock(&node.depgraph).state_of(path), Some(true));
+            }
+            client
+                .send(&Message::LocalDone {
+                    code: 0,
+                    produces: Vec::new(),
+                    capture: None,
+                })
+                .await
+                .unwrap();
+            handler.await.unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), exchange)
+            .await
+            .unwrap();
+        for path in &produces {
+            assert_eq!(
+                lock(&node.depgraph).state_of(path),
+                Some(true),
+                "{case}: {}",
+                path.path
+            );
+        }
+    }
+}
+
 fn assert_running_history(node: &Node, expected: &[(u64, u64, u64)]) {
     let Message::FarmStatus { counters, .. } = node.farm_status() else {
         panic!("expected FarmStatus");

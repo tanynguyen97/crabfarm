@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Track verified local incremental library outputs that use native search or
+  link flags and incremental proc-macro builds, so their dependents do not fall
+  back locally with `UnknownDependency` or leave false missing-record warnings
+  in `crabfarm doctor`.
+
 ## 1.2.5
 
 - Retire whole-project Remote Build and remote linking. Existing legacy routes

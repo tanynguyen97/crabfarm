@@ -1489,10 +1489,13 @@ be recovered.
 `TrackLocalLibrary` over authenticated local IPC for a plain rustc library that
 would be eligible except for incremental compilation. It uses the local slot
 queue and executes the original compiler arguments and inner wrapper. It never
-prepares a remote job or looks up/stores a compiler result. Initially it requires
-ordinary named `.rmeta`/`.rlib` outputs with JSON artifact notices, and excludes
-proc macros, native inputs, explicit output paths, build-script probes and
-`sensitive`/`local_only` producers. It sends only the crate name, expected output
+prepares a remote job or looks up/stores a compiler result. It requires
+ordinary named `.rmeta`/`.rlib` or proc-macro library outputs with JSON artifact
+notices, and excludes explicit output paths, build-script probes and
+`sensitive`/`local_only` producers. Native `-L` search directories and `-l`
+library flags are accepted: the invocation still runs locally with its original
+arguments, and only its produced outputs and `--extern` inputs enter the
+dependency graph. It sends only the crate name, expected output
 paths and extern paths (at most two outputs and 256 externs, each at most 4096
 bytes). No raw arguments, diagnostics, environment or source paths are sent.
 
