@@ -243,7 +243,7 @@ crabfarm doctor --dump --out file.txt # export a secret-free diagnostic bundle
 
 Run Doctor inside the affected project to include project checks.
 
-- **`UnknownDependency`**: a dependency has no current crabfarm record or changed after recording. Check for wrapper bypasses, then rebuild through crabfarm if needed.
+- **`UnknownDependency`**: check `crabfarm status` for missing records versus changed files, and `node.log` for the dependency path. If another build rewrote the outputs, run the same build with a fresh directory, for example `crabfarm cargo build --target-dir target-crabfarm`. Keep your original profile and features, reuse that directory for Crabfarm builds, and keep bypass builds separate. No global clean is needed.
 - **Everything runs locally (`NoPeer`)**: check that both nodes are running, the firewall (step 4) and the peer addresses (step 5).
 - **`dial-back`**: the peer opens job connections in the reachable direction; this is normal. `FAILING` means neither direction works.
 - **First build is slow**: a worker may need to install the project's Rust toolchain via `rustup`.

@@ -176,6 +176,32 @@ const REASONS: [LocalReason; 18] = [
     LocalReason::UnsupportedInvocation,
 ];
 
+/// A session breakdown can explain the aggregate, never an individual history row.
+fn dependency_guidance(counters: &[(String, u64)], total: u64) -> Guidance {
+    let count = |name: &str| {
+        counters
+            .iter()
+            .find(|(k, _)| k == name)
+            .map_or(0, |(_, n)| *n)
+    };
+    match (
+        count("unknown_dep.not_recorded"),
+        count("unknown_dep.changed"),
+    ) {
+        (0, n) if n == total => Guidance {
+            kind: DecisionKind::Blocked,
+            explanation: "A recorded dependency failed validation. The file may have changed, disappeared or become unreadable.",
+            next_step: "Check the artifact path in node.log for other builds writing to the same directory. Rebuild through crabfarm with a fresh --target-dir and reuse it for routed builds only.",
+        },
+        (n, 0) if n == total => Guidance {
+            kind: DecisionKind::Blocked,
+            explanation: "A dependency has no current record. This can happen after eviction or a build that bypassed the node.",
+            next_step: "Run crabfarm doctor in the project, check wrapper routing and rebuild the affected dependencies through crabfarm with fresh Cargo outputs.",
+        },
+        _ => for_reason(LocalReason::UnknownDependency),
+    }
+}
+
 /// Rank positive local.* counters by count, then name. Never infer absent history.
 /// Unknown future reasons stay visible without inventing a remedy.
 pub fn ranked(counters: &[(String, u64)]) -> Vec<LocalDecision> {
@@ -189,7 +215,10 @@ pub fn ranked(counters: &[(String, u64)]) -> Vec<LocalDecision> {
             let guidance = REASONS
                 .iter()
                 .find(|r| format!("{r:?}") == reason)
-                .map(|r| for_reason(*r))
+                .map(|r| match r {
+                    LocalReason::UnknownDependency => dependency_guidance(counters, *count),
+                    _ => for_reason(*r),
+                })
                 .unwrap_or(Guidance {
                     kind: DecisionKind::Unclassified,
                     explanation: "This node reports a reason this client does not recognize.",

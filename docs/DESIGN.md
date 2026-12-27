@@ -687,6 +687,10 @@ executions. Cache counts cover eligible lookups, and the groups may overlap, so
 they are not a total of unique jobs. A View activity button at the bottom of
 the card opens Activity even when live counters are unavailable. Activity history covers retained jobs from
 the last seven days and can therefore differ from these session counters.
+Activity's Local decisions table and CLI reports distinguish missing records
+from failed artifact validation when one cause accounts for the entire
+`UnknownDependency` count. Mixed or incomplete counters retain general guidance.
+Session counts do not identify the cause of an individual history row.
 Machines, Activity and the Settings subtabs carry detail.
 Capacity excludes offline/non-accepting peers, known failing job connections,
 and host combinations not supported by the current Windows-first release.

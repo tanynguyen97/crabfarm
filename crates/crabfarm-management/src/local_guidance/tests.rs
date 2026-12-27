@@ -59,3 +59,29 @@ fn strict_policy_is_intentional_without_double_counting_or_inventing_jobs() {
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions[0].count, 2);
 }
+
+#[test]
+fn dependency_guidance_uses_only_complete_session_evidence() {
+    let guidance = |missing, changed| {
+        let decisions = ranked(&[
+            ("local.UnknownDependency".into(), 75),
+            ("unknown_dep.not_recorded".into(), missing),
+            ("unknown_dep.changed".into(), changed),
+        ]);
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].count, 75);
+        decisions[0].guidance
+    };
+    let changed = guidance(0, 75);
+    assert!(changed.explanation.contains("failed validation"));
+    assert!(changed.next_step.contains("--target-dir"));
+    let missing = guidance(75, 0);
+    assert!(missing.explanation.contains("no current record"));
+    assert!(missing.explanation.contains("eviction"));
+    for (missing, changed) in [(0, 0), (1, 74), (0, 74), (1, 75)] {
+        assert_eq!(
+            guidance(missing, changed).explanation,
+            for_reason(LocalReason::UnknownDependency).explanation
+        );
+    }
+}
