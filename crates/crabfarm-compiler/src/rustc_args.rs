@@ -171,6 +171,8 @@ pub fn classify(args: &[String], opts: &ClassifyOptions) -> Classified {
 /// Recover the output/extern plan of an incremental plain library without
 /// authorizing a remote invocation or changing any arguments of the local run.
 /// Only Cargo's ordinary named outputs with JSON artifact notices are tracked.
+/// Native search/lib flags do not change local execution or the dependency
+/// graph: only the produced libraries and their `--extern` files are recorded.
 pub fn incremental_library(
     expanded: &[String],
     opts: &ClassifyOptions<'_>,
@@ -204,13 +206,7 @@ pub fn incremental_library(
         },
     )
     .ok()?;
-    if candidate.is_proc_macro
-        || !candidate.link_libs.is_empty()
-        || candidate
-            .search_dirs
-            .iter()
-            .any(|(kind, _)| kind != "dependency")
-        || candidate.produces.is_empty()
+    if candidate.produces.is_empty()
         || candidate.produces.len() > crate::proto::MAX_TRACKED_LOCAL_OUTPUTS
         || candidate.externs.len() > crate::proto::MAX_TRACKED_LOCAL_EXTERNS
         || candidate
