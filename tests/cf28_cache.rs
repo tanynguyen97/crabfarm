@@ -439,6 +439,40 @@ fn outputs(target: &Path) -> BTreeMap<String, String> {
     m
 }
 
+/// Hashes of the host-built proc-macro libraries under the target directory.
+/// Platforms differ in whether a clean rebuild produces the same bytes, and
+/// cache keys include these bytes, so tests use this to know whether a
+/// proc-macro consumer's key changed after a clean rebuild.
+fn proc_macro_libraries(target: &Path) -> BTreeMap<String, String> {
+    let root = target.join("release");
+    let mut m = BTreeMap::new();
+    for p in walkdir_files(&root) {
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let is_macro = stem == "derive_mac"
+            || stem.starts_with("derive_mac-")
+            || stem == "libderive_mac"
+            || stem.starts_with("libderive_mac-");
+        if is_macro && matches!(ext, "dll" | "so" | "dylib") {
+            let rel = p
+                .strip_prefix(&root)
+                .expect("below root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let hash = blake3::hash(&std::fs::read(&p).expect("read"))
+                .to_hex()
+                .to_string();
+            m.insert(rel, hash);
+        }
+    }
+    assert!(
+        !m.is_empty(),
+        "the build left no proc-macro library under {}",
+        root.display()
+    );
+    m
+}
+
 fn run_app(target: &Path) -> String {
     let exe = target
         .join("release")
@@ -568,6 +602,7 @@ fn a_clean_rebuild_is_served_from_the_cache() {
         "default build report was not saved"
     );
     print_report("remote cold", &b1);
+    let cold_macro = proc_macro_libraries(&f.target);
     let first = outputs(&f.target);
     assert_eq!(run_app(&f.target), app_text(&f.work));
     let c1 = cache(&n1.home);
@@ -588,6 +623,8 @@ fn a_clean_rebuild_is_served_from_the_cache() {
     let b2 = cargo_build_report(&n1.home, &f.work, &f.target);
     let warm = timing_counters(&n1.home);
     let warm_delta = |key| timing_delta(&cold, &warm, key);
+    let warm_macro = proc_macro_libraries(&f.target);
+    let rebuilt_misses = u64::from(warm_macro != cold_macro);
     assert!(warm_delta("cache_hit_local") >= 2);
     assert!(warm_delta("timing.cache_replay.samples") >= 2);
     for key in [
@@ -597,10 +634,11 @@ fn a_clean_rebuild_is_served_from_the_cache() {
         "timing.unused.compiler.samples",
         "timing.local_retry.samples",
     ] {
-        let allowed = matches!(
-            key,
-            "timing.accepted.jobs" | "timing.accepted.compiler.samples"
-        );
+        let allowed = rebuilt_misses > 0
+            && matches!(
+                key,
+                "timing.accepted.jobs" | "timing.accepted.compiler.samples"
+            );
         assert!(
             warm_delta(key) <= u64::from(allowed),
             "warm replay polluted {key}"
@@ -610,22 +648,23 @@ fn a_clean_rebuild_is_served_from_the_cache() {
     print_report("remote warm", &b2);
     let c1b = cache(&n1.home);
     assert!(
-        c1b.local >= 2,
+        c1b.local >= ELIGIBLE - rebuilt_misses,
         "all eligible crates should be local hits: {c1b:?}\n{}",
         b2.stderr
     );
-    // The host-only proc-macro DLL is rebuilt, changing its verified artifact
-    // identity. Its same-host consumer misses once and delegates again; the
-    // other cacheable libraries replay.
+    // The host-only proc-macro library is rebuilt. If its bytes changed (which
+    // depends on the platform linker), its same-host consumer's key changed:
+    // that crate misses once and delegates again; the other cacheable libraries
+    // replay. If the rebuilt library is byte-identical, every crate replays.
     assert_eq!(
         c1b.misses,
-        c1.misses + 1,
+        c1.misses + rebuilt_misses,
         "unexpected cache misses: {c1b:?}"
     );
     assert_eq!(
         remote_ok(&n1.home),
-        remote1 + 1,
-        "only the same-host proc-macro consumer rebuilt remotely"
+        remote1 + rebuilt_misses,
+        "only a changed proc-macro identity rebuilds its consumer remotely"
     );
     // The same files, byte for byte, and the same program.
     assert_eq!(outputs(&f.target), first, "restored outputs differ");
@@ -673,6 +712,7 @@ fn a_second_node_gets_the_first_nodes_results() {
     let (a, b) = proving_farm(&f);
 
     build_ok(&a, &f.work, &f.target);
+    let cold_macro = proc_macro_libraries(&f.target);
     let first = outputs(&f.target);
     let ca = cache(&a.home);
     assert!(ca.stored >= ELIGIBLE, "{ca:?}");
@@ -686,6 +726,7 @@ fn a_second_node_gets_the_first_nodes_results() {
 
     wipe(&f.target);
     build_ok(&b, &f.work, &f.target);
+    let rebuilt_misses = u64::from(proc_macro_libraries(&f.target) != cold_macro);
     let cb = cache(&b.home);
     assert!(
         cb.farm >= 2,
@@ -693,7 +734,11 @@ fn a_second_node_gets_the_first_nodes_results() {
         node_log(&b.home)
     );
     assert_eq!(cb.local, 0, "{cb:?}");
-    assert_eq!(remote_ok(&b.home), 1);
+    assert_eq!(
+        remote_ok(&b.home),
+        rebuilt_misses,
+        "only a changed proc-macro identity forces a remote rebuild on B"
+    );
     assert!(cache(&a.home).served >= 2, "{:?}", cache(&a.home));
     assert_eq!(outputs(&f.target), first, "files from the farm differ");
     assert_eq!(run_app(&f.target), app_text(&f.work));
@@ -1049,9 +1094,11 @@ fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
         "local_slots = 1\nprefer_remote = true",
         "local_slots = 2",
     );
-    // Rebuilding the host-only proc-macro DLL changes its verified identity,
-    // so this fixture does not replay the previous consumer result. Strict
-    // policy below must still keep all consumers local and observe new reads.
+    // The first builds under the sandbox policy seed local and farm entries.
+    // A clean rebuild of the host-only proc-macro library changes consumer
+    // keys on some platforms and not others, so remember the cache counters
+    // rather than assuming fixed hit counts; strict policy below must leave
+    // every one of them unchanged.
     assert_eq!(build_app(&n, &work, &target), "outside=absent");
     assert_eq!(build_app(&n, &work, &target), "outside=absent");
     assert_eq!(cache(&n.home).farm, 0);
@@ -1062,11 +1109,7 @@ fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
     };
     clear_local();
     assert_eq!(build_app(&n, &work, &target), "outside=absent");
-    assert_eq!(
-        cache(&n.home).farm,
-        0,
-        "proc-macro closure is not farm-cacheable"
-    );
+    let before_strict = cache(&n.home);
     crabfarm_management::settings::set_proc_macro_policy(
         &n.home,
         crabfarm::config::ProcMacroPolicy::Strict,
@@ -1090,9 +1133,9 @@ fn strict_proc_macro_policy_bypasses_existing_local_and_farm_results() {
         assert_eq!(build_app(&n, &work, &target), format!("outside={text}"));
     }
     assert_eq!(
-        cache(&n.home).farm,
-        0,
-        "strict proc-macro policy keeps cache unused"
+        cache(&n.home),
+        before_strict,
+        "strict proc-macro policy bypasses existing local and farm results"
     );
     let st = status(&n.home);
     assert!(

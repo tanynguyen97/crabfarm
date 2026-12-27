@@ -170,6 +170,9 @@ pub enum Reply {
     Maintenance(doctor::Maintenance),
     Invite(Zeroizing<String>),
     Message(&'static str),
+    // Only constructed by align_user_path on Windows; state still consumes it
+    // on every target so tests and replies stay portable.
+    #[cfg_attr(not(windows), allow(dead_code))]
     UserPathAligned(&'static str),
     Done(&'static str),
     StartupConfigured(bool),

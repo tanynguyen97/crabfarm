@@ -177,7 +177,7 @@ impl Dashboard {
                 Level::Ok => "OK",
             };
             note(b, format!("{label}: {}", f.text));
-            if f.can_align_user_path {
+            if f.can_align_user_path && cfg!(windows) {
                 buttons(
                     b,
                     vec![(

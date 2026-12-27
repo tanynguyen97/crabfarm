@@ -217,12 +217,18 @@ fn probe_version(path: &Path) -> anyhow::Result<String> {
 /// The only environment a tool run sees: empty, except `SystemRoot` on Windows
 /// (process start needs it).
 fn child_env() -> Vec<(&'static str, std::ffi::OsString)> {
-    let mut env = Vec::new();
     #[cfg(windows)]
-    if let Some(root) = std::env::var_os("SystemRoot") {
-        env.push(("SystemRoot", root));
+    {
+        let mut env = Vec::new();
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            env.push(("SystemRoot", root));
+        }
+        env
     }
-    env
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
 }
 
 fn tool_command(path: &Path) -> Command {
