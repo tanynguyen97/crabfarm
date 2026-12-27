@@ -340,7 +340,7 @@ incompatible saved route show wrapper routing as unavailable. The UI does not
 display the old route or allow routing changes, repair, or compile probes for
 that repository; legacy route migration remains CLI-only. Ordinary rows
 offer Enable/Disable repository (with confirmation), Check only, Set up & repair and
-both compile-test actions directly; there is no Select repository button or
+both repository-test actions directly; there is no Select repository button or
 Selected badge. Row actions bind the shared repository context to that row's
 path before checking, repairing or opening a confirmation, so no separate
 selection step is needed. Unavailable repositories cannot run row actions;
@@ -351,11 +351,21 @@ input only; canonical persisted identities are unchanged. Repository selection
 and routing controls precede the saved inventory.
 Inventory counts distinguish enabled registrations from unavailable locations;
 disabled probe controls explain how to enable routing or select an existing path.
-Each available enabled repository offers explicit confirmed Cargo checks
-and a tiny no-std demo in a temporary detached, no-checkout Git worktree. Probes
+Each available enabled repository offers a confirmed repository check and a
+tiny no-std Cargo demo in a temporary detached, no-checkout Git worktree. Cargo probes
 use the companion `crabfarm cargo`, fresh temporary outputs, offline dependencies,
 two Cargo jobs and a 120-second process-tree deadline. Repository checks are
 locked and may execute trusted build scripts; demo probes need an existing HEAD.
+A root `Cargo.toml` takes precedence. If only `package.json` is present, the
+repository check runs its declared npm `check` script, or `test` if `check` is
+absent, on the checkout host. This path needs installed Node.js, npm and project
+dependencies, not Rust or a live farm. It doesn't install packages, runs npm
+with `--offline --ignore-scripts` (the selected script still runs, but not its
+automatic pre/post hooks), and bounds the process tree to 120 seconds. npm's
+cache/logs and standard temporary directories are isolated and removed. The
+script itself is trusted, not sandboxed: it may write to the checkout or use
+the network. The result does not claim remote execution. A repository with
+neither manifest gets a specific diagnostic before any tool is invoked.
 Only the probe's generated worktree/output are cleaned up. They do not change
 startup, routing or farm membership. Passed checks allow normal local fallback
 and explicitly do not claim remote execution; Activity remains the routing record.

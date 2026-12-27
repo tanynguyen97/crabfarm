@@ -153,3 +153,50 @@ fn retired_registration_loads_inventory_and_refuses_wrapper_probes() {
     assert!(!inventory[0].available);
     assert_eq!(inventory[0].coordinator.as_deref(), Some("builder"));
 }
+
+#[test]
+fn npm_root_checks_for_a_script_before_cargo_toolchain_lookup() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    crate::route::set_enabled(&home, &repo, true).unwrap();
+    std::fs::write(repo.join("package.json"), "{}").unwrap();
+    let error = test(&home, &repo, Path::new("missing-cli"), false).unwrap_err();
+    assert!(error.to_string().contains("scripts.check"), "{error}");
+    assert!(!home.join("repository-tests").exists());
+}
+
+#[test]
+#[ignore = "requires installed Node.js and npm"]
+fn npm_repository_runs_selected_script_and_cleans_up_after_success_and_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo with spaces");
+    let home = temp.path().join("home");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init"]);
+    crate::route::set_enabled(&home, &repo, true).unwrap();
+    std::fs::write(repo.join("package.json"), r#"{"scripts":{"precheck":"node -e \"process.exit(1)\"","check":"node check.cjs","test":"node -e \"process.exit(1)\""}}"#).unwrap();
+    for status in [0, 1] {
+        std::fs::write(repo.join("check.cjs"), format!("process.exit({status});")).unwrap();
+        let result = test(&home, &repo, Path::new("missing-cli"), false);
+        if status == 0 {
+            assert_eq!(
+                result.unwrap(),
+                "npm run check passed locally. No remote test ran."
+            );
+        } else {
+            assert!(matches!(
+                result.unwrap_err().downcast_ref(),
+                Some(ProbeIssue::NpmFailed)
+            ));
+        }
+        assert_eq!(
+            std::fs::read_dir(home.join("repository-tests"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}

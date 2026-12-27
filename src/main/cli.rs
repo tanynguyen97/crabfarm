@@ -198,7 +198,7 @@ pub(super) enum RouteCmd {
     },
     /// Remember a Git repository without enabling routing.
     Remember,
-    /// Run a bounded offline check of an enabled wrapper route.
+    /// Check an enabled repository with Cargo or its local npm check/test script.
     Test {
         /// Check a fixed sample in a temporary Git worktree instead of project code.
         #[arg(long)]

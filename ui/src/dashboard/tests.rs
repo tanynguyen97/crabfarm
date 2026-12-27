@@ -71,7 +71,7 @@ fn repository_test_dialog_and_result_use_readable_matching_paths() {
         .repository_tests
         .insert(r"O:\CodingRepos\claude-code-mux".into(), "Demo passed");
     ui.rebuild();
-    assert!(page_text(&ui).contains("Latest compile test result"));
+    assert!(page_text(&ui).contains("Latest repository test result"));
     assert!(page_text(&ui).contains("Demo passed"));
 }
 
@@ -403,7 +403,7 @@ fn repository_inventory_explains_disabled_tests_and_unknown_status() {
     ui.rebuild();
     let text = page_text(&ui);
     assert!(text.contains("3 remembered · 2 enabled · 1 unavailable"));
-    assert!(text.contains("Enable routing to run compile tests"));
+    assert!(text.contains("Enable routing to run repository tests"));
     assert!(text.contains("choose an existing repository or worktree"));
     for busy in [false, true] {
         ui.state.busy = busy;

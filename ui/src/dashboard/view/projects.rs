@@ -375,7 +375,7 @@ impl Dashboard {
                     "Wrapper routing unavailable. Check with `crabfarm route status`.",
                 );
             } else if !routed {
-                note(b, "Enable routing to run compile tests.");
+                note(b, "Enable routing to run repository tests.");
             }
             buttons(
                 b,
@@ -419,7 +419,7 @@ impl Dashboard {
                 .iter()
                 .find(|(path, _)| display_path(path) == readable)
             {
-                note(b, format!("Latest compile test result: {message}"));
+                note(b, format!("Latest repository test result: {message}"));
             }
         }
         if b.len() == start {

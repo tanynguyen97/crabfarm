@@ -149,6 +149,50 @@ fn isolate_git(command: &mut Command) {
     }
 }
 
+mod npm;
+
+/// Safe, fixed diagnostics that can be displayed without exposing probe output.
+#[derive(Debug)]
+pub enum ProbeIssue {
+    MissingManifest,
+    NpmManifest,
+    NpmScript,
+    NpmUnavailable,
+    NpmFailed,
+    NpmCleanup,
+}
+
+impl ProbeIssue {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::MissingManifest => {
+                "Repository test skipped: select a root containing Cargo.toml or package.json. No remote test ran."
+            }
+            Self::NpmManifest => "Could not read a valid package.json for the npm check.",
+            Self::NpmScript => {
+                "No npm check to run. Declare scripts.check or scripts.test in package.json."
+            }
+            Self::NpmUnavailable => {
+                "Could not run npm. Install Node.js and npm, and make sure npm is on PATH."
+            }
+            Self::NpmFailed => {
+                "Local npm check failed or timed out. Verify your installed dependencies and run the selected npm script in a terminal for details. No remote test ran."
+            }
+            Self::NpmCleanup => {
+                "Could not clean up the temporary npm check directory. No remote test ran."
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for ProbeIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for ProbeIssue {}
+
 /// Explicit user action: may execute trusted repository build scripts. Never
 /// changes routing, starts a node or installs a compiler. Output is not exposed.
 pub fn test(home: &Path, path: &Path, cli: &Path, demo: bool) -> anyhow::Result<&'static str> {
@@ -161,6 +205,12 @@ pub fn test(home: &Path, path: &Path, cli: &Path, demo: bool) -> anyhow::Result<
         route.registered && route.common_dir.is_some(),
         "repository must be enabled"
     );
+    if !demo && !path.join("Cargo.toml").is_file() {
+        if path.join("package.json").is_file() {
+            return npm::test(home, path);
+        }
+        return Err(ProbeIssue::MissingManifest.into());
+    }
     anyhow::ensure!(cli.is_file(), "companion CLI unavailable");
     // Resolve before creating anything: do not automatically download toolchains.
     let output = crabfarm_platform::capture::run(
@@ -235,10 +285,6 @@ fn probe(
             )?;
             &worktree
         } else {
-            anyhow::ensure!(
-                path.join("Cargo.toml").is_file(),
-                "select a Cargo project root"
-            );
             path
         };
         run(cwd, &root.join("target"))?;

@@ -10,6 +10,7 @@ pub(crate) enum Failure {
     Snapshot,
     MachineTest,
     RepositoryTest,
+    RepositoryTestIssue(&'static str),
     LoadAppearance,
     SaveAppearance,
     Operation,
@@ -84,7 +85,15 @@ impl Worker {
                     .results
                     .as_ref()
                     .expect("live worker sender")
-                    .send(execute(request).map_err(|_| failure))
+                    .send(execute(request).map_err(|error| {
+                        if matches!(failure, Failure::RepositoryTest)
+                            && let Some(reason) =
+                                error.downcast_ref::<crabfarm::repositories::ProbeIssue>()
+                        {
+                            return Failure::RepositoryTestIssue(reason.message());
+                        }
+                        failure
+                    }))
                     .is_err()
                 {
                     break;

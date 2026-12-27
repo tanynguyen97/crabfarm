@@ -367,9 +367,7 @@ impl State {
                 if let Some(path) = repository_test {
                     self.repository_tests.remove(&path);
                     self.testing_repository = Some(path);
-                    self.set_progress_message(
-                        "Running repository compile test… (120-second limit)",
-                    );
+                    self.set_progress_message("Running repository test… (120-second check limit)");
                 }
                 let context = if appearance_save {
                     self.appearance_save = true;
@@ -506,6 +504,12 @@ impl State {
             match reply {
                 Err(Failure::RepositoryTest) => {
                     let message = "Repository test failed, timed out, or could not clean up. Check the installed compiler, library target, offline dependencies and node status. No remote success was recorded.";
+                    if let Some(path) = self.testing_repository.take() {
+                        self.repository_tests.insert(path, message);
+                    }
+                    self.set_error_message(message, now);
+                }
+                Err(Failure::RepositoryTestIssue(message)) => {
                     if let Some(path) = self.testing_repository.take() {
                         self.repository_tests.insert(path, message);
                     }
@@ -938,7 +942,7 @@ impl State {
 impl Confirmation {
     pub fn title(self) -> &'static str {
         match self {
-            Self::RepositoryTest(_, _) => "Run repository compile test?",
+            Self::RepositoryTest(_, _) => "Run repository test?",
             Self::RouteInstall(true) => "Install Cargo dispatcher?",
             Self::RouteInstall(false) => "Remove Cargo dispatcher?",
             Self::ClearCache => "Clear local cache?",
@@ -956,7 +960,7 @@ impl Confirmation {
                 "Create a temporary detached Git worktree with a tiny no-std demo and check it through Crabfarm? Only the generated worktree and outputs are removed. Requires an existing commit and installed compiler. No remote success is inferred from local fallback."
             }
             Self::RepositoryTest(_, false) => {
-                "Check this trusted repository through Crabfarm? Cargo may execute its build scripts. Uses --locked --offline, fresh temporary outputs and a 120-second deadline. Requires an installed compiler and cached dependencies. Local fallback is allowed. Cargo may write generated files in the repository."
+                "Run a check in this trusted repository? Cargo.toml takes priority and runs a locked, offline Cargo check through Crabfarm. Otherwise, package.json runs its npm check (or test) script locally with installed dependencies. The check has a 120-second limit. Scripts can write files in the checkout or access the network."
             }
             Self::RouteInstall(true) => {
                 "Install a Cargo dispatcher without replacing Rustup? On Windows this prepends its directory to your user PATH. On macOS/Linux it prints a PATH setup line; no shell profile is edited. This adds only cargo, not the crabfarm command: use crabfarm path add for that. Repositories remain disabled until you opt them in. Restart terminals and this app, then check routing."
