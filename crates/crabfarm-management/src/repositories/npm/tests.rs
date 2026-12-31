@@ -34,3 +34,11 @@ fn npm_command_uses_only_selected_script_and_separate_scratch() {
         key == "npm_config_cache" && value == Some(scratch.join("npm-cache").as_os_str())
     }));
 }
+
+#[test]
+fn failure_diagnostics_name_the_selected_npm_script() {
+    assert!(matches!(Script::Check.failed(), ProbeIssue::NpmCheckFailed));
+    assert!(Script::Check.failed().message().contains("npm run check"));
+    assert!(matches!(Script::Test.failed(), ProbeIssue::NpmTestFailed));
+    assert!(Script::Test.failed().message().contains("npm test"));
+}

@@ -187,10 +187,12 @@ fn npm_repository_runs_selected_script_and_cleans_up_after_success_and_failure()
                 "npm run check passed locally. No remote test ran."
             );
         } else {
-            assert!(matches!(
-                result.unwrap_err().downcast_ref(),
-                Some(ProbeIssue::NpmFailed)
-            ));
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(ProbeIssue::NpmCheckFailed)),
+                "{error}"
+            );
+            assert!(error.to_string().contains("npm run check"), "{error}");
         }
         assert_eq!(
             std::fs::read_dir(home.join("repository-tests"))

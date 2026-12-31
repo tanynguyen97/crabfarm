@@ -8,6 +8,15 @@ enum Script {
     Test,
 }
 
+impl Script {
+    fn failed(self) -> ProbeIssue {
+        match self {
+            Self::Check => ProbeIssue::NpmCheckFailed,
+            Self::Test => ProbeIssue::NpmTestFailed,
+        }
+    }
+}
+
 fn script(path: &Path) -> Result<Script, ProbeIssue> {
     const MAX_MANIFEST: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
@@ -72,10 +81,10 @@ pub(super) fn test(home: &Path, path: &Path) -> anyhow::Result<&'static str> {
         {
             ProbeIssue::NpmUnavailable
         } else {
-            ProbeIssue::NpmFailed
+            script.failed()
         }
     })?;
-    anyhow::ensure!(output.status.success(), ProbeIssue::NpmFailed);
+    anyhow::ensure!(output.status.success(), script.failed());
     Ok(match script {
         Script::Check => "npm run check passed locally. No remote test ran.",
         Script::Test => "npm test passed locally. No remote test ran.",

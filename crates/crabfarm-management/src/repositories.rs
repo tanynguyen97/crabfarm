@@ -159,6 +159,8 @@ pub enum ProbeIssue {
     NpmScript,
     NpmUnavailable,
     NpmFailed,
+    NpmCheckFailed,
+    NpmTestFailed,
     NpmCleanup,
 }
 
@@ -177,6 +179,12 @@ impl ProbeIssue {
             }
             Self::NpmFailed => {
                 "Local npm check failed or timed out. Verify your installed dependencies and run the selected npm script in a terminal for details. No remote test ran."
+            }
+            Self::NpmCheckFailed => {
+                "Local npm run check failed or timed out. Verify your installed dependencies and run npm run check in a terminal for details. No remote test ran."
+            }
+            Self::NpmTestFailed => {
+                "Local npm test failed or timed out. Verify your installed dependencies and run npm test in a terminal for details. No remote test ran."
             }
             Self::NpmCleanup => {
                 "Could not clean up the temporary npm check directory. No remote test ran."
