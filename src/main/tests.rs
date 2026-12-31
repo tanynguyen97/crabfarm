@@ -172,4 +172,24 @@ fn js_transform_cli_is_narrow() {
     assert!(with(&["--loader", "ts", "--bundle", "a.ts"]).is_err());
     assert!(with(&["--loader", "ts"]).is_err());
     assert!(Cli::try_parse_from(["crabfarm", "js", "pin", "esbuild"]).is_ok());
+    assert!(Cli::try_parse_from(["crabfarm", "js", "pin", "--save", "esbuild"]).is_ok());
+    assert!(Cli::try_parse_from(["crabfarm", "js", "worker", "add", "esbuild"]).is_ok());
+    assert!(Cli::try_parse_from(["crabfarm", "js", "worker", "list"]).is_ok());
+    assert!(Cli::try_parse_from(["crabfarm", "js", "worker", "remove", "0.28.2"]).is_ok());
+    assert!(
+        Cli::try_parse_from([
+            "crabfarm",
+            "js",
+            "transform",
+            "--farm",
+            "--loader",
+            "ts",
+            "--target",
+            "es2022",
+            "--out",
+            "o.js",
+            "a.ts",
+        ])
+        .is_ok()
+    );
 }

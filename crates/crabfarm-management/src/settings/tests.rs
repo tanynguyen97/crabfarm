@@ -294,6 +294,37 @@ fn proc_macro_policy_save_preserves_comments_and_is_usable_offline() {
         ApplyOutcome::SavedForNextStart
     );
 }
+
+#[test]
+fn esbuild_tool_save_upsert_and_remove_preserve_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "# keep comment\nslots = 2 # slots\n").unwrap();
+    let first = crate::config::EsbuildToolConfig {
+        path: std::path::PathBuf::from(if cfg!(windows) {
+            r"C:\tools\esbuild-1.exe"
+        } else {
+            "/tools/esbuild-1"
+        }),
+        version: "0.28.2".into(),
+        blake3: "a".repeat(64),
+    };
+    save_esbuild_tool(dir.path(), &first).unwrap();
+    let mut updated = first.clone();
+    updated.blake3 = "b".repeat(64);
+    save_esbuild_tool(dir.path(), &updated).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("# keep comment"));
+    assert!(saved.contains("slots = 2 # slots"));
+    let cfg = crate::config::Config::load(dir.path()).unwrap();
+    assert_eq!(cfg.esbuild_tools.len(), 1);
+    assert_eq!(cfg.esbuild_tools[0].blake3, "b".repeat(64));
+
+    assert!(remove_esbuild_tool(dir.path(), "0.28.2").unwrap());
+    assert!(!remove_esbuild_tool(dir.path(), "0.28.2").unwrap());
+    let cfg = crate::config::Config::load(dir.path()).unwrap();
+    assert!(cfg.esbuild_tools.is_empty());
+}
 #[test]
 fn administrative_operations_serialize_through_confirmation() {
     use std::sync::mpsc;

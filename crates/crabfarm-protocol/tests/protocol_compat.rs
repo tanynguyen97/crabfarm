@@ -5,7 +5,7 @@ use crabfarm_protocol::proto::{
 
 #[test]
 fn protocol_version_and_existing_frames_remain_compatible() {
-    assert_eq!(PROTO_VERSION, 19);
+    assert_eq!(PROTO_VERSION, 20);
     let fixtures = [
         (Message::QueryStatus, vec![22]),
         (
@@ -297,4 +297,58 @@ fn protocol15_job_spec_appends_the_link_environment_fingerprint() {
     linked.extend_from_slice(&[3; 32]);
     assert_eq!(postcard::to_stdvec(&spec).unwrap(), linked);
     assert_eq!(postcard::from_bytes::<JobSpec>(&linked).unwrap(), spec);
+}
+
+#[test]
+fn protocol20_esbuild_messages_round_trip() {
+    use crabfarm_protocol::proto::{
+        BlobHash, EsbuildOutcome, EsbuildTaskSpec, EsbuildToolId, JsLoader, JsTarget, NodeId,
+    };
+    let spec = EsbuildTaskSpec {
+        job_id: JobId([9; 16]),
+        version: "0.25.12".into(),
+        loader: JsLoader::Tsx,
+        target: JsTarget::Es(2022),
+        sourcefile: "app.tsx".into(),
+        inline_sourcemap: true,
+        source_hash: BlobHash([4; 32]),
+        source_size: 123,
+        timeout_secs: 60,
+    };
+    let tool = EsbuildToolId {
+        version: "0.25.12".into(),
+        blake3: [7; 32],
+    };
+    for message in [
+        Message::QueryEsbuildTools,
+        Message::EsbuildTools { tools: vec![tool] },
+        Message::EsbuildRequest {
+            spec: spec.clone(),
+            repo_name: Some("web".into()),
+        },
+        Message::EsbuildResult {
+            outcome: EsbuildOutcome::Ok {
+                output_hash: BlobHash([5; 32]),
+                output_size: 45,
+            },
+            worker_blake3: [8; 32],
+        },
+        Message::EsbuildResult {
+            outcome: EsbuildOutcome::ToolFailed { code: Some(1) },
+            worker_blake3: [8; 32],
+        },
+        Message::SubmitEsbuild {
+            spec,
+            repo_name: None,
+        },
+        Message::EsbuildDone {
+            outcome: EsbuildOutcome::ToolFailed { code: None },
+            stderr: "boom".into(),
+            remote_peer: Some(NodeId([2; 16])),
+            worker_blake3: Some([8; 32]),
+        },
+    ] {
+        let bytes = postcard::to_stdvec(&message).unwrap();
+        assert_eq!(postcard::from_bytes::<Message>(&bytes).unwrap(), message);
+    }
 }

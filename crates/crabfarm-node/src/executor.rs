@@ -1,8 +1,13 @@
 //! Executing side of a job connection (DESIGN section 9): `Reserve` ->
 //! `JobRequest` -> blobs -> rustc -> frames back to the submitter.
 
+mod esbuild;
 mod replay;
 
+pub(crate) use esbuild::{
+    VerifiedEsbuildTool, load_verified_esbuild_tools, recv_blob_chunks, send_blob_chunks,
+    validate_esbuild_spec,
+};
 pub use replay::SERVE_CACHE_LIMIT;
 pub(crate) use replay::{relocate_entry, replay_entry};
 
@@ -116,6 +121,11 @@ impl Node {
                 repo_name,
             }) => (spec, blob_key, true, repo_name),
             Some(Message::DiagnosticJob { spec, blob_key }) => (spec, blob_key, false, None),
+            Some(Message::EsbuildRequest { spec, repo_name }) => {
+                return self
+                    .serve_esbuild(submitter, link, job_id, spec, repo_name)
+                    .await;
+            }
             _ => bail!("expected a job request"),
         };
         if !install {

@@ -119,6 +119,7 @@ pub(crate) fn make_test_node(dir: &Path, id: Identity, slots: u32) -> Arc<Node> 
         host_triple: "x86_64-pc-windows-msvc".into(),
         tls,
         id,
+        esbuild_tools: std::sync::RwLock::new(Vec::new()),
         live_settings: Mutex::new(super::RuntimeSettings::from(&cfg)),
         settings_reload: Mutex::new(()),
         settings_changed: tokio::sync::Notify::new(),

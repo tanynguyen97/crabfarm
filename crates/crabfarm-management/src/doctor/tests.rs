@@ -759,3 +759,57 @@ fn macos_worker_without_node_status_reports_unknown_instead_of_missing_target() 
         "{rendered}"
     );
 }
+
+#[test]
+fn nodejs_repo_esbuild_discovery_inspection_and_diagnosis() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("js-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    assert!(discover_repo_esbuild(&repo).is_none());
+
+    std::fs::write(repo.join("package.json"), "{}").unwrap();
+    let rel = super::esbuild::candidate_relatives()[0];
+    let bin = repo.join(rel);
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"fake").unwrap();
+
+    let found = discover_repo_esbuild(&repo).unwrap();
+    assert_eq!(found, std::path::absolute(&bin).unwrap());
+
+    let mut cfg = config::Config::default();
+    assert_eq!(
+        inspect_repo_esbuild(&cfg, &repo),
+        Some(RepoEsbuildStatus::Unpinned {
+            path: found.clone()
+        })
+    );
+    let mut facts = healthy();
+    facts.esbuild_status = inspect_repo_esbuild(&cfg, &repo);
+    let findings = diagnose(&facts);
+    assert!(findings.iter().any(|f| {
+        f.level == Level::Warn
+            && f.text.contains("not pinned yet")
+            && f.hint
+                .as_deref()
+                .is_some_and(|h| h.contains("Set up & repair"))
+    }));
+
+    cfg.esbuild_tools.push(config::EsbuildToolConfig {
+        path: found,
+        version: "0.28.2".into(),
+        blake3: "0".repeat(64),
+    });
+    assert_eq!(
+        inspect_repo_esbuild(&cfg, &repo),
+        Some(RepoEsbuildStatus::Pinned {
+            version: "0.28.2".into()
+        })
+    );
+    facts.esbuild_status = inspect_repo_esbuild(&cfg, &repo);
+    let findings = diagnose(&facts);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.level == Level::Ok && f.text.contains("0.28.2"))
+    );
+}

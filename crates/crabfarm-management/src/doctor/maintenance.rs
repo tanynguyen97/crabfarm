@@ -89,6 +89,16 @@ impl Host for Local<'_> {
             }
             repaired += 1;
         }
+        match super::esbuild::pin_repo_esbuild(self.data_dir, path) {
+            Ok(true) => repaired += 1,
+            Ok(false) => {}
+            Err(_) => {
+                return RepositorySetup {
+                    repaired,
+                    failed: true,
+                };
+            }
+        }
         RepositorySetup {
             repaired,
             failed: false,

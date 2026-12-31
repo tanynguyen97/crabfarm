@@ -21,7 +21,7 @@ mod run;
 #[cfg(test)]
 mod tests;
 
-pub use run::TimedOut;
+pub use run::{Cancelled, TimedOut};
 
 /// Timeout of the `--version` probe.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -294,50 +294,179 @@ pub fn transform_args(request: &Transform<'_>, sourcefile: &str) -> Vec<String> 
     args
 }
 
+/// Decode a 64-character lowercase hex BLAKE3 digest.
+pub fn parse_blake3_hex(text: &str) -> anyhow::Result<[u8; 32]> {
+    ensure!(
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "the esbuild content hash must be 64 lowercase hex characters (BLAKE3)"
+    );
+    let mut out = [0u8; 32];
+    for (index, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+            .context("invalid hex in esbuild content hash")?;
+    }
+    Ok(out)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BytesOutcome {
+    /// esbuild exited 0; `output` holds the JS bytes (may be empty).
+    Published {
+        output: Vec<u8>,
+        diagnostics: String,
+    },
+    /// esbuild exited non-zero.
+    ToolFailed {
+        code: Option<i32>,
+        diagnostics: String,
+    },
+}
+
+/// Validate a bare UTF-8 sourcefile name (no directories, drive letters or control chars).
+pub fn validate_sourcefile(name: &str) -> anyhow::Result<()> {
+    ensure!(!name.is_empty(), "the source file name must not be empty");
+    ensure!(
+        name != "." && name != "..",
+        "the source file name must not be relative"
+    );
+    ensure!(
+        !name.contains('/') && !name.contains('\\') && !name.contains(':'),
+        "the source file name must be a file name only"
+    );
+    ensure!(
+        !name.chars().any(char::is_control),
+        "the source file name contains control characters"
+    );
+    Ok(())
+}
+
+/// Verify the output path cannot overwrite the source or tool executable.
+pub fn check_output_target(source: &Path, output: &Path, tool: &Path) -> anyhow::Result<()> {
+    let request = Transform {
+        source,
+        loader: Loader::Js,
+        target: Target::Esnext,
+        inline_sourcemap: false,
+        output,
+    };
+    check_paths(&request, tool)
+}
+
+/// Read a regular source file up to `max_bytes`, returning its validated basename and bytes.
+pub fn read_source_bytes(source: &Path, max_bytes: usize) -> anyhow::Result<(String, Vec<u8>)> {
+    let sourcefile = source_name(source)?;
+    let file =
+        std::fs::File::open(source).with_context(|| format!("read source {}", source.display()))?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "the source is not a regular file"
+    );
+    // The metadata size can change before the read, so the read itself is capped.
+    let bytes = read_capped(file, max_bytes)
+        .with_context(|| format!("read source {}", source.display()))?;
+    Ok((sourcefile, bytes))
+}
+
+/// Atomically publish transformed bytes to `output`.
+pub fn publish_output(output: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    run::publish_atomic(output, bytes)
+}
+
+/// Input specification for an in-memory stdin transform.
+#[derive(Clone, Debug)]
+pub struct BytesTransform<'a> {
+    pub source: Vec<u8>,
+    pub sourcefile: &'a str,
+    pub loader: Loader,
+    pub target: Target,
+    pub inline_sourcemap: bool,
+}
+
+/// Run an in-memory stdin transform with optional cancellation (no disk writes).
+pub fn transform_bytes(
+    tool: &TrustedTool,
+    request: BytesTransform<'_>,
+    limits: &Limits,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> anyhow::Result<BytesOutcome> {
+    validate_sourcefile(request.sourcefile)?;
+    ensure!(
+        request.source.len() <= limits.max_source_bytes,
+        "the source is larger than {} bytes",
+        limits.max_source_bytes
+    );
+    tool.verify()?;
+    let args = transform_args(
+        &Transform {
+            source: Path::new(request.sourcefile),
+            loader: request.loader,
+            target: request.target,
+            inline_sourcemap: request.inline_sourcemap,
+            output: Path::new(""),
+        },
+        request.sourcefile,
+    );
+    let mut cmd = tool_command(tool.path());
+    cmd.args(&args);
+    let out = run::run_bounded_cancellable(
+        cmd,
+        Some(request.source),
+        limits.timeout,
+        limits.max_output_bytes,
+        MAX_DIAGNOSTICS,
+        cancel,
+    )
+    .context("run esbuild")?;
+    let diagnostics = String::from_utf8_lossy(&out.stderr).into_owned();
+    if !out.status.success() {
+        return Ok(BytesOutcome::ToolFailed {
+            code: out.status.code(),
+            diagnostics,
+        });
+    }
+    Ok(BytesOutcome::Published {
+        output: out.stdout,
+        diagnostics,
+    })
+}
+
 /// Run the transform without a cache.
 pub fn transform(
     tool: &TrustedTool,
     request: &Transform<'_>,
     limits: &Limits,
 ) -> anyhow::Result<Outcome> {
-    let sourcefile = source_name(request.source)?;
     check_paths(request, tool.path())?;
-    let file = std::fs::File::open(request.source)
-        .with_context(|| format!("read source {}", request.source.display()))?;
-    ensure!(
-        file.metadata()?.is_file(),
-        "the source is not a regular file"
-    );
-    // The metadata size can change before the read, so the read itself is capped.
-    let source = read_capped(file, limits.max_source_bytes)
-        .with_context(|| format!("read source {}", request.source.display()))?;
-
-    tool.verify()?;
-
-    let args = transform_args(request, &sourcefile);
-
-    let mut cmd = tool_command(tool.path());
-    cmd.args(&args);
-    let out = run::run_bounded(
-        cmd,
-        Some(source),
-        limits.timeout,
-        limits.max_output_bytes,
-        MAX_DIAGNOSTICS,
-    )
-    .context("run esbuild")?;
-    let diagnostics = String::from_utf8_lossy(&out.stderr).into_owned();
-    if !out.status.success() {
-        return Ok(Outcome::ToolFailed {
-            code: out.status.code(),
+    let (sourcefile, source) = read_source_bytes(request.source, limits.max_source_bytes)?;
+    match transform_bytes(
+        tool,
+        BytesTransform {
+            source,
+            sourcefile: &sourcefile,
+            loader: request.loader,
+            target: request.target,
+            inline_sourcemap: request.inline_sourcemap,
+        },
+        limits,
+        None,
+    )? {
+        BytesOutcome::Published {
+            output,
             diagnostics,
-        });
+        } => {
+            run::publish_atomic(request.output, &output)?;
+            Ok(Outcome::Published {
+                bytes: output.len(),
+                diagnostics,
+            })
+        }
+        BytesOutcome::ToolFailed { code, diagnostics } => {
+            Ok(Outcome::ToolFailed { code, diagnostics })
+        }
     }
-    run::publish_atomic(request.output, &out.stdout)?;
-    Ok(Outcome::Published {
-        bytes: out.stdout.len(),
-        diagnostics,
-    })
 }
 /// The name recorded in diagnostics and the source map: the file name only, so
 /// the output does not depend on where the checkout lives.
@@ -346,10 +475,7 @@ fn source_name(source: &Path) -> anyhow::Result<String> {
         .file_name()
         .and_then(|n| n.to_str())
         .context("the source needs a UTF-8 file name")?;
-    ensure!(
-        !name.chars().any(char::is_control),
-        "the source file name contains control characters"
-    );
+    validate_sourcefile(name)?;
     Ok(name.to_string())
 }
 

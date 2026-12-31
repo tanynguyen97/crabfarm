@@ -5,6 +5,7 @@ use super::*;
 enum Route {
     Admin,
     Compiler,
+    Esbuild,
     MachineTest,
     Close,
 }
@@ -19,6 +20,7 @@ fn route(message: &Message) -> Route {
         Message::Submit { .. } | Message::QueueLocal { .. } | Message::TrackLocalLibrary { .. } => {
             Route::Compiler
         }
+        Message::SubmitEsbuild { .. } => Route::Esbuild,
         Message::RunMachineTest { .. } => Route::MachineTest,
         _ => Route::Close,
     }
@@ -45,6 +47,13 @@ impl Node {
                         break;
                     };
                     self.handle_compiler_session(&mut link, message).await;
+                    break;
+                }
+                Route::Esbuild => {
+                    let Some(_work) = self.update_idle.admit(&self.shutdown) else {
+                        break;
+                    };
+                    self.handle_esbuild_session(&mut link, message).await;
                     break;
                 }
                 Route::MachineTest => {

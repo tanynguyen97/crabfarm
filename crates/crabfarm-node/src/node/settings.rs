@@ -58,7 +58,9 @@ impl Node {
         // Serialize read and publish, so overlapping requests cannot publish
         // an older file after a newer one. Allocate before changing admission.
         let _reload = lock(&self.settings_reload);
-        let saved = RuntimeSettings::from(&load_node_config(&self.data_dir)?);
+        let saved_cfg = load_node_config(&self.data_dir)?;
+        let saved = RuntimeSettings::from(&saved_cfg);
+        let esbuild_tools = crate::executor::load_verified_esbuild_tools(&saved_cfg.esbuild_tools);
         let cache = self.cache_store();
         let opened = if saved.cache && saved.retain_blobs && cache.is_none() {
             self.id
@@ -83,6 +85,10 @@ impl Node {
         if let Some(cache) = opened {
             *self.ccache.write().unwrap_or_else(|e| e.into_inner()) = Some(cache);
         }
+        *self
+            .esbuild_tools
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = esbuild_tools;
         *live = saved;
         self.local_sem.resize(saved.local_slots);
         drop(live);

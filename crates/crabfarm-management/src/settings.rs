@@ -261,6 +261,64 @@ fn save(dir: &Path, edit: impl FnOnce(&mut toml_edit::DocumentMut)) -> anyhow::R
     crate::secfile::write_private(&path, text.as_bytes())
 }
 
+pub fn save_esbuild_tool(
+    dir: &Path,
+    tool: &crate::config::EsbuildToolConfig,
+) -> anyhow::Result<()> {
+    save(dir, |document| {
+        if !document
+            .get("esbuild_tools")
+            .is_some_and(|item| item.is_array_of_tables())
+        {
+            document["esbuild_tools"] =
+                toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
+        }
+        let array = document["esbuild_tools"]
+            .as_array_of_tables_mut()
+            .expect("esbuild_tools array of tables");
+        let mut table = toml_edit::Table::new();
+        table["path"] = toml_edit::value(tool.path.to_string_lossy().into_owned());
+        table["version"] = toml_edit::value(tool.version.as_str());
+        table["blake3"] = toml_edit::value(tool.blake3.as_str());
+        if let Some(existing) = array.iter_mut().find(|item| {
+            item.get("version").and_then(|v| v.as_str()) == Some(tool.version.as_str())
+        }) {
+            existing["path"] = table["path"].clone();
+            existing["version"] = table["version"].clone();
+            existing["blake3"] = table["blake3"].clone();
+        } else {
+            array.push(table);
+        }
+    })
+}
+
+pub fn remove_esbuild_tool(dir: &Path, version: &str) -> anyhow::Result<bool> {
+    let mut removed = false;
+    save(dir, |document| {
+        let Some(array) = document
+            .get_mut("esbuild_tools")
+            .and_then(|item| item.as_array_of_tables_mut())
+        else {
+            return;
+        };
+        let mut index = 0;
+        while index < array.len() {
+            let matches = array
+                .get(index)
+                .and_then(|item| item.get("version"))
+                .and_then(|v| v.as_str())
+                == Some(version);
+            if matches {
+                array.remove(index);
+                removed = true;
+            } else {
+                index += 1;
+            }
+        }
+    })?;
+    Ok(removed)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyOutcome {
     Applied,

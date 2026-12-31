@@ -168,6 +168,9 @@ pub async fn run(
         host_triple,
         tls,
         id,
+        esbuild_tools: std::sync::RwLock::new(crate::executor::load_verified_esbuild_tools(
+            &cfg.esbuild_tools,
+        )),
         live_settings: Mutex::new(super::RuntimeSettings::from(&cfg)),
         settings_reload: Mutex::new(()),
         settings_changed: tokio::sync::Notify::new(),

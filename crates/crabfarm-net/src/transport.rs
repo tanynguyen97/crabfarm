@@ -77,6 +77,17 @@ pub(crate) fn check_peer_frame(message: &Message, protocol: u16) -> anyhow::Resu
     {
         bail!("peer protocol cannot preserve the required link environment binding");
     }
+    if protocol < 20
+        && matches!(
+            message,
+            Message::QueryEsbuildTools
+                | Message::EsbuildTools { .. }
+                | Message::EsbuildRequest { .. }
+                | Message::EsbuildResult { .. }
+        )
+    {
+        bail!("peer protocol does not support remote esbuild tasks");
+    }
     Ok(())
 }
 

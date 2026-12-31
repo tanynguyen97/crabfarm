@@ -2258,14 +2258,17 @@ Changing a storage limit or retention wakes a single tracked background maintena
 
 **Trust.** Same as the rest of the farm: a member that serves a wrong result can poison another member's build; members trust each other fully (SECURITY.md). What the cache adds is that the result of a job a member ran for another stays readable to every member, so `sensitive` and `local_only` paths are excluded from it entirely.
 
-## 17. Local JS/TS transform (`crabfarm js`)
+## 17. Pinned JS/TS transform (`crabfarm js`)
 
-An experimental, local-only command that runs one source file through a trusted, locally installed esbuild. It does not touch the farm: there is no cache, no worker, no `npx`/npm interception and no download. The adapter is `crabfarm_compiler::esbuild`; the Cargo/rustc path (sections 5 to 10) is unaffected.
+By default `crabfarm js transform` runs locally with no farm, cache, `npx`/npm interception or download. The adapter is `crabfarm_compiler::esbuild`; the Cargo/rustc path (sections 5 to 10) is unaffected.
+
+With `--farm` (protocol 20), eligible transforms can offload to a compatible peer node that has explicitly pinned the same `esbuild` **version** in `config.toml` (`[[esbuild_tools]]` with absolute `path`, `version`, and `blake3`). Each worker verifies its own pinned binary before advertising it and before every spawn, allowing cross-OS workers (for example macOS serving Windows) to verify their native executable independently. The submitter checks `local_only` and `sensitive` paths locally before sending anything, streams source/output as bounded zstd-compressed `BlobChunk` frames (no disk retention, no caching in slice 1), and falls back locally once on missing capability, busy peers, disconnect, or invalid delivery. Genuine tool failures (`ToolFailed`) return diagnostics and exit status without retrying. Peers below protocol 20 never receive `QueryEsbuildTools`, `EsbuildTools`, `EsbuildRequest` or `EsbuildResult`.
 
 **Commands.**
 
-- `crabfarm js pin <esbuild>` prints `version=<v>` and `blake3=<hex>` for the binary as it is on disk now (absolute path after resolving against the current directory). It is a convenience for recording a binary you already trust.
-- `crabfarm js transform --esbuild <path> --esbuild-version <v> --esbuild-blake3 <hex> --loader js|jsx|ts|tsx --target esnext|es2015..es2024 [--sourcemap inline] --out <file> [--timeout-secs N] <source>`.
+- `crabfarm js pin <esbuild> [--save]` prints `version=<v>` and `blake3=<hex>` for the binary as it is on disk now (absolute path after resolving against the current directory). `--save` also records it in `config.toml` (`[[esbuild_tools]]`) and live-reloads the running node.
+- `crabfarm js worker add <esbuild>` / `list` / `remove <version>` manage `[[esbuild_tools]]` pins in `config.toml` (preserving comments) and live-reload the running node. In the desktop UI, **Check only** reports whether a Node.js repository's installed `node_modules/@esbuild/...` binary is pinned, and **Set up & repair** pins it and reloads the running node automatically.
+- `crabfarm js transform [--esbuild <path>] [--esbuild-version <v>] [--esbuild-blake3 <hex>] --loader js|jsx|ts|tsx --target esnext|es2015..es2024 [--sourcemap inline] --out <file> [--timeout-secs N] [--farm] <source>`. When version/hash are omitted, the matching saved pin from `config.toml` is used; unpinned binaries are never executed.
 
 **Tool identity.** The caller states the exact version and the BLAKE3 hash of the executable. Before every run the adapter hashes the file and then compares the version it reports, so a binary with another hash is never executed. The check happens immediately before the spawn and cannot exclude a replacement in between; keep the tool in a directory only you can write.
 

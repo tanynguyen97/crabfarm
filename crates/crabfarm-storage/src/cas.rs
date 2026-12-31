@@ -424,6 +424,12 @@ impl Assembler {
         }
     }
 
+    /// Cap the reassembled plaintext size to `limit` (at most `MAX_BLOB_BYTES`).
+    pub fn with_limit(mut self, limit: u64) -> Assembler {
+        self.limit = limit.min(MAX_BLOB_BYTES);
+        self
+    }
+
     fn release(&mut self) {
         if self.held > 0 {
             self.budget.bytes.fetch_sub(self.held, Ordering::AcqRel);

@@ -130,6 +130,14 @@ impl Node {
                 link.close().await;
                 Ok(())
             }
+            Message::QueryEsbuildTools => {
+                link.send(Message::EsbuildTools {
+                    tools: self.advertised_esbuild_tools(),
+                })
+                .await?;
+                link.close().await;
+                Ok(())
+            }
             Message::RequestPeerTest => {
                 self.respond_machine_test(link, peer, false).await;
                 Ok(())

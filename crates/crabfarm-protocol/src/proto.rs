@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump on any incompatible change to these types.
-pub const PROTO_VERSION: u16 = 19;
+pub const PROTO_VERSION: u16 = 20;
 /// Continuous node inactivity required before an automatic desktop update.
 pub const AUTO_UPDATE_IDLE_SECS: u64 = 5 * 60;
 /// Oldest audited peer execution contract (result ownership and diagnostics).
@@ -671,6 +671,95 @@ pub enum Message {
     CoordinatorSubmit {
         id: u128,
     },
+
+    // ---- remote pinned esbuild transform (protocol 20, ROADMAP section 2) ----
+    /// Peer -> peer on a dedicated authenticated connection (proto >= 20 only):
+    /// list this worker's verified pinned esbuild versions.
+    QueryEsbuildTools,
+    EsbuildTools {
+        tools: Vec<EsbuildToolId>,
+    },
+    /// Submitter -> executor after `Reserve` -> `Reserved` (proto >= 20 only).
+    /// Source bytes follow immediately as `BlobChunk` frames for `spec.source_hash`.
+    EsbuildRequest {
+        spec: EsbuildTaskSpec,
+        repo_name: Option<String>,
+    },
+    /// Executor -> submitter: transform outcome. When `Ok` and `output_size > 0`,
+    /// output bytes follow immediately as `BlobChunk` frames before `Exit`.
+    EsbuildResult {
+        outcome: EsbuildOutcome,
+        worker_blake3: [u8; 32],
+    },
+    /// Local IPC (CLI -> daemon, proto == 20): request remote esbuild offload.
+    /// Source bytes follow immediately as `BlobChunk` frames for `spec.source_hash`.
+    SubmitEsbuild {
+        spec: EsbuildTaskSpec,
+        repo_name: Option<String>,
+    },
+    /// Local IPC (daemon -> CLI): final remote result. When `Ok` and
+    /// `output_size > 0`, output bytes follow immediately as `BlobChunk` frames.
+    EsbuildDone {
+        outcome: EsbuildOutcome,
+        stderr: String,
+        remote_peer: Option<NodeId>,
+        worker_blake3: Option<[u8; 32]>,
+    },
+}
+
+/// Bounds for remote pinned esbuild transforms (protocol 20).
+pub const MAX_ESBUILD_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_ESBUILD_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_ESBUILD_STDERR_BYTES: usize = 1024 * 1024;
+pub const MAX_ESBUILD_TOOLS: usize = 32;
+pub const MAX_ESBUILD_TIMEOUT_SECS: u64 = 300;
+
+/// Verified identity of a worker's pinned local esbuild binary.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
+pub struct EsbuildToolId {
+    pub version: String,
+    pub blake3: [u8; 32],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum JsLoader {
+    Js,
+    Jsx,
+    Ts,
+    Tsx,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum JsTarget {
+    Esnext,
+    Es(u16),
+}
+
+/// Wire specification for one single-file pinned esbuild stdin transform.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct EsbuildTaskSpec {
+    pub job_id: JobId,
+    /// Exact esbuild version string; matched against each worker's pinned list.
+    pub version: String,
+    pub loader: JsLoader,
+    pub target: JsTarget,
+    /// Basename only (no directories, drive letters or control chars).
+    pub sourcefile: String,
+    pub inline_sourcemap: bool,
+    pub source_hash: BlobHash,
+    pub source_size: u64,
+    pub timeout_secs: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum EsbuildOutcome {
+    /// Output bytes follow as `BlobChunk` frames for `output_hash` (may be 0).
+    Ok {
+        output_hash: BlobHash,
+        output_size: u64,
+    },
+    /// Genuine tool failure; diagnostics returned and no local retry runs.
+    ToolFailed { code: Option<i32> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1167,6 +1256,34 @@ impl std::fmt::Debug for Message {
             Message::RetryLocal { reason } => f
                 .debug_struct("RetryLocal")
                 .field("reason", reason)
+                .finish(),
+            Message::QueryEsbuildTools => f.write_str("QueryEsbuildTools"),
+            Message::EsbuildTools { tools } => f
+                .debug_struct("EsbuildTools")
+                .field("tools", &tools.len())
+                .finish(),
+            Message::EsbuildRequest { spec, .. } => f
+                .debug_struct("EsbuildRequest")
+                .field("job_id", &spec.job_id)
+                .field("version", &spec.version)
+                .finish(),
+            Message::EsbuildResult { outcome, .. } => f
+                .debug_struct("EsbuildResult")
+                .field("outcome", outcome)
+                .finish(),
+            Message::SubmitEsbuild { spec, .. } => f
+                .debug_struct("SubmitEsbuild")
+                .field("job_id", &spec.job_id)
+                .field("version", &spec.version)
+                .finish(),
+            Message::EsbuildDone {
+                outcome,
+                remote_peer,
+                ..
+            } => f
+                .debug_struct("EsbuildDone")
+                .field("outcome", outcome)
+                .field("remote_peer", remote_peer)
                 .finish(),
         }
     }

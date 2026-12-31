@@ -52,7 +52,7 @@ impl Node {
 
     /// Optional metadata has its own retry limit; it must neither honor nor
     /// change the job path's five-minute direct-connection pause.
-    async fn open_machine_info_link(
+    pub(crate) async fn open_machine_info_link(
         self: &Arc<Self>,
         peer: NodeId,
         deadline: tokio::time::Instant,

@@ -245,5 +245,6 @@ pub fn gather_for_project(data_dir: &Path, repository: Option<&Path>) -> anyhow:
         exe,
         macos: cfg!(target_os = "macos")
             .then(|| super::MacSetup::gather(|name| first_on_path(name).is_some())),
+        esbuild_status: repository.and_then(|path| super::inspect_repo_esbuild(&cfg, path)),
     })
 }

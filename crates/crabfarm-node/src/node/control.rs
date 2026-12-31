@@ -67,6 +67,7 @@ impl Node {
         first: Option<Message>,
     ) {
         let Message::Hello {
+            proto,
             node_name,
             host_triple,
             crabfarm_version,
@@ -82,7 +83,9 @@ impl Node {
             crabfarm_version,
             link.tx.clone(),
         );
+        self.peers.set_proto(peer, *proto);
         self.start_machine_role_discovery(peer);
+        self.start_esbuild_discovery(peer);
         if let Err(e) = self.control_loop(peer, &mut link, first).await {
             tracing::debug!("control connection ended: {e:#}");
         }
@@ -161,6 +164,7 @@ impl Node {
                 }
                 self.peers.update_status(peer, s);
                 self.start_machine_role_discovery(peer);
+                self.start_esbuild_discovery(peer);
             }
             _ => tracing::debug!("unexpected message on a control connection ignored"),
         }

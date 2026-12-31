@@ -6,6 +6,7 @@
 mod cache;
 mod compile_timing;
 mod connection;
+mod esbuild;
 mod local;
 mod local_library;
 mod outputs;

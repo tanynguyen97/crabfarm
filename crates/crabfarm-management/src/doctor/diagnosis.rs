@@ -76,6 +76,25 @@ pub fn diagnose(x: &Facts) -> Vec<Finding> {
              Doctor never changes routing."
         )));
     }
+    if let Some(esbuild) = &x.esbuild_status {
+        match esbuild {
+            super::RepoEsbuildStatus::Pinned { version } => {
+                out.push(f(
+                    Level::Ok,
+                    format!("Node.js esbuild {version} is pinned for farm transforms."),
+                ).hint("Use `crabfarm js transform --farm` (or `crabfarm js worker list`) to inspect or offload transforms."));
+            }
+            super::RepoEsbuildStatus::Unpinned { .. } => {
+                out.push(
+                    f(
+                        Level::Warn,
+                        "Node.js repository has a local esbuild binary that is not pinned yet.",
+                    )
+                    .hint("Choose Set up & repair to pin it in config.toml and reload this node."),
+                );
+            }
+        }
+    }
     let port = x.listen_port.unwrap_or(47070);
 
     // Farm membership.

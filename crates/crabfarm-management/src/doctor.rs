@@ -109,6 +109,8 @@ pub struct Facts {
     pub routing: Option<crate::route::Status>,
     /// Optional Windows cross-link tool discovery, collected only on macOS.
     pub macos: Option<MacSetup>,
+    /// Optional Node.js repository esbuild discovery (read-only).
+    pub esbuild_status: Option<RepoEsbuildStatus>,
 }
 
 // ------------------------------------------------------------------ command
@@ -209,8 +211,10 @@ use gather::cargo_home;
 mod macos;
 pub use macos::MacSetup;
 mod diagnosis;
+mod esbuild;
 mod gather;
 pub use diagnosis::diagnose;
+pub use esbuild::{RepoEsbuildStatus, discover_repo_esbuild, inspect_repo_esbuild};
 pub use gather::{gather, gather_for_project, scan_libs};
 
 #[cfg(test)]

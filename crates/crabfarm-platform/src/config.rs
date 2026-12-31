@@ -25,6 +25,9 @@ pub struct Config {
     pub sensitive: Vec<String>,
     /// Operator-approved extra files for exact package directories.
     pub extra_inputs: Vec<ExtraInputs>,
+    /// Explicitly pinned local esbuild executables this worker may run for peers.
+    /// Empty by default (refuses all remote esbuild tasks).
+    pub esbuild_tools: Vec<EsbuildToolConfig>,
     pub retain_blobs: bool,
     pub cache_max_gb: u64,
     /// The compile cache (DESIGN section 16, CF-28): store every successful
@@ -71,6 +74,15 @@ pub struct ExtraInputs {
     pub files: Vec<String>,
 }
 
+/// An explicitly trusted local esbuild binary configured on a worker node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EsbuildToolConfig {
+    pub path: PathBuf,
+    pub version: String,
+    pub blake3: String,
+}
+
 pub use crabfarm_protocol::status::{BuildMode, ProcMacroPolicy};
 
 /// Canonical serialized spelling and closest legacy preference for a build mode.
@@ -107,6 +119,7 @@ impl Default for Config {
             local_only: Vec::new(),
             sensitive: Vec::new(),
             extra_inputs: Vec::new(),
+            esbuild_tools: Vec::new(),
             retain_blobs: true,
             cache_max_gb: 20,
             cache: true,

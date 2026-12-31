@@ -413,22 +413,33 @@ pub(super) enum JsCmd {
     Pin {
         /// The esbuild executable (made absolute against the current directory).
         esbuild: PathBuf,
+        /// Save this pin to config.toml (`[[esbuild_tools]]`) and reload the running node.
+        #[arg(long)]
+        save: bool,
     },
-    /// Transform one source file with a pinned local esbuild (no bundling).
+    /// Manage pinned esbuild binaries configured in config.toml (`[[esbuild_tools]]`).
+    Worker {
+        #[command(subcommand)]
+        cmd: JsWorkerCmd,
+    },
+    /// Transform one source file with a pinned esbuild binary (no bundling).
+    ///
+    /// When `--esbuild-version` and `--esbuild-blake3` are omitted, Crabfarm looks
+    /// up the saved pin from config.toml (`[[esbuild_tools]]`).
     ///
     /// Exit status: 0 published; esbuild's own status when it fails (nothing
     /// is published, the previous output stays); 2 for a usage, pin, input or
     /// I/O error; 3 when esbuild timed out and was killed.
     Transform {
-        /// Trusted esbuild executable.
+        /// Trusted esbuild executable (defaults to the saved pin when unambiguous).
         #[arg(long)]
-        esbuild: PathBuf,
+        esbuild: Option<PathBuf>,
         /// Exact version the executable must report, from `js pin`.
         #[arg(long)]
-        esbuild_version: String,
+        esbuild_version: Option<String>,
         /// Exact BLAKE3 hash of the executable, from `js pin`.
         #[arg(long)]
-        esbuild_blake3: String,
+        esbuild_blake3: Option<String>,
         /// How the source is parsed.
         #[arg(long, value_parser = ["js", "jsx", "ts", "tsx"])]
         loader: String,
@@ -444,7 +455,27 @@ pub(super) enum JsCmd {
         /// Seconds before esbuild is killed.
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         timeout_secs: u64,
+        /// Offload this transform to a compatible peer node with a pinned matching
+        /// esbuild version, falling back locally if unavailable or on transfer error.
+        #[arg(long)]
+        farm: bool,
         /// The source file.
         source: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum JsWorkerCmd {
+    /// Pin a trusted local esbuild binary, save it to config.toml, and reload the running node.
+    Add {
+        /// The esbuild executable (made absolute against the current directory).
+        esbuild: PathBuf,
+    },
+    /// List configured pinned esbuild binaries and verify each on disk.
+    List,
+    /// Remove a pinned esbuild version from config.toml and reload the running node.
+    Remove {
+        /// Exact version string to remove.
+        version: String,
     },
 }

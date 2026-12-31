@@ -33,7 +33,7 @@ mod listeners;
 mod logging;
 mod machine_tests;
 mod maintenance;
-mod peers;
+pub(crate) mod peers;
 mod runtime;
 mod settings;
 pub(crate) use settings::RuntimeSettings;
@@ -129,6 +129,7 @@ pub struct Node {
     pub cache_probe_sem: Arc<Semaphore>,
     pub jobserver: NodeJobserver,
     pub toolchains: Toolchains,
+    pub(crate) esbuild_tools: std::sync::RwLock<Vec<crate::executor::VerifiedEsbuildTool>>,
     pub(crate) peers: PeerRegistry,
     book: Mutex<PeerBook>,
     dialers: Mutex<HashSet<String>>,

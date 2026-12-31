@@ -5,8 +5,21 @@ use anyhow::Context;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+/// The child was aborted by cancellation and killed.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("tool execution cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
 
 /// The child did not finish in time and was killed.
 #[derive(Debug)]
@@ -88,11 +101,22 @@ pub(super) fn finish_writer(
 /// limit is an error; stderr beyond its limit is truncated with a note. On a
 /// timeout the whole process tree is killed and the error is [`TimedOut`].
 pub(super) fn run_bounded(
+    cmd: Command,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    max_stdout: usize,
+    max_stderr: usize,
+) -> anyhow::Result<Captured> {
+    run_bounded_cancellable(cmd, stdin, timeout, max_stdout, max_stderr, None)
+}
+
+pub(super) fn run_bounded_cancellable(
     mut cmd: Command,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
     max_stdout: usize,
     max_stderr: usize,
+    cancel: Option<&AtomicBool>,
 ) -> anyhow::Result<Captured> {
     let deadline = Instant::now() + timeout;
     proctree::configure(&mut cmd);
@@ -119,6 +143,9 @@ pub(super) fn run_bounded(
         let status = loop {
             if let Some(status) = child.try_wait()? {
                 break status;
+            }
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(anyhow::Error::new(Cancelled));
             }
             if Instant::now() >= deadline {
                 return Err(anyhow::Error::new(TimedOut(timeout)));

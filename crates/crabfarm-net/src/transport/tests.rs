@@ -77,6 +77,43 @@ fn only_protocol_18_carries_the_build_repository() {
 }
 
 #[test]
+fn esbuild_frames_are_refused_for_peers_below_protocol_20() {
+    use crate::proto::{EsbuildOutcome, EsbuildTaskSpec, JobId, JsLoader, JsTarget};
+    let spec = EsbuildTaskSpec {
+        job_id: JobId([1; 16]),
+        version: "0.25.12".into(),
+        loader: JsLoader::Js,
+        target: JsTarget::Esnext,
+        sourcefile: "index.js".into(),
+        inline_sourcemap: false,
+        source_hash: BlobHash([2; 32]),
+        source_size: 10,
+        timeout_secs: 30,
+    };
+    for message in [
+        Message::QueryEsbuildTools,
+        Message::EsbuildTools { tools: vec![] },
+        Message::EsbuildRequest {
+            spec,
+            repo_name: None,
+        },
+        Message::EsbuildResult {
+            outcome: EsbuildOutcome::ToolFailed { code: Some(1) },
+            worker_blake3: [3; 32],
+        },
+    ] {
+        for protocol in 12..20 {
+            assert!(
+                encode_peer_frame(&message, protocol).is_err(),
+                "protocol {protocol} must not receive {message:?}"
+            );
+        }
+        let encoded = encode_peer_frame(&message, 20).unwrap();
+        assert_eq!(decode_peer_frame(&encoded, 20).unwrap(), message);
+    }
+}
+
+#[test]
 fn only_exact_audited_rejections_trigger_downgrade() {
     for protocol in 0..=16 {
         let text = format!("peer speaks protocol 15, this node speaks {protocol}");

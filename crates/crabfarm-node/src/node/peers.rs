@@ -14,6 +14,10 @@ pub struct PeerState {
     pub host_triple: String,
     /// Last version advertised directly by this peer; never learned from gossip.
     version: Option<String>,
+    /// Direct Hello protocol version from this peer (0 if unknown).
+    pub(crate) proto: u16,
+    pub(crate) esbuild_tools: Vec<crate::proto::EsbuildToolId>,
+    pub(super) esbuild_retry_at: Option<Instant>,
     pub status: Option<Status>,
     pub(crate) farm_host: Option<bool>,
     /// Earliest next optional role query, shared by live control connections.
@@ -102,6 +106,9 @@ impl PeerState {
             info,
             host_triple: String::new(),
             version: None,
+            proto: 0,
+            esbuild_tools: Vec::new(),
+            esbuild_retry_at: None,
             status: None,
             farm_host: None,
             farm_role_retry_at: None,
@@ -359,6 +366,72 @@ impl PeerRegistry {
         }
     }
 
+    pub(crate) fn set_proto(&self, peer: NodeId, proto: u16) {
+        if let Some(p) = lock(&self.0).get_mut(&peer)
+            && p.conns > 0
+        {
+            p.proto = proto;
+        }
+    }
+
+    pub(crate) fn begin_esbuild_query(&self, peer: NodeId, now: Instant, retry: Duration) -> bool {
+        let mut peers = lock(&self.0);
+        let Some(p) = peers.get_mut(&peer) else {
+            return false;
+        };
+        if p.conns == 0 || p.proto < 20 || p.esbuild_retry_at.is_some_and(|t| t > now) {
+            return false;
+        }
+        p.esbuild_retry_at = Some(now + retry);
+        true
+    }
+
+    pub(crate) fn set_esbuild_tools(&self, peer: NodeId, tools: Vec<crate::proto::EsbuildToolId>) {
+        if let Some(p) = lock(&self.0).get_mut(&peer)
+            && p.conns > 0
+        {
+            p.esbuild_tools = tools;
+        }
+    }
+
+    pub(crate) fn has_online_esbuild_peer(&self, version: &str) -> bool {
+        lock(&self.0).values().any(|p| {
+            p.conns > 0
+                && p.proto >= 20
+                && p.esbuild_tools.iter().any(|t| t.version == version)
+                && p.status.as_ref().is_some_and(|s| s.accepting)
+        })
+    }
+
+    pub(crate) fn esbuild_candidates(&self, version: &str, now: Instant) -> Vec<NodeId> {
+        let mut ranked: Vec<(bool, u32, std::cmp::Reverse<u32>, NodeId)> = lock(&self.0)
+            .iter()
+            .filter_map(|(&id, p)| {
+                let status = p.status.as_ref()?;
+                if p.conns == 0
+                    || p.proto < 20
+                    || !status.accepting
+                    || p.unreachable_until.is_some_and(|until| until > now)
+                    || !p.esbuild_tools.iter().any(|t| t.version == version)
+                {
+                    return None;
+                }
+                let free = status.slots_busy.saturating_add(p.pending) < status.slots_total;
+                if !free && status.slots_total == 0 {
+                    return None;
+                }
+                Some((
+                    !free,
+                    status.queue_len.saturating_add(p.pending),
+                    std::cmp::Reverse(status.speed),
+                    id,
+                ))
+            })
+            .collect();
+        ranked.sort();
+        ranked.into_iter().map(|(_, _, _, id)| id).collect()
+    }
+
     pub(super) fn online_status(&self, peer: NodeId) -> Option<Status> {
         lock(&self.0)
             .get(&peer)
@@ -574,7 +647,7 @@ impl PeerRegistry {
             id,
         }
     }
-    pub(super) fn peer_connected(
+    pub(crate) fn peer_connected(
         &self,
         id: NodeId,
         name: &str,
@@ -625,6 +698,9 @@ impl PeerRegistry {
             e.conns = e.conns.saturating_sub(1);
             if e.conns == 0 {
                 e.status = None;
+                e.proto = 0;
+                e.esbuild_tools.clear();
+                e.esbuild_retry_at = None;
                 e.farm_host = None;
                 e.farm_role_retry_at = None;
                 tracing::info!(
