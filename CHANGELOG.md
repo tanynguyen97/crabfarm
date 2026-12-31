@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.2.6
+
+- Add remote pinned esbuild transforms (`crabfarm js transform --farm`,
+  protocol 20) with `[[esbuild_tools]]` worker pins (`crabfarm js worker`),
+  `crabfarm js pin --save`, and one-click setup/repair for Node.js repositories.
+- Run local npm `check`/`test` scripts for Node.js repositories with offline,
+  isolated settings and name the failing script in repository diagnostics.
 - Track verified local incremental library outputs that use native search or
   link flags and incremental proc-macro builds, so their dependents do not fall
   back locally with `UnknownDependency` or leave false missing-record warnings
