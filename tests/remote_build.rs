@@ -63,10 +63,23 @@ async fn legacy_remote_build_is_refused_before_project_payload() {
     })
     .await
     .unwrap();
-    assert!(
-        conn.recv().await.unwrap().is_none(),
-        "listener accepted project payload after refusal"
-    );
+    // On Windows, sending a payload after the server sends a terminal refusal
+    // and closes the socket can race with TCP RST (`ConnectionAborted` /
+    // `ConnectionReset`) instead of yielding a clean TLS/TCP EOF.
+    match conn.recv().await {
+        Ok(None) => {}
+        Ok(Some(msg)) => panic!("listener accepted project payload after refusal: {msg:?}"),
+        Err(err)
+            if err.chain().any(|cause| {
+                cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                    matches!(
+                        io.kind(),
+                        std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset
+                    )
+                })
+            }) => {}
+        Err(err) => panic!("unexpected error after refusal: {err:#}"),
+    }
 
     let (_, _, mut query_conn) = transport::connect(&tls, &identity, addr.trim())
         .await
